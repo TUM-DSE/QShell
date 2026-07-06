@@ -84,13 +84,46 @@
           };
         };
 
-        qshellHwSource = lib.fileset.toSource {
+        qshellShellSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
             ./hw/CMakeLists.txt
-            ./hw/src
+            ./hw/src/init_ip.tcl
+            ./hw/src/vfpga_top.svh
+            ./hw/src/hdl/00_qshell_pkg.sv
+            ./hw/src/hdl/qshell_correction_router.sv
+            ./hw/src/hdl/qshell_coyote_wrapper.sv
+            ./hw/src/hdl/qshell_round_router.sv
+            ./hw/src/hdl/qshell_shell.sv
           ];
         };
+
+        qshellLoopbackServiceSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = lib.fileset.unions [
+            ./hw/src/hdl/qshell_loopback_service.sv
+            ./hw/src/hdl/qshell_service_slot_0.sv
+          ];
+        };
+
+        mkQshellHwSource =
+          {
+            name ? "qshell-hw-source",
+            serviceSource ? null,
+            serviceSources ? [ ],
+          }:
+          let
+            allServiceSources = serviceSources ++ lib.optional (serviceSource != null) serviceSource;
+          in
+          pkgs.runCommand name { } ''
+            mkdir -p "$out"
+            cp -r ${qshellShellSource}/. "$out/"
+            chmod -R u+w "$out"
+            ${lib.concatMapStringsSep "\n" (src: ''
+              cp -r ${src}/. "$out/"
+              chmod -R u+w "$out"
+            '') allServiceSources}
+          '';
 
         qshellBoards = {
           u280 = {
@@ -101,21 +134,37 @@
           };
         };
 
-        qshellLoopbackHwPackages = lib.optionalAttrs isX86_64 (
+        mkQshellCoyoteImage =
+          {
+            pnamePrefix,
+            serviceSource ? null,
+            serviceSources ? [ ],
+            boards ? qshellBoards,
+            projectName ? "qshell-fpga",
+            version ? "0.1.0",
+          }:
           coyoteNix.lib.mkCoyoteBoardPackages {
             inherit
               pkgs
               tools
               coyoteRoot
               xilinxShareRoot
+              pnamePrefix
+              projectName
+              boards
+              version
               ;
-            hwSource = qshellHwSource;
+            hwSource = mkQshellHwSource {
+              name = "${pnamePrefix}-hw-source";
+              inherit serviceSource serviceSources;
+            };
             xilinxShell = doctor.xilinxShell;
-            pnamePrefix = "qshell-loopback";
-            projectName = "qshell-fpga";
-            boards = qshellBoards;
-          }
-        );
+          };
+
+        qshellLoopbackHwPackages = lib.optionalAttrs isX86_64 (mkQshellCoyoteImage {
+          pnamePrefix = "qshell-loopback";
+          serviceSource = qshellLoopbackServiceSource;
+        });
 
         coyoteDriverPackages = lib.optionalAttrs isX86_64 (
           coyoteNix.lib.mkCoyoteDriverPackages {
@@ -226,6 +275,16 @@
 
         checks = {
           cpp-tests = qshellHost;
+        };
+
+        lib = {
+          inherit
+            mkQshellCoyoteImage
+            mkQshellHwSource
+            qshellLoopbackServiceSource
+            qshellShellSource
+            ;
+          boards = qshellBoards;
         };
 
         formatter = pkgs.nixfmt-rfc-style;

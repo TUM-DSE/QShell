@@ -50,7 +50,7 @@ module qshell_shell #(
         .m_tready(routed_tready)
     );
 
-    qshell_loopback_service #(
+    qshell_service_slot_0 #(
         .DATA_W(DATA_W),
         .KEEP_W(KEEP_W)
     ) inst_service_slot_0 (

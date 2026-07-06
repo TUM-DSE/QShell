@@ -1,23 +1,45 @@
 cmake_minimum_required(VERSION 3.15...3.27)
 project(qshell VERSION 0.1.0 LANGUAGES CXX)
 
+if(POLICY CMP0167)
+  cmake_policy(SET CMP0167 NEW)
+endif()
+
 option(QSHELL_BUILD_CLI "Build the qshell command-line tool" ON)
+option(EN_SIM "Enable simulation mode for Coyote" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release MinSizeRel RelWithDebInfo)
 endif()
 
-add_library(qshell_host STATIC src/qshell.cpp)
+if(DEFINED ENV{COYOTE_ROOT})
+  set(CYT_DIR $ENV{COYOTE_ROOT})
+else()
+  set(CYT_DIR ${CMAKE_SOURCE_DIR}/../coyote)
+endif()
+
+if(EN_SIM)
+  add_subdirectory(${CYT_DIR}/sim/sw ${CMAKE_BINARY_DIR}/coyote)
+else()
+  add_subdirectory(${CYT_DIR}/sw ${CMAKE_BINARY_DIR}/coyote)
+endif()
+
+find_package(Boost CONFIG REQUIRED COMPONENTS program_options)
+
+add_library(qshell_host STATIC
+  src/qshell.cpp
+  src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(qshell_host PUBLIC cxx_std_17)
+target_link_libraries(qshell_host PUBLIC Coyote)
 set_target_properties(qshell_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
   add_executable(qshell src/main.cpp)
-  target_link_libraries(qshell PRIVATE qshell_host)
+  target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
   install(TARGETS qshell RUNTIME DESTINATION bin)
 endif()
 

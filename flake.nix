@@ -62,7 +62,11 @@
             pkgs.cmake
             pkgs.ninja
             pkgs.pkg-config
+            pkgs.patchelf
           ];
+          buildInputs = [ pkgs.boost ];
+
+          COYOTE_ROOT = coyoteRoot;
 
           cmakeFlags = [
             "-GNinja"
@@ -75,6 +79,45 @@
             runHook preCheck
             ctest --output-on-failure
             runHook postCheck
+          '';
+
+          postInstall = ''
+            mkdir -p $out/lib $out/libexec
+            mv $out/bin/qshell $out/libexec/qshell
+
+            copied=0
+            while IFS= read -r -d $'\0' lib_file; do
+              cp -d "$lib_file" $out/lib/
+              copied=$((copied + 1))
+            done < <(find . \( -type f -o -type l \) -path '*/coyote/*.so*' -print0)
+
+            if [ "$copied" -eq 0 ]; then
+              echo "ERROR: no Coyote shared libraries were found under the build tree." >&2
+              exit 1
+            fi
+
+            lib_path="$out/lib:${
+              lib.makeLibraryPath [
+                pkgs.boost
+                pkgs.stdenv.cc.cc
+              ]
+            }"
+            patchelf --set-rpath "$lib_path" $out/libexec/qshell
+
+            for so in $out/lib/*.so*; do
+              [ -e "$so" ] || continue
+              if [ -f "$so" ]; then
+                patchelf --set-rpath "$lib_path" "$so" || true
+              fi
+            done
+
+            cat > $out/bin/qshell <<EOF
+            #!${pkgs.runtimeShell}
+            set -euo pipefail
+            export LD_LIBRARY_PATH="$out/lib:\''${LD_LIBRARY_PATH:-}"
+            exec $out/libexec/qshell "\$@"
+            EOF
+            chmod +x $out/bin/qshell
           '';
 
           meta = {

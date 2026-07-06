@@ -1,14 +1,36 @@
 {
-  description = "QShell host-side control-plane components";
+  description = "QShell host-side control-plane and FPGA shell components";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
+
+    coyote = {
+      url = "github:taugoust/Coyote";
+      flake = false;
+    };
+
+    coyote-nix = {
+      type = "github";
+      owner = "TUM-DSE";
+      repo = "coyote-nix";
+      ref = "master";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git";
   };
 
   outputs =
-    { nixpkgs, flake-utils, ... }:
+    inputs@{
+      nixpkgs,
+      flake-utils,
+      coyote,
+      ...
+    }:
     let
+      coyoteNix = inputs."coyote-nix";
+      doctorClusterXilinx = inputs."doctor-cluster-xilinx";
       linuxSystems = builtins.filter (
         system: builtins.match ".*-linux" system != null
       ) flake-utils.lib.defaultSystems;
@@ -18,11 +40,23 @@
       let
         lib = nixpkgs.lib;
         pkgs = nixpkgs.legacyPackages.${system};
+        isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
+
+        source = ./.;
+        coyoteRoot = coyote;
+
+        doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
+        xilinxShareRoot = doctor.xilinxShareRoot;
+        tools = coyoteNix.lib.mkTools {
+          inherit pkgs coyoteRoot xilinxShareRoot;
+          platforms = linuxSystems;
+        };
+        mkApp = coyoteNix.lib.mkApp;
 
         qshellHost = pkgs.stdenv.mkDerivation {
           pname = "qshell-host";
           version = "0.1.0";
-          src = ./.;
+          src = source;
 
           nativeBuildInputs = [
             pkgs.cmake
@@ -49,12 +83,93 @@
             platforms = lib.platforms.linux;
           };
         };
+
+        qshellHwSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = lib.fileset.unions [
+            ./hw/CMakeLists.txt
+            ./hw/src
+          ];
+        };
+
+        qshellBoards = {
+          u280 = {
+            inherit (doctor.boards.u280) xilinxVersion simXilinxVersion;
+          };
+          v80 = {
+            inherit (doctor.boards.v80) xilinxVersion simXilinxVersion;
+          };
+        };
+
+        qshellLoopbackHwPackages = lib.optionalAttrs isX86_64 (
+          coyoteNix.lib.mkCoyoteBoardPackages {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              ;
+            hwSource = qshellHwSource;
+            xilinxShell = doctor.xilinxShell;
+            pnamePrefix = "qshell-loopback";
+            projectName = "qshell-fpga";
+            boards = qshellBoards;
+          }
+        );
+
+        coyoteDriverPackages = lib.optionalAttrs isX86_64 (
+          coyoteNix.lib.mkCoyoteDriverPackages {
+            inherit pkgs coyoteRoot;
+            inherit (doctor) driverKernels targetPlatforms;
+          }
+        );
+
+        qshellShellHook = ''
+          export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+        '';
+
+        mkXilinxDevShell =
+          board:
+          coyoteNix.lib.mkCoyoteDevShell {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              board
+              ;
+            withXilinx = true;
+            packages = [
+              qshellHost
+              tools.checkXilinxEnv
+              tools.program-cli
+              tools.deploy-hw
+              tools.unload-driver
+              tools.hot-reset
+              tools.insert-driver
+              tools.set-hugepages
+              tools.gen-verible-filelist
+            ];
+            sim = {
+              workspaceSuffix = board.board;
+              projectName = "qshell-fpga.xpr";
+              simset = "sim_1";
+              top = "tb_user";
+              mode = "behavioral";
+              session = board.board;
+            };
+            shellHook = doctor.hostFpgaEnvShellFragment + qshellShellHook;
+          };
       in
       {
         packages = {
           default = qshellHost;
           qshell-host = qshellHost;
-        };
+          vivado = tools.vivado;
+          hw_server = tools.hw_server;
+          vitis_hls = tools.vitis_hls;
+        }
+        // qshellLoopbackHwPackages
+        // coyoteDriverPackages;
 
         apps = {
           default = {
@@ -68,17 +183,45 @@
             program = "${qshellHost}/bin/qshell";
             meta.description = "Run the QShell host-side CLI";
           };
+
+          program-cli = mkApp tools.program-cli "program-cli";
+          deploy-hw = mkApp tools.deploy-hw "deploy-hw";
+          unload-driver = mkApp tools.unload-driver "unload-driver";
+          hot-reset = mkApp tools.hot-reset "hot-reset";
+          insert-driver = mkApp tools.insert-driver "insert-driver";
+          set-hugepages = mkApp tools.set-hugepages "set-hugepages";
+          vivado = mkApp tools.vivado "vivado";
+          hw_server = mkApp tools.hw_server "hw_server";
+          vitis_hls = mkApp tools.vitis_hls "vitis_hls";
         };
 
-        devShells.default = pkgs.mkShell {
-          packages = [
-            pkgs.cmake
-            pkgs.ninja
-            pkgs.pkg-config
-            pkgs.stdenv.cc
-            pkgs.clang-tools
-            pkgs.gdb
-          ];
+        devShells = {
+          default = coyoteNix.lib.mkCoyoteDevShell {
+            inherit pkgs tools coyoteRoot;
+            packages = [
+              qshellHost
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.pkg-config
+              pkgs.stdenv.cc
+              pkgs.clang-tools
+              pkgs.gdb
+              tools.checkXilinxEnv
+              tools.program-cli
+              tools.deploy-hw
+              tools.unload-driver
+              tools.hot-reset
+              tools.insert-driver
+              tools.set-hugepages
+              tools.gen-verible-filelist
+            ];
+            shellHook = qshellShellHook;
+          };
+        }
+        // lib.optionalAttrs isX86_64 {
+          ultrascale = mkXilinxDevShell doctor.boards.u280;
+          versal = mkXilinxDevShell doctor.boards.v80;
+          xilinx = mkXilinxDevShell doctor.boards.u280;
         };
 
         checks = {
@@ -88,4 +231,12 @@
         formatter = pkgs.nixfmt-rfc-style;
       }
     );
+
+  nixConfig = {
+    extra-sandbox-paths = [
+      "/share/xilinx"
+      "/bin/touch=/run/current-system/sw/bin/touch"
+      "/bin/lscpu=/run/current-system/sw/bin/lscpu"
+    ];
+  };
 }

@@ -1,0 +1,75 @@
+// Stable config-0 loopback vFPGA. This source is used both to seed shell
+// routing and, unchanged, by the separate BUILD_APP package.
+
+import lynxTypes::*;
+
+qshell_service_slot_0 #(
+    .DATA_W(AXI_DATA_BITS),
+    .KEEP_W(AXI_DATA_BITS / 8)
+) inst_loopback (
+    .aclk(aclk),
+    .aresetn(aresetn),
+    .s_tdata(axis_host_recv[0].tdata),
+    .s_tkeep(axis_host_recv[0].tkeep),
+    .s_tlast(axis_host_recv[0].tlast),
+    .s_tvalid(axis_host_recv[0].tvalid),
+    .s_tready(axis_host_recv[0].tready),
+    .m_tdata(axis_host_send[0].tdata),
+    .m_tkeep(axis_host_send[0].tkeep),
+    .m_tlast(axis_host_send[0].tlast),
+    .m_tvalid(axis_host_send[0].tvalid),
+    .m_tready(axis_host_send[0].tready)
+);
+
+assign axis_host_send[0].tid = '0;
+
+// The loopback uses only host stream 0. All other Coyote application
+// interfaces are terminated locally and do not become service control/MMIO.
+always_comb notify.tie_off_m();
+always_comb sq_rd.tie_off_m();
+always_comb sq_wr.tie_off_m();
+always_comb cq_rd.tie_off_s();
+always_comb cq_wr.tie_off_s();
+always_comb axi_ctrl.tie_off_s();
+
+`ifdef EN_MEM
+for (genvar card = 0; card < N_CARD_AXI; card++) begin : gen_tie_off_card
+    always_comb begin
+        axis_card_send[card].tie_off_m();
+        axis_card_recv[card].tready = 1'b1;
+    end
+end
+`endif
+
+`ifdef EN_RDMA
+always_comb rq_rd.tie_off_s();
+for (genvar rdma = 0; rdma < N_RDMA_AXI; rdma++) begin : gen_tie_off_rdma
+    always_comb begin
+        axis_rreq_send[rdma].tie_off_m();
+        axis_rreq_recv[rdma].tready = 1'b1;
+        axis_rrsp_send[rdma].tie_off_m();
+        axis_rrsp_recv[rdma].tready = 1'b1;
+    end
+end
+`endif
+
+`ifdef EN_NET
+always_comb rq_wr.tie_off_s();
+`endif
+
+`ifdef EN_TCP
+for (genvar tcp = 0; tcp < N_TCP_AXI; tcp++) begin : gen_tie_off_tcp
+    always_comb begin
+        axis_tcp_send[tcp].tie_off_m();
+        axis_tcp_recv[tcp].tready = 1'b1;
+    end
+end
+`endif
+
+`ifdef EN_SNIFFER
+always_comb begin
+    axis_rx_sniffer.tready = 1'b1;
+    axis_tx_sniffer.tready = 1'b1;
+    filter_config.tie_off_m();
+end
+`endif

@@ -1,21 +1,25 @@
 {
-  description = "QShell host-side control-plane and FPGA shell components";
+  description = "QShell host control plane and resident Coyote dynamic service";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
 
     coyote = {
-      url = "github:taugoust/Coyote";
+      url = "github:taugoust/Coyote/63f4acb2c815bf8cdcd16432908cde3af7140cd6";
       flake = false;
     };
 
     coyote-nix = {
-      type = "github";
-      owner = "TUM-DSE";
-      repo = "coyote-nix";
-      ref = "master";
+      url = "github:TUM-DSE/coyote-nix/91f9d4bc52ddbcaf3e0b724b8dc4885426e8c5d3";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "flake-utils";
+    };
+
+    xdb = {
+      url = "github:taugoust/xdb/80eab02d58c4364e85d6d606d2ae4495e4e16cb5";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "flake-utils";
     };
 
     doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git";
@@ -26,6 +30,7 @@
       nixpkgs,
       flake-utils,
       coyote,
+      xdb,
       ...
     }:
     let
@@ -42,8 +47,14 @@
         pkgs = nixpkgs.legacyPackages.${system};
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
-        source = ./.;
         coyoteRoot = coyote;
+        qshellRevision =
+          if inputs.self ? rev then
+            inputs.self.rev
+          else if inputs.self ? dirtyRev then
+            inputs.self.dirtyRev
+          else
+            "dirty";
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
@@ -53,10 +64,20 @@
         };
         mkApp = coyoteNix.lib.mkApp;
 
+        qshellHostSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./CMakeLists.txt
+            ./include
+            ./src
+            ./tests
+          ];
+        };
+
         qshellHost = pkgs.stdenv.mkDerivation {
           pname = "qshell-host";
           version = "0.1.0";
-          src = source;
+          src = qshellHostSource;
 
           nativeBuildInputs = [
             pkgs.cmake
@@ -127,46 +148,30 @@
           };
         };
 
-        qshellShellSource = lib.fileset.toSource {
+        qshellAbiSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = ./hw/src/abi;
+        };
+
+        qshellShellHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
             ./hw/CMakeLists.txt
-            ./hw/src/init_ip.tcl
-            ./hw/src/vfpga_top.svh
-            ./hw/src/hdl/00_qshell_pkg.sv
-            ./hw/src/hdl/qshell_correction_router.sv
-            ./hw/src/hdl/qshell_coyote_wrapper.sv
-            ./hw/src/hdl/qshell_round_router.sv
-            ./hw/src/hdl/qshell_shell.sv
+            ./hw/floorplans
+            ./hw/src/abi
+            ./hw/src/shell
+            ./hw/src/app/service
           ];
         };
 
-        qshellLoopbackServiceSource = lib.fileset.toSource {
+        qshellLoopbackAppHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
-            ./hw/src/hdl/qshell_loopback_service.sv
-            ./hw/src/hdl/qshell_service_slot_0.sv
+            ./hw/CMakeLists.txt
+            ./hw/src/abi
+            ./hw/src/app/service
           ];
         };
-
-        mkQshellHwSource =
-          {
-            name ? "qshell-hw-source",
-            serviceSource ? null,
-            serviceSources ? [ ],
-          }:
-          let
-            allServiceSources = serviceSources ++ lib.optional (serviceSource != null) serviceSource;
-          in
-          pkgs.runCommand name { } ''
-            mkdir -p "$out"
-            cp -r ${qshellShellSource}/. "$out/"
-            chmod -R u+w "$out"
-            ${lib.concatMapStringsSep "\n" (src: ''
-              cp -r ${src}/. "$out/"
-              chmod -R u+w "$out"
-            '') allServiceSources}
-          '';
 
         qshellBoards = {
           u280 = {
@@ -177,37 +182,153 @@
           };
         };
 
-        mkQshellCoyoteImage =
-          {
-            pnamePrefix,
-            serviceSource ? null,
-            serviceSources ? [ ],
-            boards ? qshellBoards,
-            projectName ? "qshell-fpga",
-            version ? "0.1.0",
-          }:
-          coyoteNix.lib.mkCoyoteBoardPackages {
+        mkQshellShellPackage =
+          board:
+          coyoteNix.lib.mkCoyoteShellPackage {
             inherit
               pkgs
               tools
               coyoteRoot
               xilinxShareRoot
-              pnamePrefix
-              projectName
-              boards
-              version
+              board
               ;
-            hwSource = mkQshellHwSource {
-              name = "${pnamePrefix}-hw-source";
-              inherit serviceSource serviceSources;
-            };
+            inherit (qshellBoards.${board}) xilinxVersion;
             xilinxShell = doctor.xilinxShell;
+            hwSource = qshellShellHwSource;
+            pname = "qshell-${board}-shell";
+            version = "0.1.0";
+            provenance = {
+              inherit qshellRevision;
+              service = "qshell-pass-through";
+              serviceAbi = "1";
+              seedApplication = "qshell-loopback";
+            };
           };
 
-        qshellLoopbackHwPackages = lib.optionalAttrs isX86_64 (mkQshellCoyoteImage {
-          pnamePrefix = "qshell-loopback";
-          serviceSource = qshellLoopbackServiceSource;
-        });
+        qshellShells = {
+          u280 = mkQshellShellPackage "u280";
+          v80 = mkQshellShellPackage "v80";
+        };
+
+        mkQshellAppPackage =
+          {
+            pname,
+            hwSource,
+            board,
+            version ? "0.1.0",
+            cmakeFlags ? [ ],
+            provenance ? { },
+          }:
+          coyoteNix.lib.mkCoyoteAppPackage {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              hwSource
+              xilinxShareRoot
+              pname
+              version
+              board
+              cmakeFlags
+              ;
+            xilinxShell = doctor.xilinxShell;
+            shellPackage = qshellShells.${board};
+            provenance = {
+              inherit qshellRevision;
+              qshellService = "qshell-pass-through";
+              qshellServiceAbi = "1";
+              caller = provenance;
+            };
+          };
+
+        qshellLoopbackApps = {
+          u280 = mkQshellAppPackage {
+            pname = "qshell-loopback-u280-app";
+            hwSource = qshellLoopbackAppHwSource;
+            board = "u280";
+            provenance.application = "stable-loopback-config-0";
+          };
+          v80 = mkQshellAppPackage {
+            pname = "qshell-loopback-v80-app";
+            hwSource = qshellLoopbackAppHwSource;
+            board = "v80";
+            provenance.application = "stable-loopback-config-0";
+          };
+        };
+
+        simulationBoardPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellShellHwSource;
+          pnamePrefix = "qshell-service-simulation";
+          projectName = "qshell-fpga";
+          version = "0.1.0";
+          boards = lib.mapAttrs (
+            board: cfg:
+            cfg
+            // {
+              simPname = "qshell-${board}-service-sim";
+              simCmakeFlags = [
+                "-DBUILD_APP:STRING=0"
+                "-DBUILD_STATIC:STRING=0"
+                "-DBUILD_SHELL:STRING=1"
+                "-DEN_PR:STRING=1"
+                "-DEN_SHELL_PBLOCK:STRING=${if board == "u280" then "1" else "0"}"
+                "-DSIM_EXTERNAL_DYNAMIC_SERVICE:STRING=1"
+              ];
+            }
+          ) qshellBoards;
+        };
+
+        qshellSimulationPackages = {
+          qshell-u280-service-sim = simulationBoardPackages.qshell-u280-service-sim;
+          qshell-v80-service-sim = simulationBoardPackages.qshell-v80-service-sim;
+        };
+
+        mkXdbWrapper =
+          {
+            name,
+            board,
+            package,
+          }:
+          pkgs.writeShellApplication {
+            inherit name;
+            runtimeInputs = [
+              pkgs.git
+              package
+            ];
+            text = ''
+              repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+              export XDB_ROOT="''${XDB_ROOT:-$repo_root/.xdb}"
+              export XDB_SIM_WORKSPACE="''${XDB_SIM_WORKSPACE:-$repo_root/.build/xdb-sim-${board}}"
+              export XDB_SIM_SIMSET="''${XDB_SIM_SIMSET:-sim_1}"
+              export XDB_SIM_TOP="''${XDB_SIM_TOP:-tb_user}"
+              export XDB_SIM_MODE="''${XDB_SIM_MODE:-behavioral}"
+              export XDB_SIM_SESSION="''${XDB_SIM_SESSION:-qshell-${board}}"
+              exec xdb "$@"
+            '';
+            meta = {
+              description = "Run pinned xdb for QShell ${board} simulation and debug";
+              mainProgram = name;
+              platforms = lib.platforms.linux;
+            };
+          };
+
+        qshellXdbU280 = mkXdbWrapper {
+          name = "qshell-xdb-u280";
+          board = "u280";
+          package = xdb.packages.${system}.xdb-ultrascale;
+        };
+        qshellXdbV80 = mkXdbWrapper {
+          name = "qshell-xdb-v80";
+          board = "v80";
+          package = xdb.packages.${system}.xdb-versal;
+        };
 
         coyoteDriverPackages = lib.optionalAttrs isX86_64 (
           coyoteNix.lib.mkCoyoteDriverPackages {
@@ -222,6 +343,9 @@
 
         mkXilinxDevShell =
           board:
+          let
+            xdbWrapper = if board.board == "v80" then qshellXdbV80 else qshellXdbU280;
+          in
           coyoteNix.lib.mkCoyoteDevShell {
             inherit
               pkgs
@@ -232,6 +356,7 @@
             withXilinx = true;
             packages = [
               qshellHost
+              xdbWrapper
               tools.checkXilinxEnv
               tools.program-cli
               tools.deploy-hw
@@ -242,15 +367,32 @@
               tools.gen-verible-filelist
             ];
             sim = {
-              workspaceSuffix = board.board;
+              workspaceSuffix = "qshell-${board.board}";
               projectName = "qshell-fpga.xpr";
               simset = "sim_1";
               top = "tb_user";
               mode = "behavioral";
-              session = board.board;
+              session = "qshell-${board.board}";
             };
             shellHook = doctor.hostFpgaEnvShellFragment + qshellShellHook;
           };
+
+        twoStagePackageApiCheck =
+          assert qshellShells.u280.coyoteTwoStage.kind == "shell";
+          assert qshellShells.u280.coyoteTwoStage.board == "u280";
+          assert qshellShells.v80.coyoteTwoStage.kind == "shell";
+          assert qshellShells.v80.coyoteTwoStage.board == "v80";
+          assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
+          assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
+          assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          pkgs.runCommand "qshell-two-stage-package-api" { } ''
+            mkdir -p "$out"
+            cat > "$out/contract" <<'EOF'
+            qshell-u280-shell -> qshell-loopback-u280-app
+            qshell-v80-shell -> qshell-loopback-v80-app
+            EOF
+          '';
       in
       {
         packages = {
@@ -260,7 +402,18 @@
           hw_server = tools.hw_server;
           vitis_hls = tools.vitis_hls;
         }
-        // qshellLoopbackHwPackages
+        // lib.optionalAttrs isX86_64 {
+          qshell-u280-shell = qshellShells.u280;
+          qshell-v80-shell = qshellShells.v80;
+          qshell-loopback-u280-app = qshellLoopbackApps.u280;
+          qshell-loopback-v80-app = qshellLoopbackApps.v80;
+          inherit (qshellSimulationPackages)
+            qshell-u280-service-sim
+            qshell-v80-service-sim
+            ;
+          qshell-xdb-u280 = qshellXdbU280;
+          qshell-xdb-v80 = qshellXdbV80;
+        }
         // coyoteDriverPackages;
 
         apps = {
@@ -285,6 +438,11 @@
           vivado = mkApp tools.vivado "vivado";
           hw_server = mkApp tools.hw_server "hw_server";
           vitis_hls = mkApp tools.vitis_hls "vitis_hls";
+        }
+        // lib.optionalAttrs isX86_64 {
+          xdb = mkApp qshellXdbU280 "qshell-xdb-u280";
+          xdb-u280 = mkApp qshellXdbU280 "qshell-xdb-u280";
+          xdb-v80 = mkApp qshellXdbV80 "qshell-xdb-v80";
         };
 
         devShells = {
@@ -292,6 +450,7 @@
             inherit pkgs tools coyoteRoot;
             packages = [
               qshellHost
+              qshellXdbU280
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config
@@ -318,16 +477,29 @@
 
         checks = {
           cpp-tests = qshellHost;
+        }
+        // lib.optionalAttrs isX86_64 {
+          two-stage-package-api = twoStagePackageApiCheck;
         };
 
         lib = {
           inherit
-            mkQshellCoyoteImage
-            mkQshellHwSource
-            qshellLoopbackServiceSource
-            qshellShellSource
+            mkQshellAppPackage
+            qshellAbiSource
+            qshellLoopbackAppHwSource
+            qshellShellHwSource
             ;
           boards = qshellBoards;
+          applicationContract = {
+            serviceName = "qshell-pass-through";
+            serviceAbi = "1";
+            recordAbi = 1;
+            coyoteExternalServiceInterface = 1;
+            hostStreams = 1;
+            peerStreams = false;
+            serviceMmio = false;
+          };
+          shellPackages = qshellShells;
         };
 
         formatter = pkgs.nixfmt-rfc-style;

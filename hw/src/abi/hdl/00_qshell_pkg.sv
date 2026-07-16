@@ -1,7 +1,9 @@
 `timescale 1ns / 1ps
 
+`include "qshell_abi.svh"
+
 package qshell_pkg;
-    parameter int QSHELL_ABI_VERSION = 1;
+    parameter int QSHELL_ABI_VERSION = `QSHELL_RECORD_ABI_VERSION;
 
     // Canonical QShell record header layout within an AXI stream word.
     // Payload starts at bit 96 and is opaque to the QShell shell.

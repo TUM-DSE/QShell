@@ -1,34 +1,64 @@
-# CMake configuration for the QShell FPGA-side Coyote build.
-cmake_minimum_required(VERSION 3.5)
+# CMake configuration for the resident QShell service and loopback vFPGA.
+cmake_minimum_required(VERSION 3.15)
 
 if(DEFINED ENV{COYOTE_ROOT} AND EXISTS "$ENV{COYOTE_ROOT}/cmake")
-    set(CYT_DIR $ENV{COYOTE_ROOT})
+    set(CYT_DIR "$ENV{COYOTE_ROOT}")
 else()
-    set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)
+    set(CYT_DIR "${CMAKE_SOURCE_DIR}/../../../")
 endif()
-set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
+list(APPEND CMAKE_MODULE_PATH "${CYT_DIR}/cmake")
 find_package(CoyoteHW REQUIRED)
 
 project(qshell-fpga)
-message("*** QShell FPGA shell with loopback service ***")
+message("*** QShell resident pass-through service with loopback vFPGA ***")
 
-# Host streams carry canonical QShell records into and out of the shell.
+# The MVP uses one aggregate host stream and one reconfigurable application.
+# Card memory, networking (including peer streams), and service MMIO are absent.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
-
-# Keep the first QShell FPGA milestone independent of card/HBM memory.
 set(EN_MEM 0)
-
-# One vFPGA region with a statically instantiated loopback service slot.
+set(EN_RDMA 0)
+set(EN_TCP 0)
 set(N_REGIONS 1)
-
-# Match the Coyote flows used by the existing decoder integrations.
+set(N_CONFIG 1)
+set(EN_PR 1)
 set(BUILD_OPT 1)
 
+# Application DFX needs a board-specific RP. Versal does not support Coyote's
+# nested shell/application DFX mode, so only the application remains an RP.
+if(FDEV_NAME STREQUAL "u280")
+    set(EN_SHELL_PBLOCK 1)
+    set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
+elseif(FDEV_NAME STREQUAL "v80")
+    set(EN_SHELL_PBLOCK 0)
+    set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
+else()
+    message(FATAL_ERROR "QShell MVP hardware supports only FDEV_NAME=u280 or v80")
+endif()
+
+# BUILD_APP imports the resident service identity and ABI from the exact shell
+# package. Only shell/static builds own and register the implementation sources.
+if(NOT BUILD_APP)
+    register_dynamic_service(
+        NAME qshell-pass-through
+        TOP qshell_dynamic_service
+        ABI 1
+        SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/00_qshell_pkg.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_round_router.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
+        INCLUDE_DIRS
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"
+        INIT_TCL
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/init_ip.tcl"
+    )
+endif()
+
+# Keep registration before validation: validation verifies service ownership and
+# service-aware simulation constraints. Config 0 is the stable loopback seed.
 validation_checks_hw()
-
 load_apps(
-    VFPGA_C0_0 "src"
+    VFPGA_C0_0 "src/app/service src/abi"
 )
-
 create_hw()

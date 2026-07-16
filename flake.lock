@@ -3,38 +3,41 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1778313835,
-        "narHash": "sha256-y1iKujp/JkJW2idtxQwQgTvA6F+uC4ZCKzhwcvRwiP0=",
+        "lastModified": 1784208153,
+        "narHash": "sha256-/pBeGWQcV949Sbtj1o/EhCqIQvFqMpcMQEeemmziKcU=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "64dd9c7eb53a0d3808f596854da843bb3158698c",
+        "rev": "63f4acb2c815bf8cdcd16432908cde3af7140cd6",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "Coyote",
+        "rev": "63f4acb2c815bf8cdcd16432908cde3af7140cd6",
         "type": "github"
       }
     },
     "coyote-nix": {
       "inputs": {
-        "flake-utils": "flake-utils",
+        "flake-utils": [
+          "flake-utils"
+        ],
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1782838728,
-        "narHash": "sha256-clzt2AvctConO2jKYyNlwOO3uhFPL+4ybh4xw8JcyG4=",
+        "lastModified": 1784203769,
+        "narHash": "sha256-M2aTNycAsf7UZMkrkYojzKB5+NJf7d5nbTCyRqnN494=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "83170aa8e81761c9e0d76f7b08f9fe2c9ecd413e",
+        "rev": "91f9d4bc52ddbcaf3e0b724b8dc4885426e8c5d3",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
-        "ref": "master",
         "repo": "coyote-nix",
+        "rev": "91f9d4bc52ddbcaf3e0b724b8dc4885426e8c5d3",
         "type": "github"
       }
     },
@@ -145,7 +148,7 @@
     "doctor-cluster-xilinx": {
       "inputs": {
         "doctor-cluster-config": "doctor-cluster-config",
-        "flake-utils": "flake-utils_2",
+        "flake-utils": "flake-utils",
         "nixpkgs": [
           "doctor-cluster-xilinx",
           "doctor-cluster-config",
@@ -277,24 +280,6 @@
     "flake-utils_2": {
       "inputs": {
         "systems": "systems_2"
-      },
-      "locked": {
-        "lastModified": 1731533236,
-        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "type": "github"
-      }
-    },
-    "flake-utils_3": {
-      "inputs": {
-        "systems": "systems_3"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -639,6 +624,56 @@
         "type": "github"
       }
     },
+    "pyproject-build-systems": {
+      "inputs": {
+        "nixpkgs": [
+          "xdb",
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "xdb",
+          "pyproject-nix"
+        ],
+        "uv2nix": [
+          "xdb",
+          "uv2nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1776659114,
+        "narHash": "sha256-qapCOQmR++yZSY43dzrp3wCrkOTLpod+ONtJWBk6iKU=",
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "ffaa2161dd5d63e0e94591f86b54fc239660fb2e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "type": "github"
+      }
+    },
+    "pyproject-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "xdb",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1776715674,
+        "narHash": "sha256-Gs1VnEkCkkRZxJQAC/Dhz0Jbfi22mFXChbtNg9w/Ybg=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "69f57f27e52a87c54e28138a75ec741cd46663c9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "type": "github"
+      }
+    },
     "retiolum": {
       "inputs": {
         "nix-darwin": "nix-darwin_2",
@@ -667,8 +702,9 @@
         "coyote": "coyote",
         "coyote-nix": "coyote-nix",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",
-        "flake-utils": "flake-utils_3",
-        "nixpkgs": "nixpkgs_2"
+        "flake-utils": "flake-utils_2",
+        "nixpkgs": "nixpkgs_2",
+        "xdb": "xdb"
       }
     },
     "rust-analyzer-src": {
@@ -762,21 +798,6 @@
         "type": "github"
       }
     },
-    "systems_3": {
-      "locked": {
-        "lastModified": 1681028828,
-        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
-        "owner": "nix-systems",
-        "repo": "default",
-        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-systems",
-        "repo": "default",
-        "type": "github"
-      }
-    },
     "tincr": {
       "inputs": {
         "crane": [
@@ -856,6 +877,58 @@
       "original": {
         "owner": "Mic92",
         "repo": "tribuchet",
+        "type": "github"
+      }
+    },
+    "uv2nix": {
+      "inputs": {
+        "nixpkgs": [
+          "xdb",
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "xdb",
+          "pyproject-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1777463177,
+        "narHash": "sha256-1PcD0+IZPQXyvmXJ1OYH+23sRc9IyOKrUUBYZonVBm8=",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "6c53dcf4d3f63240f57e0b0c826cb15eda61f249",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "type": "github"
+      }
+    },
+    "xdb": {
+      "inputs": {
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-build-systems": "pyproject-build-systems",
+        "pyproject-nix": "pyproject-nix",
+        "uv2nix": "uv2nix"
+      },
+      "locked": {
+        "lastModified": 1780326828,
+        "narHash": "sha256-dtBJAT7IHHk5g5E77CeIZ0n1mkKSD23G8Ep4TZPeoJQ=",
+        "owner": "taugoust",
+        "repo": "xdb",
+        "rev": "80eab02d58c4364e85d6d606d2ae4495e4e16cb5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "taugoust",
+        "repo": "xdb",
+        "rev": "80eab02d58c4364e85d6d606d2ae4495e4e16cb5",
         "type": "github"
       }
     }

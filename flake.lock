@@ -918,17 +918,17 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1780326828,
-        "narHash": "sha256-dtBJAT7IHHk5g5E77CeIZ0n1mkKSD23G8Ep4TZPeoJQ=",
+        "lastModified": 1784215725,
+        "narHash": "sha256-WIxPVZVeyi6rEcDiMgjwmovCsKXHIRSpZl/oJ4yuJYs=",
         "owner": "taugoust",
         "repo": "xdb",
-        "rev": "80eab02d58c4364e85d6d606d2ae4495e4e16cb5",
+        "rev": "2b37bb4c592906a972a21de91b50d08c0c736b2e",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "xdb",
-        "rev": "80eab02d58c4364e85d6d606d2ae4495e4e16cb5",
+        "rev": "2b37bb4c592906a972a21de91b50d08c0c736b2e",
         "type": "github"
       }
     }

@@ -17,7 +17,7 @@
     };
 
     xdb = {
-      url = "github:taugoust/xdb/80eab02d58c4364e85d6d606d2ae4495e4e16cb5";
+      url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };

@@ -61,6 +61,9 @@ nix develop .#ultrascale
 
 qshell-xdb-u280 sim launch "$sim_package"
 qshell-xdb-u280 sim provenance --summary
+
+# Persistent XSim starts at 0 fs; advance past the 80 ns testbench reset.
+qshell-xdb-u280 sim run 100 ns
 qshell-xdb-u280 sim assert-signal /tb_user/aresetn 1
 
 # One 64-byte record. Byte 8 is flags (01); loopback returns it as 03.

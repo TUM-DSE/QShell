@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qshell.dev/schema/decoder-contract-v1.json",
+  "title": "QShell decoder service contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version", "service", "qec", "placement", "resources", "auxiliary",
+    "syndrome_interface", "correction_interface", "context_model", "queue_model",
+    "timing", "lifecycle", "provenance"
+  ],
+  "properties": {
+    "contract_version": {"const": 1},
+    "service": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "family", "quality_class"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "family": {"type": "string", "minLength": 1},
+        "quality_class": {"type": "string", "minLength": 1}
+      }
+    },
+    "qec": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code_family", "problem_sizes", "decoder_class"],
+      "properties": {
+        "code_family": {"type": "string", "minLength": 1},
+        "problem_sizes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+        "decoder_class": {"type": "string", "minLength": 1}
+      }
+    },
+    "placement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["targets", "slot_classes", "bitstream_id"],
+      "properties": {
+        "targets": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "slot_classes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "bitstream_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "resources": {
+      "type": "object", "additionalProperties": false,
+      "required": ["luts", "registers", "bram36", "uram", "dsps"],
+      "properties": {
+        "luts": {"$ref": "#/$defs/nonnegative"},
+        "registers": {"$ref": "#/$defs/nonnegative"},
+        "bram36": {"$ref": "#/$defs/nonnegative"},
+        "uram": {"$ref": "#/$defs/nonnegative"},
+        "dsps": {"$ref": "#/$defs/nonnegative"}
+      }
+    },
+    "auxiliary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "exclusive", "runtime", "time_sharing_model"],
+      "properties": {
+        "kind": {"enum": ["none", "hard_cpu"]},
+        "exclusive": {"type": "boolean"},
+        "runtime": {"type": ["string", "null"]},
+        "time_sharing_model": {"enum": ["none", "exclusive", "bounded"]}
+      }
+    },
+    "syndrome_interface": {
+      "allOf": [
+        {"$ref": "#/$defs/stream"},
+        {"properties": {"record_classes": {"const": ["syndrome"]}}}
+      ]
+    },
+    "correction_interface": {
+      "allOf": [
+        {"$ref": "#/$defs/stream"},
+        {"properties": {"record_classes": {"const": ["correction"]}}}
+      ]
+    },
+    "context_model": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "max_contexts", "reset_between_tenants"],
+      "properties": {
+        "kind": {"enum": ["stateless", "single", "banked"]},
+        "max_contexts": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "reset_between_tenants": {"type": "boolean"}
+      }
+    },
+    "queue_model": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "max_streams", "max_records_per_stream", "arbitration", "bound_formula"],
+      "properties": {
+        "kind": {"enum": ["exclusive", "bounded"]},
+        "max_streams": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "max_records_per_stream": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "arbitration": {"enum": ["none", "record_round_robin"]},
+        "bound_formula": {"type": ["string", "null"]}
+      }
+    },
+    "timing": {
+      "type": "object", "additionalProperties": false,
+      "required": ["clock_hz", "latency_bound_ns", "service_rate_records_per_second", "output_window_rounds", "bound_kind"],
+      "properties": {
+        "clock_hz": {"type": "integer", "minimum": 1},
+        "latency_bound_ns": {"type": "integer", "minimum": 0},
+        "service_rate_records_per_second": {"type": "integer", "minimum": 1},
+        "output_window_rounds": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "bound_kind": {"enum": ["worst_case", "admitted_percentile"]}
+      }
+    },
+    "lifecycle": {
+      "type": "object", "additionalProperties": false,
+      "required": ["commands", "quiesce_requires_empty", "reset_clears_context"],
+      "properties": {
+        "commands": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["identify", "start", "quiesce", "reset", "health"]}},
+        "quiesce_requires_empty": {"type": "boolean"},
+        "reset_clears_context": {"type": "boolean"}
+      }
+    },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_abi", "control_abi", "shell_compatibility_id", "source_revision"],
+      "properties": {
+        "record_abi": {"const": 2},
+        "control_abi": {"const": 1},
+        "shell_compatibility_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "source_revision": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"queue_model": {"properties": {"kind": {"const": "exclusive"}}}}},
+      "then": {"properties": {"queue_model": {"properties": {
+        "max_streams": {"const": 1},
+        "arbitration": {"const": "none"},
+        "bound_formula": {"const": null}
+      }}}}
+    },
+    {
+      "if": {"properties": {"queue_model": {"properties": {"kind": {"const": "bounded"}}}}},
+      "then": {"properties": {"queue_model": {"properties": {
+        "arbitration": {"const": "record_round_robin"},
+        "bound_formula": {"type": "string", "minLength": 1}
+      }}}}
+    },
+    {
+      "if": {"properties": {"auxiliary": {"properties": {"kind": {"const": "none"}}}}},
+      "then": {"properties": {"auxiliary": {"properties": {
+        "exclusive": {"const": false},
+        "runtime": {"const": null},
+        "time_sharing_model": {"const": "none"}
+      }}}}
+    }
+  ],
+  "$defs": {
+    "nonnegative": {"type": "integer", "minimum": 0},
+    "stream": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_id", "schema_name", "record_classes", "max_payload_bytes", "requires_end_of_round"],
+      "properties": {
+        "schema_id": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "schema_name": {"type": "string", "minLength": 1},
+        "record_classes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["syndrome", "correction"]}},
+        "max_payload_bytes": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "requires_end_of_round": {"type": "boolean"}
+      }
+    }
+  }
+}

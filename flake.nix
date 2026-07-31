@@ -153,6 +153,21 @@
           fileset = ./hw/src/abi;
         };
 
+        qshellContractSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./abi
+            ./contracts
+            ./docs/contracts
+            ./tools/generate_abi.py
+            ./tools/update_generated_abi.sh
+            ./include/qshell/qshell_abi_generated.hpp
+            ./tests/generated/qshell_golden_fixtures.hpp
+            ./hw/src/abi/hdl/qshell_abi_generated.svh
+            ./hw/tests/qshell_golden_fixtures.svh
+          ];
+        };
+
         qshellShellHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
@@ -377,6 +392,155 @@
             shellHook = doctor.hostFpgaEnvShellFragment + qshellShellHook;
           };
 
+        updateGeneratedAbi = pkgs.writeShellApplication {
+          name = "update-generated-abi";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.diffutils
+            pkgs.git
+            pkgs.python3
+          ];
+          text = ''
+            QSHELL_ROOT="$(git rev-parse --show-toplevel)"
+            export QSHELL_ROOT
+            exec bash "$QSHELL_ROOT/tools/update_generated_abi.sh" "$@"
+          '';
+        };
+
+        formatQs0 = pkgs.writeShellApplication {
+          name = "format-qs0";
+          runtimeInputs = [
+            pkgs.clang-tools
+            pkgs.git
+          ];
+          text = ''
+            root="$(git rev-parse --show-toplevel)"
+            clang-format -i \
+              "$root/include/qshell/abi.hpp" \
+              "$root/include/qshell/reference_model.hpp" \
+              "$root/src/abi.cpp" \
+              "$root/src/reference_model.cpp" \
+              "$root/tests/abi_v2_test.cpp" \
+              "$root/tests/reference_model_test.cpp"
+          '';
+        };
+
+        abiGeneratedCheck =
+          pkgs.runCommand "qshell-abi-generated-check"
+            {
+              nativeBuildInputs = [
+                pkgs.bash
+                pkgs.coreutils
+                pkgs.diffutils
+                pkgs.git
+                pkgs.python3
+              ];
+              src = qshellContractSource;
+            }
+            ''
+              export QSHELL_ROOT="$src"
+              bash "$src/tools/update_generated_abi.sh" --check
+              touch "$out"
+            '';
+
+        decoderContractCheck =
+          pkgs.runCommand "qshell-decoder-contract-check"
+            {
+              nativeBuildInputs = [ pkgs.python3Packages.jsonschema ];
+              src = qshellContractSource;
+            }
+            ''
+              python3 - "$src" <<'PY'
+              import copy
+              import json
+              import pathlib
+              import sys
+              import jsonschema
+
+              root = pathlib.Path(sys.argv[1])
+              schema = json.loads((root / "contracts/decoder-contract.schema.json").read_text())
+              validator = jsonschema.Draft202012Validator(schema)
+              fixtures = sorted((root / "contracts/fixtures").glob("*.json"))
+              assert {path.name for path in fixtures} == {
+                  "loopback-v1.json",
+                  "helios-d3-phenom-v1.json",
+                  "microblossom-d3-host-v1.json",
+              }
+              values = []
+              for fixture in fixtures:
+                  value = json.loads(fixture.read_text())
+                  validator.validate(value)
+                  values.append(value)
+
+              generic = copy.deepcopy(values[0])
+              generic["service"]["family"] = "future-decoder-family"
+              validator.validate(generic)
+
+              invalid_values = []
+              unknown = copy.deepcopy(values[0])
+              unknown["unknown"] = True
+              invalid_values.append(unknown)
+              wrong_class = copy.deepcopy(values[0])
+              wrong_class["correction_interface"]["record_classes"] = ["syndrome"]
+              invalid_values.append(wrong_class)
+              unbounded_exclusive = copy.deepcopy(values[0])
+              unbounded_exclusive["queue_model"]["max_streams"] = 2
+              invalid_values.append(unbounded_exclusive)
+              for invalid in invalid_values:
+                  assert not validator.is_valid(invalid)
+              PY
+              touch "$out"
+            '';
+
+        abiSystemVerilogCheck =
+          pkgs.runCommand "qshell-abi-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_parser_v2.sv
+                  ./hw/tests/qshell_golden_fixtures.svh
+                  ./hw/tests/qshell_record_parser_v2_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                -I"$src/hw/src/abi/hdl" -I"$src/hw/tests" \
+                "$src/hw/src/abi/hdl/qshell_record_parser_v2.sv" \
+                "$src/hw/tests/qshell_record_parser_v2_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
+        qs0FormattingCheck =
+          pkgs.runCommand "qshell-qs0-formatting-check"
+            {
+              nativeBuildInputs = [ pkgs.clang-tools ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./include/qshell/abi.hpp
+                  ./include/qshell/reference_model.hpp
+                  ./src/abi.cpp
+                  ./src/reference_model.cpp
+                  ./tests/abi_v2_test.cpp
+                  ./tests/reference_model_test.cpp
+                ];
+              };
+            }
+            ''
+              find "$src" -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
+                | xargs -0 clang-format --dry-run --Werror
+              touch "$out"
+            '';
+
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
@@ -398,6 +562,8 @@
         packages = {
           default = qshellHost;
           qshell-host = qshellHost;
+          update-generated-abi = updateGeneratedAbi;
+          format-qs0 = formatQs0;
           vivado = tools.vivado;
           hw_server = tools.hw_server;
           vitis_hls = tools.vitis_hls;
@@ -429,6 +595,18 @@
             meta.description = "Run the QShell host-side CLI";
           };
 
+          update-generated-abi = {
+            type = "app";
+            program = "${updateGeneratedAbi}/bin/update-generated-abi";
+            meta.description = "Regenerate checked QShell ABI constants and fixtures";
+          };
+
+          format-qs0 = {
+            type = "app";
+            program = "${formatQs0}/bin/format-qs0";
+            meta.description = "Format QS0 C++ sources with pinned clang-format";
+          };
+
           program-cli = mkApp tools.program-cli "program-cli";
           deploy-hw = mkApp tools.deploy-hw "deploy-hw";
           unload-driver = mkApp tools.unload-driver "unload-driver";
@@ -456,6 +634,8 @@
               pkgs.pkg-config
               pkgs.stdenv.cc
               pkgs.clang-tools
+              pkgs.python3
+              pkgs.verilator
               pkgs.gdb
               tools.checkXilinxEnv
               tools.program-cli
@@ -477,6 +657,10 @@
 
         checks = {
           cpp-tests = qshellHost;
+          abi-generated = abiGeneratedCheck;
+          abi-systemverilog = abiSystemVerilogCheck;
+          decoder-contracts = decoderContractCheck;
+          qs0-formatting = qs0FormattingCheck;
         }
         // lib.optionalAttrs isX86_64 {
           two-stage-package-api = twoStagePackageApiCheck;
@@ -486,6 +670,7 @@
           inherit
             mkQshellAppPackage
             qshellAbiSource
+            qshellContractSource
             qshellLoopbackAppHwSource
             qshellShellHwSource
             ;

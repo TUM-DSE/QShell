@@ -1,0 +1,48 @@
+# QShell QS0 state and reference model
+
+`qshell::model::reference_model` is the deterministic scoreboard for later router, scheduler, and correction-return RTL. It models policy already admitted by software; it does not perform deadline admission or decode payloads.
+
+## Service state
+
+A service endpoint is usable only when it is registered, available, not quarantined, and has a nonzero record queue limit. Queue overflow rejects the candidate record without changing round or sequence state, which corresponds to ready/valid backpressure in hardware. Scheduling is deterministic FIFO at record boundaries and never reorders records already accepted for one endpoint.
+
+## Route state
+
+A route installation is atomic and binds:
+
+- immutable capability, context, producer, and correction endpoint IDs;
+- active decoder endpoint and nonzero generation;
+- syndrome and correction schemas;
+- exact initial round ID;
+- admitted correction output-window rounds; and
+- a nonzero per-route record queue limit bounded by the service queue.
+
+Legal transitions are:
+
+```text
+absent --install--> active
+active --stage(endpoint)--> active+pending
+active+pending --accepted syndrome EOR--> active(new endpoint, version+1)
+active --remove while no round is open--> disabled
+any --reset epoch--> absent
+```
+
+Installing a duplicate/zero capability, targeting an unavailable service, removing an open round, or staging at version `0xffffffff` fails without changing state.
+
+## Syndrome transition
+
+An accepted syndrome must match class, capability, enabled state, route-version zero, producer, zero destination, context, schema, exact round, and exact sequence. The active service must be usable and have queue space. The first accepted record captures ownership. Every forwarded record is stamped with that decoder destination and active version.
+
+Only an accepted record carrying `END_OF_ROUND` closes the round. It retains ownership for correction validation, advances round modulo 2^32, resets sequence, and then commits a pending endpoint/version. Thus staging before or during a round cannot split ownership.
+
+## Correction transition
+
+A correction is accepted only against a retained `(capability, round, version)` ownership entry. Context, producing decoder, destination, correction schema, and exact correction sequence must match. `END_OF_ROUND` closes correction output; subsequent records are duplicates. Entries displaced beyond `output_window_rounds + 1` are stale. No correction mutates another route or any Pauli-frame state in QS0.
+
+## Counters and reset
+
+The model counts accepted/rejected syndrome and correction records, route commits, and queue overflows. `reset_epoch()` clears services, routes, ownership, queues, counters, and identifier-reuse state. Later RTL counters may add detail but must preserve these scoreboard-visible outcomes.
+
+## Decoder contract
+
+[`contracts/decoder-contract.schema.json`](../../contracts/decoder-contract.schema.json) fixes catalog fields for QEC compatibility, placement/provenance, resources, auxiliary resources, stream schemas, context and queue models, timing/output window, and lifecycle behavior. Fixture contracts are integration examples, not measured production admission certificates; final artifacts must replace conservative fixture timing/resource values with validated packaged metadata.

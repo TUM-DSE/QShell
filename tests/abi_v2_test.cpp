@@ -1,0 +1,190 @@
+#include "qshell/abi.hpp"
+#include "qshell_golden_fixtures.hpp"
+
+#include <cassert>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+namespace {
+
+bool rejects(const std::function<void()> &action) {
+  try {
+    action();
+    return false;
+  } catch (const qshell::abi_v2::codec_error &) {
+    return true;
+  }
+}
+
+void write_u16(std::array<std::uint8_t, 64> &data, std::size_t offset,
+               std::uint16_t value) {
+  data[offset] = static_cast<std::uint8_t>(value);
+  data[offset + 1] = static_cast<std::uint8_t>(value >> 8);
+}
+
+void write_u32(std::array<std::uint8_t, 64> &data, std::size_t offset,
+               std::uint32_t value) {
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    data[offset + shift / 8] = static_cast<std::uint8_t>(value >> shift);
+  }
+}
+
+} // namespace
+
+int main() {
+  using namespace qshell::abi_v2;
+  const auto fixtures = qshell::test::golden_fixtures();
+  assert(fixtures.size() == 7);
+
+  for (const auto &fixture : fixtures) {
+    const auto encoded = encode_record(fixture.value);
+    assert(encoded == fixture.beats);
+    assert(decode_record(encoded) == fixture.value);
+  }
+
+  const auto &microblossom = fixtures.at(2);
+  assert(microblossom.value.payload.size() == 64);
+  assert(microblossom.beats.size() == 2);
+  assert(microblossom.beats[0].keep == ~std::uint64_t{0});
+  assert(!microblossom.beats[0].last);
+  assert(microblossom.beats[1].keep == ((std::uint64_t{1} << 48) - 1));
+  assert(microblossom.beats[1].last);
+
+  assert(rejects([&] { decode_record({}); }));
+
+  auto malformed = fixtures.at(1).beats;
+  malformed[0].keep &= ~(std::uint64_t{1} << 4);
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  malformed[0].keep = (std::uint64_t{1} << (header_bytes - 1)) - 1;
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  malformed[0].data[offset::magic] = 'X';
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  malformed[0].data[offset::abi_version] = 3;
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  malformed[0].data[offset::record_class] = 0x7f;
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  write_u16(malformed[0].data, offset::flags, 0x8000);
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  write_u16(malformed[0].data, offset::header_bytes, 12);
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  write_u16(malformed[0].data, offset::reserved, 1);
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(1).beats;
+  write_u32(malformed[0].data, offset::payload_bytes, 1025);
+  assert(rejects([&] { decode_record(malformed, 1024); }));
+
+  malformed = fixtures.at(2).beats;
+  malformed[0].last = true;
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(2).beats;
+  malformed.back().last = false;
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(2).beats;
+  malformed.pop_back();
+  assert(rejects([&] { decode_record(malformed); }));
+
+  malformed = fixtures.at(2).beats;
+  malformed.push_back({});
+  assert(rejects([&] { decode_record(malformed); }));
+
+  const auto &control_fixture = fixtures.at(5).value;
+  const auto fixture_control = decode_control_header(control_fixture.payload);
+  assert(fixture_control.opcode == control_opcode::install_route);
+  assert(fixture_control.request_id == 0x11223344);
+  assert(fixture_control.body_version == 1);
+  assert(fixture_control.body_bytes == install_route_v1_bytes);
+  const std::vector<std::uint8_t> fixture_control_body(
+      control_fixture.payload.begin() + control_header_bytes,
+      control_fixture.payload.end());
+  const auto install = decode_install_route_body(fixture_control_body);
+  assert(install.capability_id == 0x12345678);
+  assert(install.context_id == 0x1234);
+  assert(install.source_endpoint_id == 0x11);
+  assert(install.decoder_endpoint_id == 0x101);
+  assert(install.correction_endpoint_id == 0x21);
+  assert(install.syndrome_schema_id == schema_helios_phenom_syndrome_v1);
+  assert(install.correction_schema_id == schema_helios_sparse_correction_v1);
+  assert(install.initial_round_id == 0x89abcdef);
+  assert(install.initial_route_version == 9);
+  assert(install.output_window_rounds == 2);
+  assert(install.queue_limit_records == 8);
+  assert(encode_control_payload(fixture_control,
+                                encode_install_route_body(install)) ==
+         control_fixture.payload);
+
+  const auto fixture_error = decode_error_payload(fixtures.at(6).value.payload);
+  const error_payload expected_fixture_error{error_code::sequence_mismatch,
+                                             error_scope::abort_round,
+                                             record_class::syndrome,
+                                             9,
+                                             4,
+                                             3};
+  assert(fixture_error == expected_fixture_error);
+
+  control_header control;
+  control.opcode = control_opcode::stage_route;
+  control.request_id = 0x11223344;
+  control.body_version = 1;
+  control.body_bytes = 3;
+  const std::vector<std::uint8_t> body{1, 2, 3};
+  const auto control_payload = encode_control_payload(control, body);
+  const auto decoded_control = decode_control_header(control_payload);
+  assert(decoded_control.opcode == control.opcode);
+  assert(decoded_control.request_id == control.request_id);
+  assert(decoded_control.body_bytes == body.size());
+
+  auto bad_control = control_payload;
+  bad_control[12] = 1;
+  assert(rejects([&] { decode_control_header(bad_control); }));
+  bad_control = control_payload;
+  bad_control.pop_back();
+  assert(rejects([&] { decode_control_header(bad_control); }));
+
+  const stage_route_body stage{0x12345678, 0x102};
+  const auto decoded_stage =
+      decode_stage_route_body(encode_stage_route_body(stage));
+  assert(decoded_stage.capability_id == stage.capability_id);
+  assert(decoded_stage.decoder_endpoint_id == stage.decoder_endpoint_id);
+  const remove_route_body remove{0x12345678};
+  assert(decode_remove_route_body(encode_remove_route_body(remove))
+             .capability_id == remove.capability_id);
+  const set_service_state_body service{0x101, true, false};
+  const auto decoded_service =
+      decode_set_service_state_body(encode_set_service_state_body(service));
+  assert(decoded_service.endpoint_id == service.endpoint_id);
+  assert(decoded_service.available && !decoded_service.quarantined);
+  auto bad_service = encode_set_service_state_body(service);
+  bad_service[set_service_state_v1_offset::available] = 2;
+  assert(rejects([&] { decode_set_service_state_body(bad_service); }));
+
+  error_payload error{error_code::sequence_mismatch,
+                      error_scope::abort_round,
+                      record_class::syndrome,
+                      9,
+                      4,
+                      3};
+  assert(decode_error_payload(encode_error_payload(error)) == error);
+  assert(rejects([&] { decode_error_payload(std::vector<std::uint8_t>(23)); }));
+
+  record oversized;
+  oversized.payload.resize(17);
+  assert(rejects([&] { encode_record(oversized, 16); }));
+}

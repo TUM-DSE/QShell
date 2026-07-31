@@ -1,0 +1,28 @@
+{
+  "contract_version": 1,
+  "service": {"name": "qshell-loopback", "family": "loopback", "quality_class": "identity-test"},
+  "qec": {"code_family": "opaque", "problem_sizes": [1], "decoder_class": "loopback"},
+  "placement": {
+    "targets": ["u280", "v80"], "slot_classes": ["coyote-region-0"],
+    "bitstream_id": "a2d39b3310bc1b0e71708cda0ebc5da0ad0488c1037aa647791297ebf2aa6a1e"
+  },
+  "resources": {"luts": 0, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
+  "auxiliary": {"kind": "none", "exclusive": false, "runtime": null, "time_sharing_model": "none"},
+  "syndrome_interface": {
+    "schema_id": 1, "schema_name": "opaque-loopback-v1", "record_classes": ["syndrome"],
+    "max_payload_bytes": 1048576, "requires_end_of_round": true
+  },
+  "correction_interface": {
+    "schema_id": 1, "schema_name": "opaque-loopback-v1", "record_classes": ["correction"],
+    "max_payload_bytes": 1048576, "requires_end_of_round": true
+  },
+  "context_model": {"kind": "stateless", "max_contexts": 1, "reset_between_tenants": true},
+  "queue_model": {"kind": "exclusive", "max_streams": 1, "max_records_per_stream": 1, "arbitration": "none", "bound_formula": null},
+  "timing": {"clock_hz": 250000000, "latency_bound_ns": 16, "service_rate_records_per_second": 62500000, "output_window_rounds": 0, "bound_kind": "worst_case"},
+  "lifecycle": {"commands": ["identify", "quiesce", "reset", "health"], "quiesce_requires_empty": true, "reset_clears_context": true},
+  "provenance": {
+    "record_abi": 2, "control_abi": 1,
+    "shell_compatibility_id": "c797bb95778e311e03a80f7790bfd9bed6ec87ccb926cf905a86bc66e31a71a1",
+    "source_revision": "645af2111f401e03945b2c14814048b06e2eed8c"
+  }
+}

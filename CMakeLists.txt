@@ -29,6 +29,8 @@ find_package(Boost CONFIG REQUIRED COMPONENTS program_options)
 
 add_library(qshell_host STATIC
   src/qshell.cpp
+  src/abi.cpp
+  src/reference_model.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -51,4 +53,13 @@ if(BUILD_TESTING)
   add_executable(qshell-host-test tests/qshell_test.cpp)
   target_link_libraries(qshell-host-test PRIVATE qshell_host)
   add_test(NAME qshell-host-test COMMAND qshell-host-test)
+
+  add_executable(qshell-abi-v2-test tests/abi_v2_test.cpp)
+  target_include_directories(qshell-abi-v2-test PRIVATE tests/generated)
+  target_link_libraries(qshell-abi-v2-test PRIVATE qshell_host)
+  add_test(NAME qshell-abi-v2-test COMMAND qshell-abi-v2-test)
+
+  add_executable(qshell-reference-model-test tests/reference_model_test.cpp)
+  target_link_libraries(qshell-reference-model-test PRIVATE qshell_host)
+  add_test(NAME qshell-reference-model-test COMMAND qshell-reference-model-test)
 endif()

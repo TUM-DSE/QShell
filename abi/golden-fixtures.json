@@ -1,0 +1,102 @@
+{
+  "fixtures": [
+    {
+      "name": "zero_payload_syndrome",
+      "record_class": "syndrome",
+      "flags": ["end_of_round"],
+      "context_id": 0,
+      "round_id": 4294967295,
+      "schema_id": "opaque_loopback_v1",
+      "source_endpoint_id": 1,
+      "destination_endpoint_id": 0,
+      "route_capability_id": 1,
+      "route_version": 0,
+      "record_sequence": 0,
+      "payload_hex": ""
+    },
+    {
+      "name": "helios_d3_request",
+      "record_class": "syndrome",
+      "flags": ["end_of_round"],
+      "context_id": 4660,
+      "round_id": 2309737967,
+      "schema_id": "helios_phenom_syndrome_v1",
+      "source_endpoint_id": 17,
+      "destination_endpoint_id": 0,
+      "route_capability_id": 305419896,
+      "route_version": 0,
+      "record_sequence": 0,
+      "payload_hex": "0102aa5512"
+    },
+    {
+      "name": "microblossom_mmio_write",
+      "record_class": "syndrome",
+      "flags": [],
+      "context_id": 7,
+      "round_id": 42,
+      "schema_id": "microblossom_command_v1",
+      "source_endpoint_id": 18,
+      "destination_endpoint_id": 0,
+      "route_capability_id": 2271560481,
+      "route_version": 0,
+      "record_sequence": 3,
+      "payload_hex": "4d4251310102030044332211887766554b078d3b6c6db24ea9726414569a97b3899be4e532be1c0ebd84b5fa875316c508070605040302011817161514131211"
+    },
+    {
+      "name": "partial_second_beat_correction",
+      "record_class": "correction",
+      "flags": ["end_of_round"],
+      "context_id": 4660,
+      "round_id": 2309737967,
+      "schema_id": "helios_sparse_correction_v1",
+      "source_endpoint_id": 257,
+      "destination_endpoint_id": 33,
+      "route_capability_id": 305419896,
+      "route_version": 9,
+      "record_sequence": 0,
+      "payload_hex": "000102030405060708090a0b0c0d0e0f10"
+    },
+    {
+      "name": "full_continuation_boundary",
+      "record_class": "syndrome",
+      "flags": ["end_of_round"],
+      "context_id": 9,
+      "round_id": 0,
+      "schema_id": "opaque_loopback_v1",
+      "source_endpoint_id": 19,
+      "destination_endpoint_id": 0,
+      "route_capability_id": 2,
+      "route_version": 0,
+      "record_sequence": 0,
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
+    },
+    {
+      "name": "install_route_control",
+      "record_class": "control",
+      "flags": [],
+      "context_id": 0,
+      "round_id": 0,
+      "schema_id": "control_v1",
+      "source_endpoint_id": 1,
+      "destination_endpoint_id": 2,
+      "route_capability_id": 0,
+      "route_version": 0,
+      "record_sequence": 0,
+      "payload_hex": "010000004433221101002c000000000078563412341200001100000001010000210000000100010002000100efcdab89090000000200000008000000"
+    },
+    {
+      "name": "sequence_error",
+      "record_class": "error",
+      "flags": [],
+      "context_id": 4660,
+      "round_id": 2309737967,
+      "schema_id": "error_v1",
+      "source_endpoint_id": 1,
+      "destination_endpoint_id": 17,
+      "route_capability_id": 305419896,
+      "route_version": 9,
+      "record_sequence": 3,
+      "payload_hex": "150002010900000004000000000000000300000000000000"
+    }
+  ]
+}

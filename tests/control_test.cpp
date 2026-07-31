@@ -184,6 +184,18 @@ private:
       }
       break;
     }
+    case opcode::stage_route: {
+      const auto staged = qshell::abi_v2::decode_stage_route_body(body);
+      if (!route_ || route_->capability_id != staged.capability_id) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_stage_route_body(staged));
+      }
+      break;
+    }
     case opcode::read_route: {
       const auto key = read_u32(body, 0);
       if (!route_ || route_->capability_id != key) {
@@ -308,6 +320,10 @@ int main() {
   route.queue_limit_records = 16;
 
   assert(client.install_route(route).capability_id == route.capability_id);
+  const qshell::abi_v2::stage_route_body staged{route.capability_id,
+                                                route.decoder_endpoint_id};
+  assert(client.stage_route(staged).decoder_endpoint_id ==
+         route.decoder_endpoint_id);
   assert(client.read_route(route.capability_id).decoder_endpoint_id ==
          route.decoder_endpoint_id);
 

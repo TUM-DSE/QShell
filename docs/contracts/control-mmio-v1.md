@@ -44,6 +44,10 @@ Interrupted staging without a doorbell cannot change live state. The kernel's bo
 
 Transport failures remain Coyote/kernel errors; service-specific failures use the result field above.
 
-## QS1 state boundary
+## Resident state boundary
 
-QS1 implements one complete route object and one service-state object, typed readback/removal, coherent counter snapshots, status, quiesce, and software reset generation. A live route slot rejects another install until removal or reset. The service-state slot permits updates to its current endpoint key but rejects silent replacement by a different key. Reset clears live/staged QShell control state and increments the software-visible generation. The resident syndrome and correction stream paths remain identity paths: this mailbox does not dispatch records, commit corrections, or implement policy.
+The mailbox drives the resident dispatcher's authoritative route table; it does not keep a separate route shadow. Install, stage, read, remove, and reset operations complete only after the dispatcher returns a transactional response. Route operations serialize at a record-safe boundary, so a command may remain busy while an accepted record is being captured or delivered. The external register map, command layouts, result codes, and acknowledgement protocol remain unchanged.
+
+The current resident service has four logical route entries and one physical decoder endpoint. Every installed or staged decoder endpoint must match the available, non-quarantined service-state endpoint. Multiple capabilities and contexts may target that endpoint. A staged owner becomes active, and its route version increments, only after the dispatcher accepts the route's end-of-round record. Readback reports committed route state, including the next expected round; the summary register reports the first enabled capability and active version.
+
+The service-state slot permits updates to its current endpoint key but rejects silent replacement by a different key. Quiesce disables route admission. Reset clears the route table and service state, releases quiesce, and increments the software-visible generation so stale route authority cannot survive an epoch change. The correction stream remains an identity path; correction-return ownership and validation are outside this control ABI.

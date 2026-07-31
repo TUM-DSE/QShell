@@ -10,43 +10,15 @@ module qshell_route_dispatcher #(
     input  logic         aclk,
     input  logic         aresetn,
 
-    // Transactional route configuration boundary.
-    input  logic         cfg_valid,
-    output logic         cfg_ready,
-    input  logic [2:0]   cfg_op,
-    input  logic [31:0]  cfg_capability_id,
-    input  logic [31:0]  cfg_context_id,
-    input  logic [31:0]  cfg_source_endpoint_id,
-    input  logic [31:0]  cfg_decoder_endpoint_id,
-    input  logic [31:0]  cfg_correction_endpoint_id,
-    input  logic [31:0]  cfg_syndrome_schema_id,
-    input  logic [31:0]  cfg_correction_schema_id,
-    input  logic [31:0]  cfg_initial_round_id,
-    input  logic [31:0]  cfg_initial_route_version,
-    input  logic [31:0]  cfg_output_window_rounds,
-    input  logic [31:0]  cfg_queue_limit_records,
-
-    output logic         cfg_response_valid,
-    input  logic         cfg_response_ready,
-    output logic [15:0]  cfg_result,
-    output logic [31:0]  cfg_read_context_id,
-    output logic [31:0]  cfg_read_source_endpoint_id,
-    output logic [31:0]  cfg_read_decoder_endpoint_id,
-    output logic [31:0]  cfg_read_correction_endpoint_id,
-    output logic [31:0]  cfg_read_syndrome_schema_id,
-    output logic [31:0]  cfg_read_correction_schema_id,
-    output logic [31:0]  cfg_read_expected_round_id,
-    output logic [31:0]  cfg_read_active_route_version,
-    output logic [31:0]  cfg_read_output_window_rounds,
-    output logic [31:0]  cfg_read_queue_limit_records,
-    output logic         cfg_read_pending_valid,
-    output logic [31:0]  cfg_read_pending_endpoint_id,
+    qshell_route_config.responder route_config,
 
     // Physical decoder-slot lifecycle state.
+    input  logic [31:0]  service_endpoint_id,
     input  logic         service_available,
     input  logic         service_quarantined,
     input  logic [31:0]  service_generation,
     input  logic         quiesced,
+    input  logic         configuration_safe,
 
     input  logic [511:0] s_tdata,
     input  logic [63:0]  s_tkeep,
@@ -236,11 +208,19 @@ module qshell_route_dispatcher #(
     always_comb begin : route_lookup_and_checks
         lookup_found = 1'b0;
         lookup_index = '0;
+        route_config.table_nonempty = 1'b0;
+        route_config.summary_capability_id = '0;
+        route_config.summary_route_version = '0;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
             if (!lookup_found && route_valid[index] &&
                 route_capability[index] == first_route_capability_id) begin
                 lookup_found = 1'b1;
                 lookup_index = index[ROUTE_INDEX_W-1:0];
+            end
+            if (!route_config.table_nonempty && route_enabled[index]) begin
+                route_config.table_nonempty = 1'b1;
+                route_config.summary_capability_id = route_capability[index];
+                route_config.summary_route_version = route_active_version[index];
             end
         end
 
@@ -284,7 +264,10 @@ module qshell_route_dispatcher #(
             semantic_observed = first_record_sequence;
             semantic_expected = route_expected_sequence[lookup_index];
         end else if (!service_available ||
-                     route_service_generation[lookup_index] != service_generation) begin
+                     route_active_endpoint[lookup_index] != service_endpoint_id) begin
+            semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
+            semantic_observed = route_active_endpoint[lookup_index];
+        end else if (route_service_generation[lookup_index] != service_generation) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = service_generation;
             semantic_expected = route_service_generation[lookup_index];
@@ -295,9 +278,10 @@ module qshell_route_dispatcher #(
     end
 
     always_comb begin
-        cfg_ready = state == ST_IDLE && !s_tvalid && !cfg_response_valid &&
-                    !error_valid;
-        s_tready = state != ST_OUTPUT && !cfg_valid &&
+        route_config.ready = state == ST_IDLE && configuration_safe &&
+                             !route_config.response_valid && !error_valid;
+        s_tready = state != ST_OUTPUT &&
+                   !(route_config.valid && route_config.ready) &&
                    (!error_valid || error_ready);
 
         m_tvalid = state == ST_OUTPUT;
@@ -315,20 +299,20 @@ module qshell_route_dispatcher #(
             remaining_payload <= '0;
             captured_route_index <= '0;
             captured_end_of_round <= 1'b0;
-            cfg_response_valid <= 1'b0;
-            cfg_result <= '0;
-            cfg_read_context_id <= '0;
-            cfg_read_source_endpoint_id <= '0;
-            cfg_read_decoder_endpoint_id <= '0;
-            cfg_read_correction_endpoint_id <= '0;
-            cfg_read_syndrome_schema_id <= '0;
-            cfg_read_correction_schema_id <= '0;
-            cfg_read_expected_round_id <= '0;
-            cfg_read_active_route_version <= '0;
-            cfg_read_output_window_rounds <= '0;
-            cfg_read_queue_limit_records <= '0;
-            cfg_read_pending_valid <= 1'b0;
-            cfg_read_pending_endpoint_id <= '0;
+            route_config.response_valid <= 1'b0;
+            route_config.result <= '0;
+            route_config.read_context_id <= '0;
+            route_config.read_source_endpoint_id <= '0;
+            route_config.read_decoder_endpoint_id <= '0;
+            route_config.read_correction_endpoint_id <= '0;
+            route_config.read_syndrome_schema_id <= '0;
+            route_config.read_correction_schema_id <= '0;
+            route_config.read_expected_round_id <= '0;
+            route_config.read_active_route_version <= '0;
+            route_config.read_output_window_rounds <= '0;
+            route_config.read_queue_limit_records <= '0;
+            route_config.read_pending_valid <= 1'b0;
+            route_config.read_pending_endpoint_id <= '0;
             error_valid <= 1'b0;
             error_code <= '0;
             error_capability_id <= '0;
@@ -359,74 +343,75 @@ module qshell_route_dispatcher #(
                 route_pending_service_generation[index] <= '0;
             end
         end else begin
-            if (cfg_response_valid && cfg_response_ready)
-                cfg_response_valid <= 1'b0;
+            if (route_config.response_valid && route_config.response_ready)
+                route_config.response_valid <= 1'b0;
             if (error_valid && error_ready)
                 error_valid <= 1'b0;
 
-            if (cfg_valid && cfg_ready) begin : configure
+            if (route_config.valid && route_config.ready) begin : configure
                 int found_index;
                 int free_index;
                 found_index = -1;
                 free_index = -1;
                 for (int index = 0; index < ROUTE_SLOTS; index++) begin
                     if (route_valid[index] &&
-                        route_capability[index] == cfg_capability_id &&
+                        route_capability[index] == route_config.capability_id &&
                         found_index < 0)
                         found_index = index;
                     if (!route_valid[index] && free_index < 0)
                         free_index = index;
                 end
 
-                cfg_response_valid <= 1'b1;
-                cfg_result <= RESULT_SUCCESS;
-                cfg_read_context_id <= '0;
-                cfg_read_source_endpoint_id <= '0;
-                cfg_read_decoder_endpoint_id <= '0;
-                cfg_read_correction_endpoint_id <= '0;
-                cfg_read_syndrome_schema_id <= '0;
-                cfg_read_correction_schema_id <= '0;
-                cfg_read_expected_round_id <= '0;
-                cfg_read_active_route_version <= '0;
-                cfg_read_output_window_rounds <= '0;
-                cfg_read_queue_limit_records <= '0;
-                cfg_read_pending_valid <= 1'b0;
-                cfg_read_pending_endpoint_id <= '0;
+                route_config.response_valid <= 1'b1;
+                route_config.result <= RESULT_SUCCESS;
+                route_config.read_context_id <= '0;
+                route_config.read_source_endpoint_id <= '0;
+                route_config.read_decoder_endpoint_id <= '0;
+                route_config.read_correction_endpoint_id <= '0;
+                route_config.read_syndrome_schema_id <= '0;
+                route_config.read_correction_schema_id <= '0;
+                route_config.read_expected_round_id <= '0;
+                route_config.read_active_route_version <= '0;
+                route_config.read_output_window_rounds <= '0;
+                route_config.read_queue_limit_records <= '0;
+                route_config.read_pending_valid <= 1'b0;
+                route_config.read_pending_endpoint_id <= '0;
 
-                case (cfg_op)
+                case (route_config.op)
                     CFG_INSTALL: begin
-                        if (cfg_capability_id == 0 ||
-                            cfg_source_endpoint_id == 0 ||
-                            cfg_decoder_endpoint_id == 0 ||
-                            cfg_correction_endpoint_id == 0 ||
-                            cfg_syndrome_schema_id == 0 ||
-                            cfg_correction_schema_id == 0 ||
-                            cfg_initial_route_version == 0 ||
-                            cfg_output_window_rounds[31] ||
-                            cfg_queue_limit_records == 0 ||
-                            cfg_queue_limit_records[31]) begin
-                            cfg_result <= RESULT_INVALID_BODY;
-                        end else if (!service_available || service_quarantined || quiesced) begin
-                            cfg_result <= RESULT_CONFLICT;
+                        if (route_config.capability_id == 0 ||
+                            route_config.source_endpoint_id == 0 ||
+                            route_config.decoder_endpoint_id == 0 ||
+                            route_config.correction_endpoint_id == 0 ||
+                            route_config.syndrome_schema_id == 0 ||
+                            route_config.correction_schema_id == 0 ||
+                            route_config.initial_route_version == 0 ||
+                            route_config.output_window_rounds[31] ||
+                            route_config.queue_limit_records == 0 ||
+                            route_config.queue_limit_records[31]) begin
+                            route_config.result <= RESULT_INVALID_BODY;
+                        end else if (!service_available || service_quarantined || quiesced ||
+                                     route_config.decoder_endpoint_id != service_endpoint_id) begin
+                            route_config.result <= RESULT_CONFLICT;
                         end else if (found_index >= 0 || free_index < 0) begin
-                            cfg_result <= RESULT_CONFLICT;
+                            route_config.result <= RESULT_CONFLICT;
                         end else begin
                             route_valid[free_index] <= 1'b1;
                             route_enabled[free_index] <= 1'b1;
-                            route_capability[free_index] <= cfg_capability_id;
-                            route_context[free_index] <= cfg_context_id;
-                            route_source_endpoint[free_index] <= cfg_source_endpoint_id;
-                            route_active_endpoint[free_index] <= cfg_decoder_endpoint_id;
+                            route_capability[free_index] <= route_config.capability_id;
+                            route_context[free_index] <= route_config.context_id;
+                            route_source_endpoint[free_index] <= route_config.source_endpoint_id;
+                            route_active_endpoint[free_index] <= route_config.decoder_endpoint_id;
                             route_correction_endpoint[free_index] <=
-                                cfg_correction_endpoint_id;
-                            route_syndrome_schema[free_index] <= cfg_syndrome_schema_id;
+                                route_config.correction_endpoint_id;
+                            route_syndrome_schema[free_index] <= route_config.syndrome_schema_id;
                             route_correction_schema[free_index] <=
-                                cfg_correction_schema_id;
-                            route_expected_round[free_index] <= cfg_initial_round_id;
+                                route_config.correction_schema_id;
+                            route_expected_round[free_index] <= route_config.initial_round_id;
                             route_active_version[free_index] <=
-                                cfg_initial_route_version;
-                            route_output_window[free_index] <= cfg_output_window_rounds;
-                            route_queue_limit[free_index] <= cfg_queue_limit_records;
+                                route_config.initial_route_version;
+                            route_output_window[free_index] <= route_config.output_window_rounds;
+                            route_queue_limit[free_index] <= route_config.queue_limit_records;
                             route_expected_sequence[free_index] <= '0;
                             route_service_generation[free_index] <= service_generation;
                             route_round_open[free_index] <= 1'b0;
@@ -435,29 +420,30 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_STAGE: begin
-                        if (cfg_capability_id == 0 || cfg_decoder_endpoint_id == 0)
-                            cfg_result <= RESULT_INVALID_BODY;
+                        if (route_config.capability_id == 0 || route_config.decoder_endpoint_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !route_enabled[found_index])
-                            cfg_result <= RESULT_NOT_FOUND;
+                            route_config.result <= RESULT_NOT_FOUND;
                         else if (!service_available || service_quarantined || quiesced ||
+                                 route_config.decoder_endpoint_id != service_endpoint_id ||
                                  route_active_version[found_index] == 32'hffff_ffff)
-                            cfg_result <= RESULT_CONFLICT;
+                            route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_pending_valid[found_index] <= 1'b1;
                             route_pending_endpoint[found_index] <=
-                                cfg_decoder_endpoint_id;
+                                route_config.decoder_endpoint_id;
                             route_pending_service_generation[found_index] <=
                                 service_generation;
                         end
                     end
 
                     CFG_REMOVE: begin
-                        if (cfg_capability_id == 0)
-                            cfg_result <= RESULT_INVALID_BODY;
+                        if (route_config.capability_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !route_enabled[found_index])
-                            cfg_result <= RESULT_NOT_FOUND;
+                            route_config.result <= RESULT_NOT_FOUND;
                         else if (route_round_open[found_index])
-                            cfg_result <= RESULT_CONFLICT;
+                            route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_enabled[found_index] <= 1'b0;
                             route_pending_valid[found_index] <= 1'b0;
@@ -465,31 +451,31 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_READ: begin
-                        if (cfg_capability_id == 0)
-                            cfg_result <= RESULT_INVALID_BODY;
+                        if (route_config.capability_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !route_enabled[found_index])
-                            cfg_result <= RESULT_NOT_FOUND;
+                            route_config.result <= RESULT_NOT_FOUND;
                         else begin
-                            cfg_read_context_id <= route_context[found_index];
-                            cfg_read_source_endpoint_id <=
+                            route_config.read_context_id <= route_context[found_index];
+                            route_config.read_source_endpoint_id <=
                                 route_source_endpoint[found_index];
-                            cfg_read_decoder_endpoint_id <=
+                            route_config.read_decoder_endpoint_id <=
                                 route_active_endpoint[found_index];
-                            cfg_read_correction_endpoint_id <=
+                            route_config.read_correction_endpoint_id <=
                                 route_correction_endpoint[found_index];
-                            cfg_read_syndrome_schema_id <=
+                            route_config.read_syndrome_schema_id <=
                                 route_syndrome_schema[found_index];
-                            cfg_read_correction_schema_id <=
+                            route_config.read_correction_schema_id <=
                                 route_correction_schema[found_index];
-                            cfg_read_expected_round_id <=
+                            route_config.read_expected_round_id <=
                                 route_expected_round[found_index];
-                            cfg_read_active_route_version <=
+                            route_config.read_active_route_version <=
                                 route_active_version[found_index];
-                            cfg_read_output_window_rounds <=
+                            route_config.read_output_window_rounds <=
                                 route_output_window[found_index];
-                            cfg_read_queue_limit_records <= route_queue_limit[found_index];
-                            cfg_read_pending_valid <= route_pending_valid[found_index];
-                            cfg_read_pending_endpoint_id <=
+                            route_config.read_queue_limit_records <= route_queue_limit[found_index];
+                            route_config.read_pending_valid <= route_pending_valid[found_index];
+                            route_config.read_pending_endpoint_id <=
                                 route_pending_endpoint[found_index];
                         end
                     end
@@ -504,7 +490,7 @@ module qshell_route_dispatcher #(
                         end
                     end
 
-                    default: cfg_result <= RESULT_UNSUPPORTED;
+                    default: route_config.result <= RESULT_UNSUPPORTED;
                 endcase
             end
 

@@ -208,6 +208,13 @@ control_client::install_route(const abi_v2::install_route_body &route) {
               abi_v2::encode_install_route_body(route)));
 }
 
+abi_v2::stage_route_body
+control_client::stage_route(const abi_v2::stage_route_body &route) {
+  return abi_v2::decode_stage_route_body(
+      execute(abi_v2::control_opcode::stage_route,
+              abi_v2::encode_stage_route_body(route)));
+}
+
 abi_v2::install_route_body
 control_client::read_route(std::uint32_t capability_id) {
   std::vector<std::uint8_t> body;

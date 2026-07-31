@@ -1,0 +1,105 @@
+`timescale 1ns / 1ps
+
+module qshell_route_dispatcher_model_top (
+    input  logic         aclk,
+    input  logic         aresetn,
+
+    input  logic         cfg_valid,
+    output logic         cfg_ready,
+    input  logic [2:0]   cfg_op,
+    input  logic [31:0]  cfg_capability_id,
+    input  logic [31:0]  cfg_context_id,
+    input  logic [31:0]  cfg_source_endpoint_id,
+    input  logic [31:0]  cfg_decoder_endpoint_id,
+    input  logic [31:0]  cfg_correction_endpoint_id,
+    input  logic [31:0]  cfg_syndrome_schema_id,
+    input  logic [31:0]  cfg_correction_schema_id,
+    input  logic [31:0]  cfg_initial_round_id,
+    input  logic [31:0]  cfg_initial_route_version,
+    input  logic [31:0]  cfg_output_window_rounds,
+    input  logic [31:0]  cfg_queue_limit_records,
+    output logic         cfg_response_valid,
+    input  logic         cfg_response_ready,
+    output logic [15:0]  cfg_result,
+
+    input  logic [31:0]  service_endpoint_id,
+    input  logic         service_available,
+    input  logic         service_quarantined,
+    input  logic [31:0]  service_generation,
+    input  logic         quiesced,
+
+    input  logic [511:0] s_tdata,
+    input  logic [63:0]  s_tkeep,
+    input  logic         s_tlast,
+    input  logic         s_tvalid,
+    output logic         s_tready,
+    output logic [511:0] m_tdata,
+    output logic [63:0]  m_tkeep,
+    output logic         m_tlast,
+    output logic         m_tvalid,
+    input  logic         m_tready,
+
+    output logic         error_valid,
+    input  logic         error_ready,
+    output logic [15:0]  error_code,
+    output logic [31:0]  error_capability_id,
+    output logic [63:0]  error_observed,
+    output logic [63:0]  error_expected,
+    output logic [63:0]  ingress_accepted,
+    output logic [63:0]  ingress_rejected,
+    output logic [63:0]  route_commits
+);
+    qshell_route_config route_config();
+
+    assign route_config.valid = cfg_valid;
+    assign cfg_ready = route_config.ready;
+    assign route_config.op = cfg_op;
+    assign route_config.capability_id = cfg_capability_id;
+    assign route_config.context_id = cfg_context_id;
+    assign route_config.source_endpoint_id = cfg_source_endpoint_id;
+    assign route_config.decoder_endpoint_id = cfg_decoder_endpoint_id;
+    assign route_config.correction_endpoint_id = cfg_correction_endpoint_id;
+    assign route_config.syndrome_schema_id = cfg_syndrome_schema_id;
+    assign route_config.correction_schema_id = cfg_correction_schema_id;
+    assign route_config.initial_round_id = cfg_initial_round_id;
+    assign route_config.initial_route_version = cfg_initial_route_version;
+    assign route_config.output_window_rounds = cfg_output_window_rounds;
+    assign route_config.queue_limit_records = cfg_queue_limit_records;
+    assign cfg_response_valid = route_config.response_valid;
+    assign route_config.response_ready = cfg_response_ready;
+    assign cfg_result = route_config.result;
+
+    qshell_route_dispatcher #(
+        .ROUTE_SLOTS(4),
+        .MAX_RECORD_BEATS(4)
+    ) dut (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .route_config(route_config),
+        .service_endpoint_id(service_endpoint_id),
+        .service_available(service_available),
+        .service_quarantined(service_quarantined),
+        .service_generation(service_generation),
+        .quiesced(quiesced),
+        .configuration_safe(1'b1),
+        .s_tdata(s_tdata),
+        .s_tkeep(s_tkeep),
+        .s_tlast(s_tlast),
+        .s_tvalid(s_tvalid),
+        .s_tready(s_tready),
+        .m_tdata(m_tdata),
+        .m_tkeep(m_tkeep),
+        .m_tlast(m_tlast),
+        .m_tvalid(m_tvalid),
+        .m_tready(m_tready),
+        .error_valid(error_valid),
+        .error_ready(error_ready),
+        .error_code(error_code),
+        .error_capability_id(error_capability_id),
+        .error_observed(error_observed),
+        .error_expected(error_expected),
+        .ingress_accepted(ingress_accepted),
+        .ingress_rejected(ingress_rejected),
+        .route_commits(route_commits)
+    );
+endmodule

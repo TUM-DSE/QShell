@@ -43,10 +43,12 @@ module tb;
     logic cfg_read_pending_valid;
     logic [31:0] cfg_read_pending_endpoint_id;
 
+    logic [31:0] service_endpoint_id;
     logic service_available;
     logic service_quarantined;
     logic [31:0] service_generation;
     logic quiesced;
+    logic configuration_safe;
 
     logic [511:0] s_tdata;
     logic [63:0] s_tkeep;
@@ -68,6 +70,37 @@ module tb;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
     logic [63:0] route_commits;
+
+    qshell_route_config route_config();
+    assign route_config.valid = cfg_valid;
+    assign cfg_ready = route_config.ready;
+    assign route_config.op = cfg_op;
+    assign route_config.capability_id = cfg_capability_id;
+    assign route_config.context_id = cfg_context_id;
+    assign route_config.source_endpoint_id = cfg_source_endpoint_id;
+    assign route_config.decoder_endpoint_id = cfg_decoder_endpoint_id;
+    assign route_config.correction_endpoint_id = cfg_correction_endpoint_id;
+    assign route_config.syndrome_schema_id = cfg_syndrome_schema_id;
+    assign route_config.correction_schema_id = cfg_correction_schema_id;
+    assign route_config.initial_round_id = cfg_initial_round_id;
+    assign route_config.initial_route_version = cfg_initial_route_version;
+    assign route_config.output_window_rounds = cfg_output_window_rounds;
+    assign route_config.queue_limit_records = cfg_queue_limit_records;
+    assign cfg_response_valid = route_config.response_valid;
+    assign route_config.response_ready = cfg_response_ready;
+    assign cfg_result = route_config.result;
+    assign cfg_read_context_id = route_config.read_context_id;
+    assign cfg_read_source_endpoint_id = route_config.read_source_endpoint_id;
+    assign cfg_read_decoder_endpoint_id = route_config.read_decoder_endpoint_id;
+    assign cfg_read_correction_endpoint_id = route_config.read_correction_endpoint_id;
+    assign cfg_read_syndrome_schema_id = route_config.read_syndrome_schema_id;
+    assign cfg_read_correction_schema_id = route_config.read_correction_schema_id;
+    assign cfg_read_expected_round_id = route_config.read_expected_round_id;
+    assign cfg_read_active_route_version = route_config.read_active_route_version;
+    assign cfg_read_output_window_rounds = route_config.read_output_window_rounds;
+    assign cfg_read_queue_limit_records = route_config.read_queue_limit_records;
+    assign cfg_read_pending_valid = route_config.read_pending_valid;
+    assign cfg_read_pending_endpoint_id = route_config.read_pending_endpoint_id;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
@@ -282,10 +315,12 @@ module tb;
         cfg_valid = 1'b0;
         cfg_response_ready = 1'b0;
         clear_config_fields();
+        service_endpoint_id = 32'h30;
         service_available = 1'b1;
         service_quarantined = 1'b0;
         service_generation = 32'd1;
         quiesced = 1'b0;
+        configuration_safe = 1'b1;
         s_tdata = '0;
         s_tkeep = '0;
         s_tlast = 1'b0;
@@ -339,6 +374,10 @@ module tb;
         clear_config_fields();
         cfg_capability_id = 32'h100;
         cfg_decoder_endpoint_id = 32'h40;
+        transact_config(CFG_STAGE, 16'd6);
+        clear_config_fields();
+        cfg_capability_id = 32'h100;
+        cfg_decoder_endpoint_id = 32'h30;
         transact_config(CFG_STAGE, 16'd0);
         send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 1,
                            QSHELL_V2_FLAG_END_OF_ROUND, first);
@@ -350,7 +389,7 @@ module tb;
         clear_config_fields();
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd0);
-        if (cfg_read_decoder_endpoint_id != 32'h40 ||
+        if (cfg_read_decoder_endpoint_id != 32'h30 ||
             cfg_read_active_route_version != 32'd8 ||
             cfg_read_expected_round_id != 32'd6 ||
             cfg_read_pending_valid)
@@ -358,7 +397,7 @@ module tb;
 
         send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 0, 0, first);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
         expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd8;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 2);
 

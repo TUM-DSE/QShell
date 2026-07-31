@@ -16,6 +16,7 @@ module tb;
     AXI4S axis_host_out_shell[N_REGIONS](aclk, aresetn);
     logic [511:0] command;
     logic [511:0] response;
+    logic [351:0] installed_route;
     logic [63:0] value;
 
     qshell_dynamic_service dut (
@@ -171,6 +172,60 @@ module tb;
         end
     endtask
 
+    task automatic send_routed_record(
+        input logic [31:0] round_id,
+        input logic [31:0] record_sequence,
+        input logic [15:0] flags,
+        input logic [31:0] expected_endpoint,
+        input logic [31:0] expected_version
+    );
+        logic [511:0] record_data;
+        logic [511:0] expected_data;
+        begin
+            record_data = '0;
+            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
+            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
+            record_data[QSHELL_V2_FLAGS_LSB +: 16] = flags;
+            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
+            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
+            expected_data = record_data;
+            expected_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = expected_endpoint;
+            expected_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = record_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            while (!axis_host_in_shell[0].tready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!axis_host_in_user[0].tvalid ||
+                    axis_host_in_user[0].tdata !== expected_data)
+                    $fatal(1, "routed record changed under backpressure");
+            end
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b1;
+            if (axis_host_in_user[0].tdata !== expected_data ||
+                axis_host_in_user[0].tkeep !== 64'h0000_ffff_ffff_ffff ||
+                !axis_host_in_user[0].tlast)
+                $fatal(1, "routed record mismatch");
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b0;
+        end
+    endtask
+
     task automatic initialize_command(
         input logic [15:0] opcode,
         input logic [31:0] request_id,
@@ -200,6 +255,7 @@ module tb;
         control.wstrb = '0;
         control.wvalid = 1'b0;
         response = '0;
+        installed_route = '0;
         axis_host_in_shell[0].tdata = '0;
         axis_host_in_shell[0].tkeep = '0;
         axis_host_in_shell[0].tlast = 1'b0;
@@ -230,6 +286,14 @@ module tb;
         if (value[5] || value[1:0] != 2'd0)
             $fatal(1, "interrupted command became visible");
 
+        // Make the decoder service available before admitting a route.
+        initialize_command(16'd16, 32'h10, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = 32'h30;
+        command[160 +: 8] = 8'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        acknowledge(32'h10, 2'b00);
+
         // Install one complete route atomically.
         initialize_command(16'd1, 32'h11, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
         command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
@@ -243,6 +307,7 @@ module tb;
         command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'h7;
         command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h8;
         command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'h10;
+        installed_route = command[128 +: 352];
         fork
             begin
                 stage_command(command);
@@ -281,9 +346,41 @@ module tb;
         if (value[15:0] != 0 || value[31:16] != 60 || value[63:32] != 32'h12)
             $fatal(1, "read-route response info mismatch");
         read_response();
-        if (response[128 +: 352] != dut.inst_control_target.route_live)
+        if (response[128 +: 352] != installed_route)
             $fatal(1, "read-route returned incoherent state");
         acknowledge(32'h12, 2'b00);
+
+        // Route traffic through the configured table and stage the next owner.
+        send_routed_record(32'd5, 32'd0, 16'd0, 32'h30, 32'd7);
+        initialize_command(16'd2, 32'h1c, QSHELL_V2_STAGE_ROUTE_V1_BYTES);
+        command[128 + QSHELL_V2_STAGE_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        stage_command(command);
+        fork
+            begin
+                submit_command(16 + QSHELL_V2_STAGE_ROUTE_V1_BYTES);
+                read64(64'h028, 2'b00, value);
+                if (value[15:0] != 0)
+                    $fatal(1, "stage-route command failed");
+                acknowledge(32'h1c, 2'b00);
+            end
+            begin
+                send_routed_record(32'd5, 32'd1, 16'd0, 32'h30, 32'd7);
+            end
+        join
+
+        send_routed_record(32'd5, 32'd2, QSHELL_V2_FLAG_END_OF_ROUND,
+                           32'h30, 32'd7);
+        initialize_command(16'd4, 32'h1d, QSHELL_V2_READ_ROUTE_V1_BYTES);
+        command[128 +: 32] = 32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_READ_ROUTE_V1_BYTES);
+        read_response();
+        if (response[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
+            response[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] != 32'd8 ||
+            response[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] != 32'd6)
+            $fatal(1, "route promotion was not visible through readback");
+        acknowledge(32'h1d, 2'b00);
 
         // An invalid typed replacement fails closed and preserves the live route.
         initialize_command(16'd1, 32'h13, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
@@ -299,7 +396,7 @@ module tb;
         if (value[15:0] != 16'd4)
             $fatal(1, "malformed route did not report invalid body");
         read64(64'h030, 2'b00, value);
-        if (value != {32'h7, 32'hcafe})
+        if (value != {32'h8, 32'hcafe})
             $fatal(1, "malformed route changed live state");
         acknowledge(32'h13, 2'b00);
 
@@ -396,6 +493,10 @@ module tb;
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)
             $fatal(1, "reset did not clear staged command state");
+        fork
+            exercise_ingress_stream();
+            exercise_egress_stream();
+        join
 
         // Unmapped accesses fail rather than aliasing state.
         read64(64'h080, 2'b10, value);

@@ -30,14 +30,23 @@ def validate_spec(spec):
             assert byte not in occupied, f"overlapping ABI field at byte {byte}"
             occupied.add(byte)
     assert occupied == set(range(spec["header_bytes"]))
-    for group in ("record_classes", "flags", "schemas", "control_opcodes", "error_scopes", "error_codes"):
+    for group in (
+        "record_classes",
+        "flags",
+        "schemas",
+        "control_opcodes",
+        "error_scopes",
+        "error_codes",
+    ):
         values = list(spec[group].values())
         assert len(values) == len(set(values)), f"duplicate values in {group}"
     for layout_name, layout in spec["payload_layouts"].items():
         occupied = set()
         for field in layout["fields"]:
             for byte in range(field["offset"], field["offset"] + field["bytes"]):
-                assert byte not in occupied, f"overlapping {layout_name} field at byte {byte}"
+                assert byte not in occupied, (
+                    f"overlapping {layout_name} field at byte {byte}"
+                )
                 occupied.add(byte)
         assert occupied == set(range(layout["bytes"])), f"gapped {layout_name} layout"
 
@@ -67,7 +76,9 @@ def encode_fixture(spec, raw):
         value = values[field["name"]]
         assert 0 <= value < (1 << (field["bytes"] * 8)), field["name"]
         start = field["offset"]
-        header[start:start + field["bytes"]] = value.to_bytes(field["bytes"], "little")
+        header[start : start + field["bytes"]] = value.to_bytes(
+            field["bytes"], "little"
+        )
 
     payload = bytes.fromhex(raw["payload_hex"])
     stream = bytes(header) + payload
@@ -80,7 +91,7 @@ def encode_fixture(spec, raw):
     offset = consumed
     while offset < len(payload):
         count = min(spec["beat_bytes"], len(payload) - offset)
-        data = payload[offset:offset + count] + bytes(spec["beat_bytes"] - count)
+        data = payload[offset : offset + count] + bytes(spec["beat_bytes"] - count)
         offset += count
         beats.append((data, (1 << count) - 1, offset == len(payload)))
     return values, payload, beats
@@ -113,19 +124,27 @@ def generate_cpp_abi(spec):
         lines.extend(["};", ""])
     for name, value in spec["flags"].items():
         lines.append(f"inline constexpr std::uint16_t flag_{name} = 0x{value:04x}u;")
-    lines.append(f"inline constexpr std::uint16_t known_flags = 0x{sum(spec['flags'].values()):04x}u;")
+    lines.append(
+        f"inline constexpr std::uint16_t known_flags = 0x{sum(spec['flags'].values()):04x}u;"
+    )
     lines.append("")
     for name, value in spec["schemas"].items():
         lines.append(f"inline constexpr std::uint32_t schema_{name} = 0x{value:08x}u;")
     lines.extend(["", "namespace offset {"])
     for field in spec["fields"]:
-        lines.append(f"inline constexpr std::size_t {field['name']} = {field['offset']};")
+        lines.append(
+            f"inline constexpr std::size_t {field['name']} = {field['offset']};"
+        )
     lines.extend(["} // namespace offset", ""])
     for layout_name, layout in spec["payload_layouts"].items():
-        lines.append(f"inline constexpr std::size_t {layout_name}_bytes = {layout['bytes']};")
+        lines.append(
+            f"inline constexpr std::size_t {layout_name}_bytes = {layout['bytes']};"
+        )
         lines.append(f"namespace {layout_name}_offset {{")
         for field in layout["fields"]:
-            lines.append(f"inline constexpr std::size_t {field['name']} = {field['offset']};")
+            lines.append(
+                f"inline constexpr std::size_t {field['name']} = {field['offset']};"
+            )
         lines.extend([f"}} // namespace {layout_name}_offset", ""])
     lines.extend(["} // namespace qshell::abi_v2", ""])
     return "\n".join(lines)
@@ -141,24 +160,44 @@ def generate_sv_abi(spec):
         "",
     ]
     for field in spec["fields"]:
-        lines.append(f"localparam int QSHELL_V2_{upper(field['name'])}_LSB = {field['offset'] * 8};")
-        lines.append(f"localparam int QSHELL_V2_{upper(field['name'])}_W = {field['bytes'] * 8};")
+        lines.append(
+            f"localparam int QSHELL_V2_{upper(field['name'])}_LSB = {field['offset'] * 8};"
+        )
+        lines.append(
+            f"localparam int QSHELL_V2_{upper(field['name'])}_W = {field['bytes'] * 8};"
+        )
     lines.append("")
     for name, value in spec["record_classes"].items():
-        lines.append(f"localparam logic [7:0] QSHELL_V2_CLASS_{upper(name)} = 8'h{value:02x};")
+        lines.append(
+            f"localparam logic [7:0] QSHELL_V2_CLASS_{upper(name)} = 8'h{value:02x};"
+        )
     for name, value in spec["flags"].items():
-        lines.append(f"localparam logic [15:0] QSHELL_V2_FLAG_{upper(name)} = 16'h{value:04x};")
-    lines.append(f"localparam logic [15:0] QSHELL_V2_KNOWN_FLAGS = 16'h{sum(spec['flags'].values()):04x};")
+        lines.append(
+            f"localparam logic [15:0] QSHELL_V2_FLAG_{upper(name)} = 16'h{value:04x};"
+        )
+    lines.append(
+        f"localparam logic [15:0] QSHELL_V2_KNOWN_FLAGS = 16'h{sum(spec['flags'].values()):04x};"
+    )
     for name, value in spec["schemas"].items():
-        lines.append(f"localparam logic [31:0] QSHELL_V2_SCHEMA_{upper(name)} = 32'h{value:08x};")
+        lines.append(
+            f"localparam logic [31:0] QSHELL_V2_SCHEMA_{upper(name)} = 32'h{value:08x};"
+        )
     for name, value in spec["error_codes"].items():
-        lines.append(f"localparam logic [15:0] QSHELL_V2_ERROR_{upper(name)} = 16'h{value:04x};")
+        lines.append(
+            f"localparam logic [15:0] QSHELL_V2_ERROR_{upper(name)} = 16'h{value:04x};"
+        )
     lines.append("")
     for layout_name, layout in spec["payload_layouts"].items():
-        lines.append(f"localparam int QSHELL_V2_{upper(layout_name)}_BYTES = {layout['bytes']};")
+        lines.append(
+            f"localparam int QSHELL_V2_{upper(layout_name)}_BYTES = {layout['bytes']};"
+        )
         for field in layout["fields"]:
-            lines.append(f"localparam int QSHELL_V2_{upper(layout_name)}_{upper(field['name'])}_LSB = {field['offset'] * 8};")
-            lines.append(f"localparam int QSHELL_V2_{upper(layout_name)}_{upper(field['name'])}_W = {field['bytes'] * 8};")
+            lines.append(
+                f"localparam int QSHELL_V2_{upper(layout_name)}_{upper(field['name'])}_LSB = {field['offset'] * 8};"
+            )
+            lines.append(
+                f"localparam int QSHELL_V2_{upper(layout_name)}_{upper(field['name'])}_W = {field['bytes'] * 8};"
+            )
         lines.append("")
     return "\n".join(lines)
 
@@ -177,7 +216,7 @@ def generate_cpp_fixtures(spec, fixtures):
         "#include <string_view>",
         "#include <vector>",
         "",
-        "#include \"qshell/abi.hpp\"",
+        '#include "qshell/abi.hpp"',
         "",
         "namespace qshell::test {",
         "struct golden_fixture {",
@@ -190,18 +229,22 @@ def generate_cpp_fixtures(spec, fixtures):
         "  return {",
     ]
     for raw, values, payload, beats in fixtures:
-        lines.extend([
-            "    golden_fixture{",
-            f"      \"{raw['name']}\",",
-            "      abi_v2::record{abi_v2::record_header{",
-            f"        abi_v2::record_class::{raw['record_class']}, 0x{values['flags']:04x}u, {values['context_id']}u, {values['round_id']}u,",
-            f"        0x{values['schema_id']:08x}u, {values['source_endpoint_id']}u, {values['destination_endpoint_id']}u,",
-            f"        0x{values['route_capability_id']:08x}u, {values['route_version']}u, {values['record_sequence']}u}},",
-            f"        std::vector<std::uint8_t>{{{byte_list(payload)}}}}},",
-            "      std::vector<abi_v2::axis_beat>{",
-        ])
+        lines.extend(
+            [
+                "    golden_fixture{",
+                f'      "{raw["name"]}",',
+                "      abi_v2::record{abi_v2::record_header{",
+                f"        abi_v2::record_class::{raw['record_class']}, 0x{values['flags']:04x}u, {values['context_id']}u, {values['round_id']}u,",
+                f"        0x{values['schema_id']:08x}u, {values['source_endpoint_id']}u, {values['destination_endpoint_id']}u,",
+                f"        0x{values['route_capability_id']:08x}u, {values['route_version']}u, {values['record_sequence']}u}},",
+                f"        std::vector<std::uint8_t>{{{byte_list(payload)}}}}},",
+                "      std::vector<abi_v2::axis_beat>{",
+            ]
+        )
         for data, keep, last in beats:
-            lines.append(f"        abi_v2::axis_beat{{std::array<std::uint8_t, abi_v2::beat_bytes>{{{byte_list(data)}}}, 0x{keep:016x}ull, {'true' if last else 'false'}}},")
+            lines.append(
+                f"        abi_v2::axis_beat{{std::array<std::uint8_t, abi_v2::beat_bytes>{{{byte_list(data)}}}, 0x{keep:016x}ull, {'true' if last else 'false'}}},"
+            )
         lines.extend(["      }", "    },"])
     lines.extend(["  };", "}", "", "} // namespace qshell::test", ""])
     return "\n".join(lines)
@@ -219,16 +262,33 @@ def generate_sv_fixtures(spec, fixtures):
         "// Generated by tools/generate_abi.py; do not edit.",
         f"localparam int QSHELL_GOLDEN_FIXTURE_COUNT = {len(fixtures)};",
         f"localparam int QSHELL_GOLDEN_BEAT_COUNT = {len(flat)};",
-        "localparam int QSHELL_GOLDEN_FIXTURE_OFFSET [0:QSHELL_GOLDEN_FIXTURE_COUNT-1] = '{" + ", ".join(map(str, offsets)) + "};",
-        "localparam int QSHELL_GOLDEN_FIXTURE_BEATS [0:QSHELL_GOLDEN_FIXTURE_COUNT-1] = '{" + ", ".join(map(str, counts)) + "};",
+        "localparam int QSHELL_GOLDEN_FIXTURE_OFFSET [0:QSHELL_GOLDEN_FIXTURE_COUNT-1] = '{"
+        + ", ".join(map(str, offsets))
+        + "};",
+        "localparam int QSHELL_GOLDEN_FIXTURE_BEATS [0:QSHELL_GOLDEN_FIXTURE_COUNT-1] = '{"
+        + ", ".join(map(str, counts))
+        + "};",
         "localparam logic [511:0] QSHELL_GOLDEN_DATA [0:QSHELL_GOLDEN_BEAT_COUNT-1] = '{",
     ]
-    lines.extend("  512'h%0128x%s" % (int.from_bytes(data, "little"), "," if index + 1 < len(flat) else "") for index, (data, _, _) in enumerate(flat))
+    lines.extend(
+        "  512'h%0128x%s"
+        % (int.from_bytes(data, "little"), "," if index + 1 < len(flat) else "")
+        for index, (data, _, _) in enumerate(flat)
+    )
     lines.append("};")
-    lines.append("localparam logic [63:0] QSHELL_GOLDEN_KEEP [0:QSHELL_GOLDEN_BEAT_COUNT-1] = '{")
-    lines.extend("  64'h%016x%s" % (keep, "," if index + 1 < len(flat) else "") for index, (_, keep, _) in enumerate(flat))
+    lines.append(
+        "localparam logic [63:0] QSHELL_GOLDEN_KEEP [0:QSHELL_GOLDEN_BEAT_COUNT-1] = '{"
+    )
+    lines.extend(
+        "  64'h%016x%s" % (keep, "," if index + 1 < len(flat) else "")
+        for index, (_, keep, _) in enumerate(flat)
+    )
     lines.append("};")
-    lines.append("localparam logic QSHELL_GOLDEN_LAST [0:QSHELL_GOLDEN_BEAT_COUNT-1] = '{" + ", ".join("1'b1" if last else "1'b0" for _, _, last in flat) + "};")
+    lines.append(
+        "localparam logic QSHELL_GOLDEN_LAST [0:QSHELL_GOLDEN_BEAT_COUNT-1] = '{"
+        + ", ".join("1'b1" if last else "1'b0" for _, _, last in flat)
+        + "};"
+    )
     lines.append("")
     return "\n".join(lines)
 

@@ -70,13 +70,16 @@ constexpr std::uint8_t flag_end_of_round = 0x01;
 constexpr std::uint8_t flag_correction = 0x02;
 constexpr std::uint8_t flag_error = 0x80;
 
-bool compatible(const decoder_manifest& manifest, const decoder_request& request);
-std::string describe(const decoder_manifest& manifest);
+bool compatible(const decoder_manifest &manifest,
+                const decoder_request &request);
+std::string describe(const decoder_manifest &manifest);
 
-std::vector<std::uint8_t> encode_record(const record& rec);
-record decode_record(const std::vector<std::uint8_t>& bytes, bool trim_payload_zero_padding = true);
+std::vector<std::uint8_t> encode_record(const record &rec);
+record decode_record(const std::vector<std::uint8_t> &bytes,
+                     bool trim_payload_zero_padding = true);
 
-std::vector<std::uint8_t> parse_hex_bytes(const std::string& hex);
-std::string to_hex_string(const std::vector<std::uint8_t>& bytes, std::size_t max_bytes = 0);
+std::vector<std::uint8_t> parse_hex_bytes(const std::string &hex);
+std::string to_hex_string(const std::vector<std::uint8_t> &bytes,
+                          std::size_t max_bytes = 0);
 
 } // namespace qshell

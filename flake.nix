@@ -4,6 +4,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     coyote = {
       url = "github:taugoust/Coyote/fd92d56a2783e68c5e8a66ea79477b1976db6198";
@@ -66,6 +70,25 @@
           inherit pkgs coyoteRoot;
         };
         mkApp = coyoteNix.lib.mkApp;
+        treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {
+          projectRootFile = "flake.nix";
+          programs.clang-format.enable = true;
+          programs.nixfmt = {
+            enable = true;
+            package = pkgs.nixfmt-rfc-style;
+          };
+          programs.ruff-format.enable = true;
+          programs.shfmt.enable = true;
+          settings.global.excludes = [
+            "app"
+            "docs/context/**"
+            "include/qshell/qshell_abi_generated.hpp"
+            "tests/generated/**"
+            "v80-app"
+            "v80-shell"
+            "vitis_hls.log"
+          ];
+        };
 
         qshellHostSource = lib.fileset.toSource {
           root = ./.;
@@ -541,18 +564,38 @@
                 fileset = lib.fileset.unions [
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
+                  ./hw/tests/qshell_route_dispatcher_model_top.sv
+                  ./hw/tests/qshell_route_dispatcher_model_test.cpp
+                  ./include/qshell/abi.hpp
+                  ./include/qshell/qshell_abi_generated.hpp
+                  ./include/qshell/reference_model.hpp
+                  ./src/abi.cpp
+                  ./src/reference_model.cpp
                 ];
               };
             }
             ''
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
+
+              verilator --cc --exe --build --top-module qshell_route_dispatcher_model_top \
+                -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/tests/qshell_route_dispatcher_model_top.sv" \
+                "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
+                "$src/src/abi.cpp" "$src/src/reference_model.cpp"
+              ./obj_model/Vqshell_route_dispatcher_model_top
               touch "$out"
             '';
 
@@ -568,7 +611,10 @@
                 root = ./.;
                 fileset = lib.fileset.unions [
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
@@ -583,7 +629,10 @@
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
@@ -705,6 +754,7 @@
             packages = [
               qshellHost
               qshellXdbU280
+              treefmtEval.config.build.wrapper
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config
@@ -737,6 +787,7 @@
           abi-systemverilog = abiSystemVerilogCheck;
           decoder-contracts = decoderContractCheck;
           contract-formatting = contractFormattingCheck;
+          formatting = treefmtEval.config.build.check inputs.self;
           coyote-resident-control-render = coyoteSourceChecks.renderContract;
           coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
           coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
@@ -771,7 +822,7 @@
           shellPackages = qshellShells;
         };
 
-        formatter = pkgs.nixfmt-rfc-style;
+        formatter = treefmtEval.config.build.wrapper;
       }
     );
 

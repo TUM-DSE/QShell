@@ -9,24 +9,27 @@
 namespace qshell {
 namespace {
 
-void append_u16_le(std::vector<std::uint8_t>& out, std::uint16_t value) {
+void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
   out.push_back(static_cast<std::uint8_t>(value & 0xffu));
   out.push_back(static_cast<std::uint8_t>((value >> 8u) & 0xffu));
 }
 
-void append_u32_le(std::vector<std::uint8_t>& out, std::uint32_t value) {
+void append_u32_le(std::vector<std::uint8_t> &out, std::uint32_t value) {
   out.push_back(static_cast<std::uint8_t>(value & 0xffu));
   out.push_back(static_cast<std::uint8_t>((value >> 8u) & 0xffu));
   out.push_back(static_cast<std::uint8_t>((value >> 16u) & 0xffu));
   out.push_back(static_cast<std::uint8_t>((value >> 24u) & 0xffu));
 }
 
-std::uint16_t read_u16_le(const std::vector<std::uint8_t>& bytes, std::size_t off) {
+std::uint16_t read_u16_le(const std::vector<std::uint8_t> &bytes,
+                          std::size_t off) {
   return static_cast<std::uint16_t>(bytes.at(off)) |
-         static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes.at(off + 1)) << 8u);
+         static_cast<std::uint16_t>(
+             static_cast<std::uint16_t>(bytes.at(off + 1)) << 8u);
 }
 
-std::uint32_t read_u32_le(const std::vector<std::uint8_t>& bytes, std::size_t off) {
+std::uint32_t read_u32_le(const std::vector<std::uint8_t> &bytes,
+                          std::size_t off) {
   return static_cast<std::uint32_t>(bytes.at(off)) |
          (static_cast<std::uint32_t>(bytes.at(off + 1)) << 8u) |
          (static_cast<std::uint32_t>(bytes.at(off + 2)) << 16u) |
@@ -35,16 +38,16 @@ std::uint32_t read_u32_le(const std::vector<std::uint8_t>& bytes, std::size_t of
 
 } // namespace
 
-bool compatible(const decoder_manifest& manifest, const decoder_request& request) {
-  return manifest.code == request.code &&
-         manifest.decoder == request.decoder &&
+bool compatible(const decoder_manifest &manifest,
+                const decoder_request &request) {
+  return manifest.code == request.code && manifest.decoder == request.decoder &&
          manifest.distance == request.distance &&
          manifest.syndrome_schema.id == request.syndrome_schema.id &&
          manifest.correction_schema.id == request.correction_schema.id &&
          manifest.timing.decoder_latency_ns <= request.deadline_ns;
 }
 
-std::string describe(const decoder_manifest& manifest) {
+std::string describe(const decoder_manifest &manifest) {
   std::ostringstream out;
   out << manifest.name << " d" << manifest.distance;
   if (!manifest.fpga_target.empty()) {
@@ -53,7 +56,7 @@ std::string describe(const decoder_manifest& manifest) {
   return out.str();
 }
 
-std::vector<std::uint8_t> encode_record(const record& rec) {
+std::vector<std::uint8_t> encode_record(const record &rec) {
   std::vector<std::uint8_t> out;
   out.reserve(record_header_bytes + rec.payload.size());
   append_u16_le(out, rec.header.context_id);
@@ -66,7 +69,8 @@ std::vector<std::uint8_t> encode_record(const record& rec) {
   return out;
 }
 
-record decode_record(const std::vector<std::uint8_t>& bytes, bool trim_payload_zero_padding) {
+record decode_record(const std::vector<std::uint8_t> &bytes,
+                     bool trim_payload_zero_padding) {
   if (bytes.size() < record_header_bytes) {
     throw std::runtime_error("QShell record too short");
   }
@@ -78,7 +82,9 @@ record decode_record(const std::vector<std::uint8_t>& bytes, bool trim_payload_z
   rec.header.flags = bytes.at(8);
   rec.header.route_id = read_u16_le(bytes, 9);
   rec.header.abi_version = bytes.at(11);
-  rec.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(record_header_bytes), bytes.end());
+  rec.payload.assign(bytes.begin() +
+                         static_cast<std::ptrdiff_t>(record_header_bytes),
+                     bytes.end());
 
   if (trim_payload_zero_padding) {
     while (!rec.payload.empty() && rec.payload.back() == 0) {
@@ -89,7 +95,7 @@ record decode_record(const std::vector<std::uint8_t>& bytes, bool trim_payload_z
   return rec;
 }
 
-std::vector<std::uint8_t> parse_hex_bytes(const std::string& hex) {
+std::vector<std::uint8_t> parse_hex_bytes(const std::string &hex) {
   std::string s;
   s.reserve(hex.size());
   for (char c : hex) {
@@ -109,19 +115,23 @@ std::vector<std::uint8_t> parse_hex_bytes(const std::string& hex) {
   std::vector<std::uint8_t> out;
   out.reserve(s.size() / 2);
   for (std::size_t i = 0; i < s.size(); i += 2) {
-    out.push_back(static_cast<std::uint8_t>(std::stoul(s.substr(i, 2), nullptr, 16)));
+    out.push_back(
+        static_cast<std::uint8_t>(std::stoul(s.substr(i, 2), nullptr, 16)));
   }
   return out;
 }
 
-std::string to_hex_string(const std::vector<std::uint8_t>& bytes, std::size_t max_bytes) {
-  const std::size_t n = (max_bytes == 0) ? bytes.size() : std::min(bytes.size(), max_bytes);
+std::string to_hex_string(const std::vector<std::uint8_t> &bytes,
+                          std::size_t max_bytes) {
+  const std::size_t n =
+      (max_bytes == 0) ? bytes.size() : std::min(bytes.size(), max_bytes);
   std::ostringstream oss;
   for (std::size_t i = 0; i < n; ++i) {
     if (i) {
       oss << ' ';
     }
-    oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(bytes[i]);
+    oss << std::hex << std::setw(2) << std::setfill('0')
+        << static_cast<int>(bytes[i]);
   }
   if (n < bytes.size()) {
     oss << " ...";

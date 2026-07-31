@@ -33,13 +33,8 @@ int main() {
 
   const auto bytes = qshell::encode_record(rec);
   const std::vector<std::uint8_t> expected = {
-      0x34, 0x12,
-      0xef, 0xcd, 0xab, 0x89,
-      0x67, 0x45,
-      0x01,
-      0x77, 0x77,
-      0x01,
-      0x01, 0x02, 0xaa,
+      0x34, 0x12, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45,
+      0x01, 0x77, 0x77, 0x01, 0x01, 0x02, 0xaa,
   };
   assert(bytes == expected);
 
@@ -52,5 +47,6 @@ int main() {
   assert(decoded.header.abi_version == rec.header.abi_version);
   assert(decoded.payload == rec.payload);
 
-  assert(qshell::parse_hex_bytes("0x0102 aa") == std::vector<std::uint8_t>({0x01, 0x02, 0xaa}));
+  assert(qshell::parse_hex_bytes("0x0102 aa") ==
+         std::vector<std::uint8_t>({0x01, 0x02, 0xaa}));
 }

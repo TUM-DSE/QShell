@@ -4,6 +4,13 @@ import lynxTypes::*;
 
 module qshell_control_target (
     AXI4L.s s_axi_ctrl,
+    qshell_route_config.requester route_config,
+    output logic service_state_valid,
+    output logic [31:0] service_endpoint_id,
+    output logic service_available,
+    output logic service_quarantined,
+    output logic quiesced,
+    output logic [31:0] reset_generation,
     input logic aclk,
     input logic aresetn
 );
@@ -25,9 +32,17 @@ module qshell_control_target (
     localparam logic [11:0] COMMAND_BASE = 12'h100;
     localparam logic [11:0] RESPONSE_BASE = 12'h180;
 
-    localparam logic [1:0] STATE_IDLE = 2'd0;
-    localparam logic [1:0] STATE_EXECUTE = 2'd1;
-    localparam logic [1:0] STATE_DONE = 2'd2;
+    localparam logic [2:0] STATE_IDLE = 3'd0;
+    localparam logic [2:0] STATE_EXECUTE = 3'd1;
+    localparam logic [2:0] STATE_DONE = 3'd2;
+    localparam logic [2:0] STATE_ROUTE_REQUEST = 3'd3;
+    localparam logic [2:0] STATE_ROUTE_RESPONSE = 3'd4;
+
+    localparam logic [2:0] ROUTE_INSTALL = 3'd0;
+    localparam logic [2:0] ROUTE_STAGE = 3'd1;
+    localparam logic [2:0] ROUTE_REMOVE = 3'd2;
+    localparam logic [2:0] ROUTE_READ = 3'd3;
+    localparam logic [2:0] ROUTE_RESET = 3'd4;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -38,7 +53,7 @@ module qshell_control_target (
 
     localparam logic [15:0] CONTROL_RESPONSE_FLAG = 16'h0001;
 
-    logic [1:0] state;
+    logic [2:0] state;
     logic [511:0] command_buffer;
     logic [511:0] response_buffer;
     logic [15:0] submitted_bytes;
@@ -46,13 +61,9 @@ module qshell_control_target (
     logic [15:0] response_result;
     logic [31:0] response_request_id;
 
-    logic route_valid;
-    logic [351:0] route_live;
-    logic service_state_valid;
+    logic [2:0] route_operation;
     logic [63:0] service_state_live;
-    logic quiesced;
     logic faulted;
-    logic [31:0] reset_generation;
     logic [31:0] snapshot_generation;
     logic [63:0] accepted_commands;
     logic [63:0] rejected_commands;
@@ -137,6 +148,79 @@ module qshell_control_target (
         end
     endtask
 
+    task automatic finish_route_response;
+        logic [15:0] opcode;
+        logic [31:0] request_id;
+        logic [15:0] response_body_bytes;
+        logic [383:0] response_body;
+        logic count_readback;
+        begin
+            opcode = command_buffer[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            response_body_bytes = 16'd0;
+            response_body = '0;
+            count_readback = 1'b0;
+
+            if (route_config.result == RESULT_SUCCESS) begin
+                case (route_operation)
+                    ROUTE_INSTALL: begin
+                        response_body_bytes = QSHELL_V2_INSTALL_ROUTE_V1_BYTES;
+                        response_body[0 +: 352] = command_buffer[128 +: 352];
+                    end
+                    ROUTE_STAGE: begin
+                        response_body_bytes = QSHELL_V2_STAGE_ROUTE_V1_BYTES;
+                        response_body[0 +: 64] = command_buffer[128 +: 64];
+                    end
+                    ROUTE_REMOVE: begin
+                        response_body_bytes = QSHELL_V2_REMOVE_ROUTE_V1_BYTES;
+                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                    end
+                    ROUTE_READ: begin
+                        response_body_bytes = QSHELL_V2_INSTALL_ROUTE_V1_BYTES;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] =
+                            command_buffer[128 +: 32];
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] =
+                            route_config.read_context_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_source_endpoint_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_decoder_endpoint_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_correction_endpoint_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] =
+                            route_config.read_syndrome_schema_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] =
+                            route_config.read_correction_schema_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] =
+                            route_config.read_expected_round_id;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] =
+                            route_config.read_active_route_version;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] =
+                            route_config.read_output_window_rounds;
+                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] =
+                            route_config.read_queue_limit_records;
+                        count_readback = 1'b1;
+                    end
+                    ROUTE_RESET: begin
+                        service_state_valid <= 1'b0;
+                        service_state_live <= '0;
+                        quiesced <= 1'b0;
+                        faulted <= 1'b0;
+                        command_buffer <= '0;
+                        submitted_bytes <= '0;
+                        reset_generation <= reset_generation + 1'b1;
+                        response_body_bytes = QSHELL_V2_RESET_EPOCH_RESPONSE_V1_BYTES;
+                        response_body[0 +: 32] = reset_generation + 1'b1;
+                    end
+                    default: begin end
+                endcase
+            end
+
+            finish_response(opcode, request_id, route_config.result,
+                            response_body_bytes, response_body, count_readback);
+        end
+    endtask
+
     task automatic execute_command;
         logic [15:0] opcode;
         logic [31:0] request_id;
@@ -167,15 +251,20 @@ module qshell_control_target (
                             command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] == 32'd0 ||
                             command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB + 31]) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (route_valid) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
-                            route_live <= command_buffer[128 +: 352];
-                            route_valid <= 1'b1;
-                            response_body[0 +: 352] = command_buffer[128 +: 352];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_INSTALL_ROUTE_V1_BYTES,
-                                            response_body, 1'b0);
+                            route_operation <= ROUTE_INSTALL;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd2: begin // stage_route
+                        if (body_bytes != QSHELL_V2_STAGE_ROUTE_V1_BYTES ||
+                            command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_STAGE;
+                            state <= STATE_ROUTE_REQUEST;
                         end
                     end
 
@@ -183,15 +272,9 @@ module qshell_control_target (
                         key = command_buffer[128 +: 32];
                         if (body_bytes != QSHELL_V2_REMOVE_ROUTE_V1_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (!route_valid || route_live[0 +: 32] != key) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
                         end else begin
-                            route_valid <= 1'b0;
-                            route_live <= '0;
-                            response_body[0 +: 32] = key;
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_REMOVE_ROUTE_V1_BYTES,
-                                            response_body, 1'b0);
+                            route_operation <= ROUTE_REMOVE;
+                            state <= STATE_ROUTE_REQUEST;
                         end
                     end
 
@@ -199,13 +282,9 @@ module qshell_control_target (
                         key = command_buffer[128 +: 32];
                         if (body_bytes != QSHELL_V2_READ_ROUTE_V1_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (!route_valid || route_live[0 +: 32] != key) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
                         end else begin
-                            response_body[0 +: 352] = route_live;
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_INSTALL_ROUTE_V1_BYTES,
-                                            response_body, 1'b1);
+                            route_operation <= ROUTE_READ;
+                            state <= STATE_ROUTE_REQUEST;
                         end
                     end
 
@@ -266,7 +345,7 @@ module qshell_control_target (
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             response_body[0 +: 32] = reset_generation;
-                            response_body[32 +: 8] = {7'd0, route_valid};
+                            response_body[32 +: 8] = {7'd0, route_config.table_nonempty};
                             response_body[40 +: 8] = {7'd0, service_state_valid};
                             response_body[48 +: 8] = {7'd0, quiesced};
                             response_body[56 +: 8] = {7'd0, faulted};
@@ -295,19 +374,8 @@ module qshell_control_target (
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
-                            route_valid <= 1'b0;
-                            route_live <= '0;
-                            service_state_valid <= 1'b0;
-                            service_state_live <= '0;
-                            quiesced <= 1'b0;
-                            faulted <= 1'b0;
-                            command_buffer <= '0;
-                            submitted_bytes <= '0;
-                            reset_generation <= reset_generation + 1'b1;
-                            response_body[0 +: 32] = reset_generation + 1'b1;
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_RESET_EPOCH_RESPONSE_V1_BYTES,
-                                            response_body, 1'b0);
+                            route_operation <= ROUTE_RESET;
+                            state <= STATE_ROUTE_REQUEST;
                         end
                     end
 
@@ -319,6 +387,38 @@ module qshell_control_target (
     endtask
 
     always_comb begin
+        route_config.valid = state == STATE_ROUTE_REQUEST;
+        route_config.op = route_operation;
+        route_config.capability_id = command_buffer[128 +: 32];
+        route_config.context_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32];
+        route_config.source_endpoint_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32];
+        route_config.decoder_endpoint_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32];
+        if (route_operation == ROUTE_STAGE)
+            route_config.decoder_endpoint_id =
+                command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32];
+        route_config.correction_endpoint_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32];
+        route_config.syndrome_schema_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32];
+        route_config.correction_schema_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32];
+        route_config.initial_round_id =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32];
+        route_config.initial_route_version =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32];
+        route_config.output_window_rounds =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
+        route_config.queue_limit_records =
+            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32];
+        route_config.response_ready = state == STATE_ROUTE_RESPONSE;
+
+        service_endpoint_id = service_state_live[0 +: 32];
+        service_available = service_state_valid && service_state_live[32];
+        service_quarantined = service_state_valid && service_state_live[40];
+
         s_axi_ctrl.awready = !aw_held && !bvalid;
         s_axi_ctrl.wready = !w_held && !bvalid;
         s_axi_ctrl.bvalid = bvalid;
@@ -359,8 +459,7 @@ module qshell_control_target (
             response_bytes <= '0;
             response_result <= '0;
             response_request_id <= '0;
-            route_valid <= 1'b0;
-            route_live <= '0;
+            route_operation <= ROUTE_INSTALL;
             service_state_valid <= 1'b0;
             service_state_live <= '0;
             quiesced <= 1'b0;
@@ -384,6 +483,10 @@ module qshell_control_target (
         end else begin
             if (state == STATE_EXECUTE)
                 execute_command();
+            if (state == STATE_ROUTE_REQUEST && route_config.ready)
+                state <= STATE_ROUTE_RESPONSE;
+            if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
+                finish_route_response();
 
             if (aw_accept) begin
                 aw_held <= 1'b1;
@@ -434,19 +537,20 @@ module qshell_control_target (
                         rdata <= {8'd1, 8'd1, RESPONSE_BYTES[15:0],
                                   COMMAND_BYTES[15:0], CONTROL_ABI_VERSION};
                     REG_STATUS: begin
-                        rdata[1:0] <= state;
+                        rdata[1:0] <= state == STATE_IDLE ? 2'd0 :
+                                      state == STATE_DONE ? 2'd2 : 2'd1;
                         rdata[2] <= state == STATE_DONE;
                         rdata[3] <= quiesced;
                         rdata[4] <= faulted;
-                        rdata[5] <= route_valid;
+                        rdata[5] <= route_config.table_nonempty;
                         rdata[6] <= service_state_valid;
                         rdata[63:32] <= reset_generation;
                     end
                     REG_RESPONSE_INFO:
                         rdata <= {response_request_id, response_bytes, response_result};
                     REG_LIVE_ROUTE:
-                        rdata <= {route_live[QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32],
-                                  route_live[QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32]};
+                        rdata <= {route_config.summary_route_version,
+                                  route_config.summary_capability_id};
                     REG_SNAPSHOT_GENERATION:
                         rdata <= snapshot_generation;
                     default: begin

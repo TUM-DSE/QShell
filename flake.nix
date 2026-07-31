@@ -565,6 +565,7 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
                   ./hw/tests/qshell_route_dispatcher_model_top.sv
@@ -581,6 +582,7 @@
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
@@ -590,12 +592,67 @@
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_top.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
                 "$src/src/abi.cpp" "$src/src/reference_model.cpp"
               ./obj_model/Vqshell_route_dispatcher_model_top
+              touch "$out"
+            '';
+
+        correctionSystemVerilogCheck =
+          pkgs.runCommand "qshell-correction-validator-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                  ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/tests/qshell_correction_validator_tb.sv
+                  ./hw/tests/qshell_correction_model_top.sv
+                  ./hw/tests/qshell_correction_model_test.cpp
+                  ./include/qshell/abi.hpp
+                  ./include/qshell/qshell_abi_generated.hpp
+                  ./include/qshell/reference_model.hpp
+                  ./src/abi.cpp
+                  ./src/reference_model.cpp
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/tests/qshell_correction_validator_tb.sv"
+              ./obj_dir/Vtb
+
+              verilator --cc --exe --build --top-module qshell_correction_model_top \
+                -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/tests/qshell_correction_model_top.sv" \
+                "$src/hw/tests/qshell_correction_model_test.cpp" \
+                "$src/src/abi.cpp" "$src/src/reference_model.cpp"
+              ./obj_model/Vqshell_correction_model_top
               touch "$out"
             '';
 
@@ -613,6 +670,7 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
@@ -630,6 +688,7 @@
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
@@ -792,6 +851,7 @@
           coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
           coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
           qshell-control-systemverilog = controlSystemVerilogCheck;
+          qshell-correction-validator = correctionSystemVerilogCheck;
           qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
         }
         // lib.optionalAttrs isX86_64 {

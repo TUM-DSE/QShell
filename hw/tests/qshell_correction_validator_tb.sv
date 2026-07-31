@@ -1,0 +1,519 @@
+`timescale 1ns / 1ps
+
+module tb;
+    `include "qshell_abi_generated.svh"
+
+    localparam logic [2:0] CFG_INSTALL = 3'd0;
+    localparam logic [2:0] CFG_STAGE = 3'd1;
+    localparam logic [2:0] CFG_REMOVE = 3'd2;
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #2 aclk = ~aclk;
+
+    qshell_route_config route_config();
+    qshell_correction_ownership correction_ownership();
+
+    logic [31:0] service_endpoint_id;
+    logic service_available;
+    logic service_quarantined;
+    logic [31:0] service_generation;
+    logic quiesced;
+
+    logic [511:0] syndrome_s_data;
+    logic [63:0] syndrome_s_keep;
+    logic syndrome_s_last;
+    logic syndrome_s_valid;
+    logic syndrome_s_ready;
+    logic [511:0] syndrome_m_data;
+    logic [63:0] syndrome_m_keep;
+    logic syndrome_m_last;
+    logic syndrome_m_valid;
+    logic syndrome_m_ready;
+    logic syndrome_error_valid;
+    logic [15:0] syndrome_error_code;
+    logic [31:0] syndrome_error_capability;
+    logic [63:0] syndrome_error_observed;
+    logic [63:0] syndrome_error_expected;
+    logic [63:0] ingress_accepted;
+    logic [63:0] ingress_rejected;
+    logic [63:0] route_commits;
+
+    logic [511:0] correction_s_data;
+    logic [63:0] correction_s_keep;
+    logic correction_s_last;
+    logic correction_s_valid;
+    logic correction_s_ready;
+    logic [511:0] correction_m_data;
+    logic [63:0] correction_m_keep;
+    logic correction_m_last;
+    logic correction_m_valid;
+    logic correction_m_ready;
+    logic correction_error_valid;
+    logic correction_error_ready;
+    logic [15:0] correction_error_code;
+    logic [31:0] correction_error_capability;
+    logic [63:0] correction_error_observed;
+    logic [63:0] correction_error_expected;
+    logic [63:0] corrections_accepted;
+    logic [63:0] corrections_rejected;
+
+    qshell_route_dispatcher #(
+        .ROUTE_SLOTS(2),
+        .MAX_RECORD_BEATS(4),
+        .OWNERSHIP_SLOTS_PER_ROUTE(4)
+    ) inst_dispatcher (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .route_config(route_config),
+        .correction_ownership(correction_ownership),
+        .service_endpoint_id(service_endpoint_id),
+        .service_available(service_available),
+        .service_quarantined(service_quarantined),
+        .service_generation(service_generation),
+        .quiesced(quiesced),
+        .configuration_safe(1'b1),
+        .s_tdata(syndrome_s_data),
+        .s_tkeep(syndrome_s_keep),
+        .s_tlast(syndrome_s_last),
+        .s_tvalid(syndrome_s_valid),
+        .s_tready(syndrome_s_ready),
+        .m_tdata(syndrome_m_data),
+        .m_tkeep(syndrome_m_keep),
+        .m_tlast(syndrome_m_last),
+        .m_tvalid(syndrome_m_valid),
+        .m_tready(syndrome_m_ready),
+        .error_valid(syndrome_error_valid),
+        .error_ready(1'b1),
+        .error_code(syndrome_error_code),
+        .error_capability_id(syndrome_error_capability),
+        .error_observed(syndrome_error_observed),
+        .error_expected(syndrome_error_expected),
+        .ingress_accepted(ingress_accepted),
+        .ingress_rejected(ingress_rejected),
+        .route_commits(route_commits)
+    );
+
+    qshell_correction_router #(
+        .MAX_RECORD_BEATS(4)
+    ) inst_validator (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .correction_ownership(correction_ownership),
+        .service_generation(service_generation),
+        .s_tdata(correction_s_data),
+        .s_tkeep(correction_s_keep),
+        .s_tlast(correction_s_last),
+        .s_tvalid(correction_s_valid),
+        .s_tready(correction_s_ready),
+        .m_tdata(correction_m_data),
+        .m_tkeep(correction_m_keep),
+        .m_tlast(correction_m_last),
+        .m_tvalid(correction_m_valid),
+        .m_tready(correction_m_ready),
+        .error_valid(correction_error_valid),
+        .error_ready(correction_error_ready),
+        .error_code(correction_error_code),
+        .error_capability_id(correction_error_capability),
+        .error_observed(correction_error_observed),
+        .error_expected(correction_error_expected),
+        .corrections_accepted(corrections_accepted),
+        .corrections_rejected(corrections_rejected)
+    );
+
+    function automatic logic [63:0] keep_for_bytes(input int count);
+        if (count >= 64)
+            keep_for_bytes = '1;
+        else if (count <= 0)
+            keep_for_bytes = '0;
+        else
+            keep_for_bytes = (64'h1 << count) - 1'b1;
+    endfunction
+
+    function automatic logic [511:0] make_first_beat(
+        input logic [7:0] record_class,
+        input logic [31:0] capability,
+        input logic [31:0] context_id,
+        input logic [31:0] source_endpoint,
+        input logic [31:0] destination_endpoint,
+        input logic [31:0] schema_id,
+        input logic [31:0] round_id,
+        input logic [31:0] route_version,
+        input logic [31:0] sequence_id,
+        input logic [15:0] flags,
+        input logic [31:0] payload_bytes
+    );
+        logic [511:0] value;
+        begin
+            value = '0;
+            value[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            value[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
+            value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = record_class;
+            value[QSHELL_V2_FLAGS_LSB +: 16] = flags;
+            value[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
+            value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
+            value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
+            value[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
+            value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema_id;
+            value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] =
+                destination_endpoint;
+            value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            value[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
+            value[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = sequence_id;
+            make_first_beat = value;
+        end
+    endfunction
+
+    task automatic clear_config;
+        begin
+            route_config.op = '0;
+            route_config.capability_id = '0;
+            route_config.context_id = '0;
+            route_config.source_endpoint_id = '0;
+            route_config.decoder_endpoint_id = '0;
+            route_config.correction_endpoint_id = '0;
+            route_config.syndrome_schema_id = '0;
+            route_config.correction_schema_id = '0;
+            route_config.initial_round_id = '0;
+            route_config.initial_route_version = '0;
+            route_config.output_window_rounds = '0;
+            route_config.queue_limit_records = '0;
+        end
+    endtask
+
+    task automatic transact_config(
+        input logic [2:0] operation,
+        input logic [15:0] expected_result
+    );
+        begin
+            @(negedge aclk);
+            route_config.op = operation;
+            route_config.valid = 1'b1;
+            while (!route_config.ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            route_config.valid = 1'b0;
+            while (!route_config.response_valid) @(negedge aclk);
+            if (route_config.result !== expected_result)
+                $fatal(1, "configuration result mismatch");
+            route_config.response_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            route_config.response_ready = 1'b0;
+        end
+    endtask
+
+    task automatic install_route;
+        begin
+            clear_config();
+            route_config.capability_id = 32'h100;
+            route_config.context_id = 32'h10;
+            route_config.source_endpoint_id = 32'h20;
+            route_config.decoder_endpoint_id = 32'h30;
+            route_config.correction_endpoint_id = 32'h50;
+            route_config.syndrome_schema_id = 32'h10001;
+            route_config.correction_schema_id = 32'h10002;
+            route_config.initial_round_id = 32'd5;
+            route_config.initial_route_version = 32'd7;
+            route_config.output_window_rounds = 32'd4;
+            route_config.queue_limit_records = 32'd8;
+            transact_config(CFG_INSTALL, 16'd4);
+            route_config.output_window_rounds = 32'd1;
+            transact_config(CFG_INSTALL, 16'd0);
+            clear_config();
+            route_config.capability_id = 32'h100;
+            route_config.decoder_endpoint_id = 32'h30;
+            transact_config(CFG_STAGE, 16'd0);
+        end
+    endtask
+
+    task automatic send_syndrome_eor(
+        input logic [31:0] round_id,
+        input logic [31:0] expected_version
+    );
+        logic [511:0] value;
+        logic [511:0] expected;
+        begin
+            value = make_first_beat(QSHELL_V2_CLASS_SYNDROME, 32'h100,
+                                    32'h10, 32'h20, 0, 32'h10001,
+                                    round_id, 0, 0,
+                                    QSHELL_V2_FLAG_END_OF_ROUND, 4);
+            value[384 +: 32] = 32'h4433_2211;
+            expected = value;
+            expected[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            expected[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+            @(negedge aclk);
+            syndrome_s_data = value;
+            syndrome_s_keep = keep_for_bytes(52);
+            syndrome_s_last = 1'b1;
+            syndrome_s_valid = 1'b1;
+            while (!syndrome_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            syndrome_s_valid = 1'b0;
+            while (!syndrome_m_valid) @(negedge aclk);
+            if (syndrome_m_data !== expected || !syndrome_m_last)
+                $fatal(1, "syndrome forwarding mismatch");
+            syndrome_m_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            syndrome_m_ready = 1'b0;
+        end
+    endtask
+
+    task automatic send_correction_first(input logic [511:0] value);
+        begin
+            @(negedge aclk);
+            correction_s_data = value;
+            correction_s_keep = keep_for_bytes(52);
+            correction_s_last = 1'b1;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+        end
+    endtask
+
+    task automatic expect_correction_error(input logic [15:0] expected_code);
+        begin
+            while (!correction_error_valid) @(negedge aclk);
+            if (correction_error_code !== expected_code ||
+                correction_error_capability !== 32'h100)
+                $fatal(1, "correction error mismatch: %0d", correction_error_code);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!correction_error_valid)
+                    $fatal(1, "correction error was not held");
+            end
+            @(negedge aclk);
+            correction_error_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_error_ready = 1'b0;
+        end
+    endtask
+
+    task automatic send_multibeat_correction(input logic [511:0] first);
+        logic [511:0] continuation;
+        begin
+            continuation = 512'h8877_6655_4433_2211;
+            @(negedge aclk);
+            correction_s_data = first;
+            correction_s_keep = '1;
+            correction_s_last = 1'b0;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            repeat (3) begin
+                @(posedge aclk);
+                if (correction_m_valid)
+                    $fatal(1, "partial correction escaped before validation");
+            end
+            @(negedge aclk);
+            correction_s_data = continuation;
+            correction_s_keep = '1;
+            correction_s_last = 1'b1;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+
+            while (!correction_m_valid) @(negedge aclk);
+            if (correction_m_data !== first || correction_m_keep !== '1 ||
+                correction_m_last)
+                $fatal(1, "first correction beat mismatch");
+            correction_m_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_m_ready = 1'b0;
+            while (!correction_m_valid) @(negedge aclk);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!correction_m_valid ||
+                    correction_m_data !== continuation ||
+                    correction_m_keep !== '1 || !correction_m_last)
+                    $fatal(1, "continuation changed under backpressure");
+            end
+            @(negedge aclk);
+            correction_m_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_m_ready = 1'b0;
+        end
+    endtask
+
+    task automatic expect_correction_output(input logic [511:0] expected);
+        begin
+            while (!correction_m_valid) @(negedge aclk);
+            repeat (3) begin
+                @(posedge aclk);
+                if (!correction_m_valid || correction_m_data !== expected ||
+                    correction_m_keep !== keep_for_bytes(52) ||
+                    !correction_m_last)
+                    $fatal(1, "correction output changed under backpressure");
+            end
+            @(negedge aclk);
+            correction_m_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_m_ready = 1'b0;
+        end
+    endtask
+
+    function automatic logic [511:0] correction(
+        input logic [31:0] round_id,
+        input logic [31:0] version,
+        input logic [31:0] sequence_id
+    );
+        correction = make_first_beat(
+            QSHELL_V2_CLASS_CORRECTION, 32'h100, 32'h10,
+            32'h30, 32'h50, 32'h10002, round_id, version,
+            sequence_id, QSHELL_V2_FLAG_END_OF_ROUND, 4);
+    endfunction
+
+    initial begin : tests
+        logic [511:0] value;
+        logic [511:0] malformed_first;
+
+        route_config.valid = 1'b0;
+        route_config.response_ready = 1'b0;
+        clear_config();
+        service_endpoint_id = 32'h30;
+        service_available = 1'b1;
+        service_quarantined = 1'b0;
+        service_generation = 32'd1;
+        quiesced = 1'b0;
+        syndrome_s_data = '0;
+        syndrome_s_keep = '0;
+        syndrome_s_last = 1'b0;
+        syndrome_s_valid = 1'b0;
+        syndrome_m_ready = 1'b0;
+        correction_s_data = '0;
+        correction_s_keep = '0;
+        correction_s_last = 1'b0;
+        correction_s_valid = 1'b0;
+        correction_m_ready = 1'b0;
+        correction_error_ready = 1'b0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+
+        install_route();
+        send_syndrome_eor(32'd5, 32'd7);
+
+        value = correction(5, 8, 0);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_VERSION_MISMATCH);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h11;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CONTEXT_MISMATCH);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h31;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h51;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_DESTINATION_MISMATCH);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10003;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_SCHEMA_MISMATCH);
+
+        value = correction(5, 7, 1);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_SEQUENCE_MISMATCH);
+
+        service_generation = 32'd2;
+        value = correction(5, 7, 0);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_SERVICE_UNAVAILABLE);
+        service_generation = 32'd1;
+
+        malformed_first = make_first_beat(
+            QSHELL_V2_CLASS_CORRECTION, 32'h100, 32'h10,
+            32'h30, 32'h50, 32'h10002, 5, 7, 0,
+            QSHELL_V2_FLAG_END_OF_ROUND, 80);
+        @(negedge aclk);
+        correction_s_data = malformed_first;
+        correction_s_keep = '1;
+        correction_s_last = 1'b0;
+        correction_s_valid = 1'b1;
+        while (!correction_s_ready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_s_data = 512'h1234;
+        correction_s_keep = 64'hffff_ffff_ffff_fffd;
+        correction_s_last = 1'b1;
+        while (!correction_s_ready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_s_valid = 1'b0;
+        expect_correction_error(QSHELL_V2_ERROR_INVALID_KEEP);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
+        send_multibeat_correction(value);
+
+        value = correction(5, 7, 1);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_DUPLICATE);
+
+        send_syndrome_eor(32'd6, 32'd8);
+        send_syndrome_eor(32'd7, 32'd8);
+        clear_config();
+        route_config.capability_id = 32'h100;
+        transact_config(CFG_REMOVE, 16'd0);
+        if (!correction_ownership.validation_active)
+            $fatal(1, "route removal discarded retained ownership");
+
+        value = correction(5, 7, 1);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_STALE_CORRECTION);
+
+        value = correction(6, 8, 0);
+        send_correction_first(value);
+        expect_correction_output(value);
+
+        value = correction(6, 8, 1);
+        value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_V2_ERROR_UNKNOWN_RECORD_CLASS);
+
+        value = correction(6, 8, 1);
+        value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hdead;
+        send_correction_first(value);
+        while (!correction_error_valid) @(negedge aclk);
+        if (correction_error_code !== QSHELL_V2_ERROR_UNKNOWN_CAPABILITY ||
+            correction_error_capability !== 32'hdead)
+            $fatal(1, "unknown capability error mismatch");
+        correction_error_ready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_error_ready = 1'b0;
+
+        if (corrections_accepted != 2 || corrections_rejected != 12 ||
+            ingress_accepted != 3 || ingress_rejected != 0 ||
+            route_commits != 1)
+            $fatal(1, "counter mismatch");
+
+        $display("qshell_correction_validator_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #100000;
+        $fatal(1, "timeout");
+    end
+endmodule

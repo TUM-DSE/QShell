@@ -72,6 +72,7 @@ module tb;
     logic [63:0] route_commits;
 
     qshell_route_config route_config();
+    qshell_correction_ownership correction_ownership();
     assign route_config.valid = cfg_valid;
     assign cfg_ready = route_config.ready;
     assign route_config.op = cfg_op;
@@ -101,6 +102,14 @@ module tb;
     assign cfg_read_queue_limit_records = route_config.read_queue_limit_records;
     assign cfg_read_pending_valid = route_config.read_pending_valid;
     assign cfg_read_pending_endpoint_id = route_config.read_pending_endpoint_id;
+    assign correction_ownership.query_valid = 1'b0;
+    assign correction_ownership.query_capability_id = '0;
+    assign correction_ownership.query_round_id = '0;
+    assign correction_ownership.accept_valid = 1'b0;
+    assign correction_ownership.accept_route_slot = '0;
+    assign correction_ownership.accept_owner_slot = '0;
+    assign correction_ownership.accept_end_of_round = 1'b0;
+    assign correction_ownership.validator_idle = 1'b1;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),

@@ -50,6 +50,7 @@ module qshell_route_dispatcher_model_top (
     output logic [63:0]  route_commits
 );
     qshell_route_config route_config();
+    qshell_correction_ownership correction_ownership();
 
     assign route_config.valid = cfg_valid;
     assign cfg_ready = route_config.ready;
@@ -68,6 +69,14 @@ module qshell_route_dispatcher_model_top (
     assign cfg_response_valid = route_config.response_valid;
     assign route_config.response_ready = cfg_response_ready;
     assign cfg_result = route_config.result;
+    assign correction_ownership.query_valid = 1'b0;
+    assign correction_ownership.query_capability_id = '0;
+    assign correction_ownership.query_round_id = '0;
+    assign correction_ownership.accept_valid = 1'b0;
+    assign correction_ownership.accept_route_slot = '0;
+    assign correction_ownership.accept_owner_slot = '0;
+    assign correction_ownership.accept_end_of_round = 1'b0;
+    assign correction_ownership.validator_idle = 1'b1;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
@@ -76,6 +85,7 @@ module qshell_route_dispatcher_model_top (
         .aclk(aclk),
         .aresetn(aresetn),
         .route_config(route_config),
+        .correction_ownership(correction_ownership),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),

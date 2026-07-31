@@ -226,6 +226,50 @@ module tb;
         end
     endtask
 
+    task automatic send_valid_correction(
+        input logic [31:0] round_id,
+        input logic [31:0] route_version
+    );
+        logic [511:0] record_data;
+        begin
+            record_data = '0;
+            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
+            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_CORRECTION;
+            record_data[QSHELL_V2_FLAGS_LSB +: 16] = QSHELL_V2_FLAG_END_OF_ROUND;
+            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
+            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10002;
+            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            record_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
+
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = record_data;
+            axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_out_user[0].tlast = 1'b1;
+            axis_host_out_user[0].tvalid = 1'b1;
+            while (!axis_host_out_user[0].tready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+            while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!axis_host_out_shell[0].tvalid ||
+                    axis_host_out_shell[0].tdata !== record_data)
+                    $fatal(1, "validated correction changed under backpressure");
+            end
+            @(negedge aclk);
+            axis_host_out_shell[0].tready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_out_shell[0].tready = 1'b0;
+        end
+    endtask
+
     task automatic initialize_command(
         input logic [15:0] opcode,
         input logic [31:0] request_id,
@@ -371,6 +415,7 @@ module tb;
 
         send_routed_record(32'd5, 32'd2, QSHELL_V2_FLAG_END_OF_ROUND,
                            32'h30, 32'd7);
+        send_valid_correction(32'd5, 32'd7);
         initialize_command(16'd4, 32'h1d, QSHELL_V2_READ_ROUTE_V1_BYTES);
         command[128 +: 32] = 32'hcafe;
         stage_command(command);

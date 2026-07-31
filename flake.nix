@@ -177,6 +177,7 @@
             ./hw/CMakeLists.txt
             ./hw/floorplans
             ./hw/src/abi
+            ./hw/src/control
             ./hw/src/shell
             ./hw/src/app/service
           ];
@@ -420,10 +421,13 @@
             root="$(git rev-parse --show-toplevel)"
             clang-format -i \
               "$root/include/qshell/abi.hpp" \
+              "$root/include/qshell/control.hpp" \
               "$root/include/qshell/reference_model.hpp" \
               "$root/src/abi.cpp" \
+              "$root/src/control.cpp" \
               "$root/src/reference_model.cpp" \
               "$root/tests/abi_v2_test.cpp" \
+              "$root/tests/control_test.cpp" \
               "$root/tests/reference_model_test.cpp"
           '';
         };
@@ -522,6 +526,42 @@
               touch "$out"
             '';
 
+        controlSystemVerilogCheck =
+          pkgs.runCommand "qshell-control-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_round_router.sv
+                  ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/tests/qshell_control_test_pkg.sv
+                  ./hw/tests/qshell_control_target_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/tests/qshell_control_test_pkg.sv" \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_round_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
+                "$src/hw/tests/qshell_control_target_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         qs0FormattingCheck =
           pkgs.runCommand "qshell-qs0-formatting-check"
             {
@@ -531,9 +571,12 @@
                 fileset = lib.fileset.unions [
                   ./include/qshell/abi.hpp
                   ./include/qshell/reference_model.hpp
+                  ./include/qshell/control.hpp
                   ./src/abi.cpp
+                  ./src/control.cpp
                   ./src/reference_model.cpp
                   ./tests/abi_v2_test.cpp
+                  ./tests/control_test.cpp
                   ./tests/reference_model_test.cpp
                 ];
               };
@@ -667,6 +710,7 @@
           coyote-resident-control-render = coyoteSourceChecks.renderContract;
           coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
           coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
+          qshell-control-systemverilog = controlSystemVerilogCheck;
         }
         // lib.optionalAttrs isX86_64 {
           two-stage-package-api = twoStagePackageApiCheck;
@@ -685,10 +729,13 @@
             serviceName = "qshell-pass-through";
             serviceAbi = "1";
             recordAbi = 1;
+            controlPayloadAbi = 2;
             coyoteExternalServiceInterface = 1;
+            coyoteResidentControlInterface = 1;
+            controlAbi = "qshell-control-v1";
             hostStreams = 1;
             peerStreams = false;
-            serviceMmio = false;
+            serviceMmio = true;
           };
           shellPackages = qshellShells;
         };

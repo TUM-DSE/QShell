@@ -12,8 +12,9 @@ find_package(CoyoteHW REQUIRED)
 project(qshell-fpga)
 message("*** QShell resident pass-through service with loopback vFPGA ***")
 
-# The MVP uses one aggregate host stream and one reconfigurable application.
-# Card memory, networking (including peer streams), and service MMIO are absent.
+# The resident service uses one aggregate host stream, one privileged control
+# target, and one reconfigurable application. Card memory and networking
+# (including peer streams) remain absent.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
 set(EN_MEM 0)
@@ -43,8 +44,10 @@ if(NOT BUILD_APP)
         NAME qshell-pass-through
         TOP qshell_dynamic_service
         ABI 1
+        CONTROL_ABI qshell-control-v1
         SOURCES
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/00_qshell_pkg.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_round_router.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"

@@ -1,0 +1,412 @@
+`timescale 1ns / 1ps
+
+import lynxTypes::*;
+
+module tb;
+    `include "qshell_abi_generated.svh"
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #5 aclk = ~aclk;
+
+    AXI4L control(aclk, aresetn);
+    AXI4S axis_host_in_shell[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_in_user[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_out_user[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_out_shell[N_REGIONS](aclk, aresetn);
+    logic [511:0] command;
+    logic [511:0] response;
+    logic [63:0] value;
+
+    qshell_dynamic_service dut (
+        .s_axi_ctrl(control),
+        .s_axis_host_in(axis_host_in_shell),
+        .m_axis_host_in(axis_host_in_user),
+        .s_axis_host_out(axis_host_out_user),
+        .m_axis_host_out(axis_host_out_shell),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+    task automatic send_aw(input logic [63:0] address);
+        @(negedge aclk);
+        control.awaddr = address;
+        control.awprot = 3'b000;
+        control.awvalid = 1'b1;
+        while (!control.awready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.awvalid = 1'b0;
+    endtask
+
+    task automatic send_w(input logic [63:0] data, input logic [7:0] strb);
+        @(negedge aclk);
+        control.wdata = data;
+        control.wstrb = strb;
+        control.wvalid = 1'b1;
+        while (!control.wready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.wvalid = 1'b0;
+    endtask
+
+    task automatic write64(
+        input logic [63:0] address,
+        input logic [63:0] data,
+        input logic [7:0] strb,
+        input logic address_first,
+        input logic [1:0] expected_resp
+    );
+        if (address_first) begin
+            send_aw(address);
+            send_w(data, strb);
+        end else begin
+            send_w(data, strb);
+            send_aw(address);
+        end
+        @(negedge aclk);
+        control.bready = 1'b1;
+        while (!control.bvalid) @(negedge aclk);
+        if (control.bresp !== expected_resp)
+            $fatal(1, "write response mismatch at %h: got %0b expected %0b",
+                   address, control.bresp, expected_resp);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 1'b0;
+    endtask
+
+    task automatic read64(
+        input logic [63:0] address,
+        input logic [1:0] expected_resp,
+        output logic [63:0] data
+    );
+        @(negedge aclk);
+        control.araddr = address;
+        control.arprot = 3'b000;
+        control.arvalid = 1'b1;
+        while (!control.arready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.arvalid = 1'b0;
+        control.rready = 1'b1;
+        while (!control.rvalid) @(negedge aclk);
+        data = control.rdata;
+        if (control.rresp !== expected_resp)
+            $fatal(1, "read response mismatch at %h: got %0b expected %0b",
+                   address, control.rresp, expected_resp);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.rready = 1'b0;
+    endtask
+
+    task automatic stage_command(input logic [511:0] payload);
+        for (int word_index = 0; word_index < 8; word_index++)
+            write64(64'h100 + word_index * 8,
+                    payload[word_index * 64 +: 64], 8'hff,
+                    word_index[0], 2'b00);
+    endtask
+
+    task automatic submit_command(input logic [15:0] bytes);
+        write64(64'h018, 64'h8000_0000_0000_0000 | bytes,
+                8'hff, 1'b1, 2'b00);
+        do begin
+            read64(64'h010, 2'b00, value);
+        end while (!value[2]);
+    endtask
+
+    task automatic read_response;
+        for (int word_index = 0; word_index < 8; word_index++) begin
+            read64(64'h180 + word_index * 8, 2'b00, value);
+            response[word_index * 64 +: 64] = value;
+        end
+    endtask
+
+    task automatic acknowledge(input logic [31:0] request_id,
+                               input logic [1:0] expected_resp);
+        write64(64'h020, 64'h8000_0000_0000_0000 | request_id,
+                8'hff, 1'b0, expected_resp);
+    endtask
+
+    task automatic exercise_ingress_stream;
+        for (int beat = 0; beat < 16; beat++) begin
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = 512'h1000 + beat;
+            axis_host_in_shell[0].tkeep = '1;
+            axis_host_in_shell[0].tlast = beat == 15;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            axis_host_in_user[0].tready = 1'b0;
+            repeat (beat % 3) @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b1;
+            #1;
+            if (axis_host_in_user[0].tdata !== 512'h1000 + beat ||
+                !axis_host_in_user[0].tvalid ||
+                axis_host_in_user[0].tlast !== (beat == 15))
+                $fatal(1, "ingress stream changed during control traffic");
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            axis_host_in_user[0].tready = 1'b0;
+        end
+    endtask
+
+    task automatic exercise_egress_stream;
+        for (int beat = 0; beat < 16; beat++) begin
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = 512'h2000 + beat;
+            axis_host_out_user[0].tkeep = '1;
+            axis_host_out_user[0].tlast = beat == 15;
+            axis_host_out_user[0].tvalid = 1'b1;
+            axis_host_out_shell[0].tready = 1'b0;
+            repeat ((beat + 1) % 3) @(negedge aclk);
+            axis_host_out_shell[0].tready = 1'b1;
+            #1;
+            if (axis_host_out_shell[0].tdata !== 512'h2000 + beat ||
+                !axis_host_out_shell[0].tvalid ||
+                axis_host_out_shell[0].tlast !== (beat == 15))
+                $fatal(1, "egress stream changed during control traffic");
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+            axis_host_out_shell[0].tready = 1'b0;
+        end
+    endtask
+
+    task automatic initialize_command(
+        input logic [15:0] opcode,
+        input logic [31:0] request_id,
+        input logic [15:0] body_bytes
+    );
+        command = '0;
+        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+    endtask
+
+    initial begin
+        control.araddr = '0;
+        control.arprot = '0;
+        control.arqos = '0;
+        control.arregion = '0;
+        control.arvalid = 1'b0;
+        control.awaddr = '0;
+        control.awprot = '0;
+        control.awqos = '0;
+        control.awregion = '0;
+        control.awvalid = 1'b0;
+        control.bready = 1'b0;
+        control.rready = 1'b0;
+        control.wdata = '0;
+        control.wstrb = '0;
+        control.wvalid = 1'b0;
+        response = '0;
+        axis_host_in_shell[0].tdata = '0;
+        axis_host_in_shell[0].tkeep = '0;
+        axis_host_in_shell[0].tlast = 1'b0;
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+        axis_host_out_user[0].tdata = '0;
+        axis_host_out_user[0].tkeep = '0;
+        axis_host_out_user[0].tlast = 1'b0;
+        axis_host_out_user[0].tvalid = 1'b0;
+        axis_host_out_shell[0].tready = 1'b0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+        repeat (2) @(posedge aclk);
+
+        read64(64'h000, 2'b00, value);
+        if (value != 64'h0000_0000_3143_5351)
+            $fatal(1, "control identity mismatch");
+        read64(64'h008, 2'b00, value);
+        if (value[15:0] != 16'd1 || value[31:16] != 16'd64 ||
+            value[47:32] != 16'd64)
+            $fatal(1, "control version/dimensions mismatch");
+
+        // Interrupted staging must not change live state.
+        write64(64'h100, 64'hdead_beef, 8'h0f, 1'b1, 2'b00);
+        read64(64'h010, 2'b00, value);
+        if (value[5] || value[1:0] != 2'd0)
+            $fatal(1, "interrupted command became visible");
+
+        // Install one complete route atomically.
+        initialize_command(16'd1, 32'h11, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = 32'h5;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'h7;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h8;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'h10;
+        fork
+            begin
+                stage_command(command);
+                submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+            end
+            exercise_ingress_stream();
+            exercise_egress_stream();
+        join
+
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 60 || value[63:32] != 32'h11)
+            $fatal(1, "install response info mismatch: %h", value);
+        read_response();
+        if (response[QSHELL_V2_CONTROL_HEADER_FLAGS_LSB +: 16] != 16'h1 ||
+            response[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'h11 ||
+            response[128 +: 352] != command[128 +: 352])
+            $fatal(1, "install response/readback mismatch");
+        read64(64'h030, 2'b00, value);
+        if (value != {32'h7, 32'hcafe})
+            $fatal(1, "route was not committed atomically");
+
+        // DONE owns the mailbox until a matching acknowledgement.
+        write64(64'h100, 64'h0, 8'hff, 1'b0, 2'b10);
+        acknowledge(32'h12, 2'b10);
+        read64(64'h010, 2'b00, value);
+        if (!value[2])
+            $fatal(1, "mismatched acknowledgement released response");
+        acknowledge(32'h11, 2'b00);
+
+        // Readback uses a separate typed command and returns the exact object.
+        initialize_command(16'd4, 32'h12, QSHELL_V2_READ_ROUTE_V1_BYTES);
+        command[128 +: 32] = 32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_READ_ROUTE_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 60 || value[63:32] != 32'h12)
+            $fatal(1, "read-route response info mismatch");
+        read_response();
+        if (response[128 +: 352] != dut.inst_control_target.route_live)
+            $fatal(1, "read-route returned incoherent state");
+        acknowledge(32'h12, 2'b00);
+
+        // An invalid typed replacement fails closed and preserves the live route.
+        initialize_command(16'd1, 32'h13, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h1;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h2;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h1;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'h1;
+        // initial_route_version remains zero
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd4)
+            $fatal(1, "malformed route did not report invalid body");
+        read64(64'h030, 2'b00, value);
+        if (value != {32'h7, 32'hcafe})
+            $fatal(1, "malformed route changed live state");
+        acknowledge(32'h13, 2'b00);
+
+        // Snapshot words are latched coherently under one generation.
+        initialize_command(16'd32, 32'h14, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 48)
+            $fatal(1, "snapshot response info mismatch");
+        read_response();
+        if (response[128 +: 32] != 32'd1 ||
+            response[192 +: 64] == 64'd0 ||
+            response[256 +: 64] == 64'd0)
+            $fatal(1, "snapshot counters/generation mismatch");
+        acknowledge(32'h14, 2'b00);
+
+        // Service-state updates are typed and cannot silently replace a
+        // differently keyed object in the single QS1 slot.
+        initialize_command(16'd16, 32'h15, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = 32'h30;
+        command[160 +: 8] = 8'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 24)
+            $fatal(1, "service-state response mismatch");
+        acknowledge(32'h15, 2'b00);
+
+        initialize_command(16'd16, 32'h16, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = 32'h31;
+        command[160 +: 8] = 8'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "different service key did not conflict");
+        acknowledge(32'h16, 2'b00);
+
+        // Quiesce and coherent typed status are independent of stream flow.
+        initialize_command(16'd34, 32'h17, QSHELL_V2_SET_QUIESCE_V1_BYTES);
+        command[128 +: 8] = 8'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SET_QUIESCE_V1_BYTES);
+        acknowledge(32'h17, 2'b00);
+        read64(64'h010, 2'b00, value);
+        if (!value[3])
+            $fatal(1, "quiesce state was not committed");
+
+        initialize_command(16'd33, 32'h18, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read_response();
+        if (response[128 + 32 +: 8] != 8'd1 ||
+            response[128 + 40 +: 8] != 8'd1 ||
+            response[128 + 48 +: 8] != 8'd1 ||
+            response[128 + 64 +: 32] != 32'd1)
+            $fatal(1, "typed control status was not coherent");
+        acknowledge(32'h18, 2'b00);
+
+        // Framing and unsupported-opcode errors leave all live objects intact.
+        initialize_command(16'd33, 32'h19, 16'd0);
+        command[QSHELL_V2_CONTROL_HEADER_RESERVED_LSB +: 32] = 32'd1;
+        stage_command(command);
+        submit_command(16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd2)
+            $fatal(1, "malformed header did not fail closed");
+        acknowledge(32'h19, 2'b00);
+
+        initialize_command(16'h7777, 32'h1a, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd3)
+            $fatal(1, "unsupported opcode did not report its typed error");
+        acknowledge(32'h1a, 2'b00);
+        read64(64'h010, 2'b00, value);
+        if (!value[5] || !value[6] || !value[3])
+            $fatal(1, "control errors changed live state");
+
+        // Software reset clears volatile live and staged state and advances
+        // the epoch exposed in both the response and direct status register.
+        initialize_command(16'd255, 32'h1b, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read_response();
+        if (response[128 +: 32] != 32'd1)
+            $fatal(1, "reset response generation mismatch");
+        acknowledge(32'h1b, 2'b00);
+        read64(64'h010, 2'b00, value);
+        if (value[6:3] != 4'd0 || value[63:32] != 32'd1)
+            $fatal(1, "reset did not clear state or advance generation");
+        read64(64'h100, 2'b00, value);
+        if (value != 64'd0)
+            $fatal(1, "reset did not clear staged command state");
+
+        // Unmapped accesses fail rather than aliasing state.
+        read64(64'h080, 2'b10, value);
+        write64(64'h080, 64'h0, 8'hff, 1'b1, 2'b10);
+
+        $display("qshell_control_target_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #100000;
+        $fatal(1, "timeout");
+    end
+endmodule

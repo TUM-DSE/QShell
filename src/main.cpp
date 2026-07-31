@@ -1,4 +1,5 @@
 #include "qshell/qshell.hpp"
+#include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 
 #include <boost/program_options.hpp>
@@ -121,10 +122,120 @@ int raw_roundtrip(int argc, char** argv) {
   return 0;
 }
 
+int route_install(int argc, char** argv) {
+  namespace po = boost::program_options;
+  qshell::abi_v2::install_route_body route;
+  std::uint32_t device = 0;
+  std::uint32_t timeout_ms = 100;
+
+  po::options_description opts("qshell route-install options");
+  opts.add_options()
+      ("help,h", "show help")
+      ("capability", po::value<std::uint32_t>(&route.capability_id)->required(), "route capability id")
+      ("context", po::value<std::uint32_t>(&route.context_id)->required(), "context id")
+      ("source", po::value<std::uint32_t>(&route.source_endpoint_id)->required(), "source endpoint id")
+      ("decoder", po::value<std::uint32_t>(&route.decoder_endpoint_id)->required(), "decoder endpoint id")
+      ("correction", po::value<std::uint32_t>(&route.correction_endpoint_id)->required(), "correction endpoint id")
+      ("syndrome-schema", po::value<std::uint32_t>(&route.syndrome_schema_id)->required(), "syndrome schema id")
+      ("correction-schema", po::value<std::uint32_t>(&route.correction_schema_id)->required(), "correction schema id")
+      ("initial-round", po::value<std::uint32_t>(&route.initial_round_id)->default_value(0), "initial round id")
+      ("initial-version", po::value<std::uint32_t>(&route.initial_route_version)->required(), "initial nonzero route version")
+      ("output-window", po::value<std::uint32_t>(&route.output_window_rounds)->default_value(0), "retained output window in rounds")
+      ("queue-limit", po::value<std::uint32_t>(&route.queue_limit_records)->required(), "route queue limit in records")
+      ("device", po::value<std::uint32_t>(&device)->default_value(0), "physical FPGA device")
+      ("timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(100), "control timeout in milliseconds");
+
+  po::variables_map vm;
+  po::store(po::parse_command_line(argc, argv, opts), vm);
+  if (vm.count("help")) {
+    std::cout << opts << '\n';
+    return 0;
+  }
+  po::notify(vm);
+
+  qshell::coyote_control_io io(device);
+  qshell::control_client client(io, std::chrono::milliseconds(timeout_ms));
+  const auto committed = client.install_route(route);
+  std::cout << "installed capability=" << committed.capability_id
+            << " context=" << committed.context_id
+            << " decoder=" << committed.decoder_endpoint_id
+            << " version=" << committed.initial_route_version << '\n';
+  return 0;
+}
+
+int route_read(int argc, char** argv) {
+  namespace po = boost::program_options;
+  std::uint32_t capability = 0;
+  std::uint32_t device = 0;
+  std::uint32_t timeout_ms = 100;
+
+  po::options_description opts("qshell route-read options");
+  opts.add_options()
+      ("help,h", "show help")
+      ("capability", po::value<std::uint32_t>(&capability)->required(), "route capability id")
+      ("device", po::value<std::uint32_t>(&device)->default_value(0), "physical FPGA device")
+      ("timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(100), "control timeout in milliseconds");
+
+  po::variables_map vm;
+  po::store(po::parse_command_line(argc, argv, opts), vm);
+  if (vm.count("help")) {
+    std::cout << opts << '\n';
+    return 0;
+  }
+  po::notify(vm);
+
+  qshell::coyote_control_io io(device);
+  qshell::control_client client(io, std::chrono::milliseconds(timeout_ms));
+  const auto route = client.read_route(capability);
+  std::cout << "capability=" << route.capability_id
+            << " context=" << route.context_id
+            << " source=" << route.source_endpoint_id
+            << " decoder=" << route.decoder_endpoint_id
+            << " correction=" << route.correction_endpoint_id
+            << " syndrome_schema=" << route.syndrome_schema_id
+            << " correction_schema=" << route.correction_schema_id
+            << " initial_round=" << route.initial_round_id
+            << " version=" << route.initial_route_version
+            << " output_window=" << route.output_window_rounds
+            << " queue_limit=" << route.queue_limit_records << '\n';
+  return 0;
+}
+
+int control_status(int argc, char** argv) {
+  namespace po = boost::program_options;
+  std::uint32_t device = 0;
+  std::uint32_t timeout_ms = 100;
+  po::options_description opts("qshell control-status options");
+  opts.add_options()
+      ("help,h", "show help")
+      ("device", po::value<std::uint32_t>(&device)->default_value(0), "physical FPGA device")
+      ("timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(100), "control timeout in milliseconds");
+  po::variables_map vm;
+  po::store(po::parse_command_line(argc, argv, opts), vm);
+  if (vm.count("help")) {
+    std::cout << opts << '\n';
+    return 0;
+  }
+  po::notify(vm);
+  qshell::coyote_control_io io(device);
+  qshell::control_client client(io, std::chrono::milliseconds(timeout_ms));
+  const auto status = client.status();
+  std::cout << "reset_generation=" << status.reset_generation
+            << " route_valid=" << status.route_valid
+            << " service_state_valid=" << status.service_state_valid
+            << " quiesced=" << status.quiesced
+            << " faulted=" << status.faulted
+            << " snapshot_generation=" << status.snapshot_generation << '\n';
+  return 0;
+}
+
 void print_top_level_help() {
   std::cout << "QShell host CLI\n\n"
             << "Commands:\n"
             << "  raw-roundtrip   send one opaque QShell record through Coyote\n"
+            << "  route-install   atomically install one typed resident route\n"
+            << "  route-read      read one committed resident route\n"
+            << "  control-status  read coherent resident control status\n"
             << "  help            show this help\n";
 }
 
@@ -140,6 +251,15 @@ int main(int argc, char** argv) {
     const std::string command = argv[1];
     if (command == "raw-roundtrip") {
       return raw_roundtrip(argc - 1, argv + 1);
+    }
+    if (command == "route-install") {
+      return route_install(argc - 1, argv + 1);
+    }
+    if (command == "route-read") {
+      return route_read(argc - 1, argv + 1);
+    }
+    if (command == "control-status") {
+      return control_status(argc - 1, argv + 1);
     }
 
     throw std::runtime_error("unknown command: " + command);

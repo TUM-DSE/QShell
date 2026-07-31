@@ -45,8 +45,12 @@
     "install_route": 1,
     "stage_route": 2,
     "remove_route": 3,
+    "read_route": 4,
     "set_service_state": 16,
+    "read_service_state": 17,
     "snapshot_counters": 32,
+    "get_control_status": 33,
+    "set_quiesce": 34,
     "reset_epoch": 255
   },
   "error_scopes": {
@@ -126,6 +130,12 @@
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
+    "read_route_v1": {
+      "bytes": 4,
+      "fields": [
+        {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
     "set_service_state_v1": {
       "bytes": 8,
       "fields": [
@@ -133,6 +143,47 @@
         {"name": "available", "offset": 4, "bytes": 1, "kind": "u8"},
         {"name": "quarantined", "offset": 5, "bytes": 1, "kind": "u8"},
         {"name": "reserved", "offset": 6, "bytes": 2, "kind": "u16"}
+      ]
+    },
+    "read_service_state_v1": {
+      "bytes": 4,
+      "fields": [
+        {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "set_quiesce_v1": {
+      "bytes": 8,
+      "fields": [
+        {"name": "quiesced", "offset": 0, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 1, "bytes": 7, "kind": "bytes"}
+      ]
+    },
+    "control_status_v1": {
+      "bytes": 16,
+      "fields": [
+        {"name": "reset_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "route_valid", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "service_state_valid", "offset": 5, "bytes": 1, "kind": "u8"},
+        {"name": "quiesced", "offset": 6, "bytes": 1, "kind": "u8"},
+        {"name": "faulted", "offset": 7, "bytes": 1, "kind": "u8"},
+        {"name": "snapshot_generation", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "reserved", "offset": 12, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "counter_snapshot_v1": {
+      "bytes": 32,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "reset_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "accepted_commands", "offset": 8, "bytes": 8, "kind": "u64"},
+        {"name": "rejected_commands", "offset": 16, "bytes": 8, "kind": "u64"},
+        {"name": "readback_commands", "offset": 24, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "reset_epoch_response_v1": {
+      "bytes": 4,
+      "fields": [
+        {"name": "reset_generation", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
     "error_payload": {

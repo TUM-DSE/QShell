@@ -71,9 +71,13 @@ Bodies are versioned per opcode. Command body version 1 is machine-described in 
 | install route | capability, context, source, decoder, correction endpoint, syndrome schema, correction schema, initial round, initial nonzero version, output-window rounds, and route queue-limit records (eleven u32 fields) |
 | stage route | capability and new decoder endpoint (two u32 fields) |
 | remove route | capability (u32) |
+| read route | capability (u32); response returns the complete install-route body |
 | set service state | endpoint (u32), available (u8 boolean), quarantined (u8 boolean), reserved zero (u16) |
-| snapshot counters | empty request body; the versioned response body is defined with the counter milestone |
-| reset epoch | empty body |
+| read service state | endpoint (u32); response returns the complete service-state body |
+| snapshot counters | empty request; response returns snapshot/reset generations and accepted, rejected, and readback counters |
+| get control status | empty request; response returns reset generation, validity/quiesce/fault state, and snapshot generation |
+| set quiesce | boolean byte followed by seven reserved-zero bytes |
+| reset epoch | empty request; response returns the new reset generation |
 
 A command is atomic: malformed/unsupported commands do not partially change model or hardware state. Queue limits must be nonzero; retention windows may be zero, and both bounds remain below 2^31. Snapshot response evolution may append counters only under a new body version.
 

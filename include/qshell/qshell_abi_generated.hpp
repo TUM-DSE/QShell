@@ -21,8 +21,12 @@ enum class control_opcode : std::uint16_t {
   install_route = 1,
   stage_route = 2,
   remove_route = 3,
+  read_route = 4,
   set_service_state = 16,
+  read_service_state = 17,
   snapshot_counters = 32,
+  get_control_status = 33,
+  set_quiesce = 34,
   reset_epoch = 255,
 };
 
@@ -130,6 +134,11 @@ namespace remove_route_v1_offset {
 inline constexpr std::size_t capability_id = 0;
 } // namespace remove_route_v1_offset
 
+inline constexpr std::size_t read_route_v1_bytes = 4;
+namespace read_route_v1_offset {
+inline constexpr std::size_t capability_id = 0;
+} // namespace read_route_v1_offset
+
 inline constexpr std::size_t set_service_state_v1_bytes = 8;
 namespace set_service_state_v1_offset {
 inline constexpr std::size_t endpoint_id = 0;
@@ -137,6 +146,42 @@ inline constexpr std::size_t available = 4;
 inline constexpr std::size_t quarantined = 5;
 inline constexpr std::size_t reserved = 6;
 } // namespace set_service_state_v1_offset
+
+inline constexpr std::size_t read_service_state_v1_bytes = 4;
+namespace read_service_state_v1_offset {
+inline constexpr std::size_t endpoint_id = 0;
+} // namespace read_service_state_v1_offset
+
+inline constexpr std::size_t set_quiesce_v1_bytes = 8;
+namespace set_quiesce_v1_offset {
+inline constexpr std::size_t quiesced = 0;
+inline constexpr std::size_t reserved = 1;
+} // namespace set_quiesce_v1_offset
+
+inline constexpr std::size_t control_status_v1_bytes = 16;
+namespace control_status_v1_offset {
+inline constexpr std::size_t reset_generation = 0;
+inline constexpr std::size_t route_valid = 4;
+inline constexpr std::size_t service_state_valid = 5;
+inline constexpr std::size_t quiesced = 6;
+inline constexpr std::size_t faulted = 7;
+inline constexpr std::size_t snapshot_generation = 8;
+inline constexpr std::size_t reserved = 12;
+} // namespace control_status_v1_offset
+
+inline constexpr std::size_t counter_snapshot_v1_bytes = 32;
+namespace counter_snapshot_v1_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t reset_generation = 4;
+inline constexpr std::size_t accepted_commands = 8;
+inline constexpr std::size_t rejected_commands = 16;
+inline constexpr std::size_t readback_commands = 24;
+} // namespace counter_snapshot_v1_offset
+
+inline constexpr std::size_t reset_epoch_response_v1_bytes = 4;
+namespace reset_epoch_response_v1_offset {
+inline constexpr std::size_t reset_generation = 0;
+} // namespace reset_epoch_response_v1_offset
 
 inline constexpr std::size_t error_payload_bytes = 24;
 namespace error_payload_offset {

@@ -1,0 +1,125 @@
+#pragma once
+
+#include "qshell/abi.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <vector>
+
+namespace qshell {
+
+inline constexpr std::uint64_t control_magic = 0x0000000031435351ull;
+inline constexpr std::uint16_t control_abi_version = 1;
+inline constexpr std::size_t control_command_bytes = 64;
+inline constexpr std::size_t control_response_bytes = 64;
+
+namespace control_register {
+inline constexpr std::uint32_t magic = 0x000;
+inline constexpr std::uint32_t version = 0x008;
+inline constexpr std::uint32_t status = 0x010;
+inline constexpr std::uint32_t doorbell = 0x018;
+inline constexpr std::uint32_t acknowledge = 0x020;
+inline constexpr std::uint32_t response_info = 0x028;
+inline constexpr std::uint32_t live_route = 0x030;
+inline constexpr std::uint32_t snapshot_generation = 0x038;
+inline constexpr std::uint32_t command_base = 0x100;
+inline constexpr std::uint32_t response_base = 0x180;
+} // namespace control_register
+
+enum class control_result : std::uint16_t {
+  success = 0,
+  malformed = 2,
+  unsupported = 3,
+  invalid_body = 4,
+  not_found = 5,
+  conflict = 6,
+};
+
+enum class control_transfer_kind { read, write };
+
+struct control_transfer {
+  control_transfer_kind kind = control_transfer_kind::read;
+  std::uint32_t offset = 0;
+  std::uint64_t value = 0;
+};
+
+class control_io {
+public:
+  virtual ~control_io() = default;
+  virtual void transact(std::vector<control_transfer> &transfers) = 0;
+};
+
+class coyote_control_io final : public control_io {
+public:
+  explicit coyote_control_io(std::uint32_t device = 0);
+  ~coyote_control_io() override;
+
+  coyote_control_io(const coyote_control_io &) = delete;
+  coyote_control_io &operator=(const coyote_control_io &) = delete;
+
+  void transact(std::vector<control_transfer> &transfers) override;
+
+private:
+  class implementation;
+  std::unique_ptr<implementation> implementation_;
+};
+
+class control_error : public std::runtime_error {
+public:
+  control_error(control_result result, const std::string &message);
+  control_result result() const noexcept { return result_; }
+
+private:
+  control_result result_;
+};
+
+struct control_status {
+  std::uint32_t reset_generation = 0;
+  bool route_valid = false;
+  bool service_state_valid = false;
+  bool quiesced = false;
+  bool faulted = false;
+  std::uint32_t snapshot_generation = 0;
+};
+
+struct counter_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t reset_generation = 0;
+  std::uint64_t accepted_commands = 0;
+  std::uint64_t rejected_commands = 0;
+  std::uint64_t readback_commands = 0;
+};
+
+class control_client {
+public:
+  explicit control_client(control_io &io, std::chrono::milliseconds timeout =
+                                              std::chrono::milliseconds(100));
+
+  abi_v2::install_route_body
+  install_route(const abi_v2::install_route_body &route);
+  abi_v2::install_route_body read_route(std::uint32_t capability_id);
+  void remove_route(std::uint32_t capability_id);
+
+  abi_v2::set_service_state_body
+  set_service_state(const abi_v2::set_service_state_body &state);
+  abi_v2::set_service_state_body read_service_state(std::uint32_t endpoint_id);
+
+  counter_snapshot snapshot_counters();
+  control_status status();
+  bool set_quiesced(bool value);
+  std::uint32_t reset_epoch();
+
+private:
+  control_io &io_;
+  std::chrono::milliseconds timeout_;
+  std::uint32_t next_request_id_ = 1;
+  std::mutex mutex_;
+
+  std::vector<std::uint8_t> execute(abi_v2::control_opcode opcode,
+                                    const std::vector<std::uint8_t> &body);
+};
+
+} // namespace qshell

@@ -1,0 +1,373 @@
+#include "qshell/control.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include <optional>
+
+namespace {
+
+void append_u32(std::vector<std::uint8_t> &bytes, std::uint32_t value) {
+  for (std::size_t i = 0; i < 4; ++i) {
+    bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+  }
+}
+
+void append_u64(std::vector<std::uint8_t> &bytes, std::uint64_t value) {
+  for (std::size_t i = 0; i < 8; ++i) {
+    bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+  }
+}
+
+std::uint32_t read_u32(const std::vector<std::uint8_t> &bytes,
+                       std::size_t offset) {
+  std::uint32_t value = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    value |= static_cast<std::uint32_t>(bytes.at(offset + i)) << (i * 8);
+  }
+  return value;
+}
+
+class mock_control_io final : public qshell::control_io {
+public:
+  bool good_identity = true;
+  bool force_busy = false;
+  bool stall_response = false;
+
+  void transact(std::vector<qshell::control_transfer> &transfers) override {
+    for (auto &transfer : transfers) {
+      if (transfer.kind == qshell::control_transfer_kind::read) {
+        transfer.value = read(transfer.offset);
+      } else {
+        write(transfer.offset, transfer.value);
+      }
+    }
+  }
+
+private:
+  std::array<std::uint8_t, qshell::control_command_bytes> command_{};
+  std::array<std::uint8_t, qshell::control_response_bytes> response_{};
+  std::optional<qshell::abi_v2::install_route_body> route_;
+  std::optional<qshell::abi_v2::set_service_state_body> service_state_;
+  bool quiesced_ = false;
+  std::uint32_t reset_generation_ = 0;
+  std::uint32_t snapshot_generation_ = 0;
+  std::uint64_t accepted_ = 0;
+  std::uint64_t rejected_ = 0;
+  std::uint64_t readbacks_ = 0;
+  std::uint16_t response_result_ = 0;
+  std::uint16_t response_bytes_ = 0;
+  std::uint32_t response_request_id_ = 0;
+  std::uint8_t state_ = 0;
+
+  template <typename ByteArray>
+  static std::uint64_t load_word(const ByteArray &bytes, std::size_t offset) {
+    std::uint64_t value = 0;
+    for (std::size_t i = 0; i < 8; ++i) {
+      value |= static_cast<std::uint64_t>(bytes.at(offset + i)) << (i * 8);
+    }
+    return value;
+  }
+
+  template <typename ByteArray>
+  static void store_word(ByteArray &bytes, std::size_t offset,
+                         std::uint64_t value) {
+    for (std::size_t i = 0; i < 8; ++i) {
+      bytes.at(offset + i) = static_cast<std::uint8_t>(value >> (i * 8));
+    }
+  }
+
+  std::uint64_t read(std::uint32_t offset) const {
+    if (offset == qshell::control_register::magic) {
+      return good_identity ? qshell::control_magic : 0;
+    }
+    if (offset == qshell::control_register::version) {
+      return (1ull << 56) | (1ull << 48) |
+             (qshell::control_response_bytes << 32) |
+             (qshell::control_command_bytes << 16) |
+             qshell::control_abi_version;
+    }
+    if (offset == qshell::control_register::status) {
+      const auto reported_state = force_busy ? 1u : state_;
+      return reported_state | (reported_state == 2 ? (1ull << 2) : 0) |
+             (quiesced_ ? (1ull << 3) : 0) | (route_ ? (1ull << 5) : 0) |
+             (service_state_ ? (1ull << 6) : 0) |
+             (static_cast<std::uint64_t>(reset_generation_) << 32);
+    }
+    if (offset == qshell::control_register::response_info) {
+      return (static_cast<std::uint64_t>(response_request_id_) << 32) |
+             (static_cast<std::uint64_t>(response_bytes_) << 16) |
+             response_result_;
+    }
+    if (offset >= qshell::control_register::response_base &&
+        offset < qshell::control_register::response_base +
+                     qshell::control_response_bytes) {
+      return load_word(response_,
+                       offset - qshell::control_register::response_base);
+    }
+    throw std::runtime_error("mock read from unmapped register");
+  }
+
+  void write(std::uint32_t offset, std::uint64_t value) {
+    if (offset >= qshell::control_register::command_base &&
+        offset < qshell::control_register::command_base +
+                     qshell::control_command_bytes) {
+      if (state_ != 0) {
+        throw std::runtime_error("mock staging while busy");
+      }
+      store_word(command_, offset - qshell::control_register::command_base,
+                 value);
+      return;
+    }
+    if (offset == qshell::control_register::doorbell) {
+      if (stall_response) {
+        state_ = 1;
+      } else {
+        execute(static_cast<std::size_t>(value & 0xffffu));
+      }
+      return;
+    }
+    if (offset == qshell::control_register::acknowledge) {
+      if (state_ != 2 ||
+          static_cast<std::uint32_t>(value) != response_request_id_) {
+        throw std::runtime_error("mock acknowledgement mismatch");
+      }
+      state_ = 0;
+      response_.fill(0);
+      return;
+    }
+    throw std::runtime_error("mock write to unmapped register");
+  }
+
+  void respond(qshell::abi_v2::control_opcode opcode, std::uint32_t request_id,
+               qshell::control_result result,
+               const std::vector<std::uint8_t> &body) {
+    qshell::abi_v2::control_header header;
+    header.opcode = opcode;
+    header.flags = qshell::abi_v2::control_flag_response;
+    header.request_id = request_id;
+    header.body_version = 1;
+    header.body_bytes = static_cast<std::uint16_t>(body.size());
+    const auto payload = qshell::abi_v2::encode_control_payload(header, body);
+    response_.fill(0);
+    std::copy(payload.begin(), payload.end(), response_.begin());
+    response_result_ = static_cast<std::uint16_t>(result);
+    response_bytes_ = static_cast<std::uint16_t>(payload.size());
+    response_request_id_ = request_id;
+    state_ = 2;
+    if (result == qshell::control_result::success) {
+      ++accepted_;
+    } else {
+      ++rejected_;
+    }
+  }
+
+  void execute(std::size_t command_bytes) {
+    std::vector<std::uint8_t> payload(command_.begin(),
+                                      command_.begin() + command_bytes);
+    const auto header = qshell::abi_v2::decode_control_header(payload);
+    std::vector<std::uint8_t> body(
+        payload.begin() + qshell::abi_v2::control_header_bytes, payload.end());
+    using opcode = qshell::abi_v2::control_opcode;
+    switch (header.opcode) {
+    case opcode::install_route: {
+      if (route_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        route_ = qshell::abi_v2::decode_install_route_body(body);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_install_route_body(*route_));
+      }
+      break;
+    }
+    case opcode::read_route: {
+      const auto key = read_u32(body, 0);
+      if (!route_ || route_->capability_id != key) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        ++readbacks_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_install_route_body(*route_));
+      }
+      break;
+    }
+    case opcode::remove_route: {
+      const auto key =
+          qshell::abi_v2::decode_remove_route_body(body).capability_id;
+      if (!route_ || route_->capability_id != key) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        route_.reset();
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::set_service_state: {
+      const auto requested =
+          qshell::abi_v2::decode_set_service_state_body(body);
+      if (service_state_ &&
+          service_state_->endpoint_id != requested.endpoint_id) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        service_state_ = requested;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_set_service_state_body(*service_state_));
+      }
+      break;
+    }
+    case opcode::read_service_state: {
+      const auto endpoint = read_u32(body, 0);
+      if (!service_state_ || service_state_->endpoint_id != endpoint) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        ++readbacks_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_set_service_state_body(*service_state_));
+      }
+      break;
+    }
+    case opcode::snapshot_counters: {
+      ++snapshot_generation_;
+      ++readbacks_;
+      std::vector<std::uint8_t> result;
+      append_u32(result, snapshot_generation_);
+      append_u32(result, reset_generation_);
+      append_u64(result, accepted_ + 1);
+      append_u64(result, rejected_);
+      append_u64(result, readbacks_);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    case opcode::get_control_status: {
+      ++readbacks_;
+      std::vector<std::uint8_t> result;
+      append_u32(result, reset_generation_);
+      result.push_back(route_ ? 1 : 0);
+      result.push_back(service_state_ ? 1 : 0);
+      result.push_back(quiesced_ ? 1 : 0);
+      result.push_back(0);
+      append_u32(result, snapshot_generation_);
+      append_u32(result, 0);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    case opcode::set_quiesce:
+      quiesced_ = body.at(0) != 0;
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              body);
+      break;
+    case opcode::reset_epoch: {
+      route_.reset();
+      service_state_.reset();
+      quiesced_ = false;
+      ++reset_generation_;
+      std::vector<std::uint8_t> result;
+      append_u32(result, reset_generation_);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    default:
+      respond(header.opcode, header.request_id,
+              qshell::control_result::unsupported, {});
+    }
+  }
+};
+
+} // namespace
+
+int main() {
+  mock_control_io io;
+  qshell::control_client client(io);
+
+  qshell::abi_v2::install_route_body route;
+  route.capability_id = 0xcafe;
+  route.context_id = 0x10;
+  route.source_endpoint_id = 0x20;
+  route.decoder_endpoint_id = 0x30;
+  route.correction_endpoint_id = 0x40;
+  route.syndrome_schema_id = 0x10001;
+  route.correction_schema_id = 0x10002;
+  route.initial_round_id = 5;
+  route.initial_route_version = 7;
+  route.output_window_rounds = 8;
+  route.queue_limit_records = 16;
+
+  assert(client.install_route(route).capability_id == route.capability_id);
+  assert(client.read_route(route.capability_id).decoder_endpoint_id ==
+         route.decoder_endpoint_id);
+
+  qshell::abi_v2::set_service_state_body service{0x30, true, false};
+  assert(client.set_service_state(service).available);
+  assert(client.read_service_state(service.endpoint_id).endpoint_id ==
+         service.endpoint_id);
+
+  assert(client.set_quiesced(true));
+  const auto status = client.status();
+  assert(status.route_valid && status.service_state_valid && status.quiesced);
+  const auto snapshot = client.snapshot_counters();
+  assert(snapshot.snapshot_generation == 1);
+  assert(snapshot.accepted_commands >= 6);
+  assert(snapshot.readback_commands >= 3);
+
+  bool not_found = false;
+  try {
+    (void)client.read_route(0xdead);
+  } catch (const qshell::control_error &error) {
+    not_found = error.result() == qshell::control_result::not_found;
+  }
+  assert(not_found);
+
+  assert(client.reset_epoch() == 1);
+  assert(!client.status().route_valid);
+
+  mock_control_io bad_identity;
+  bad_identity.good_identity = false;
+  bool identity_rejected = false;
+  try {
+    qshell::control_client rejected(bad_identity);
+  } catch (const std::runtime_error &) {
+    identity_rejected = true;
+  }
+  assert(identity_rejected);
+
+  mock_control_io busy_io;
+  qshell::control_client busy_client(busy_io);
+  busy_io.force_busy = true;
+  bool busy_rejected = false;
+  try {
+    (void)busy_client.status();
+  } catch (const std::runtime_error &) {
+    busy_rejected = true;
+  }
+  assert(busy_rejected);
+
+  mock_control_io stalled_io;
+  qshell::control_client stalled_client(stalled_io,
+                                        std::chrono::milliseconds(0));
+  stalled_io.stall_response = true;
+  bool timeout_reported = false;
+  try {
+    (void)stalled_client.status();
+  } catch (const std::runtime_error &) {
+    timeout_reported = true;
+  }
+  assert(timeout_reported);
+
+  std::cout << "control_test: PASS\n";
+  return 0;
+}

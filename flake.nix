@@ -6,12 +6,12 @@
     flake-utils.url = "github:numtide/flake-utils";
 
     coyote = {
-      url = "github:taugoust/Coyote/63f4acb2c815bf8cdcd16432908cde3af7140cd6";
+      url = "github:taugoust/Coyote/fd92d56a2783e68c5e8a66ea79477b1976db6198";
       flake = false;
     };
 
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/36d0367875689569580e5a55925cbddcd9977562";
+      url = "github:TUM-DSE/coyote-nix/26f70417911774e51eaedd301c6adc2565444e12";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -61,6 +61,9 @@
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
           platforms = linuxSystems;
+        };
+        coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
+          inherit pkgs coyoteRoot;
         };
         mkApp = coyoteNix.lib.mkApp;
 
@@ -661,6 +664,9 @@
           abi-systemverilog = abiSystemVerilogCheck;
           decoder-contracts = decoderContractCheck;
           qs0-formatting = qs0FormattingCheck;
+          coyote-resident-control-render = coyoteSourceChecks.renderContract;
+          coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
+          coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
         }
         // lib.optionalAttrs isX86_64 {
           two-stage-package-api = twoStagePackageApiCheck;

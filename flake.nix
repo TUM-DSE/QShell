@@ -411,8 +411,8 @@
           '';
         };
 
-        formatQs0 = pkgs.writeShellApplication {
-          name = "format-qs0";
+        formatContracts = pkgs.writeShellApplication {
+          name = "format-contracts";
           runtimeInputs = [
             pkgs.clang-tools
             pkgs.git
@@ -511,17 +511,47 @@
                 root = ./.;
                 fileset = lib.fileset.unions [
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
-                  ./hw/src/abi/hdl/qshell_record_parser_v2.sv
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/abi/hdl/qshell_record_parser.sv
                   ./hw/tests/qshell_golden_fixtures.svh
-                  ./hw/tests/qshell_record_parser_v2_tb.sv
+                  ./hw/tests/qshell_record_parser_tb.sv
                 ];
               };
             }
             ''
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" -I"$src/hw/tests" \
-                "$src/hw/src/abi/hdl/qshell_record_parser_v2.sv" \
-                "$src/hw/tests/qshell_record_parser_v2_tb.sv"
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_parser.sv" \
+                "$src/hw/tests/qshell_record_parser_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
+        routeDispatcherSystemVerilogCheck =
+          pkgs.runCommand "qshell-route-dispatcher-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                  ./hw/tests/qshell_route_dispatcher_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
               touch "$out"
             '';
@@ -562,8 +592,8 @@
               touch "$out"
             '';
 
-        qs0FormattingCheck =
-          pkgs.runCommand "qshell-qs0-formatting-check"
+        contractFormattingCheck =
+          pkgs.runCommand "qshell-contract-formatting-check"
             {
               nativeBuildInputs = [ pkgs.clang-tools ];
               src = lib.fileset.toSource {
@@ -609,7 +639,7 @@
           default = qshellHost;
           qshell-host = qshellHost;
           update-generated-abi = updateGeneratedAbi;
-          format-qs0 = formatQs0;
+          format-contracts = formatContracts;
           vivado = tools.vivado;
           hw_server = tools.hw_server;
           vitis_hls = tools.vitis_hls;
@@ -647,10 +677,10 @@
             meta.description = "Regenerate checked QShell ABI constants and fixtures";
           };
 
-          format-qs0 = {
+          format-contracts = {
             type = "app";
-            program = "${formatQs0}/bin/format-qs0";
-            meta.description = "Format QS0 C++ sources with pinned clang-format";
+            program = "${formatContracts}/bin/format-contracts";
+            meta.description = "Format QShell contract sources with pinned clang-format";
           };
 
           program-cli = mkApp tools.program-cli "program-cli";
@@ -706,11 +736,12 @@
           abi-generated = abiGeneratedCheck;
           abi-systemverilog = abiSystemVerilogCheck;
           decoder-contracts = decoderContractCheck;
-          qs0-formatting = qs0FormattingCheck;
+          contract-formatting = contractFormattingCheck;
           coyote-resident-control-render = coyoteSourceChecks.renderContract;
           coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
           coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
           qshell-control-systemverilog = controlSystemVerilogCheck;
+          qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
         }
         // lib.optionalAttrs isX86_64 {
           two-stage-package-api = twoStagePackageApiCheck;

@@ -318,7 +318,7 @@ module tb;
         acknowledge(32'h14, 2'b00);
 
         // Service-state updates are typed and cannot silently replace a
-        // differently keyed object in the single QS1 slot.
+        // differently keyed object in the single control slot.
         initialize_command(16'd16, 32'h15, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
         command[128 +: 32] = 32'h30;
         command[160 +: 8] = 8'd1;

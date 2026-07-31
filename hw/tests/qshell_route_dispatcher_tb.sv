@@ -1,0 +1,425 @@
+`timescale 1ns / 1ps
+
+module tb;
+    `include "qshell_abi_generated.svh"
+
+    localparam logic [2:0] CFG_INSTALL = 3'd0;
+    localparam logic [2:0] CFG_STAGE = 3'd1;
+    localparam logic [2:0] CFG_REMOVE = 3'd2;
+    localparam logic [2:0] CFG_READ = 3'd3;
+    localparam logic [2:0] CFG_RESET = 3'd4;
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #2 aclk = ~aclk;
+
+    logic cfg_valid;
+    logic cfg_ready;
+    logic [2:0] cfg_op;
+    logic [31:0] cfg_capability_id;
+    logic [31:0] cfg_context_id;
+    logic [31:0] cfg_source_endpoint_id;
+    logic [31:0] cfg_decoder_endpoint_id;
+    logic [31:0] cfg_correction_endpoint_id;
+    logic [31:0] cfg_syndrome_schema_id;
+    logic [31:0] cfg_correction_schema_id;
+    logic [31:0] cfg_initial_round_id;
+    logic [31:0] cfg_initial_route_version;
+    logic [31:0] cfg_output_window_rounds;
+    logic [31:0] cfg_queue_limit_records;
+    logic cfg_response_valid;
+    logic cfg_response_ready;
+    logic [15:0] cfg_result;
+    logic [31:0] cfg_read_context_id;
+    logic [31:0] cfg_read_source_endpoint_id;
+    logic [31:0] cfg_read_decoder_endpoint_id;
+    logic [31:0] cfg_read_correction_endpoint_id;
+    logic [31:0] cfg_read_syndrome_schema_id;
+    logic [31:0] cfg_read_correction_schema_id;
+    logic [31:0] cfg_read_expected_round_id;
+    logic [31:0] cfg_read_active_route_version;
+    logic [31:0] cfg_read_output_window_rounds;
+    logic [31:0] cfg_read_queue_limit_records;
+    logic cfg_read_pending_valid;
+    logic [31:0] cfg_read_pending_endpoint_id;
+
+    logic service_available;
+    logic service_quarantined;
+    logic [31:0] service_generation;
+    logic quiesced;
+
+    logic [511:0] s_tdata;
+    logic [63:0] s_tkeep;
+    logic s_tlast;
+    logic s_tvalid;
+    logic s_tready;
+    logic [511:0] m_tdata;
+    logic [63:0] m_tkeep;
+    logic m_tlast;
+    logic m_tvalid;
+    logic m_tready;
+
+    logic error_valid;
+    logic error_ready;
+    logic [15:0] error_code;
+    logic [31:0] error_capability_id;
+    logic [63:0] error_observed;
+    logic [63:0] error_expected;
+    logic [63:0] ingress_accepted;
+    logic [63:0] ingress_rejected;
+    logic [63:0] route_commits;
+
+    qshell_route_dispatcher #(
+        .ROUTE_SLOTS(4),
+        .MAX_RECORD_BEATS(4)
+    ) dut (.*);
+
+    function automatic logic [63:0] keep_for_bytes(input int count);
+        if (count >= 64)
+            keep_for_bytes = '1;
+        else if (count <= 0)
+            keep_for_bytes = '0;
+        else
+            keep_for_bytes = (64'h1 << count) - 1'b1;
+    endfunction
+
+    function automatic logic [511:0] make_first_beat(
+        input logic [31:0] capability,
+        input logic [31:0] context_value,
+        input logic [31:0] source,
+        input logic [31:0] destination,
+        input logic [31:0] schema,
+        input logic [31:0] round,
+        input logic [31:0] version,
+        input logic [31:0] sequence_value,
+        input logic [15:0] flags_value,
+        input logic [31:0] payload_bytes
+    );
+        logic [511:0] value;
+        begin
+            value = '0;
+            value[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            value[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
+            value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
+            value[QSHELL_V2_FLAGS_LSB +: 16] = flags_value;
+            value[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
+            value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
+            value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_value;
+            value[QSHELL_V2_ROUND_ID_LSB +: 32] = round;
+            value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema;
+            value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source;
+            value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = destination;
+            value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            value[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = version;
+            value[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = sequence_value;
+            for (int lane = 48; lane < 64; lane++)
+                value[lane * 8 +: 8] = lane[7:0];
+            make_first_beat = value;
+        end
+    endfunction
+
+    task automatic clear_config_fields;
+        begin
+            cfg_capability_id = '0;
+            cfg_context_id = '0;
+            cfg_source_endpoint_id = '0;
+            cfg_decoder_endpoint_id = '0;
+            cfg_correction_endpoint_id = '0;
+            cfg_syndrome_schema_id = '0;
+            cfg_correction_schema_id = '0;
+            cfg_initial_round_id = '0;
+            cfg_initial_route_version = '0;
+            cfg_output_window_rounds = '0;
+            cfg_queue_limit_records = '0;
+        end
+    endtask
+
+    task automatic transact_config(
+        input logic [2:0] operation,
+        input logic [15:0] expected_result
+    );
+        begin
+            @(negedge aclk);
+            cfg_op = operation;
+            cfg_valid = 1'b1;
+            while (!cfg_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_valid = 1'b0;
+            while (!cfg_response_valid) @(negedge aclk);
+            if (cfg_result !== expected_result)
+                $fatal(1, "configuration result mismatch: got %0d expected %0d",
+                       cfg_result, expected_result);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!cfg_response_valid)
+                    $fatal(1, "configuration response was not held");
+            end
+            @(negedge aclk);
+            cfg_response_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_response_ready = 1'b0;
+        end
+    endtask
+
+    task automatic install_route(
+        input logic [31:0] capability,
+        input logic [31:0] context_value,
+        input logic [31:0] source,
+        input logic [31:0] decoder,
+        input logic [31:0] initial_round,
+        input logic [31:0] initial_version
+    );
+        begin
+            clear_config_fields();
+            cfg_capability_id = capability;
+            cfg_context_id = context_value;
+            cfg_source_endpoint_id = source;
+            cfg_decoder_endpoint_id = decoder;
+            cfg_correction_endpoint_id = 32'h50;
+            cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
+            cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+            cfg_initial_round_id = initial_round;
+            cfg_initial_route_version = initial_version;
+            cfg_output_window_rounds = 2;
+            cfg_queue_limit_records = 8;
+            transact_config(CFG_INSTALL, 16'd0);
+        end
+    endtask
+
+    task automatic send_beat(
+        input logic [511:0] data,
+        input logic [63:0] keep,
+        input logic last
+    );
+        begin
+            @(negedge aclk);
+            s_tdata = data;
+            s_tkeep = keep;
+            s_tlast = last;
+            s_tvalid = 1'b1;
+            while (!s_tready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            s_tvalid = 1'b0;
+        end
+    endtask
+
+    task automatic receive_beat(
+        input logic [511:0] expected_data,
+        input logic [63:0] expected_keep,
+        input logic expected_last,
+        input int stall_cycles
+    );
+        begin
+            while (!m_tvalid) @(negedge aclk);
+            repeat (stall_cycles) begin
+                @(posedge aclk);
+                if (!m_tvalid || m_tdata !== expected_data ||
+                    m_tkeep !== expected_keep || m_tlast !== expected_last)
+                    $fatal(1, "output changed under backpressure");
+            end
+            @(negedge aclk);
+            m_tready = 1'b1;
+            if (m_tdata !== expected_data || m_tkeep !== expected_keep ||
+                m_tlast !== expected_last)
+                $fatal(1, "forwarded beat mismatch");
+            @(posedge aclk);
+            @(negedge aclk);
+            m_tready = 1'b0;
+        end
+    endtask
+
+    task automatic expect_error(
+        input logic [15:0] expected_code,
+        input logic [31:0] expected_capability
+    );
+        begin
+            while (!error_valid) @(negedge aclk);
+            if (error_code !== expected_code ||
+                error_capability_id !== expected_capability)
+                $fatal(1, "error mismatch: code=%0d capability=%h",
+                       error_code, error_capability_id);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!error_valid)
+                    $fatal(1, "error event was not held");
+            end
+            @(negedge aclk);
+            error_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            error_ready = 1'b0;
+        end
+    endtask
+
+    task automatic send_single_record(
+        input logic [31:0] capability,
+        input logic [31:0] context_value,
+        input logic [31:0] source,
+        input logic [31:0] destination,
+        input logic [31:0] round,
+        input logic [31:0] version,
+        input logic [31:0] sequence_value,
+        input logic [15:0] flags_value,
+        output logic [511:0] first
+    );
+        begin
+            first = make_first_beat(capability, context_value, source, destination,
+                                    QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                    round, version, sequence_value, flags_value, 4);
+            first[48 * 8 +: 32] = 32'h4433_2211;
+            send_beat(first, keep_for_bytes(52), 1'b1);
+        end
+    endtask
+
+    initial begin : tests
+        logic [511:0] first;
+        logic [511:0] expected_first;
+        logic [511:0] continuation;
+
+        cfg_valid = 1'b0;
+        cfg_response_ready = 1'b0;
+        clear_config_fields();
+        service_available = 1'b1;
+        service_quarantined = 1'b0;
+        service_generation = 32'd1;
+        quiesced = 1'b0;
+        s_tdata = '0;
+        s_tkeep = '0;
+        s_tlast = 1'b0;
+        s_tvalid = 1'b0;
+        m_tready = 1'b0;
+        error_ready = 1'b0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+
+        install_route(32'h100, 32'h10, 32'h20, 32'h30, 32'd5, 32'd7);
+        install_route(32'h200, 32'h11, 32'h21, 32'h30, 32'd0, 32'd2);
+
+        clear_config_fields();
+        cfg_capability_id = 32'h100;
+        cfg_source_endpoint_id = 32'h20;
+        cfg_decoder_endpoint_id = 32'h30;
+        cfg_correction_endpoint_id = 32'h50;
+        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
+        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_initial_route_version = 1;
+        cfg_queue_limit_records = 1;
+        transact_config(CFG_INSTALL, 16'd6);
+
+        // A complete two-beat record is retained until framing is validated.
+        first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
+                                QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                5, 0, 0, 0, 80);
+        continuation = 512'h8877_6655_4433_2211;
+        send_beat(first, '1, 1'b0);
+        repeat (3) begin
+            @(posedge aclk);
+            if (m_tvalid)
+                $fatal(1, "partial record escaped before validation");
+        end
+        send_beat(continuation, '1, 1'b1);
+        expected_first = first;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        receive_beat(expected_first, '1, 1'b0, 3);
+        receive_beat(continuation, '1, 1'b1, 1);
+
+        // Rejected records do not consume the expected sequence number.
+        send_single_record(32'h100, 32'h10, 32'h99, 0, 5, 0, 1, 0, first);
+        expect_error(QSHELL_V2_ERROR_SOURCE_MISMATCH, 32'h100);
+        if (m_tvalid)
+            $fatal(1, "unauthorized record reached the decoder");
+
+        // A pending owner is visible only after an accepted end marker.
+        clear_config_fields();
+        cfg_capability_id = 32'h100;
+        cfg_decoder_endpoint_id = 32'h40;
+        transact_config(CFG_STAGE, 16'd0);
+        send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 1,
+                           QSHELL_V2_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+
+        clear_config_fields();
+        cfg_capability_id = 32'h100;
+        transact_config(CFG_READ, 16'd0);
+        if (cfg_read_decoder_endpoint_id != 32'h40 ||
+            cfg_read_active_route_version != 32'd8 ||
+            cfg_read_expected_round_id != 32'd6 ||
+            cfg_read_pending_valid)
+            $fatal(1, "pending route did not commit atomically");
+
+        send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 0, 0, first);
+        expected_first = first;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd8;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 2);
+
+        // Malformed continuations are discarded as a unit and recovery starts
+        // only after the malformed record's final beat.
+        first = make_first_beat(32'h200, 32'h11, 32'h21, 0,
+                                QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                0, 0, 0, 0, 80);
+        send_beat(first, '1, 1'b0);
+        send_beat(continuation, 64'hffff_ffff_ffff_fffd, 1'b1);
+        expect_error(QSHELL_V2_ERROR_INVALID_KEEP, 32'h200);
+        if (m_tvalid)
+            $fatal(1, "malformed record reached the decoder");
+
+        send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 0, 0, 0, first);
+        expected_first = first;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd2;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+
+        send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 9, 1, 0, first);
+        expect_error(QSHELL_V2_ERROR_INGRESS_ROUTE_VERSION_NONZERO, 32'h200);
+
+        // An open round cannot be removed.
+        clear_config_fields();
+        cfg_capability_id = 32'h200;
+        transact_config(CFG_REMOVE, 16'd6);
+        send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 0, 1,
+                           QSHELL_V2_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd2;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+        clear_config_fields();
+        cfg_capability_id = 32'h200;
+        transact_config(CFG_REMOVE, 16'd0);
+        send_single_record(32'h200, 32'h11, 32'h21, 0, 1, 0, 0, 0, first);
+        expect_error(QSHELL_V2_ERROR_ROUTE_DISABLED, 32'h200);
+
+        quiesced = 1'b1;
+        send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 1, 0, first);
+        expect_error(QSHELL_V2_ERROR_ROUTE_DISABLED, 32'h100);
+        quiesced = 1'b0;
+
+        clear_config_fields();
+        transact_config(CFG_RESET, 16'd0);
+        clear_config_fields();
+        cfg_capability_id = 32'h100;
+        transact_config(CFG_READ, 16'd5);
+
+        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd5 ||
+            route_commits != 64'd1)
+            $fatal(1, "counter mismatch: accepted=%0d rejected=%0d commits=%0d",
+                   ingress_accepted, ingress_rejected, route_commits);
+
+        $display("qshell_route_dispatcher_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #100000;
+        $fatal(1, "qshell_route_dispatcher_tb timeout");
+    end
+endmodule

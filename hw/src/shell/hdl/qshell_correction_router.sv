@@ -20,7 +20,7 @@ module qshell_correction_router #(
     input  logic              m_tready
 );
 
-    // Milestone correction path: return corrections to the host stream endpoint.
+    // Return corrections to the host stream endpoint.
     assign m_tdata = s_tdata;
     assign m_tkeep = s_tkeep;
     assign m_tlast = s_tlast;

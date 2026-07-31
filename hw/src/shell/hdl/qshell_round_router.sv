@@ -20,8 +20,7 @@ module qshell_round_router #(
     input  logic              m_tready
 );
 
-    // Milestone router: a single static route to service slot 0. Later versions
-    // will use context/round IDs and commit pending bindings on end-of-round.
+    // Single static route to service slot 0.
     assign m_tdata = s_tdata;
     assign m_tkeep = s_tkeep;
     assign m_tlast = s_tlast;

@@ -1,0 +1,657 @@
+`timescale 1ns / 1ps
+
+// A complete record is framed and authorized before any beat becomes visible
+// to the decoder slot. Multiple logical routes share one physical output; a
+// crossbar may use the stamped destination endpoint without changing semantics.
+module qshell_route_dispatcher #(
+    parameter int ROUTE_SLOTS = 4,
+    parameter int MAX_RECORD_BEATS = 65
+) (
+    input  logic         aclk,
+    input  logic         aresetn,
+
+    // Transactional route configuration boundary.
+    input  logic         cfg_valid,
+    output logic         cfg_ready,
+    input  logic [2:0]   cfg_op,
+    input  logic [31:0]  cfg_capability_id,
+    input  logic [31:0]  cfg_context_id,
+    input  logic [31:0]  cfg_source_endpoint_id,
+    input  logic [31:0]  cfg_decoder_endpoint_id,
+    input  logic [31:0]  cfg_correction_endpoint_id,
+    input  logic [31:0]  cfg_syndrome_schema_id,
+    input  logic [31:0]  cfg_correction_schema_id,
+    input  logic [31:0]  cfg_initial_round_id,
+    input  logic [31:0]  cfg_initial_route_version,
+    input  logic [31:0]  cfg_output_window_rounds,
+    input  logic [31:0]  cfg_queue_limit_records,
+
+    output logic         cfg_response_valid,
+    input  logic         cfg_response_ready,
+    output logic [15:0]  cfg_result,
+    output logic [31:0]  cfg_read_context_id,
+    output logic [31:0]  cfg_read_source_endpoint_id,
+    output logic [31:0]  cfg_read_decoder_endpoint_id,
+    output logic [31:0]  cfg_read_correction_endpoint_id,
+    output logic [31:0]  cfg_read_syndrome_schema_id,
+    output logic [31:0]  cfg_read_correction_schema_id,
+    output logic [31:0]  cfg_read_expected_round_id,
+    output logic [31:0]  cfg_read_active_route_version,
+    output logic [31:0]  cfg_read_output_window_rounds,
+    output logic [31:0]  cfg_read_queue_limit_records,
+    output logic         cfg_read_pending_valid,
+    output logic [31:0]  cfg_read_pending_endpoint_id,
+
+    // Physical decoder-slot lifecycle state.
+    input  logic         service_available,
+    input  logic         service_quarantined,
+    input  logic [31:0]  service_generation,
+    input  logic         quiesced,
+
+    input  logic [511:0] s_tdata,
+    input  logic [63:0]  s_tkeep,
+    input  logic         s_tlast,
+    input  logic         s_tvalid,
+    output logic         s_tready,
+
+    output logic [511:0] m_tdata,
+    output logic [63:0]  m_tkeep,
+    output logic         m_tlast,
+    output logic         m_tvalid,
+    input  logic         m_tready,
+
+    output logic         error_valid,
+    input  logic         error_ready,
+    output logic [15:0]  error_code,
+    output logic [31:0]  error_capability_id,
+    output logic [63:0]  error_observed,
+    output logic [63:0]  error_expected,
+
+    output logic [63:0]  ingress_accepted,
+    output logic [63:0]  ingress_rejected,
+    output logic [63:0]  route_commits
+);
+    `include "qshell_abi_generated.svh"
+
+    localparam logic [2:0] CFG_INSTALL = 3'd0;
+    localparam logic [2:0] CFG_STAGE = 3'd1;
+    localparam logic [2:0] CFG_REMOVE = 3'd2;
+    localparam logic [2:0] CFG_READ = 3'd3;
+    localparam logic [2:0] CFG_RESET = 3'd4;
+
+    localparam logic [15:0] RESULT_SUCCESS = 16'd0;
+    localparam logic [15:0] RESULT_MALFORMED = 16'd2;
+    localparam logic [15:0] RESULT_UNSUPPORTED = 16'd3;
+    localparam logic [15:0] RESULT_INVALID_BODY = 16'd4;
+    localparam logic [15:0] RESULT_NOT_FOUND = 16'd5;
+    localparam logic [15:0] RESULT_CONFLICT = 16'd6;
+
+    localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
+    localparam int BEAT_COUNT_W = $clog2(MAX_RECORD_BEATS + 1);
+    localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
+
+    typedef enum logic [1:0] {ST_IDLE, ST_CAPTURE, ST_DISCARD, ST_OUTPUT} state_t;
+    state_t state;
+
+    logic route_valid[ROUTE_SLOTS];
+    logic route_enabled[ROUTE_SLOTS];
+    logic [31:0] route_capability[ROUTE_SLOTS];
+    logic [31:0] route_context[ROUTE_SLOTS];
+    logic [31:0] route_source_endpoint[ROUTE_SLOTS];
+    logic [31:0] route_active_endpoint[ROUTE_SLOTS];
+    logic [31:0] route_correction_endpoint[ROUTE_SLOTS];
+    logic [31:0] route_syndrome_schema[ROUTE_SLOTS];
+    logic [31:0] route_correction_schema[ROUTE_SLOTS];
+    logic [31:0] route_expected_round[ROUTE_SLOTS];
+    logic [31:0] route_active_version[ROUTE_SLOTS];
+    logic [31:0] route_output_window[ROUTE_SLOTS];
+    logic [31:0] route_queue_limit[ROUTE_SLOTS];
+    logic [31:0] route_expected_sequence[ROUTE_SLOTS];
+    logic [31:0] route_service_generation[ROUTE_SLOTS];
+    logic route_round_open[ROUTE_SLOTS];
+    logic route_pending_valid[ROUTE_SLOTS];
+    logic [31:0] route_pending_endpoint[ROUTE_SLOTS];
+    logic [31:0] route_pending_service_generation[ROUTE_SLOTS];
+
+    logic [511:0] beat_data[MAX_RECORD_BEATS];
+    logic [63:0] beat_keep[MAX_RECORD_BEATS];
+    logic beat_last[MAX_RECORD_BEATS];
+    logic [BEAT_INDEX_W-1:0] capture_index;
+    logic [BEAT_COUNT_W-1:0] record_beats;
+    logic [BEAT_INDEX_W-1:0] output_index;
+    logic [31:0] remaining_payload;
+    logic [ROUTE_INDEX_W-1:0] captured_route_index;
+    logic captured_end_of_round;
+
+    logic first_valid;
+    logic [15:0] first_error_code;
+    logic first_record_complete;
+    logic [31:0] first_remaining_payload;
+    logic [31:0] first_payload_bytes;
+    logic [7:0] first_record_class;
+    logic [15:0] first_flags;
+    logic [31:0] first_context_id;
+    logic [31:0] first_round_id;
+    logic [31:0] first_schema_id;
+    logic [31:0] first_source_endpoint_id;
+    logic [31:0] first_destination_endpoint_id;
+    logic [31:0] first_route_capability_id;
+    logic [31:0] first_route_version;
+    logic [31:0] first_record_sequence;
+
+    logic lookup_found;
+    logic [ROUTE_INDEX_W-1:0] lookup_index;
+    logic [15:0] semantic_error_code;
+    logic [31:0] semantic_observed;
+    logic [31:0] semantic_expected;
+
+    qshell_record_first_beat inst_first_beat_checker (
+        .data(s_tdata),
+        .keep(s_tkeep),
+        .last(s_tlast),
+        .valid(first_valid),
+        .error_code(first_error_code),
+        .record_complete(first_record_complete),
+        .remaining_payload(first_remaining_payload),
+        .payload_bytes(first_payload_bytes),
+        .record_class(first_record_class),
+        .flags(first_flags),
+        .context_id(first_context_id),
+        .round_id(first_round_id),
+        .schema_id(first_schema_id),
+        .source_endpoint_id(first_source_endpoint_id),
+        .destination_endpoint_id(first_destination_endpoint_id),
+        .route_capability_id(first_route_capability_id),
+        .route_version(first_route_version),
+        .record_sequence(first_record_sequence)
+    );
+
+    function automatic int low_valid_bytes(input logic [63:0] keep_value);
+        int count;
+        logic found_zero;
+        begin
+            count = 0;
+            found_zero = 1'b0;
+            low_valid_bytes = 0;
+            for (int lane = 0; lane < 64; lane++) begin
+                if (keep_value[lane]) begin
+                    if (found_zero)
+                        low_valid_bytes = -1;
+                    else
+                        count++;
+                end else begin
+                    found_zero = 1'b1;
+                end
+            end
+            if (low_valid_bytes != -1)
+                low_valid_bytes = count;
+        end
+    endfunction
+
+    task automatic reject_record(
+        input logic [15:0] code,
+        input logic [31:0] capability,
+        input logic [31:0] observed,
+        input logic [31:0] expected,
+        input logic ended
+    );
+        begin
+            error_valid <= 1'b1;
+            error_code <= code;
+            error_capability_id <= capability;
+            error_observed <= {32'd0, observed};
+            error_expected <= {32'd0, expected};
+            ingress_rejected <= ingress_rejected + 1'b1;
+            capture_index <= '0;
+            remaining_payload <= '0;
+            state <= ended ? ST_IDLE : ST_DISCARD;
+        end
+    endtask
+
+    task automatic accept_complete_record(input logic [ROUTE_INDEX_W-1:0] index);
+        begin
+            ingress_accepted <= ingress_accepted + 1'b1;
+            if (captured_end_of_round) begin
+                route_expected_sequence[index] <= '0;
+                route_expected_round[index] <= route_expected_round[index] + 1'b1;
+                route_round_open[index] <= 1'b0;
+                if (route_pending_valid[index]) begin
+                    route_active_endpoint[index] <= route_pending_endpoint[index];
+                    route_active_version[index] <= route_active_version[index] + 1'b1;
+                    route_service_generation[index] <=
+                        route_pending_service_generation[index];
+                    route_pending_valid[index] <= 1'b0;
+                    route_pending_endpoint[index] <= '0;
+                    route_commits <= route_commits + 1'b1;
+                end
+            end else begin
+                route_expected_sequence[index] <=
+                    route_expected_sequence[index] + 1'b1;
+                route_round_open[index] <= 1'b1;
+            end
+        end
+    endtask
+
+    always_comb begin : route_lookup_and_checks
+        lookup_found = 1'b0;
+        lookup_index = '0;
+        for (int index = 0; index < ROUTE_SLOTS; index++) begin
+            if (!lookup_found && route_valid[index] &&
+                route_capability[index] == first_route_capability_id) begin
+                lookup_found = 1'b1;
+                lookup_index = index[ROUTE_INDEX_W-1:0];
+            end
+        end
+
+        semantic_error_code = '0;
+        semantic_observed = '0;
+        semantic_expected = '0;
+        if (first_record_class != QSHELL_V2_CLASS_SYNDROME) begin
+            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_RECORD_CLASS;
+            semantic_observed = {24'd0, first_record_class};
+            semantic_expected = {24'd0, QSHELL_V2_CLASS_SYNDROME};
+        end else if (!lookup_found) begin
+            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_CAPABILITY;
+            semantic_observed = first_route_capability_id;
+        end else if (!route_enabled[lookup_index] || quiesced) begin
+            semantic_error_code = QSHELL_V2_ERROR_ROUTE_DISABLED;
+            semantic_observed = first_route_capability_id;
+        end else if (first_route_version != 0) begin
+            semantic_error_code = QSHELL_V2_ERROR_INGRESS_ROUTE_VERSION_NONZERO;
+            semantic_observed = first_route_version;
+        end else if (first_source_endpoint_id != route_source_endpoint[lookup_index]) begin
+            semantic_error_code = QSHELL_V2_ERROR_SOURCE_MISMATCH;
+            semantic_observed = first_source_endpoint_id;
+            semantic_expected = route_source_endpoint[lookup_index];
+        end else if (first_destination_endpoint_id != 0) begin
+            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_DESTINATION_MISMATCH;
+            semantic_observed = first_destination_endpoint_id;
+        end else if (first_context_id != route_context[lookup_index]) begin
+            semantic_error_code = QSHELL_V2_ERROR_CONTEXT_MISMATCH;
+            semantic_observed = first_context_id;
+            semantic_expected = route_context[lookup_index];
+        end else if (first_schema_id != route_syndrome_schema[lookup_index]) begin
+            semantic_error_code = QSHELL_V2_ERROR_SCHEMA_MISMATCH;
+            semantic_observed = first_schema_id;
+            semantic_expected = route_syndrome_schema[lookup_index];
+        end else if (first_round_id != route_expected_round[lookup_index]) begin
+            semantic_error_code = QSHELL_V2_ERROR_ROUND_REPLAY;
+            semantic_observed = first_round_id;
+            semantic_expected = route_expected_round[lookup_index];
+        end else if (first_record_sequence != route_expected_sequence[lookup_index]) begin
+            semantic_error_code = QSHELL_V2_ERROR_SEQUENCE_MISMATCH;
+            semantic_observed = first_record_sequence;
+            semantic_expected = route_expected_sequence[lookup_index];
+        end else if (!service_available ||
+                     route_service_generation[lookup_index] != service_generation) begin
+            semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
+            semantic_observed = service_generation;
+            semantic_expected = route_service_generation[lookup_index];
+        end else if (service_quarantined) begin
+            semantic_error_code = QSHELL_V2_ERROR_SERVICE_QUARANTINED;
+            semantic_observed = route_active_endpoint[lookup_index];
+        end
+    end
+
+    always_comb begin
+        cfg_ready = state == ST_IDLE && !s_tvalid && !cfg_response_valid &&
+                    !error_valid;
+        s_tready = state != ST_OUTPUT && !cfg_valid &&
+                   (!error_valid || error_ready);
+
+        m_tvalid = state == ST_OUTPUT;
+        m_tdata = beat_data[output_index];
+        m_tkeep = beat_keep[output_index];
+        m_tlast = beat_last[output_index];
+    end
+
+    always_ff @(posedge aclk) begin : state_and_configuration
+        if (!aresetn) begin
+            state <= ST_IDLE;
+            capture_index <= '0;
+            record_beats <= '0;
+            output_index <= '0;
+            remaining_payload <= '0;
+            captured_route_index <= '0;
+            captured_end_of_round <= 1'b0;
+            cfg_response_valid <= 1'b0;
+            cfg_result <= '0;
+            cfg_read_context_id <= '0;
+            cfg_read_source_endpoint_id <= '0;
+            cfg_read_decoder_endpoint_id <= '0;
+            cfg_read_correction_endpoint_id <= '0;
+            cfg_read_syndrome_schema_id <= '0;
+            cfg_read_correction_schema_id <= '0;
+            cfg_read_expected_round_id <= '0;
+            cfg_read_active_route_version <= '0;
+            cfg_read_output_window_rounds <= '0;
+            cfg_read_queue_limit_records <= '0;
+            cfg_read_pending_valid <= 1'b0;
+            cfg_read_pending_endpoint_id <= '0;
+            error_valid <= 1'b0;
+            error_code <= '0;
+            error_capability_id <= '0;
+            error_observed <= '0;
+            error_expected <= '0;
+            ingress_accepted <= '0;
+            ingress_rejected <= '0;
+            route_commits <= '0;
+            for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                route_valid[index] <= 1'b0;
+                route_enabled[index] <= 1'b0;
+                route_capability[index] <= '0;
+                route_context[index] <= '0;
+                route_source_endpoint[index] <= '0;
+                route_active_endpoint[index] <= '0;
+                route_correction_endpoint[index] <= '0;
+                route_syndrome_schema[index] <= '0;
+                route_correction_schema[index] <= '0;
+                route_expected_round[index] <= '0;
+                route_active_version[index] <= '0;
+                route_output_window[index] <= '0;
+                route_queue_limit[index] <= '0;
+                route_expected_sequence[index] <= '0;
+                route_service_generation[index] <= '0;
+                route_round_open[index] <= 1'b0;
+                route_pending_valid[index] <= 1'b0;
+                route_pending_endpoint[index] <= '0;
+                route_pending_service_generation[index] <= '0;
+            end
+        end else begin
+            if (cfg_response_valid && cfg_response_ready)
+                cfg_response_valid <= 1'b0;
+            if (error_valid && error_ready)
+                error_valid <= 1'b0;
+
+            if (cfg_valid && cfg_ready) begin : configure
+                int found_index;
+                int free_index;
+                found_index = -1;
+                free_index = -1;
+                for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                    if (route_valid[index] &&
+                        route_capability[index] == cfg_capability_id &&
+                        found_index < 0)
+                        found_index = index;
+                    if (!route_valid[index] && free_index < 0)
+                        free_index = index;
+                end
+
+                cfg_response_valid <= 1'b1;
+                cfg_result <= RESULT_SUCCESS;
+                cfg_read_context_id <= '0;
+                cfg_read_source_endpoint_id <= '0;
+                cfg_read_decoder_endpoint_id <= '0;
+                cfg_read_correction_endpoint_id <= '0;
+                cfg_read_syndrome_schema_id <= '0;
+                cfg_read_correction_schema_id <= '0;
+                cfg_read_expected_round_id <= '0;
+                cfg_read_active_route_version <= '0;
+                cfg_read_output_window_rounds <= '0;
+                cfg_read_queue_limit_records <= '0;
+                cfg_read_pending_valid <= 1'b0;
+                cfg_read_pending_endpoint_id <= '0;
+
+                case (cfg_op)
+                    CFG_INSTALL: begin
+                        if (cfg_capability_id == 0 ||
+                            cfg_source_endpoint_id == 0 ||
+                            cfg_decoder_endpoint_id == 0 ||
+                            cfg_correction_endpoint_id == 0 ||
+                            cfg_syndrome_schema_id == 0 ||
+                            cfg_correction_schema_id == 0 ||
+                            cfg_initial_route_version == 0 ||
+                            cfg_output_window_rounds[31] ||
+                            cfg_queue_limit_records == 0 ||
+                            cfg_queue_limit_records[31]) begin
+                            cfg_result <= RESULT_INVALID_BODY;
+                        end else if (!service_available || service_quarantined || quiesced) begin
+                            cfg_result <= RESULT_CONFLICT;
+                        end else if (found_index >= 0 || free_index < 0) begin
+                            cfg_result <= RESULT_CONFLICT;
+                        end else begin
+                            route_valid[free_index] <= 1'b1;
+                            route_enabled[free_index] <= 1'b1;
+                            route_capability[free_index] <= cfg_capability_id;
+                            route_context[free_index] <= cfg_context_id;
+                            route_source_endpoint[free_index] <= cfg_source_endpoint_id;
+                            route_active_endpoint[free_index] <= cfg_decoder_endpoint_id;
+                            route_correction_endpoint[free_index] <=
+                                cfg_correction_endpoint_id;
+                            route_syndrome_schema[free_index] <= cfg_syndrome_schema_id;
+                            route_correction_schema[free_index] <=
+                                cfg_correction_schema_id;
+                            route_expected_round[free_index] <= cfg_initial_round_id;
+                            route_active_version[free_index] <=
+                                cfg_initial_route_version;
+                            route_output_window[free_index] <= cfg_output_window_rounds;
+                            route_queue_limit[free_index] <= cfg_queue_limit_records;
+                            route_expected_sequence[free_index] <= '0;
+                            route_service_generation[free_index] <= service_generation;
+                            route_round_open[free_index] <= 1'b0;
+                            route_pending_valid[free_index] <= 1'b0;
+                        end
+                    end
+
+                    CFG_STAGE: begin
+                        if (cfg_capability_id == 0 || cfg_decoder_endpoint_id == 0)
+                            cfg_result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0 || !route_enabled[found_index])
+                            cfg_result <= RESULT_NOT_FOUND;
+                        else if (!service_available || service_quarantined || quiesced ||
+                                 route_active_version[found_index] == 32'hffff_ffff)
+                            cfg_result <= RESULT_CONFLICT;
+                        else begin
+                            route_pending_valid[found_index] <= 1'b1;
+                            route_pending_endpoint[found_index] <=
+                                cfg_decoder_endpoint_id;
+                            route_pending_service_generation[found_index] <=
+                                service_generation;
+                        end
+                    end
+
+                    CFG_REMOVE: begin
+                        if (cfg_capability_id == 0)
+                            cfg_result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0 || !route_enabled[found_index])
+                            cfg_result <= RESULT_NOT_FOUND;
+                        else if (route_round_open[found_index])
+                            cfg_result <= RESULT_CONFLICT;
+                        else begin
+                            route_enabled[found_index] <= 1'b0;
+                            route_pending_valid[found_index] <= 1'b0;
+                        end
+                    end
+
+                    CFG_READ: begin
+                        if (cfg_capability_id == 0)
+                            cfg_result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0 || !route_enabled[found_index])
+                            cfg_result <= RESULT_NOT_FOUND;
+                        else begin
+                            cfg_read_context_id <= route_context[found_index];
+                            cfg_read_source_endpoint_id <=
+                                route_source_endpoint[found_index];
+                            cfg_read_decoder_endpoint_id <=
+                                route_active_endpoint[found_index];
+                            cfg_read_correction_endpoint_id <=
+                                route_correction_endpoint[found_index];
+                            cfg_read_syndrome_schema_id <=
+                                route_syndrome_schema[found_index];
+                            cfg_read_correction_schema_id <=
+                                route_correction_schema[found_index];
+                            cfg_read_expected_round_id <=
+                                route_expected_round[found_index];
+                            cfg_read_active_route_version <=
+                                route_active_version[found_index];
+                            cfg_read_output_window_rounds <=
+                                route_output_window[found_index];
+                            cfg_read_queue_limit_records <= route_queue_limit[found_index];
+                            cfg_read_pending_valid <= route_pending_valid[found_index];
+                            cfg_read_pending_endpoint_id <=
+                                route_pending_endpoint[found_index];
+                        end
+                    end
+
+                    CFG_RESET: begin
+                        for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                            route_valid[index] <= 1'b0;
+                            route_enabled[index] <= 1'b0;
+                            route_pending_valid[index] <= 1'b0;
+                            route_round_open[index] <= 1'b0;
+                            route_expected_sequence[index] <= '0;
+                        end
+                    end
+
+                    default: cfg_result <= RESULT_UNSUPPORTED;
+                endcase
+            end
+
+            if (s_tvalid && s_tready) begin : consume_stream
+                int valid_bytes;
+                valid_bytes = low_valid_bytes(s_tkeep);
+                case (state)
+                    ST_IDLE: begin
+                        if (!first_valid) begin
+                            reject_record(first_error_code,
+                                          first_route_capability_id, 0, 0,
+                                          s_tlast);
+                        end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
+                            reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
+                                          first_route_capability_id,
+                                          first_payload_bytes,
+                                          MAX_PAYLOAD_BYTES, s_tlast);
+                        end else if (semantic_error_code != 0) begin
+                            reject_record(semantic_error_code,
+                                          first_route_capability_id,
+                                          semantic_observed,
+                                          semantic_expected, s_tlast);
+                        end else begin
+                            beat_data[0] <= s_tdata;
+                            beat_data[0][QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
+                                route_active_endpoint[lookup_index];
+                            beat_data[0][QSHELL_V2_ROUTE_VERSION_LSB +: 32] <=
+                                route_active_version[lookup_index];
+                            beat_keep[0] <= s_tkeep;
+                            beat_last[0] <= s_tlast;
+                            captured_route_index <= lookup_index;
+                            captured_end_of_round <=
+                                (first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0;
+                            capture_index <= 1;
+                            if (first_record_complete) begin
+                                record_beats <= 1;
+                                output_index <= '0;
+                                state <= ST_OUTPUT;
+                                ingress_accepted <= ingress_accepted + 1'b1;
+                                if ((first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0) begin
+                                    route_expected_sequence[lookup_index] <= '0;
+                                    route_expected_round[lookup_index] <=
+                                        route_expected_round[lookup_index] + 1'b1;
+                                    route_round_open[lookup_index] <= 1'b0;
+                                    if (route_pending_valid[lookup_index]) begin
+                                        route_active_endpoint[lookup_index] <=
+                                            route_pending_endpoint[lookup_index];
+                                        route_active_version[lookup_index] <=
+                                            route_active_version[lookup_index] + 1'b1;
+                                        route_service_generation[lookup_index] <=
+                                            route_pending_service_generation[lookup_index];
+                                        route_pending_valid[lookup_index] <= 1'b0;
+                                        route_commits <= route_commits + 1'b1;
+                                    end
+                                end else begin
+                                    route_expected_sequence[lookup_index] <=
+                                        route_expected_sequence[lookup_index] + 1'b1;
+                                    route_round_open[lookup_index] <= 1'b1;
+                                end
+                            end else begin
+                                remaining_payload <= first_remaining_payload;
+                                state <= ST_CAPTURE;
+                            end
+                        end
+                    end
+
+                    ST_CAPTURE: begin
+                        if (valid_bytes <= 0) begin
+                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
+                                          route_capability[captured_route_index],
+                                          valid_bytes, remaining_payload,
+                                          s_tlast);
+                        end else if (remaining_payload <= 64) begin
+                            if (valid_bytes != remaining_payload) begin
+                                reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
+                                              route_capability[captured_route_index],
+                                              valid_bytes, remaining_payload,
+                                              s_tlast);
+                            end else if (!s_tlast) begin
+                                reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
+                                              route_capability[captured_route_index],
+                                              0, 1, 1'b0);
+                            end else begin
+                                beat_data[capture_index] <= s_tdata;
+                                beat_keep[capture_index] <= s_tkeep;
+                                beat_last[capture_index] <= 1'b1;
+                                record_beats <= {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, capture_index} + 1'b1;
+                                output_index <= '0;
+                                remaining_payload <= '0;
+                                state <= ST_OUTPUT;
+                                accept_complete_record(captured_route_index);
+                            end
+                        end else if (valid_bytes != 64) begin
+                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
+                                          route_capability[captured_route_index],
+                                          valid_bytes, 64, s_tlast);
+                        end else if (s_tlast) begin
+                            reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
+                                          route_capability[captured_route_index],
+                                          1, 0, 1'b1);
+                        end else begin
+                            beat_data[capture_index] <= s_tdata;
+                            beat_keep[capture_index] <= s_tkeep;
+                            beat_last[capture_index] <= 1'b0;
+                            capture_index <= capture_index + 1'b1;
+                            remaining_payload <= remaining_payload - 64;
+                        end
+                    end
+
+                    ST_DISCARD: begin
+                        if (s_tlast)
+                            state <= ST_IDLE;
+                    end
+
+                    default: begin end
+                endcase
+            end
+
+            if (m_tvalid && m_tready) begin
+                if ({{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, output_index} + 1'b1 == record_beats) begin
+                    output_index <= '0;
+                    capture_index <= '0;
+                    record_beats <= '0;
+                    state <= ST_IDLE;
+                end else begin
+                    output_index <= output_index + 1'b1;
+                end
+            end
+        end
+    end
+
+    initial begin
+        if (ROUTE_SLOTS < 1)
+            $fatal(1, "ROUTE_SLOTS must be positive");
+        if (MAX_RECORD_BEATS < 1)
+            $fatal(1, "MAX_RECORD_BEATS must be positive");
+    end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk) begin
+        if (aresetn && m_tvalid && !m_tready) begin
+            assert ($stable(m_tdata));
+            assert ($stable(m_tkeep));
+            assert ($stable(m_tlast));
+        end
+        if (aresetn && m_tvalid)
+            assert (!s_tready);
+    end
+`endif
+endmodule

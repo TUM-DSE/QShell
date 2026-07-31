@@ -20,7 +20,7 @@ logic [7:0] event_record_class;
 `include "qshell_abi_generated.svh"
 `include "qshell_golden_fixtures.svh"
 
-qshell_record_parser_v2 dut (.*);
+qshell_record_parser dut (.*);
 always #2 aclk = ~aclk;
 
 task automatic reset_dut;
@@ -143,12 +143,12 @@ initial begin : tests
     send_and_check(QSHELL_GOLDEN_DATA[0], QSHELL_GOLDEN_KEEP[0],
                    QSHELL_GOLDEN_LAST[0], 1'b1, 1'b1, 1'b0, '0, 1'b0);
 
-    $display("QSHELL_ABI_V2_PARSER_PASS");
+    $display("QSHELL_RECORD_PARSER_PASS");
     $finish;
 end
 
 initial begin
     #10000;
-    $fatal(1, "qshell_record_parser_v2_tb timeout");
+    $fatal(1, "qshell_record_parser_tb timeout");
 end
 endmodule

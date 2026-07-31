@@ -1,0 +1,284 @@
+`timescale 1ns / 1ps
+
+import lynxTypes::*;
+
+module tb;
+    `include "qshell_abi_generated.svh"
+
+    localparam logic [2:0] SERVICE_EMPTY = 3'd0;
+    localparam logic [2:0] SERVICE_LOADING = 3'd1;
+    localparam logic [2:0] SERVICE_RESETTING = 3'd2;
+    localparam logic [2:0] SERVICE_HEALTHY = 3'd3;
+    localparam logic [2:0] SERVICE_QUIESCING = 3'd4;
+    localparam logic [2:0] SERVICE_FAULTY = 3'd5;
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #5 aclk = ~aclk;
+
+    AXI4L control(aclk, aresetn);
+    qshell_route_config route_config();
+
+    logic [1:0] slot_decoupled;
+    logic [1:0] service_state_valid;
+    logic [1:0][31:0] service_endpoint_id;
+    logic [1:0] service_available;
+    logic [1:0] service_quarantined;
+    logic [1:0][31:0] service_generation;
+    logic [1:0][2:0] service_lifecycle;
+    logic quiesced;
+    logic [31:0] reset_generation;
+    logic route_response_pending;
+    logic [511:0] command;
+    logic [63:0] value;
+
+    qshell_control_target #(
+        .SERVICE_SLOTS(2),
+        .SERVICE_INIT_CYCLES(2)
+    ) dut (
+        .s_axi_ctrl(control),
+        .route_config(route_config),
+        .slot_decoupled(slot_decoupled),
+        .service_state_valid(service_state_valid),
+        .service_endpoint_id(service_endpoint_id),
+        .service_available(service_available),
+        .service_quarantined(service_quarantined),
+        .service_generation(service_generation),
+        .service_lifecycle(service_lifecycle),
+        .quiesced(quiesced),
+        .reset_generation(reset_generation),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+    assign route_config.ready = !route_response_pending;
+    assign route_config.response_valid = route_response_pending;
+    assign route_config.result = 16'd0;
+    assign route_config.read_context_id = '0;
+    assign route_config.read_source_endpoint_id = '0;
+    assign route_config.read_decoder_endpoint_id = '0;
+    assign route_config.read_correction_endpoint_id = '0;
+    assign route_config.read_syndrome_schema_id = '0;
+    assign route_config.read_correction_schema_id = '0;
+    assign route_config.read_expected_round_id = '0;
+    assign route_config.read_active_route_version = '0;
+    assign route_config.read_output_window_rounds = '0;
+    assign route_config.read_queue_limit_records = '0;
+    assign route_config.read_pending_valid = 1'b0;
+    assign route_config.read_pending_endpoint_id = '0;
+    assign route_config.table_nonempty = 1'b0;
+    assign route_config.summary_capability_id = '0;
+    assign route_config.summary_route_version = '0;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            route_response_pending <= 1'b0;
+        end else begin
+            if (route_config.valid && route_config.ready)
+                route_response_pending <= 1'b1;
+            if (route_config.response_valid && route_config.response_ready)
+                route_response_pending <= 1'b0;
+        end
+    end
+
+    task automatic send_aw(input logic [63:0] address);
+        @(negedge aclk);
+        control.awaddr = address;
+        control.awprot = 3'b000;
+        control.awvalid = 1'b1;
+        while (!control.awready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.awvalid = 1'b0;
+    endtask
+
+    task automatic send_w(input logic [63:0] data);
+        @(negedge aclk);
+        control.wdata = data;
+        control.wstrb = 8'hff;
+        control.wvalid = 1'b1;
+        while (!control.wready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.wvalid = 1'b0;
+    endtask
+
+    task automatic write64(input logic [63:0] address,
+                           input logic [63:0] data);
+        fork
+            send_aw(address);
+            send_w(data);
+        join
+        @(negedge aclk);
+        control.bready = 1'b1;
+        while (!control.bvalid) @(negedge aclk);
+        if (control.bresp != 2'b00)
+            $fatal(1, "write failed at %h", address);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 1'b0;
+    endtask
+
+    task automatic read64(input logic [63:0] address,
+                          output logic [63:0] data);
+        @(negedge aclk);
+        control.araddr = address;
+        control.arprot = 3'b000;
+        control.arvalid = 1'b1;
+        while (!control.arready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.arvalid = 1'b0;
+        control.rready = 1'b1;
+        while (!control.rvalid) @(negedge aclk);
+        if (control.rresp != 2'b00)
+            $fatal(1, "read failed at %h", address);
+        data = control.rdata;
+        @(posedge aclk);
+        @(negedge aclk);
+        control.rready = 1'b0;
+    endtask
+
+    task automatic submit(input logic [15:0] bytes,
+                          input logic [31:0] request_id,
+                          input logic [15:0] expected_result);
+        for (int word = 0; word < 8; word++)
+            write64(64'h100 + word * 8, command[word * 64 +: 64]);
+        write64(64'h018, 64'h8000_0000_0000_0000 | bytes);
+        do begin
+            read64(64'h010, value);
+        end while (!value[2]);
+        read64(64'h028, value);
+        if (value[15:0] != expected_result || value[63:32] != request_id)
+            $fatal(1, "command response mismatch: %h", value);
+        write64(64'h020, 64'h8000_0000_0000_0000 | request_id);
+    endtask
+
+    task automatic initialize_command(input logic [15:0] opcode,
+                                      input logic [31:0] request_id,
+                                      input logic [15:0] body_bytes);
+        command = '0;
+        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+    endtask
+
+    task automatic set_service(input logic [31:0] endpoint,
+                               input logic available,
+                               input logic quarantined,
+                               input logic [31:0] request_id,
+                               input logic [15:0] expected_result);
+        initialize_command(16'd16, request_id,
+                           QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = endpoint;
+        command[160 +: 8] = {7'd0, available};
+        command[168 +: 8] = {7'd0, quarantined};
+        submit(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+               request_id, expected_result);
+    endtask
+
+    task automatic wait_healthy(input int slot);
+        for (int cycle = 0; cycle < 8; cycle++) begin
+            if (service_available[slot] &&
+                service_lifecycle[slot] == SERVICE_HEALTHY)
+                return;
+            @(posedge aclk);
+        end
+        $fatal(1, "slot %0d did not become healthy", slot);
+    endtask
+
+    initial begin
+        control.araddr = '0;
+        control.arprot = '0;
+        control.arqos = '0;
+        control.arregion = '0;
+        control.arvalid = 1'b0;
+        control.awaddr = '0;
+        control.awprot = '0;
+        control.awqos = '0;
+        control.awregion = '0;
+        control.awvalid = 1'b0;
+        control.bready = 1'b0;
+        control.rready = 1'b0;
+        control.wdata = '0;
+        control.wstrb = '0;
+        control.wvalid = 1'b0;
+        slot_decoupled = '0;
+        command = '0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+
+        set_service(32'h30, 1'b1, 1'b0, 32'h10, 16'd0);
+        if (!service_state_valid[0] || service_endpoint_id[0] != 32'h30 ||
+            service_generation[0] != 1 || !service_available[0] ||
+            service_lifecycle[0] != SERVICE_HEALTHY)
+            $fatal(1, "first slot binding mismatch");
+
+        set_service(32'h40, 1'b1, 1'b0, 32'h11, 16'd0);
+        if (!service_state_valid[1] || service_endpoint_id[1] != 32'h40 ||
+            service_generation[1] != 1 || !service_available[1])
+            $fatal(1, "second slot binding mismatch");
+
+        slot_decoupled[1] = 1'b1;
+        @(posedge aclk);
+        #1;
+        if (service_available[1] || service_generation[1] != 2 ||
+            service_lifecycle[1] != SERVICE_QUIESCING)
+            $fatal(1, "decouple did not invalidate slot 1");
+        if (!service_available[0] || service_generation[0] != 1)
+            $fatal(1, "slot 1 decouple corrupted slot 0");
+        @(posedge aclk);
+        #1;
+        if (service_lifecycle[1] != SERVICE_LOADING)
+            $fatal(1, "decoupled available slot did not enter loading");
+
+        set_service(32'h40, 1'b0, 1'b0, 32'h12, 16'd0);
+        if (service_lifecycle[1] != SERVICE_EMPTY || service_available[1])
+            $fatal(1, "slot 1 did not become empty");
+        set_service(32'h40, 1'b1, 1'b0, 32'h13, 16'd0);
+        if (service_lifecycle[1] != SERVICE_LOADING)
+            $fatal(1, "slot 1 did not return to loading");
+        slot_decoupled[1] = 1'b0;
+        @(posedge aclk);
+        #1;
+        if (service_available[1] ||
+            service_lifecycle[1] != SERVICE_RESETTING)
+            $fatal(1, "recoupled slot did not enter resetting");
+        wait_healthy(1);
+
+        set_service(32'h30, 1'b0, 1'b1, 32'h14, 16'd0);
+        if (!service_quarantined[0] || service_available[0] ||
+            service_lifecycle[0] != SERVICE_FAULTY)
+            $fatal(1, "slot 0 quarantine mismatch");
+        if (!service_available[1])
+            $fatal(1, "slot 0 quarantine corrupted slot 1");
+
+        set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
+
+        force dut.service_generation[1] = 32'hffff_ffff;
+        slot_decoupled[1] = 1'b1;
+        @(posedge aclk);
+        #1;
+        if (service_lifecycle[1] != SERVICE_FAULTY ||
+            service_available[1] || service_generation[1] != 32'hffff_ffff)
+            $fatal(1, "generation exhaustion did not fail closed");
+        release dut.service_generation[1];
+
+        initialize_command(16'd255, 32'h16, 16'd0);
+        submit(16, 32'h16, 16'd0);
+        if (service_state_valid != '0 || service_lifecycle != '0 ||
+            service_generation[0] != 1 || service_generation[1] != 1)
+            $fatal(1, "epoch reset did not clear service directory");
+
+        $display("qshell_service_lifecycle_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #100000;
+        $fatal(1, "qshell_service_lifecycle_tb timeout");
+    end
+endmodule

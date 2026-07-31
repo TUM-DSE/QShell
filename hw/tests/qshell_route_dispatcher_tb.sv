@@ -43,6 +43,7 @@ module tb;
     logic cfg_read_pending_valid;
     logic [31:0] cfg_read_pending_endpoint_id;
 
+    logic service_state_valid;
     logic [31:0] service_endpoint_id;
     logic service_available;
     logic service_quarantined;
@@ -60,6 +61,7 @@ module tb;
     logic m_tlast;
     logic m_tvalid;
     logic m_tready;
+    logic [31:0] m_service_slot;
 
     logic error_valid;
     logic error_ready;
@@ -324,6 +326,7 @@ module tb;
         cfg_valid = 1'b0;
         cfg_response_ready = 1'b0;
         clear_config_fields();
+        service_state_valid = 1'b1;
         service_endpoint_id = 32'h30;
         service_available = 1'b1;
         service_quarantined = 1'b0;

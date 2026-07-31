@@ -1,0 +1,389 @@
+`timescale 1ns / 1ps
+
+import lynxTypes::*;
+
+module tb;
+    `include "qshell_abi_generated.svh"
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #5 aclk = ~aclk;
+
+    AXI4L control(aclk, aresetn);
+    AXI4S axis_host_in_shell[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_in_user[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_out_user[N_REGIONS](aclk, aresetn);
+    AXI4S axis_host_out_shell[N_REGIONS](aclk, aresetn);
+    logic [N_REGIONS-1:0] slot_decoupled;
+    logic [511:0] command;
+    logic [63:0] value;
+
+    qshell_dynamic_service dut (
+        .s_axi_ctrl(control),
+        .s_axis_host_in(axis_host_in_shell),
+        .m_axis_host_in(axis_host_in_user),
+        .s_axis_host_out(axis_host_out_user),
+        .m_axis_host_out(axis_host_out_shell),
+        .s_slot_decoupled(slot_decoupled),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+    task automatic send_aw(input logic [63:0] address);
+        @(negedge aclk);
+        control.awaddr = address;
+        control.awprot = 3'b000;
+        control.awvalid = 1'b1;
+        while (!control.awready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.awvalid = 1'b0;
+    endtask
+
+    task automatic send_w(input logic [63:0] data);
+        @(negedge aclk);
+        control.wdata = data;
+        control.wstrb = 8'hff;
+        control.wvalid = 1'b1;
+        while (!control.wready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.wvalid = 1'b0;
+    endtask
+
+    task automatic write64(input logic [63:0] address,
+                           input logic [63:0] data);
+        fork
+            send_aw(address);
+            send_w(data);
+        join
+        @(negedge aclk);
+        control.bready = 1'b1;
+        while (!control.bvalid) @(negedge aclk);
+        if (control.bresp != 2'b00)
+            $fatal(1, "write failed at %h", address);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 1'b0;
+    endtask
+
+    task automatic read64(input logic [63:0] address,
+                          output logic [63:0] data);
+        @(negedge aclk);
+        control.araddr = address;
+        control.arprot = 3'b000;
+        control.arvalid = 1'b1;
+        while (!control.arready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        control.arvalid = 1'b0;
+        control.rready = 1'b1;
+        while (!control.rvalid) @(negedge aclk);
+        if (control.rresp != 2'b00)
+            $fatal(1, "read failed at %h", address);
+        data = control.rdata;
+        @(posedge aclk);
+        @(negedge aclk);
+        control.rready = 1'b0;
+    endtask
+
+    task automatic initialize_command(input logic [15:0] opcode,
+                                      input logic [31:0] request_id,
+                                      input logic [15:0] body_bytes);
+        command = '0;
+        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+    endtask
+
+    task automatic submit(input logic [15:0] bytes,
+                          input logic [31:0] request_id,
+                          input logic [15:0] expected_result);
+        for (int word = 0; word < 8; word++)
+            write64(64'h100 + word * 8, command[word * 64 +: 64]);
+        write64(64'h018, 64'h8000_0000_0000_0000 | bytes);
+        do read64(64'h010, value); while (!value[2]);
+        read64(64'h028, value);
+        if (value[15:0] != expected_result || value[63:32] != request_id)
+            $fatal(1, "command response mismatch: %h", value);
+        write64(64'h020, 64'h8000_0000_0000_0000 | request_id);
+    endtask
+
+    task automatic set_service_state(input logic [31:0] endpoint,
+                                     input logic available,
+                                     input logic quarantined,
+                                     input logic [31:0] request_id);
+        initialize_command(16'd16, request_id,
+                           QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = endpoint;
+        command[160 +: 8] = {7'd0, available};
+        command[168 +: 8] = {7'd0, quarantined};
+        submit(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+               request_id, 16'd0);
+    endtask
+
+    task automatic set_service(input logic [31:0] endpoint,
+                               input logic [31:0] request_id);
+        set_service_state(endpoint, 1'b1, 1'b0, request_id);
+    endtask
+
+    task automatic install_route(input logic [31:0] capability,
+                                 input logic [31:0] context_id,
+                                 input logic [31:0] source_endpoint,
+                                 input logic [31:0] decoder_endpoint,
+                                 input logic [31:0] correction_endpoint,
+                                 input logic [31:0] initial_round_id,
+                                 input logic [31:0] request_id);
+        initialize_command(16'd1, request_id,
+                           QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = capability;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = context_id;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = decoder_endpoint;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = correction_endpoint;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = initial_round_id;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        submit(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES,
+               request_id, 16'd0);
+    endtask
+
+    task automatic remove_route(input logic [31:0] capability,
+                                input logic [31:0] request_id);
+        initialize_command(16'd3, request_id,
+                           QSHELL_V2_REMOVE_ROUTE_V1_BYTES);
+        command[128 +: 32] = capability;
+        submit(16 + QSHELL_V2_REMOVE_ROUTE_V1_BYTES,
+               request_id, 16'd0);
+    endtask
+
+    function automatic logic [511:0] record_header(
+        input logic [7:0] record_class,
+        input logic [31:0] capability,
+        input logic [31:0] context_id,
+        input logic [31:0] source_endpoint,
+        input logic [31:0] destination_endpoint,
+        input logic [31:0] schema_id,
+        input logic [31:0] round_id,
+        input logic [31:0] route_version
+    );
+        logic [511:0] record_data;
+        begin
+            record_data = '0;
+            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] =
+                QSHELL_V2_ABI_VERSION[7:0];
+            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = record_class;
+            record_data[QSHELL_V2_FLAGS_LSB +: 16] =
+                QSHELL_V2_FLAG_END_OF_ROUND;
+            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] =
+                QSHELL_V2_HEADER_BYTES[15:0];
+            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
+            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema_id;
+            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            record_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] =
+                destination_endpoint;
+            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            record_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
+            record_header = record_data;
+        end
+    endfunction
+
+    task automatic send_syndrome(input logic [31:0] capability,
+                                 input logic [31:0] context_id,
+                                 input logic [31:0] source_endpoint,
+                                 input logic [31:0] round_id,
+                                 input int expected_slot,
+                                 input logic expect_accept);
+        logic [511:0] record_data;
+        logic [63:0] rejected_before;
+        begin
+            record_data = record_header(QSHELL_V2_CLASS_SYNDROME,
+                capability, context_id, source_endpoint, 0,
+                32'h10001, round_id, 0);
+            rejected_before = dut.ingress_rejected;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = record_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            if (expect_accept && expected_slot == 0) begin
+                while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+                if (axis_host_in_user[1].tvalid ||
+                    axis_host_in_user[0].tdata[
+                        QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                    dut.service_endpoint_id[0])
+                    $fatal(1, "slot 0 syndrome steering mismatch");
+                axis_host_in_user[0].tready = 1'b1;
+                @(posedge aclk);
+                @(negedge aclk);
+                axis_host_in_user[0].tready = 1'b0;
+            end else if (expect_accept) begin
+                while (!axis_host_in_user[1].tvalid) @(negedge aclk);
+                if (axis_host_in_user[0].tvalid ||
+                    axis_host_in_user[1].tdata[
+                        QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                    dut.service_endpoint_id[1])
+                    $fatal(1, "slot 1 syndrome steering mismatch");
+                axis_host_in_user[1].tready = 1'b1;
+                @(posedge aclk);
+                @(negedge aclk);
+                axis_host_in_user[1].tready = 1'b0;
+            end else begin
+                repeat (6) @(posedge aclk);
+                if (dut.ingress_rejected != rejected_before + 1 ||
+                    axis_host_in_user[0].tvalid || axis_host_in_user[1].tvalid)
+                    $fatal(1, "unavailable slot did not reject syndrome");
+            end
+        end
+    endtask
+
+    task automatic send_correction(input int physical_slot,
+                                   input logic [31:0] round_id,
+                                   input logic expect_accept);
+        logic [511:0] record_data;
+        logic [63:0] rejected_before;
+        begin
+            record_data = record_header(QSHELL_V2_CLASS_CORRECTION,
+                32'hcafe, 32'h10, 32'h40, 32'h50,
+                32'h10002, round_id, 32'd7);
+            rejected_before = dut.corrections_rejected;
+            @(negedge aclk);
+            if (physical_slot == 0) begin
+                axis_host_out_user[0].tdata = record_data;
+                axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
+                axis_host_out_user[0].tlast = 1'b1;
+                axis_host_out_user[0].tvalid = 1'b1;
+                do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                @(negedge aclk);
+                axis_host_out_user[0].tvalid = 1'b0;
+            end else begin
+                axis_host_out_user[1].tdata = record_data;
+                axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
+                axis_host_out_user[1].tlast = 1'b1;
+                axis_host_out_user[1].tvalid = 1'b1;
+                do @(posedge aclk); while (!axis_host_out_user[1].tready);
+                @(negedge aclk);
+                axis_host_out_user[1].tvalid = 1'b0;
+            end
+            if (expect_accept) begin
+                while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
+                if (axis_host_out_shell[0].tdata !== record_data)
+                    $fatal(1, "validated correction changed");
+                axis_host_out_shell[0].tready = 1'b1;
+                @(posedge aclk);
+                @(negedge aclk);
+                axis_host_out_shell[0].tready = 1'b0;
+            end else begin
+                repeat (8) @(posedge aclk);
+                if (dut.corrections_rejected != rejected_before + 1 ||
+                    axis_host_out_shell[0].tvalid)
+                    $fatal(1, "invalid correction producer or generation was not rejected");
+            end
+            repeat (3) @(posedge aclk);
+        end
+    endtask
+
+    initial begin
+        control.araddr = '0;
+        control.arprot = '0;
+        control.arqos = '0;
+        control.arregion = '0;
+        control.arvalid = 1'b0;
+        control.awaddr = '0;
+        control.awprot = '0;
+        control.awqos = '0;
+        control.awregion = '0;
+        control.awvalid = 1'b0;
+        control.bready = 1'b0;
+        control.rready = 1'b0;
+        control.wdata = '0;
+        control.wstrb = '0;
+        control.wvalid = 1'b0;
+        slot_decoupled = '0;
+        command = '0;
+
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_shell[1].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+        axis_host_in_user[1].tready = 1'b0;
+        axis_host_out_user[0].tvalid = 1'b0;
+        axis_host_out_user[1].tvalid = 1'b0;
+        axis_host_out_shell[0].tready = 1'b0;
+        axis_host_out_shell[1].tready = 1'b0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+
+        set_service(32'h30, 32'h10);
+        set_service(32'h40, 32'h11);
+        install_route(32'hcafe, 32'h10, 32'h20,
+                      32'h40, 32'h50, 32'd0, 32'h12);
+
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
+        send_correction(1, 32'd0, 1'b1);
+
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd1, 1, 1'b1);
+        send_correction(0, 32'd1, 1'b0);
+
+        slot_decoupled[1] = 1'b1;
+        @(posedge aclk);
+        #1;
+        if (dut.service_available[1] || dut.service_generation[1] != 2 ||
+            !dut.service_available[0])
+            $fatal(1, "slot decouple isolation mismatch");
+        send_correction(1, 32'd1, 1'b0);
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b0);
+
+        set_service_state(32'h40, 1'b0, 1'b0, 32'h13);
+        if (dut.service_lifecycle[1] != 3'd0 || dut.service_available[1])
+            $fatal(1, "empty slot remained available");
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b0);
+
+        set_service_state(32'h40, 1'b1, 1'b0, 32'h14);
+        if (dut.service_lifecycle[1] != 3'd1 || dut.service_available[1])
+            $fatal(1, "decoupled slot did not enter loading");
+        slot_decoupled[1] = 1'b0;
+        @(posedge aclk);
+        #1;
+        if (dut.service_lifecycle[1] != 3'd2 || dut.service_available[1])
+            $fatal(1, "recoupled slot did not enter resetting");
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b0);
+        while (!dut.service_available[1]) @(posedge aclk);
+        remove_route(32'hcafe, 32'h15);
+        install_route(32'hcafe, 32'h10, 32'h20,
+                      32'h40, 32'h50, 32'd2, 32'h16);
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b1);
+        send_correction(1, 32'd2, 1'b1);
+
+        set_service_state(32'h40, 1'b0, 1'b1, 32'h17);
+        if (dut.service_lifecycle[1] != 3'd5 ||
+            !dut.service_quarantined[1] || dut.service_available[1])
+            $fatal(1, "faulty slot remained available");
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd3, 1, 1'b0);
+
+        install_route(32'hbeef, 32'h11, 32'h21,
+                      32'h30, 32'h51, 32'd0, 32'h18);
+        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd0, 0, 1'b1);
+
+        if (axis_host_in_shell[1].tready)
+            $fatal(1, "non-gateway host ingress was enabled");
+
+        $display("qshell_slot_routing_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #200000;
+        $fatal(1, "qshell_slot_routing_tb timeout");
+    end
+endmodule

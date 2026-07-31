@@ -244,6 +244,20 @@
               service = "qshell-pass-through";
               serviceAbi = "1";
               seedApplication = "qshell-loopback";
+              slotTopology = {
+                gatewayRegion = 0;
+                endpointBinding = "privileged-dynamic";
+                descriptors = [
+                  {
+                    region = 0;
+                    targetBoard = board;
+                    slotClass = "proven-single-region-${board}";
+                    resourceEnvelope = "existing-routed-floorplan";
+                    streamAbi = "1";
+                    controlAbi = "qshell-control-v1";
+                  }
+                ];
+              };
             };
           };
 
@@ -656,6 +670,80 @@
               touch "$out"
             '';
 
+        serviceLifecycleSystemVerilogCheck =
+          pkgs.runCommand "qshell-service-lifecycle-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/tests/qshell_control_test_pkg.sv
+                  ./hw/tests/qshell_service_lifecycle_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/tests/qshell_control_test_pkg.sv" \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/tests/qshell_service_lifecycle_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
+        slotRoutingSystemVerilogCheck =
+          pkgs.runCommand "qshell-slot-routing-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                  ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/tests/qshell_slot_test_pkg.sv
+                  ./hw/tests/qshell_slot_routing_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/tests/qshell_slot_test_pkg.sv" \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
+                "$src/hw/tests/qshell_slot_routing_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
             {
@@ -853,6 +941,8 @@
           qshell-control-systemverilog = controlSystemVerilogCheck;
           qshell-correction-validator = correctionSystemVerilogCheck;
           qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
+          qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
+          qshell-slot-routing = slotRoutingSystemVerilogCheck;
         }
         // lib.optionalAttrs isX86_64 {
           two-stage-package-api = twoStagePackageApiCheck;

@@ -2,13 +2,19 @@
 
 import lynxTypes::*;
 
-module qshell_control_target (
+module qshell_control_target #(
+    parameter int SERVICE_SLOTS = 1,
+    parameter int SERVICE_INIT_CYCLES = 2
+) (
     AXI4L.s s_axi_ctrl,
     qshell_route_config.requester route_config,
-    output logic service_state_valid,
-    output logic [31:0] service_endpoint_id,
-    output logic service_available,
-    output logic service_quarantined,
+    input logic [SERVICE_SLOTS-1:0] slot_decoupled,
+    output logic [SERVICE_SLOTS-1:0] service_state_valid,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id,
+    output logic [SERVICE_SLOTS-1:0] service_available,
+    output logic [SERVICE_SLOTS-1:0] service_quarantined,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_generation,
+    output logic [SERVICE_SLOTS-1:0][2:0] service_lifecycle,
     output logic quiesced,
     output logic [31:0] reset_generation,
     input logic aclk,
@@ -53,6 +59,13 @@ module qshell_control_target (
 
     localparam logic [15:0] CONTROL_RESPONSE_FLAG = 16'h0001;
 
+    localparam logic [2:0] SERVICE_EMPTY = 3'd0;
+    localparam logic [2:0] SERVICE_LOADING = 3'd1;
+    localparam logic [2:0] SERVICE_RESETTING = 3'd2;
+    localparam logic [2:0] SERVICE_HEALTHY = 3'd3;
+    localparam logic [2:0] SERVICE_QUIESCING = 3'd4;
+    localparam logic [2:0] SERVICE_FAULTY = 3'd5;
+
     logic [2:0] state;
     logic [511:0] command_buffer;
     logic [511:0] response_buffer;
@@ -62,7 +75,10 @@ module qshell_control_target (
     logic [31:0] response_request_id;
 
     logic [2:0] route_operation;
-    logic [63:0] service_state_live;
+    logic [SERVICE_SLOTS-1:0] service_desired_available;
+    logic [SERVICE_SLOTS-1:0] service_desired_quarantined;
+    logic [SERVICE_SLOTS-1:0] slot_decoupled_d;
+    logic [SERVICE_SLOTS-1:0][15:0] service_init_count;
     logic faulted;
     logic [31:0] snapshot_generation;
     logic [63:0] accepted_commands;
@@ -202,10 +218,16 @@ module qshell_control_target (
                         count_readback = 1'b1;
                     end
                     ROUTE_RESET: begin
-                        service_state_valid <= 1'b0;
-                        service_state_live <= '0;
+                        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                            service_state_valid[slot] <= 1'b0;
+                            service_endpoint_id[slot] <= '0;
+                            service_desired_available[slot] <= 1'b0;
+                            service_desired_quarantined[slot] <= 1'b0;
+                            service_generation[slot] <= 32'd1;
+                            service_lifecycle[slot] <= SERVICE_EMPTY;
+                            service_init_count[slot] <= '0;
+                        end
                         quiesced <= 1'b0;
-                        faulted <= 1'b0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -228,11 +250,22 @@ module qshell_control_target (
         logic [383:0] response_body;
         logic [31:0] key;
         logic [31:0] next_snapshot_generation;
+        int service_index;
+        int free_service_index;
         begin
             opcode = command_buffer[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16];
             request_id = command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
             body_bytes = command_buffer[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             response_body = '0;
+            service_index = -1;
+            free_service_index = -1;
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                if (service_state_valid[slot] &&
+                    service_endpoint_id[slot] == command_buffer[128 +: 32])
+                    service_index = slot;
+                if (!service_state_valid[slot] && free_service_index == -1)
+                    free_service_index = slot;
+            end
 
             if (!command_header_valid()) begin
                 finish_response(opcode, request_id, RESULT_MALFORMED, 16'd0, '0, 1'b0);
@@ -293,15 +326,47 @@ module qshell_control_target (
                             command_buffer[128 +: 32] == 32'd0 ||
                             command_buffer[128 + 32 +: 8] > 8'd1 ||
                             command_buffer[128 + 40 +: 8] > 8'd1 ||
+                            (command_buffer[128 + 32] && command_buffer[128 + 40]) ||
                             command_buffer[128 + 48 +: 16] != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_state_valid &&
-                                     service_state_live[0 +: 32] !=
-                                         command_buffer[128 +: 32]) begin
+                        end else if (service_index == -1 && free_service_index == -1) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else if (service_index >= 0 &&
+                                     (service_desired_available[service_index] !=
+                                          command_buffer[128 + 32] ||
+                                      service_desired_quarantined[service_index] !=
+                                          command_buffer[128 + 40]) &&
+                                     service_generation[service_index] == 32'hffff_ffff) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
-                            service_state_live <= command_buffer[128 +: 64];
-                            service_state_valid <= 1'b1;
+                            if (service_index == -1)
+                                service_index = free_service_index;
+                            if (!service_state_valid[service_index]) begin
+                                service_state_valid[service_index] <= 1'b1;
+                                service_endpoint_id[service_index] <= command_buffer[128 +: 32];
+                                service_generation[service_index] <= 32'd1;
+                            end else if (service_desired_available[service_index] !=
+                                         command_buffer[128 + 32] ||
+                                         service_desired_quarantined[service_index] !=
+                                         command_buffer[128 + 40]) begin
+                                service_generation[service_index] <=
+                                    service_generation[service_index] + 1'b1;
+                            end
+                            service_desired_available[service_index] <=
+                                command_buffer[128 + 32];
+                            service_desired_quarantined[service_index] <=
+                                command_buffer[128 + 40];
+                            service_init_count[service_index] <= '0;
+                            if (command_buffer[128 + 40]) begin
+                                service_lifecycle[service_index] <= SERVICE_FAULTY;
+                            end else if (!command_buffer[128 + 32]) begin
+                                service_lifecycle[service_index] <= SERVICE_EMPTY;
+                            end else if (slot_decoupled[service_index]) begin
+                                service_lifecycle[service_index] <= SERVICE_LOADING;
+                            end else begin
+                                service_lifecycle[service_index] <= SERVICE_RESETTING;
+                                service_init_count[service_index] <= SERVICE_INIT_CYCLES;
+                            end
                             response_body[0 +: 64] = command_buffer[128 +: 64];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
@@ -313,10 +378,14 @@ module qshell_control_target (
                         key = command_buffer[128 +: 32];
                         if (body_bytes != QSHELL_V2_READ_SERVICE_STATE_V1_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (!service_state_valid || service_state_live[0 +: 32] != key) begin
+                        end else if (service_index == -1) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
                         end else begin
-                            response_body[0 +: 64] = service_state_live;
+                            response_body[0 +: 32] = service_endpoint_id[service_index];
+                            response_body[32 +: 8] = {7'd0,
+                                service_desired_available[service_index]};
+                            response_body[40 +: 8] = {7'd0,
+                                service_desired_quarantined[service_index]};
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
                                             response_body, 1'b1);
@@ -346,7 +415,7 @@ module qshell_control_target (
                         end else begin
                             response_body[0 +: 32] = reset_generation;
                             response_body[32 +: 8] = {7'd0, route_config.table_nonempty};
-                            response_body[40 +: 8] = {7'd0, service_state_valid};
+                            response_body[40 +: 8] = {7'd0, |service_state_valid};
                             response_body[48 +: 8] = {7'd0, quiesced};
                             response_body[56 +: 8] = {7'd0, faulted};
                             response_body[64 +: 32] = snapshot_generation;
@@ -415,9 +484,14 @@ module qshell_control_target (
             command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
-        service_endpoint_id = service_state_live[0 +: 32];
-        service_available = service_state_valid && service_state_live[32];
-        service_quarantined = service_state_valid && service_state_live[40];
+        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            service_available[slot] = service_state_valid[slot] &&
+                                      service_lifecycle[slot] == SERVICE_HEALTHY &&
+                                      !slot_decoupled[slot];
+            service_quarantined[slot] = service_state_valid[slot] &&
+                                        service_lifecycle[slot] == SERVICE_FAULTY;
+        end
+        faulted = |service_quarantined;
 
         s_axi_ctrl.awready = !aw_held && !bvalid;
         s_axi_ctrl.wready = !w_held && !bvalid;
@@ -460,10 +534,15 @@ module qshell_control_target (
             response_result <= '0;
             response_request_id <= '0;
             route_operation <= ROUTE_INSTALL;
-            service_state_valid <= 1'b0;
-            service_state_live <= '0;
+            service_state_valid <= '0;
+            service_endpoint_id <= '0;
+            service_desired_available <= '0;
+            service_desired_quarantined <= '0;
+            service_generation <= '0;
+            service_lifecycle <= '0;
+            slot_decoupled_d <= '0;
+            service_init_count <= '0;
             quiesced <= 1'b0;
-            faulted <= 1'b0;
             reset_generation <= '0;
             snapshot_generation <= '0;
             accepted_commands <= '0;
@@ -481,6 +560,51 @@ module qshell_control_target (
             rresp <= 2'b00;
             rdata <= '0;
         end else begin
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                slot_decoupled_d[slot] <= slot_decoupled[slot];
+                if (service_state_valid[slot]) begin
+                    if (service_generation[slot] == 32'hffff_ffff &&
+                        service_lifecycle[slot] == SERVICE_FAULTY) begin
+                        service_lifecycle[slot] <= SERVICE_FAULTY;
+                    end else if (slot_decoupled[slot] && !slot_decoupled_d[slot]) begin
+                        if (service_generation[slot] == 32'hffff_ffff) begin
+                            service_lifecycle[slot] <= SERVICE_FAULTY;
+                        end else begin
+                            service_generation[slot] <=
+                                service_generation[slot] + 1'b1;
+                            service_lifecycle[slot] <= SERVICE_QUIESCING;
+                        end
+                        service_init_count[slot] <= '0;
+                    end else if (slot_decoupled[slot]) begin
+                        if (service_desired_quarantined[slot]) begin
+                            service_lifecycle[slot] <= SERVICE_FAULTY;
+                        end else if (service_desired_available[slot]) begin
+                            if (service_lifecycle[slot] == SERVICE_QUIESCING)
+                                service_lifecycle[slot] <= SERVICE_LOADING;
+                        end else begin
+                            service_lifecycle[slot] <= SERVICE_EMPTY;
+                        end
+                    end else if (service_desired_quarantined[slot]) begin
+                        service_lifecycle[slot] <= SERVICE_FAULTY;
+                    end else if (!service_desired_available[slot]) begin
+                        service_lifecycle[slot] <= SERVICE_EMPTY;
+                    end else if (slot_decoupled_d[slot] ||
+                                 service_lifecycle[slot] == SERVICE_LOADING ||
+                                 service_lifecycle[slot] == SERVICE_QUIESCING) begin
+                        service_lifecycle[slot] <= SERVICE_RESETTING;
+                        service_init_count[slot] <= SERVICE_INIT_CYCLES;
+                    end else if (service_lifecycle[slot] == SERVICE_RESETTING) begin
+                        if (service_init_count[slot] > 1) begin
+                            service_init_count[slot] <=
+                                service_init_count[slot] - 1'b1;
+                        end else begin
+                            service_init_count[slot] <= '0;
+                            service_lifecycle[slot] <= SERVICE_HEALTHY;
+                        end
+                    end
+                end
+            end
+
             if (state == STATE_EXECUTE)
                 execute_command();
             if (state == STATE_ROUTE_REQUEST && route_config.ready)
@@ -543,7 +667,7 @@ module qshell_control_target (
                         rdata[3] <= quiesced;
                         rdata[4] <= faulted;
                         rdata[5] <= route_config.table_nonempty;
-                        rdata[6] <= service_state_valid;
+                        rdata[6] <= |service_state_valid;
                         rdata[63:32] <= reset_generation;
                     end
                     REG_RESPONSE_INFO:
@@ -566,6 +690,13 @@ module qshell_control_target (
                 rvalid <= 1'b0;
             end
         end
+    end
+
+    initial begin
+        if (SERVICE_SLOTS < 1)
+            $fatal(1, "SERVICE_SLOTS must be positive");
+        if (SERVICE_INIT_CYCLES < 1 || SERVICE_INIT_CYCLES > 65535)
+            $fatal(1, "SERVICE_INIT_CYCLES must fit in 16 bits");
     end
 
 endmodule

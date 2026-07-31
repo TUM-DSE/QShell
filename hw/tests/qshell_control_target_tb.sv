@@ -18,6 +18,7 @@ module tb;
     logic [511:0] response;
     logic [351:0] installed_route;
     logic [63:0] value;
+    logic [N_REGIONS-1:0] slot_decoupled = '0;
 
     qshell_dynamic_service dut (
         .s_axi_ctrl(control),
@@ -25,6 +26,7 @@ module tb;
         .m_axis_host_in(axis_host_in_user),
         .s_axis_host_out(axis_host_out_user),
         .m_axis_host_out(axis_host_out_shell),
+        .s_slot_decoupled(slot_decoupled),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -203,8 +205,7 @@ module tb;
             axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
             axis_host_in_shell[0].tlast = 1'b1;
             axis_host_in_shell[0].tvalid = 1'b1;
-            while (!axis_host_in_shell[0].tready) @(negedge aclk);
-            @(posedge aclk);
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
             @(negedge aclk);
             axis_host_in_shell[0].tvalid = 1'b0;
             while (!axis_host_in_user[0].tvalid) @(negedge aclk);
@@ -251,8 +252,7 @@ module tb;
             axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
             axis_host_out_user[0].tlast = 1'b1;
             axis_host_out_user[0].tvalid = 1'b1;
-            while (!axis_host_out_user[0].tready) @(negedge aclk);
-            @(posedge aclk);
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
             @(negedge aclk);
             axis_host_out_user[0].tvalid = 1'b0;
             while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
@@ -354,6 +354,7 @@ module tb;
         installed_route = command[128 +: 352];
         fork
             begin
+                repeat (4) @(posedge aclk);
                 stage_command(command);
                 submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
             end

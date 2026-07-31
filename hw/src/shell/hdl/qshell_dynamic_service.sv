@@ -8,16 +8,19 @@ module qshell_dynamic_service (
     AXI4S.m     m_axis_host_in  [N_REGIONS],
     AXI4S.s     s_axis_host_out [N_REGIONS],
     AXI4S.m     m_axis_host_out [N_REGIONS],
+    input logic [N_REGIONS-1:0] s_slot_decoupled,
     input logic aclk,
     input logic aresetn
 );
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
 
-    logic service_state_valid;
-    logic [31:0] service_endpoint_id;
-    logic service_available;
-    logic service_quarantined;
+    logic [N_REGIONS-1:0] service_state_valid;
+    logic [N_REGIONS-1:0][31:0] service_endpoint_id;
+    logic [N_REGIONS-1:0] service_available;
+    logic [N_REGIONS-1:0] service_quarantined;
+    logic [N_REGIONS-1:0][31:0] service_generation;
+    logic [N_REGIONS-1:0][2:0] service_lifecycle;
     logic quiesced;
     logic [31:0] reset_generation;
 
@@ -29,6 +32,8 @@ module qshell_dynamic_service (
     logic [63:0] dispatcher_m_keep;
     logic dispatcher_m_last;
     logic dispatcher_m_valid;
+    logic dispatcher_m_ready;
+    logic [31:0] dispatcher_service_slot;
     logic dispatcher_error_valid;
     logic [15:0] dispatcher_error_code;
     logic [31:0] dispatcher_error_capability;
@@ -49,14 +54,74 @@ module qshell_dynamic_service (
     logic [63:0] correction_m_keep;
     logic correction_m_last;
     logic correction_m_valid;
+    logic correction_input_valid;
+    logic [511:0] correction_input_data;
+    logic [63:0] correction_input_keep;
+    logic correction_input_last;
+    logic [31:0] correction_input_endpoint;
+    logic [31:0] correction_input_generation;
+    logic correction_source_active;
+    logic [31:0] correction_source_slot;
+    logic [31:0] correction_selected_slot;
+    logic correction_selected_valid;
 
-    qshell_control_target inst_control_target (
+    logic [N_REGIONS-1:0][511:0] host_in_s_data;
+    logic [N_REGIONS-1:0][63:0] host_in_s_keep;
+    logic [N_REGIONS-1:0] host_in_s_last;
+    logic [N_REGIONS-1:0] host_in_s_valid;
+    logic [N_REGIONS-1:0] host_in_s_ready;
+    logic [N_REGIONS-1:0][511:0] host_in_m_data;
+    logic [N_REGIONS-1:0][63:0] host_in_m_keep;
+    logic [N_REGIONS-1:0] host_in_m_last;
+    logic [N_REGIONS-1:0] host_in_m_valid;
+    logic [N_REGIONS-1:0] host_in_m_ready;
+    logic [N_REGIONS-1:0][511:0] host_out_s_data;
+    logic [N_REGIONS-1:0][63:0] host_out_s_keep;
+    logic [N_REGIONS-1:0] host_out_s_last;
+    logic [N_REGIONS-1:0] host_out_s_valid;
+    logic [N_REGIONS-1:0] host_out_s_ready;
+    logic [N_REGIONS-1:0][511:0] host_out_m_data;
+    logic [N_REGIONS-1:0][63:0] host_out_m_keep;
+    logic [N_REGIONS-1:0] host_out_m_last;
+    logic [N_REGIONS-1:0] host_out_m_valid;
+    logic [N_REGIONS-1:0] host_out_m_ready;
+
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : stream_array_adapter
+        assign host_in_s_data[slot] = s_axis_host_in[slot].tdata;
+        assign host_in_s_keep[slot] = s_axis_host_in[slot].tkeep;
+        assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
+        assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
+        assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+        assign m_axis_host_in[slot].tdata = host_in_m_data[slot];
+        assign m_axis_host_in[slot].tkeep = host_in_m_keep[slot];
+        assign m_axis_host_in[slot].tlast = host_in_m_last[slot];
+        assign m_axis_host_in[slot].tvalid = host_in_m_valid[slot];
+        assign host_in_m_ready[slot] = m_axis_host_in[slot].tready;
+
+        assign host_out_s_data[slot] = s_axis_host_out[slot].tdata;
+        assign host_out_s_keep[slot] = s_axis_host_out[slot].tkeep;
+        assign host_out_s_last[slot] = s_axis_host_out[slot].tlast;
+        assign host_out_s_valid[slot] = s_axis_host_out[slot].tvalid;
+        assign s_axis_host_out[slot].tready = host_out_s_ready[slot];
+        assign m_axis_host_out[slot].tdata = host_out_m_data[slot];
+        assign m_axis_host_out[slot].tkeep = host_out_m_keep[slot];
+        assign m_axis_host_out[slot].tlast = host_out_m_last[slot];
+        assign m_axis_host_out[slot].tvalid = host_out_m_valid[slot];
+        assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
+    end
+
+    qshell_control_target #(
+        .SERVICE_SLOTS(N_REGIONS)
+    ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(route_config),
+        .slot_decoupled(s_slot_decoupled),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),
+        .service_generation(service_generation),
+        .service_lifecycle(service_lifecycle),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
         .aclk(aclk),
@@ -69,15 +134,18 @@ module qshell_dynamic_service (
                                  !legacy_correction_active &&
                                  !s_axis_host_out[0].tvalid);
 
-    qshell_route_dispatcher inst_route_dispatcher (
+    qshell_route_dispatcher #(
+        .SERVICE_SLOTS(N_REGIONS)
+    ) inst_route_dispatcher (
         .aclk(aclk),
         .aresetn(aresetn),
         .route_config(route_config),
         .correction_ownership(correction_ownership),
+        .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),
-        .service_generation(reset_generation),
+        .service_generation(service_generation),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
         .s_tdata(s_axis_host_in[0].tdata),
@@ -90,7 +158,8 @@ module qshell_dynamic_service (
         .m_tkeep(dispatcher_m_keep),
         .m_tlast(dispatcher_m_last),
         .m_tvalid(dispatcher_m_valid),
-        .m_tready(m_axis_host_in[0].tready),
+        .m_tready(dispatcher_m_ready),
+        .m_service_slot(dispatcher_service_slot),
         .error_valid(dispatcher_error_valid),
         .error_ready(1'b1),
         .error_code(dispatcher_error_code),
@@ -102,21 +171,35 @@ module qshell_dynamic_service (
         .route_commits(route_commits)
     );
 
-    assign s_axis_host_in[0].tready = correction_ownership.validation_active ?
-                                      dispatcher_s_ready :
-                                      m_axis_host_in[0].tready;
-    assign m_axis_host_in[0].tdata = correction_ownership.validation_active ?
-                                     dispatcher_m_data :
-                                     s_axis_host_in[0].tdata;
-    assign m_axis_host_in[0].tkeep = correction_ownership.validation_active ?
-                                     dispatcher_m_keep :
-                                     s_axis_host_in[0].tkeep;
-    assign m_axis_host_in[0].tlast = correction_ownership.validation_active ?
-                                     dispatcher_m_last :
-                                     s_axis_host_in[0].tlast;
-    assign m_axis_host_in[0].tvalid = correction_ownership.validation_active ?
-                                      dispatcher_m_valid :
-                                      s_axis_host_in[0].tvalid;
+    always_comb begin : ingress_slot_steering
+        dispatcher_m_ready = 1'b0;
+        for (int slot = 0; slot < N_REGIONS; slot++) begin
+            host_in_s_ready[slot] = 1'b0;
+            host_in_m_data[slot] = '0;
+            host_in_m_keep[slot] = '0;
+            host_in_m_last[slot] = 1'b0;
+            host_in_m_valid[slot] = 1'b0;
+        end
+
+        if (correction_ownership.validation_active) begin
+            host_in_s_ready[0] = dispatcher_s_ready;
+            for (int slot = 0; slot < N_REGIONS; slot++) begin
+                if (dispatcher_service_slot == slot) begin
+                    host_in_m_data[slot] = dispatcher_m_data;
+                    host_in_m_keep[slot] = dispatcher_m_keep;
+                    host_in_m_last[slot] = dispatcher_m_last;
+                    host_in_m_valid[slot] = dispatcher_m_valid;
+                    dispatcher_m_ready = host_in_m_ready[slot];
+                end
+            end
+        end else begin
+            host_in_s_ready[0] = host_in_m_ready[0];
+            host_in_m_data[0] = host_in_s_data[0];
+            host_in_m_keep[0] = host_in_s_keep[0];
+            host_in_m_last[0] = host_in_s_last[0];
+            host_in_m_valid[0] = host_in_s_valid[0];
+        end
+    end
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
@@ -135,12 +218,12 @@ module qshell_dynamic_service (
         .aclk(aclk),
         .aresetn(aresetn),
         .correction_ownership(correction_ownership),
-        .service_generation(reset_generation),
-        .s_tdata(s_axis_host_out[0].tdata),
-        .s_tkeep(s_axis_host_out[0].tkeep),
-        .s_tlast(s_axis_host_out[0].tlast),
-        .s_tvalid(s_axis_host_out[0].tvalid &&
-                  correction_ownership.validation_active),
+        .physical_producer_endpoint_id(correction_input_endpoint),
+        .service_generation(correction_input_generation),
+        .s_tdata(correction_input_data),
+        .s_tkeep(correction_input_keep),
+        .s_tlast(correction_input_last),
+        .s_tvalid(correction_input_valid),
         .s_tready(correction_s_ready),
         .m_tdata(correction_m_data),
         .m_tkeep(correction_m_keep),
@@ -157,21 +240,73 @@ module qshell_dynamic_service (
         .corrections_rejected(corrections_rejected)
     );
 
-    assign s_axis_host_out[0].tready = correction_ownership.validation_active ?
-                                       correction_s_ready :
-                                       m_axis_host_out[0].tready;
-    assign m_axis_host_out[0].tdata = correction_ownership.validation_active ?
-                                      correction_m_data :
-                                      s_axis_host_out[0].tdata;
-    assign m_axis_host_out[0].tkeep = correction_ownership.validation_active ?
-                                      correction_m_keep :
-                                      s_axis_host_out[0].tkeep;
-    assign m_axis_host_out[0].tlast = correction_ownership.validation_active ?
-                                      correction_m_last :
-                                      s_axis_host_out[0].tlast;
-    assign m_axis_host_out[0].tvalid = correction_ownership.validation_active ?
-                                       correction_m_valid :
-                                       s_axis_host_out[0].tvalid;
+    always_comb begin : correction_slot_arbitration
+        correction_selected_slot = correction_source_slot;
+        correction_selected_valid = correction_source_active;
+        if (!correction_source_active) begin
+            correction_selected_slot = '0;
+            correction_selected_valid = 1'b0;
+            for (int slot = 0; slot < N_REGIONS; slot++) begin
+                if (!correction_selected_valid && host_out_s_valid[slot]) begin
+                    correction_selected_slot = slot;
+                    correction_selected_valid = 1'b1;
+                end
+            end
+        end
+
+        correction_input_data = '0;
+        correction_input_keep = '0;
+        correction_input_last = 1'b0;
+        correction_input_valid = 1'b0;
+        correction_input_endpoint = '0;
+        correction_input_generation = '0;
+        for (int slot = 0; slot < N_REGIONS; slot++) begin
+            host_out_s_ready[slot] = 1'b0;
+            host_out_m_data[slot] = '0;
+            host_out_m_keep[slot] = '0;
+            host_out_m_last[slot] = 1'b0;
+            host_out_m_valid[slot] = 1'b0;
+            if (correction_ownership.validation_active &&
+                correction_selected_valid && correction_selected_slot == slot) begin
+                correction_input_data = host_out_s_data[slot];
+                correction_input_keep = host_out_s_keep[slot];
+                correction_input_last = host_out_s_last[slot];
+                correction_input_valid = host_out_s_valid[slot];
+                correction_input_endpoint = service_endpoint_id[slot];
+                correction_input_generation = service_generation[slot];
+                host_out_s_ready[slot] = correction_s_ready;
+            end
+        end
+
+        if (correction_ownership.validation_active) begin
+            host_out_m_data[0] = correction_m_data;
+            host_out_m_keep[0] = correction_m_keep;
+            host_out_m_last[0] = correction_m_last;
+            host_out_m_valid[0] = correction_m_valid;
+        end else begin
+            host_out_s_ready[0] = host_out_m_ready[0];
+            host_out_m_data[0] = host_out_s_data[0];
+            host_out_m_keep[0] = host_out_s_keep[0];
+            host_out_m_last[0] = host_out_s_last[0];
+            host_out_m_valid[0] = host_out_s_valid[0];
+        end
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn || !correction_ownership.validation_active) begin
+            correction_source_active <= 1'b0;
+            correction_source_slot <= '0;
+        end else if (!correction_source_active && correction_input_valid &&
+                     correction_s_ready) begin
+            correction_source_active <= 1'b1;
+            correction_source_slot <= correction_selected_slot;
+        end else if (correction_source_active &&
+                     correction_ownership.validator_idle &&
+                     !correction_input_valid) begin
+            correction_source_active <= 1'b0;
+            correction_source_slot <= '0;
+        end
+    end
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
@@ -185,8 +320,8 @@ module qshell_dynamic_service (
     end
 
     initial begin
-        if (N_REGIONS != 1)
-            $fatal(1, "QShell requires one aggregate stream region");
+        if (N_REGIONS < 1)
+            $fatal(1, "QShell requires at least one application region");
         if (AXI_DATA_BITS != 512)
             $fatal(1, "QShell requires a 512-bit stream");
     end

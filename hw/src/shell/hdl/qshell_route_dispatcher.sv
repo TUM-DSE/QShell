@@ -6,7 +6,8 @@
 module qshell_route_dispatcher #(
     parameter int ROUTE_SLOTS = 4,
     parameter int MAX_RECORD_BEATS = 65,
-    parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16
+    parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16,
+    parameter int SERVICE_SLOTS = 1
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -15,10 +16,11 @@ module qshell_route_dispatcher #(
     qshell_correction_ownership.provider correction_ownership,
 
     // Physical decoder-slot lifecycle state.
-    input  logic [31:0]  service_endpoint_id,
-    input  logic         service_available,
-    input  logic         service_quarantined,
-    input  logic [31:0]  service_generation,
+    input  logic [SERVICE_SLOTS-1:0]       service_state_valid,
+    input  logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id,
+    input  logic [SERVICE_SLOTS-1:0]       service_available,
+    input  logic [SERVICE_SLOTS-1:0]       service_quarantined,
+    input  logic [SERVICE_SLOTS-1:0][31:0] service_generation,
     input  logic         quiesced,
     input  logic         configuration_safe,
 
@@ -33,6 +35,7 @@ module qshell_route_dispatcher #(
     output logic         m_tlast,
     output logic         m_tvalid,
     input  logic         m_tready,
+    output logic [31:0]  m_service_slot,
 
     output logic         error_valid,
     input  logic         error_ready,
@@ -110,6 +113,7 @@ module qshell_route_dispatcher #(
     logic [BEAT_INDEX_W-1:0] output_index;
     logic [31:0] remaining_payload;
     logic [ROUTE_INDEX_W-1:0] captured_route_index;
+    logic [31:0] captured_service_slot;
     logic captured_end_of_round;
 
     logic first_valid;
@@ -133,6 +137,11 @@ module qshell_route_dispatcher #(
     logic [15:0] semantic_error_code;
     logic [31:0] semantic_observed;
     logic [31:0] semantic_expected;
+    logic active_service_found;
+    logic active_service_available;
+    logic active_service_quarantined;
+    logic [31:0] active_service_generation;
+    logic [31:0] active_service_slot;
 
     qshell_record_first_beat inst_first_beat_checker (
         .data(s_tdata),
@@ -276,6 +285,24 @@ module qshell_route_dispatcher #(
             end
         end
 
+        active_service_found = 1'b0;
+        active_service_available = 1'b0;
+        active_service_quarantined = 1'b0;
+        active_service_generation = '0;
+        active_service_slot = '0;
+        if (lookup_found) begin
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                if (!active_service_found && service_state_valid[slot] &&
+                    service_endpoint_id[slot] == route_active_endpoint[lookup_index]) begin
+                    active_service_found = 1'b1;
+                    active_service_available = service_available[slot];
+                    active_service_quarantined = service_quarantined[slot];
+                    active_service_generation = service_generation[slot];
+                    active_service_slot = slot;
+                end
+            end
+        end
+
         semantic_error_code = '0;
         semantic_observed = '0;
         semantic_expected = '0;
@@ -315,15 +342,15 @@ module qshell_route_dispatcher #(
             semantic_error_code = QSHELL_V2_ERROR_SEQUENCE_MISMATCH;
             semantic_observed = first_record_sequence;
             semantic_expected = route_expected_sequence[lookup_index];
-        end else if (!service_available ||
-                     route_active_endpoint[lookup_index] != service_endpoint_id) begin
+        end else if (!active_service_found || !active_service_available) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = route_active_endpoint[lookup_index];
-        end else if (route_service_generation[lookup_index] != service_generation) begin
+        end else if (route_service_generation[lookup_index] !=
+                     active_service_generation) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
-            semantic_observed = service_generation;
+            semantic_observed = active_service_generation;
             semantic_expected = route_service_generation[lookup_index];
-        end else if (service_quarantined) begin
+        end else if (active_service_quarantined) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_QUARANTINED;
             semantic_observed = route_active_endpoint[lookup_index];
         end
@@ -401,6 +428,7 @@ module qshell_route_dispatcher #(
         m_tdata = beat_data[output_index];
         m_tkeep = beat_keep[output_index];
         m_tlast = beat_last[output_index];
+        m_service_slot = captured_service_slot;
     end
 
     always_ff @(posedge aclk) begin : state_and_configuration
@@ -411,6 +439,7 @@ module qshell_route_dispatcher #(
             output_index <= '0;
             remaining_payload <= '0;
             captured_route_index <= '0;
+            captured_service_slot <= '0;
             captured_end_of_round <= 1'b0;
             route_config.response_valid <= 1'b0;
             route_config.result <= '0;
@@ -497,8 +526,18 @@ module qshell_route_dispatcher #(
             if (route_config.valid && route_config.ready) begin : configure
                 int found_index;
                 int free_index;
+                int config_service_index;
+                int install_index;
                 found_index = -1;
                 free_index = -1;
+                config_service_index = -1;
+                install_index = -1;
+                for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                    if (service_state_valid[slot] &&
+                        service_endpoint_id[slot] == route_config.decoder_endpoint_id &&
+                        config_service_index < 0)
+                        config_service_index = slot;
+                end
                 for (int index = 0; index < ROUTE_SLOTS; index++) begin
                     if (route_valid[index] &&
                         route_capability[index] == route_config.capability_id &&
@@ -507,6 +546,14 @@ module qshell_route_dispatcher #(
                     if (!route_valid[index] && free_index < 0)
                         free_index = index;
                 end
+                install_index = free_index;
+                if (found_index >= 0 && !route_enabled[found_index] &&
+                    config_service_index >= 0 &&
+                    route_active_endpoint[found_index] ==
+                        route_config.decoder_endpoint_id &&
+                    route_service_generation[found_index] !=
+                        service_generation[config_service_index])
+                    install_index = found_index;
 
                 route_config.response_valid <= 1'b1;
                 route_config.result <= RESULT_SUCCESS;
@@ -538,38 +585,42 @@ module qshell_route_dispatcher #(
                             route_config.queue_limit_records == 0 ||
                             route_config.queue_limit_records[31]) begin
                             route_config.result <= RESULT_INVALID_BODY;
-                        end else if (!service_available || service_quarantined || quiesced ||
-                                     route_config.decoder_endpoint_id != service_endpoint_id) begin
+                        end else if (config_service_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
-                        end else if (found_index >= 0 || free_index < 0) begin
+                        end else if (!service_available[config_service_index] ||
+                                     service_quarantined[config_service_index] || quiesced) begin
+                            route_config.result <= RESULT_CONFLICT;
+                        end else if ((found_index >= 0 && install_index != found_index) ||
+                                     install_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else begin
-                            route_valid[free_index] <= 1'b1;
-                            route_enabled[free_index] <= 1'b1;
-                            route_capability[free_index] <= route_config.capability_id;
-                            route_context[free_index] <= route_config.context_id;
-                            route_source_endpoint[free_index] <= route_config.source_endpoint_id;
-                            route_active_endpoint[free_index] <= route_config.decoder_endpoint_id;
-                            route_correction_endpoint[free_index] <=
+                            route_valid[install_index] <= 1'b1;
+                            route_enabled[install_index] <= 1'b1;
+                            route_capability[install_index] <= route_config.capability_id;
+                            route_context[install_index] <= route_config.context_id;
+                            route_source_endpoint[install_index] <= route_config.source_endpoint_id;
+                            route_active_endpoint[install_index] <= route_config.decoder_endpoint_id;
+                            route_correction_endpoint[install_index] <=
                                 route_config.correction_endpoint_id;
-                            route_syndrome_schema[free_index] <= route_config.syndrome_schema_id;
-                            route_correction_schema[free_index] <=
+                            route_syndrome_schema[install_index] <= route_config.syndrome_schema_id;
+                            route_correction_schema[install_index] <=
                                 route_config.correction_schema_id;
-                            route_expected_round[free_index] <= route_config.initial_round_id;
-                            route_active_version[free_index] <=
+                            route_expected_round[install_index] <= route_config.initial_round_id;
+                            route_active_version[install_index] <=
                                 route_config.initial_route_version;
-                            route_output_window[free_index] <= route_config.output_window_rounds;
-                            route_queue_limit[free_index] <= route_config.queue_limit_records;
-                            route_expected_sequence[free_index] <= '0;
-                            route_service_generation[free_index] <= service_generation;
-                            route_round_open[free_index] <= 1'b0;
-                            route_pending_valid[free_index] <= 1'b0;
-                            ownership_insert_slot[free_index] <= '0;
+                            route_output_window[install_index] <= route_config.output_window_rounds;
+                            route_queue_limit[install_index] <= route_config.queue_limit_records;
+                            route_expected_sequence[install_index] <= '0;
+                            route_service_generation[install_index] <=
+                                service_generation[config_service_index];
+                            route_round_open[install_index] <= 1'b0;
+                            route_pending_valid[install_index] <= 1'b0;
+                            ownership_insert_slot[install_index] <= '0;
                             for (int owner = 0;
                                  owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
-                                ownership_valid[free_index][owner] <= 1'b0;
-                                ownership_expected_sequence[free_index][owner] <= '0;
-                                ownership_correction_closed[free_index][owner] <= 1'b0;
+                                ownership_valid[install_index][owner] <= 1'b0;
+                                ownership_expected_sequence[install_index][owner] <= '0;
+                                ownership_correction_closed[install_index][owner] <= 1'b0;
                             end
                         end
                     end
@@ -579,8 +630,10 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !route_enabled[found_index])
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (!service_available || service_quarantined || quiesced ||
-                                 route_config.decoder_endpoint_id != service_endpoint_id ||
+                        else if (config_service_index < 0)
+                            route_config.result <= RESULT_CONFLICT;
+                        else if (!service_available[config_service_index] ||
+                                 service_quarantined[config_service_index] || quiesced ||
                                  route_active_version[found_index] == 32'hffff_ffff)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
@@ -588,7 +641,7 @@ module qshell_route_dispatcher #(
                             route_pending_endpoint[found_index] <=
                                 route_config.decoder_endpoint_id;
                             route_pending_service_generation[found_index] <=
-                                service_generation;
+                                service_generation[config_service_index];
                         end
                     end
 
@@ -684,6 +737,7 @@ module qshell_route_dispatcher #(
                             beat_keep[0] <= s_tkeep;
                             beat_last[0] <= s_tlast;
                             captured_route_index <= lookup_index;
+                            captured_service_slot <= active_service_slot;
                             captured_end_of_round <=
                                 (first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0;
                             capture_index <= 1;
@@ -792,6 +846,8 @@ module qshell_route_dispatcher #(
             $fatal(1, "MAX_RECORD_BEATS must be positive");
         if (OWNERSHIP_SLOTS_PER_ROUTE < 1)
             $fatal(1, "OWNERSHIP_SLOTS_PER_ROUTE must be positive");
+        if (SERVICE_SLOTS < 1)
+            $fatal(1, "SERVICE_SLOTS must be positive");
     end
 
 `ifndef SYNTHESIS

@@ -11,6 +11,7 @@ module qshell_correction_router #(
     input  logic              aresetn,
 
     qshell_correction_ownership.consumer correction_ownership,
+    input  logic [31:0]       physical_producer_endpoint_id,
     input  logic [31:0]       service_generation,
 
     input  logic [DATA_W-1:0] s_tdata,
@@ -180,6 +181,10 @@ module qshell_correction_router #(
             semantic_error_code = QSHELL_V2_ERROR_CONTEXT_MISMATCH;
             semantic_observed = first_context_id;
             semantic_expected = correction_ownership.context_id;
+        end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
+            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH;
+            semantic_observed = first_source_endpoint_id;
+            semantic_expected = physical_producer_endpoint_id;
         end else if (first_source_endpoint_id !=
                      correction_ownership.producer_endpoint_id) begin
             semantic_error_code = QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH;

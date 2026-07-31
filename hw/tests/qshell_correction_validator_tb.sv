@@ -14,6 +14,7 @@ module tb;
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
 
+    logic service_state_valid;
     logic [31:0] service_endpoint_id;
     logic service_available;
     logic service_quarantined;
@@ -67,6 +68,7 @@ module tb;
         .aresetn(aresetn),
         .route_config(route_config),
         .correction_ownership(correction_ownership),
+        .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),
@@ -100,6 +102,7 @@ module tb;
         .aclk(aclk),
         .aresetn(aresetn),
         .correction_ownership(correction_ownership),
+        .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
         .s_tdata(correction_s_data),
         .s_tkeep(correction_s_keep),
@@ -383,6 +386,7 @@ module tb;
         route_config.valid = 1'b0;
         route_config.response_ready = 1'b0;
         clear_config();
+        service_state_valid = 1'b1;
         service_endpoint_id = 32'h30;
         service_available = 1'b1;
         service_quarantined = 1'b0;

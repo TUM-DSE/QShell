@@ -33,12 +33,20 @@ enum class control_opcode : std::uint16_t {
   read_datapath_route = 36,
   read_datapath_service = 37,
   read_datapath_service_health = 38,
+  read_datapath_route_latency = 39,
+  read_datapath_service_latency = 40,
   reset_epoch = 255,
 };
 
 enum class scheduler_mode : std::uint8_t {
   exclusive = 0,
   bounded = 1,
+};
+
+enum class latency_metric : std::uint8_t {
+  dispatch = 1,
+  queue = 2,
+  return_path = 3,
 };
 
 enum class error_scope : std::uint8_t {
@@ -269,6 +277,43 @@ inline constexpr std::size_t generation_changes = 24;
 inline constexpr std::size_t healthy_entries = 32;
 inline constexpr std::size_t fault_entries = 40;
 } // namespace datapath_service_health_snapshot_offset
+
+inline constexpr std::size_t datapath_route_latency_snapshot_request_bytes = 16;
+namespace datapath_route_latency_snapshot_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_slot = 4;
+inline constexpr std::size_t route_capability_id = 8;
+inline constexpr std::size_t metric = 12;
+inline constexpr std::size_t reserved = 13;
+} // namespace datapath_route_latency_snapshot_request_offset
+
+inline constexpr std::size_t datapath_route_latency_snapshot_bytes = 48;
+namespace datapath_route_latency_snapshot_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_slot = 4;
+inline constexpr std::size_t metric = 6;
+inline constexpr std::size_t reserved = 7;
+inline constexpr std::size_t route_capability_id = 8;
+inline constexpr std::size_t identity_reserved = 12;
+inline constexpr std::size_t samples = 16;
+inline constexpr std::size_t minimum_cycles = 24;
+inline constexpr std::size_t maximum_cycles = 32;
+inline constexpr std::size_t total_cycles = 40;
+} // namespace datapath_route_latency_snapshot_offset
+
+inline constexpr std::size_t datapath_service_latency_snapshot_bytes = 48;
+namespace datapath_service_latency_snapshot_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t service_slot = 4;
+inline constexpr std::size_t lifecycle = 6;
+inline constexpr std::size_t reserved = 7;
+inline constexpr std::size_t endpoint_id = 8;
+inline constexpr std::size_t service_generation = 12;
+inline constexpr std::size_t samples = 16;
+inline constexpr std::size_t minimum_cycles = 24;
+inline constexpr std::size_t maximum_cycles = 32;
+inline constexpr std::size_t total_cycles = 40;
+} // namespace datapath_service_latency_snapshot_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

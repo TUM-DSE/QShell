@@ -26,6 +26,15 @@ module qshell_record_scheduler_model_top (
     output logic [63:0]  service_backpressure_cycles_1,
     output logic [63:0]  service_invalidated_records_0,
     output logic [63:0]  service_invalidated_records_1,
+    output logic [63:0]  route_queue_latency_samples_0,
+    output logic [63:0]  route_queue_latency_samples_1,
+    output logic [63:0]  route_queue_latency_minimum_0,
+    output logic [63:0]  route_queue_latency_minimum_1,
+    output logic [63:0]  route_queue_latency_maximum_0,
+    output logic [63:0]  route_queue_latency_maximum_1,
+    output logic [63:0]  route_queue_latency_total_0,
+    output logic [63:0]  route_queue_latency_total_1,
+    output logic [63:0]  telemetry_cycle_value,
     input  logic [31:0]  s_route_slot,
     input  logic [31:0]  s_service_slot,
     input  logic [63:0]  s_tdata,
@@ -54,6 +63,11 @@ module qshell_record_scheduler_model_top (
     logic [1:0][63:0] service_output_beats;
     logic [1:0][63:0] service_backpressure_cycles;
     logic [1:0][63:0] service_invalidated_records;
+    logic [63:0] telemetry_cycle;
+    logic [1:0][63:0] route_queue_latency_samples;
+    logic [1:0][63:0] route_queue_latency_minimum;
+    logic [1:0][63:0] route_queue_latency_maximum;
+    logic [1:0][63:0] route_queue_latency_total;
     logic [1:0][63:0] m_tdata;
     logic [1:0][7:0] m_tkeep;
     logic [1:0] m_tlast;
@@ -80,6 +94,15 @@ module qshell_record_scheduler_model_top (
     assign service_backpressure_cycles_1 = service_backpressure_cycles[1];
     assign service_invalidated_records_0 = service_invalidated_records[0];
     assign service_invalidated_records_1 = service_invalidated_records[1];
+    assign route_queue_latency_samples_0 = route_queue_latency_samples[0];
+    assign route_queue_latency_samples_1 = route_queue_latency_samples[1];
+    assign route_queue_latency_minimum_0 = route_queue_latency_minimum[0];
+    assign route_queue_latency_minimum_1 = route_queue_latency_minimum[1];
+    assign route_queue_latency_maximum_0 = route_queue_latency_maximum[0];
+    assign route_queue_latency_maximum_1 = route_queue_latency_maximum[1];
+    assign route_queue_latency_total_0 = route_queue_latency_total[0];
+    assign route_queue_latency_total_1 = route_queue_latency_total[1];
+    assign telemetry_cycle_value = telemetry_cycle;
     assign m_0_tdata = m_tdata[0];
     assign m_0_tkeep = m_tkeep[0];
     assign m_0_tlast = m_tlast[0];
@@ -90,6 +113,13 @@ module qshell_record_scheduler_model_top (
     assign m_1_tlast = m_tlast[1];
     assign m_1_tvalid = m_tvalid[1];
     assign m_tready[1] = m_1_tready;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     qshell_record_scheduler #(
         .DATA_W(64),
@@ -116,6 +146,11 @@ module qshell_record_scheduler_model_top (
         .service_output_beats(service_output_beats),
         .service_backpressure_cycles(service_backpressure_cycles),
         .service_invalidated_records(service_invalidated_records),
+        .telemetry_cycle(telemetry_cycle),
+        .route_queue_latency_samples(route_queue_latency_samples),
+        .route_queue_latency_minimum(route_queue_latency_minimum),
+        .route_queue_latency_maximum(route_queue_latency_maximum),
+        .route_queue_latency_total(route_queue_latency_total),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(32'd1),

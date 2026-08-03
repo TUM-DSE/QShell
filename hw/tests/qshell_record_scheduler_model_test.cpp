@@ -2,11 +2,15 @@
 #include "qshell/reference_model.hpp"
 #include "verilated.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -22,6 +26,20 @@ using qshell::model::service_state;
 struct expected_record {
   std::uint32_t tag;
   std::uint32_t beats;
+};
+
+struct latency_summary {
+  std::uint64_t samples = 0;
+  std::uint64_t minimum = std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t maximum = 0;
+  std::uint64_t total = 0;
+
+  void record(std::uint64_t latency) {
+    ++samples;
+    minimum = std::min(minimum, latency);
+    maximum = std::max(maximum, latency);
+    total += latency;
+  }
 };
 
 void half_cycle(Vqshell_record_scheduler_model_top &top, bool high) {
@@ -70,9 +88,11 @@ std::uint32_t tag(std::uint32_t route_slot, std::uint32_t round) {
   return 0xa0000000U | (route_slot << 16) | round;
 }
 
-void enqueue(Vqshell_record_scheduler_model_top &top, std::uint32_t route_slot,
-             std::uint32_t round, std::mt19937 &random) {
+std::uint64_t enqueue(Vqshell_record_scheduler_model_top &top,
+                      std::uint32_t route_slot, std::uint32_t round,
+                      std::mt19937 &random) {
   const auto beats = beat_count(route_slot, round);
+  std::uint64_t enqueue_cycle = 0;
   for (std::uint32_t beat = 0; beat < beats; ++beat) {
     for (std::uint32_t gap = 0; gap < (random() % 3); ++gap) {
       top.s_tvalid = 0;
@@ -89,6 +109,9 @@ void enqueue(Vqshell_record_scheduler_model_top &top, std::uint32_t route_slot,
     for (std::uint32_t wait = 0; !accepted && wait < 100; ++wait) {
       top.eval();
       accepted = top.s_tready;
+      if (accepted && top.s_tlast) {
+        enqueue_cycle = top.telemetry_cycle_value;
+      }
       cycle(top);
     }
     if (!accepted) {
@@ -97,6 +120,7 @@ void enqueue(Vqshell_record_scheduler_model_top &top, std::uint32_t route_slot,
     top.s_tvalid = 0;
     top.s_tlast = 0;
   }
+  return enqueue_cycle;
 }
 
 } // namespace
@@ -133,19 +157,20 @@ int main(int argc, char **argv) {
   }
 
   std::mt19937 random(0x51534835U);
+  std::unordered_map<std::uint32_t, std::uint64_t> enqueue_cycles;
   for (std::uint32_t round = 0; round < 4; ++round) {
     const auto accepted = model.accept_syndrome(syndrome(route0, round));
     if (!accepted.accepted) {
       throw std::runtime_error("route 0 model enqueue failed");
     }
-    enqueue(top, 0, round, random);
+    enqueue_cycles[tag(0, round)] = enqueue(top, 0, round, random);
   }
   for (std::uint32_t round = 0; round < 4; ++round) {
     const auto accepted = model.accept_syndrome(syndrome(route1, round));
     if (!accepted.accepted) {
       throw std::runtime_error("route 1 model enqueue failed");
     }
-    enqueue(top, 1, round, random);
+    enqueue_cycles[tag(1, round)] = enqueue(top, 1, round, random);
   }
   top.eval();
   if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4 ||
@@ -175,6 +200,7 @@ int main(int argc, char **argv) {
   std::uint8_t held_keep = 0;
   bool held_last = false;
   bool held = false;
+  std::array<latency_summary, 2> expected_latency;
   for (std::uint32_t cycles = 0; !expected.empty() && cycles < 10000;
        ++cycles) {
     top.m_0_tready = (random() & 3U) != 0;
@@ -197,6 +223,11 @@ int main(int argc, char **argv) {
       }
       if (top.m_0_tready) {
         held = false;
+        if (beat == 0) {
+          const auto route_slot = (record.tag >> 16) & 1U;
+          expected_latency[route_slot].record(top.telemetry_cycle_value -
+                                              enqueue_cycles.at(record.tag));
+        }
         if (top.m_0_tlast) {
           expected.pop_front();
           beat = 0;
@@ -229,6 +260,25 @@ int main(int argc, char **argv) {
       top.service_invalidated_records_0 != 0 ||
       top.service_invalidated_records_1 != 0) {
     throw std::runtime_error("RTL queue telemetry did not drain coherently");
+  }
+  const std::array<std::uint64_t, 2> observed_samples{
+      top.route_queue_latency_samples_0, top.route_queue_latency_samples_1};
+  const std::array<std::uint64_t, 2> observed_minimum{
+      top.route_queue_latency_minimum_0, top.route_queue_latency_minimum_1};
+  const std::array<std::uint64_t, 2> observed_maximum{
+      top.route_queue_latency_maximum_0, top.route_queue_latency_maximum_1};
+  const std::array<std::uint64_t, 2> observed_total{
+      top.route_queue_latency_total_0, top.route_queue_latency_total_1};
+  for (std::size_t route_slot = 0; route_slot < expected_latency.size();
+       ++route_slot) {
+    const auto &expected_summary = expected_latency[route_slot];
+    if (observed_samples[route_slot] != expected_summary.samples ||
+        observed_minimum[route_slot] != expected_summary.minimum ||
+        observed_maximum[route_slot] != expected_summary.maximum ||
+        observed_total[route_slot] != expected_summary.total) {
+      throw std::runtime_error(
+          "RTL queue latency summary diverged from timestamp model");
+    }
   }
 
   std::cout << "qshell_record_scheduler_model_test: PASS\n";

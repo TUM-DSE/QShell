@@ -14,6 +14,8 @@ interface qshell_correction_ownership;
     logic [31:0] correction_schema_id;
     logic [31:0] route_version;
     logic [31:0] service_generation;
+    logic [31:0] service_slot;
+    logic [63:0] request_start_cycle;
     logic [31:0] expected_sequence;
     logic correction_closed;
 
@@ -40,6 +42,8 @@ interface qshell_correction_ownership;
         output correction_schema_id,
         output route_version,
         output service_generation,
+        output service_slot,
+        output request_start_cycle,
         output expected_sequence,
         output correction_closed,
         input accept_valid,
@@ -65,6 +69,8 @@ interface qshell_correction_ownership;
         input correction_schema_id,
         input route_version,
         input service_generation,
+        input service_slot,
+        input request_start_cycle,
         input expected_sequence,
         input correction_closed,
         output accept_valid,

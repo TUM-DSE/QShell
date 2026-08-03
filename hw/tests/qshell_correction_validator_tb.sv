@@ -39,6 +39,11 @@ module tb;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
     logic [63:0] route_commits;
+    logic [63:0] telemetry_cycle;
+    logic [1:0][63:0] dispatch_latency_samples;
+    logic [1:0][63:0] dispatch_latency_minimum;
+    logic [1:0][63:0] dispatch_latency_maximum;
+    logic [1:0][63:0] dispatch_latency_total;
 
     logic [511:0] correction_s_data;
     logic [63:0] correction_s_keep;
@@ -58,6 +63,21 @@ module tb;
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
+    logic [1:0][63:0] route_return_latency_samples;
+    logic [1:0][63:0] route_return_latency_minimum;
+    logic [1:0][63:0] route_return_latency_maximum;
+    logic [1:0][63:0] route_return_latency_total;
+    logic [0:0][63:0] service_round_trip_latency_samples;
+    logic [0:0][63:0] service_round_trip_latency_minimum;
+    logic [0:0][63:0] service_round_trip_latency_maximum;
+    logic [0:0][63:0] service_round_trip_latency_total;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(2),
@@ -83,6 +103,11 @@ module tb;
         .scheduler_route_queue_limit(),
         .telemetry_route_capability_id(),
         .telemetry_route_overflow_attempts(),
+        .telemetry_cycle(telemetry_cycle),
+        .telemetry_dispatch_latency_samples(dispatch_latency_samples),
+        .telemetry_dispatch_latency_minimum(dispatch_latency_minimum),
+        .telemetry_dispatch_latency_maximum(dispatch_latency_maximum),
+        .telemetry_dispatch_latency_total(dispatch_latency_total),
         .quiesced(quiesced),
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),
@@ -110,7 +135,9 @@ module tb;
     );
 
     qshell_correction_router #(
-        .MAX_RECORD_BEATS(4)
+        .MAX_RECORD_BEATS(4),
+        .ROUTE_SLOTS(2),
+        .SERVICE_SLOTS(1)
     ) inst_validator (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -118,6 +145,7 @@ module tb;
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
+        .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_s_data),
         .s_tkeep(correction_s_keep),
         .s_tlast(correction_s_last),
@@ -135,7 +163,15 @@ module tb;
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
-        .corrections_rejected(corrections_rejected)
+        .corrections_rejected(corrections_rejected),
+        .route_return_latency_samples(route_return_latency_samples),
+        .route_return_latency_minimum(route_return_latency_minimum),
+        .route_return_latency_maximum(route_return_latency_maximum),
+        .route_return_latency_total(route_return_latency_total),
+        .service_round_trip_latency_samples(service_round_trip_latency_samples),
+        .service_round_trip_latency_minimum(service_round_trip_latency_minimum),
+        .service_round_trip_latency_maximum(service_round_trip_latency_maximum),
+        .service_round_trip_latency_total(service_round_trip_latency_total)
     );
 
     function automatic logic [63:0] keep_for_bytes(input int count);
@@ -525,6 +561,19 @@ module tb;
             ingress_accepted != 3 || ingress_rejected != 0 ||
             route_commits != 1)
             $fatal(1, "counter mismatch");
+        if (route_return_latency_samples[0] != 2 ||
+            route_return_latency_minimum[0] != 2 ||
+            route_return_latency_maximum[0] != 2 ||
+            route_return_latency_total[0] != 4 ||
+            route_return_latency_samples[1] != 0)
+            $fatal(1, "return latency summary mismatch");
+        if (service_round_trip_latency_samples[0] != 2 ||
+            service_round_trip_latency_minimum[0] == 0 ||
+            service_round_trip_latency_minimum[0] >
+                service_round_trip_latency_maximum[0] ||
+            service_round_trip_latency_total[0] <
+                service_round_trip_latency_maximum[0])
+            $fatal(1, "service round-trip latency summary mismatch");
 
         $display("qshell_correction_validator_tb: PASS");
         $finish;

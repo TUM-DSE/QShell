@@ -57,6 +57,24 @@ int main() {
                 24);
   static_assert(datapath_service_health_snapshot_offset::healthy_entries == 32);
   static_assert(datapath_service_health_snapshot_offset::fault_entries == 40);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_datapath_route_latency) == 39);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_datapath_service_latency) == 40);
+  static_assert(static_cast<std::uint8_t>(latency_metric::dispatch) == 1);
+  static_assert(static_cast<std::uint8_t>(latency_metric::queue) == 2);
+  static_assert(static_cast<std::uint8_t>(latency_metric::return_path) == 3);
+  static_assert(datapath_route_latency_snapshot_request_bytes == 16);
+  static_assert(datapath_route_latency_snapshot_bytes == 48);
+  static_assert(datapath_route_latency_snapshot_offset::samples == 16);
+  static_assert(datapath_route_latency_snapshot_offset::minimum_cycles == 24);
+  static_assert(datapath_route_latency_snapshot_offset::maximum_cycles == 32);
+  static_assert(datapath_route_latency_snapshot_offset::total_cycles == 40);
+  static_assert(datapath_service_latency_snapshot_bytes == 48);
+  static_assert(datapath_service_latency_snapshot_offset::samples == 16);
+  static_assert(datapath_service_latency_snapshot_offset::minimum_cycles == 24);
+  static_assert(datapath_service_latency_snapshot_offset::maximum_cycles == 32);
+  static_assert(datapath_service_latency_snapshot_offset::total_cycles == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

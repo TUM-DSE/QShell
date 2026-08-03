@@ -29,6 +29,7 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
     logic [31:0] reset_generation;
+    logic [63:0] telemetry_cycle;
 
     logic passthrough_record_active;
     logic passthrough_correction_active;
@@ -53,6 +54,22 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0][63:0] scheduler_service_invalidated_records;
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
+    logic [3:0][63:0] dispatcher_route_latency_samples;
+    logic [3:0][63:0] dispatcher_route_latency_minimum;
+    logic [3:0][63:0] dispatcher_route_latency_maximum;
+    logic [3:0][63:0] dispatcher_route_latency_total;
+    logic [3:0][63:0] scheduler_route_latency_samples;
+    logic [3:0][63:0] scheduler_route_latency_minimum;
+    logic [3:0][63:0] scheduler_route_latency_maximum;
+    logic [3:0][63:0] scheduler_route_latency_total;
+    logic [3:0][63:0] return_route_latency_samples;
+    logic [3:0][63:0] return_route_latency_minimum;
+    logic [3:0][63:0] return_route_latency_maximum;
+    logic [3:0][63:0] return_route_latency_total;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_samples;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_minimum;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_maximum;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_total;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
     logic [N_REGIONS-1:0][511:0] scheduler_m_data;
@@ -158,6 +175,7 @@ module qshell_dynamic_service (
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .datapath_shell_cycles(telemetry_cycle),
         .datapath_ingress_accepted(ingress_accepted),
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
@@ -173,6 +191,22 @@ module qshell_dynamic_service (
         .datapath_service_output_beats(scheduler_service_output_beats),
         .datapath_service_backpressure_cycles(scheduler_service_backpressure_cycles),
         .datapath_service_invalidated_records(scheduler_service_invalidated_records),
+        .datapath_route_dispatch_latency_samples(dispatcher_route_latency_samples),
+        .datapath_route_dispatch_latency_minimum(dispatcher_route_latency_minimum),
+        .datapath_route_dispatch_latency_maximum(dispatcher_route_latency_maximum),
+        .datapath_route_dispatch_latency_total(dispatcher_route_latency_total),
+        .datapath_route_queue_latency_samples(scheduler_route_latency_samples),
+        .datapath_route_queue_latency_minimum(scheduler_route_latency_minimum),
+        .datapath_route_queue_latency_maximum(scheduler_route_latency_maximum),
+        .datapath_route_queue_latency_total(scheduler_route_latency_total),
+        .datapath_route_return_latency_samples(return_route_latency_samples),
+        .datapath_route_return_latency_minimum(return_route_latency_minimum),
+        .datapath_route_return_latency_maximum(return_route_latency_maximum),
+        .datapath_route_return_latency_total(return_route_latency_total),
+        .datapath_service_round_trip_latency_samples(service_round_trip_latency_samples),
+        .datapath_service_round_trip_latency_minimum(service_round_trip_latency_minimum),
+        .datapath_service_round_trip_latency_maximum(service_round_trip_latency_maximum),
+        .datapath_service_round_trip_latency_total(service_round_trip_latency_total),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -205,6 +239,11 @@ module qshell_dynamic_service (
         .scheduler_route_queue_limit(scheduler_route_queue_limit),
         .telemetry_route_capability_id(telemetry_route_capability_id),
         .telemetry_route_overflow_attempts(telemetry_route_overflow_attempts),
+        .telemetry_cycle(telemetry_cycle),
+        .telemetry_dispatch_latency_samples(dispatcher_route_latency_samples),
+        .telemetry_dispatch_latency_minimum(dispatcher_route_latency_minimum),
+        .telemetry_dispatch_latency_maximum(dispatcher_route_latency_maximum),
+        .telemetry_dispatch_latency_total(dispatcher_route_latency_total),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
         .s_tdata(s_axis_host_in[0].tdata),
@@ -266,6 +305,11 @@ module qshell_dynamic_service (
         .service_output_beats(scheduler_service_output_beats),
         .service_backpressure_cycles(scheduler_service_backpressure_cycles),
         .service_invalidated_records(scheduler_service_invalidated_records),
+        .telemetry_cycle(telemetry_cycle),
+        .route_queue_latency_samples(scheduler_route_latency_samples),
+        .route_queue_latency_minimum(scheduler_route_latency_minimum),
+        .route_queue_latency_maximum(scheduler_route_latency_maximum),
+        .route_queue_latency_total(scheduler_route_latency_total),
         .s_route_slot(dispatcher_route_slot),
         .s_service_slot(dispatcher_service_slot),
         .s_service_generation(dispatcher_service_generation),
@@ -321,7 +365,9 @@ module qshell_dynamic_service (
 
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
-        .KEEP_W(AXI_DATA_BITS / 8)
+        .KEEP_W(AXI_DATA_BITS / 8),
+        .ROUTE_SLOTS(4),
+        .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -329,6 +375,7 @@ module qshell_dynamic_service (
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .service_generation(correction_input_generation),
+        .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_input_data),
         .s_tkeep(correction_input_keep),
         .s_tlast(correction_input_last),
@@ -346,7 +393,15 @@ module qshell_dynamic_service (
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
-        .corrections_rejected(corrections_rejected)
+        .corrections_rejected(corrections_rejected),
+        .route_return_latency_samples(return_route_latency_samples),
+        .route_return_latency_minimum(return_route_latency_minimum),
+        .route_return_latency_maximum(return_route_latency_maximum),
+        .route_return_latency_total(return_route_latency_total),
+        .service_round_trip_latency_samples(service_round_trip_latency_samples),
+        .service_round_trip_latency_minimum(service_round_trip_latency_minimum),
+        .service_round_trip_latency_maximum(service_round_trip_latency_maximum),
+        .service_round_trip_latency_total(service_round_trip_latency_total)
     );
 
     always_comb begin : correction_slot_arbitration

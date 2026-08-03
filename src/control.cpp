@@ -424,6 +424,119 @@ datapath_service_health_snapshot control_client::read_datapath_service_health(
   };
 }
 
+datapath_route_latency_snapshot control_client::read_datapath_route_latency(
+    std::uint32_t snapshot_generation, std::uint32_t route_slot,
+    std::uint32_t route_capability_id, route_latency_metric metric) {
+  const auto metric_value = static_cast<std::uint8_t>(metric);
+  if (metric_value <
+          static_cast<std::uint8_t>(route_latency_metric::dispatch) ||
+      metric_value >
+          static_cast<std::uint8_t>(route_latency_metric::return_path)) {
+    throw std::invalid_argument("invalid QShell route latency metric");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, route_slot);
+  append_u32(request, route_capability_id);
+  request.push_back(metric_value);
+  request.insert(request.end(), 3, 0);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_route_latency, request);
+  if (body.size() != abi::datapath_route_latency_snapshot_bytes ||
+      body[abi::datapath_route_latency_snapshot_offset::reserved] != 0 ||
+      read_le<std::uint32_t>(
+          body,
+          abi::datapath_route_latency_snapshot_offset::identity_reserved) !=
+          0) {
+    throw abi::codec_error(
+        "QShell datapath route latency snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_route_latency_snapshot_offset::snapshot_generation);
+  const auto observed_slot = read_le<std::uint16_t>(
+      body, abi::datapath_route_latency_snapshot_offset::route_slot);
+  const auto observed_metric =
+      body[abi::datapath_route_latency_snapshot_offset::metric];
+  const auto observed_capability = read_le<std::uint32_t>(
+      body, abi::datapath_route_latency_snapshot_offset::route_capability_id);
+  if (observed_generation != snapshot_generation ||
+      observed_slot != route_slot || observed_metric != metric_value ||
+      observed_capability != route_capability_id) {
+    throw abi::codec_error(
+        "QShell datapath route latency snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      observed_slot,
+      metric,
+      observed_capability,
+      {
+          read_le<std::uint64_t>(
+              body, abi::datapath_route_latency_snapshot_offset::samples),
+          read_le<std::uint64_t>(
+              body,
+              abi::datapath_route_latency_snapshot_offset::minimum_cycles),
+          read_le<std::uint64_t>(
+              body,
+              abi::datapath_route_latency_snapshot_offset::maximum_cycles),
+          read_le<std::uint64_t>(
+              body, abi::datapath_route_latency_snapshot_offset::total_cycles),
+      },
+  };
+}
+
+datapath_service_latency_snapshot control_client::read_datapath_service_latency(
+    std::uint32_t snapshot_generation, std::uint32_t service_slot,
+    std::uint32_t endpoint_id, std::uint32_t service_generation) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, service_slot);
+  append_u32(request, endpoint_id);
+  append_u32(request, service_generation);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_service_latency, request);
+  if (body.size() != abi::datapath_service_latency_snapshot_bytes ||
+      body[abi::datapath_service_latency_snapshot_offset::reserved] != 0 ||
+      body[abi::datapath_service_latency_snapshot_offset::lifecycle] > 5) {
+    throw abi::codec_error(
+        "QShell datapath service latency snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_latency_snapshot_offset::snapshot_generation);
+  const auto observed_slot = read_le<std::uint16_t>(
+      body, abi::datapath_service_latency_snapshot_offset::service_slot);
+  const auto observed_endpoint = read_le<std::uint32_t>(
+      body, abi::datapath_service_latency_snapshot_offset::endpoint_id);
+  const auto observed_service_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_latency_snapshot_offset::service_generation);
+  if (observed_generation != snapshot_generation ||
+      observed_slot != service_slot || observed_endpoint != endpoint_id ||
+      observed_service_generation != service_generation) {
+    throw abi::codec_error(
+        "QShell datapath service latency snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      observed_slot,
+      body[abi::datapath_service_latency_snapshot_offset::lifecycle],
+      observed_endpoint,
+      observed_service_generation,
+      {
+          read_le<std::uint64_t>(
+              body, abi::datapath_service_latency_snapshot_offset::samples),
+          read_le<std::uint64_t>(
+              body,
+              abi::datapath_service_latency_snapshot_offset::minimum_cycles),
+          read_le<std::uint64_t>(
+              body,
+              abi::datapath_service_latency_snapshot_offset::maximum_cycles),
+          read_le<std::uint64_t>(
+              body,
+              abi::datapath_service_latency_snapshot_offset::total_cycles),
+      },
+  };
+}
+
 control_status control_client::status() {
   const auto body = execute(abi::control_opcode::get_control_status, {});
   if (body.size() != abi::control_status_bytes) {

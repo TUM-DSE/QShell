@@ -628,6 +628,126 @@ module tb;
             $fatal(1, "route snapshot changed with live queue traffic");
         acknowledge(32'h29, 2'b00);
 
+        initialize_command(16'd39, 32'h31,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_DISPATCH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_ROUTE_SLOT_LSB +: 16] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_METRIC_LSB +: 8] !=
+                QSHELL_LATENCY_METRIC_DISPATCH ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_ROUTE_CAPABILITY_ID_LSB +: 32] != 32'hbeef ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_dispatch_latency_samples[1] ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] == 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_dispatch_latency_minimum[1] ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_dispatch_latency_maximum[1] ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_dispatch_latency_total[1])
+            $fatal(1, "frozen route dispatch latency mismatch");
+        acknowledge(32'h31, 2'b00);
+
+        initialize_command(16'd39, 32'h32,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_QUEUE;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_queue_latency_samples[1] ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] == 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_queue_latency_total[1])
+            $fatal(1, "frozen route queue latency mismatch");
+        acknowledge(32'h32, 2'b00);
+
+        initialize_command(16'd39, 32'h33,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_RETURN_PATH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_route_return_latency_total[0])
+            $fatal(1, "frozen route return latency mismatch");
+        acknowledge(32'h33, 2'b00);
+
+        initialize_command(16'd40, 32'h34,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd3;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_LIFECYCLE_LSB +: 8] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] !=
+                dut.inst_control_target.snapshot_service_round_trip_latency_total[0])
+            $fatal(1, "frozen service round-trip latency mismatch");
+        acknowledge(32'h34, 2'b00);
+
+        initialize_command(16'd39, 32'h35,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_DISPATCH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "route latency capability mismatch did not fail closed");
+        acknowledge(32'h35, 2'b00);
+
+        initialize_command(16'd39, 32'h36,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] = 8'hff;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd4)
+            $fatal(1, "invalid route latency metric was accepted");
+        acknowledge(32'h36, 2'b00);
+
+        initialize_command(16'd39, 32'h38,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_DISPATCH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] != 0)
+            $fatal(1, "empty latency summary was not encoded as zero");
+        acknowledge(32'h38, 2'b00);
+
         initialize_command(16'd37, 32'h2c,
                            QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
         command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
@@ -747,6 +867,19 @@ module tb;
         if (value[15:0] != 16'd5)
             $fatal(1, "invalid route snapshot slot did not fail closed");
         acknowledge(32'h2b, 2'b00);
+
+        initialize_command(16'd39, 32'h37,
+                           QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd4;
+        command[128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8] =
+            QSHELL_LATENCY_METRIC_DISPATCH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd5)
+            $fatal(1, "invalid route latency slot did not fail closed");
+        acknowledge(32'h37, 2'b00);
 
         // An invalid typed replacement fails closed and preserves the live route.
         initialize_command(16'd1, 32'h13, QSHELL_INSTALL_ROUTE_BYTES);

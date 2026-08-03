@@ -36,6 +36,7 @@ def validate_spec(spec):
         "schemas",
         "control_opcodes",
         "scheduler_modes",
+        "latency_metrics",
         "error_scopes",
         "error_codes",
     ):
@@ -117,6 +118,7 @@ def generate_cpp_abi(spec):
         ("record_classes", "record_class", "std::uint8_t"),
         ("control_opcodes", "control_opcode", "std::uint16_t"),
         ("scheduler_modes", "scheduler_mode", "std::uint8_t"),
+        ("latency_metrics", "latency_metric", "std::uint8_t"),
         ("error_scopes", "error_scope", "std::uint8_t"),
         ("error_codes", "error_code", "std::uint16_t"),
     ]:
@@ -187,6 +189,10 @@ def generate_sv_abi(spec):
     for name, value in spec["scheduler_modes"].items():
         lines.append(
             f"localparam logic [7:0] QSHELL_SCHEDULER_MODE_{upper(name)} = 8'h{value:02x};"
+        )
+    for name, value in spec["latency_metrics"].items():
+        lines.append(
+            f"localparam logic [7:0] QSHELL_LATENCY_METRIC_{upper(name)} = 8'h{value:02x};"
         )
     for name, value in spec["error_codes"].items():
         lines.append(

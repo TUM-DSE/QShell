@@ -26,6 +26,11 @@ module qshell_record_scheduler #(
     output logic [SERVICE_SLOTS-1:0][63:0]            service_output_beats,
     output logic [SERVICE_SLOTS-1:0][63:0]            service_backpressure_cycles,
     output logic [SERVICE_SLOTS-1:0][63:0]            service_invalidated_records,
+    input  logic [63:0]                               telemetry_cycle,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_queue_latency_samples,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_queue_latency_minimum,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_queue_latency_maximum,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_queue_latency_total,
 
     input  logic [31:0]                               s_route_slot,
     input  logic [31:0]                               s_service_slot,
@@ -57,6 +62,7 @@ module qshell_record_scheduler #(
     logic queue_last [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
+    logic [63:0] queue_enqueue_cycle [ROUTE_SLOTS][QUEUE_DEPTH];
 
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_head;
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_tail;
@@ -76,6 +82,8 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
     logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
+    logic [SERVICE_SLOTS-1:0][63:0] output_enqueue_cycle;
+    logic [SERVICE_SLOTS-1:0] output_latency_sampled;
     logic [SERVICE_SLOTS-1:0] candidate_valid;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
     logic [ROUTE_SLOTS-1:0] enqueue_record;
@@ -102,6 +110,24 @@ module qshell_record_scheduler #(
         saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
                          64'hffff_ffff_ffff_ffff : value + delta;
     endfunction
+
+    task automatic record_queue_latency(
+        input logic [ROUTE_INDEX_W-1:0] route,
+        input logic [63:0] latency
+    );
+        begin
+            if (route_queue_latency_samples[route] == 0 ||
+                latency < route_queue_latency_minimum[route])
+                route_queue_latency_minimum[route] <= latency;
+            if (route_queue_latency_samples[route] == 0 ||
+                latency > route_queue_latency_maximum[route])
+                route_queue_latency_maximum[route] <= latency;
+            route_queue_latency_samples[route] <= saturating_add(
+                route_queue_latency_samples[route], 64'd1);
+            route_queue_latency_total[route] <= saturating_add(
+                route_queue_latency_total[route], latency);
+        end
+    endtask
 
     always_comb begin : input_metadata
         input_route_valid = s_route_slot < ROUTE_SLOTS;
@@ -274,6 +300,10 @@ module qshell_record_scheduler #(
             service_output_beats <= '0;
             service_backpressure_cycles <= '0;
             service_invalidated_records <= '0;
+            route_queue_latency_samples <= '0;
+            route_queue_latency_minimum <= '0;
+            route_queue_latency_maximum <= '0;
+            route_queue_latency_total <= '0;
             capture_active <= 1'b0;
             drop_active <= 1'b0;
             capture_route <= '0;
@@ -285,6 +315,8 @@ module qshell_record_scheduler #(
             output_active <= '0;
             output_route <= '0;
             output_beat <= '0;
+            output_enqueue_cycle <= '0;
+            output_latency_sampled <= '0;
             for (int service = 0; service < SERVICE_SLOTS; service++)
                 round_robin_cursor[service] <= LAST_ROUTE;
         end else begin
@@ -336,6 +368,8 @@ module qshell_record_scheduler #(
                     queue_last[capture_route][queue_tail[capture_route]]
                         [capture_beat] <= s_tlast;
                     if (s_tlast) begin
+                        queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
+                            telemetry_cycle;
                         capture_active <= 1'b0;
                         capture_beat <= '0;
                         if (queue_tail[capture_route] == LAST_QUEUE)
@@ -348,6 +382,7 @@ module qshell_record_scheduler #(
                     end
                 end else if (bypass_active) begin
                     if (s_tlast) begin
+                        record_queue_latency(bypass_route, 64'd0);
                         bypass_active <= 1'b0;
                         round_robin_cursor[bypass_service] <= bypass_route;
                     end
@@ -363,6 +398,8 @@ module qshell_record_scheduler #(
                     queue_generation[input_route][queue_tail[input_route]] <=
                         s_service_generation;
                     if (s_tlast) begin
+                        queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
+                            telemetry_cycle;
                         if (queue_tail[input_route] == LAST_QUEUE)
                             queue_tail[input_route] <= '0;
                         else
@@ -378,6 +415,7 @@ module qshell_record_scheduler #(
                     bypass_service <= input_service;
                     bypass_generation <= s_service_generation;
                 end else begin
+                    record_queue_latency(input_route, 64'd0);
                     round_robin_cursor[input_service] <= input_route;
                 end
             end
@@ -402,10 +440,21 @@ module qshell_record_scheduler #(
                         service_generation[service]) begin
                         output_active[service] <= 1'b0;
                         output_beat[service] <= '0;
+                        output_latency_sampled[service] <= 1'b0;
                     end else if (m_tvalid[service] && m_tready[service]) begin
+                        if (!output_latency_sampled[service]) begin
+                            output_latency_sampled[service] <= 1'b1;
+                            if (telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                                output_enqueue_cycle[service] !=
+                                    64'hffff_ffff_ffff_ffff)
+                                record_queue_latency(
+                                    output_route[service],
+                                    telemetry_cycle - output_enqueue_cycle[service]);
+                        end
                         if (m_tlast[service]) begin
                             output_active[service] <= 1'b0;
                             output_beat[service] <= '0;
+                            output_latency_sampled[service] <= 1'b0;
                             round_robin_cursor[service] <= output_route[service];
                         end else begin
                             output_beat[service] <= output_beat[service] + 1'b1;
@@ -417,6 +466,9 @@ module qshell_record_scheduler #(
                     output_active[service] <= 1'b1;
                     output_route[service] <= candidate_route[service];
                     output_beat[service] <= '0;
+                    output_enqueue_cycle[service] <= queue_enqueue_cycle[
+                        candidate_route[service]][queue_head[candidate_route[service]]];
+                    output_latency_sampled[service] <= 1'b0;
                 end
             end
         end

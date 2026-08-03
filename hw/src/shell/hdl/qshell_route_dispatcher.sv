@@ -32,6 +32,11 @@ module qshell_route_dispatcher #(
     output logic [ROUTE_SLOTS-1:0][31:0]   scheduler_route_queue_limit,
     output logic [ROUTE_SLOTS-1:0][31:0]   telemetry_route_capability_id,
     output logic [ROUTE_SLOTS-1:0][63:0]   telemetry_route_overflow_attempts,
+    input  logic [63:0]  telemetry_cycle,
+    output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_samples,
+    output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_minimum,
+    output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_maximum,
+    output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_total,
     input  logic         quiesced,
     input  logic         configuration_safe,
 
@@ -113,6 +118,8 @@ module qshell_route_dispatcher #(
     logic [31:0] ownership_destination_endpoint[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_correction_schema[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_service_generation[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
+    logic [31:0] ownership_service_slot[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
+    logic [63:0] ownership_request_start_cycle[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_expected_sequence[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_age[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic ownership_correction_closed[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
@@ -129,6 +136,9 @@ module qshell_route_dispatcher #(
     logic [31:0] captured_service_slot;
     logic [31:0] captured_service_generation;
     logic captured_end_of_round;
+    logic dispatch_latency_pending;
+    logic [ROUTE_INDEX_W-1:0] dispatch_latency_route;
+    logic [63:0] dispatch_latency_start_cycle;
 
     logic first_valid;
     logic [15:0] first_error_code;
@@ -187,6 +197,14 @@ module qshell_route_dispatcher #(
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
 
+    function automatic logic [63:0] saturating_add(
+        input logic [63:0] value,
+        input logic [63:0] delta
+    );
+        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
+                         64'hffff_ffff_ffff_ffff : value + delta;
+    endfunction
+
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
         logic found_zero;
@@ -229,7 +247,11 @@ module qshell_route_dispatcher #(
         end
     endtask
 
-    task automatic retain_round_ownership(input logic [ROUTE_INDEX_W-1:0] index);
+    task automatic retain_round_ownership(
+        input logic [ROUTE_INDEX_W-1:0] index,
+        input logic [31:0] service_slot,
+        input logic [63:0] request_start_cycle
+    );
         int insert_slot;
         begin
             insert_slot = ownership_insert_slot[index];
@@ -254,6 +276,8 @@ module qshell_route_dispatcher #(
                 route_correction_schema[index];
             ownership_service_generation[index][insert_slot] <=
                 route_service_generation[index];
+            ownership_service_slot[index][insert_slot] <= service_slot;
+            ownership_request_start_cycle[index][insert_slot] <= request_start_cycle;
             ownership_expected_sequence[index][insert_slot] <= '0;
             ownership_age[index][insert_slot] <= '0;
             ownership_correction_closed[index][insert_slot] <= 1'b0;
@@ -268,7 +292,8 @@ module qshell_route_dispatcher #(
         begin
             ingress_accepted <= saturating_increment(ingress_accepted);
             if (captured_end_of_round) begin
-                retain_round_ownership(index);
+                retain_round_ownership(index, captured_service_slot,
+                                       telemetry_cycle);
                 route_expected_sequence[index] <= '0;
                 route_expected_round[index] <= route_expected_round[index] + 1'b1;
                 route_round_open[index] <= 1'b0;
@@ -418,6 +443,8 @@ module qshell_route_dispatcher #(
         correction_ownership.correction_schema_id = '0;
         correction_ownership.route_version = '0;
         correction_ownership.service_generation = '0;
+        correction_ownership.service_slot = '0;
+        correction_ownership.request_start_cycle = '0;
         correction_ownership.expected_sequence = '0;
         correction_ownership.correction_closed = 1'b0;
         correction_ownership.validation_active = 1'b0;
@@ -451,6 +478,10 @@ module qshell_route_dispatcher #(
                             ownership_route_version[route][owner];
                         correction_ownership.service_generation =
                             ownership_service_generation[route][owner];
+                        correction_ownership.service_slot =
+                            ownership_service_slot[route][owner];
+                        correction_ownership.request_start_cycle =
+                            ownership_request_start_cycle[route][owner];
                         correction_ownership.expected_sequence =
                             ownership_expected_sequence[route][owner];
                         correction_ownership.correction_closed =
@@ -495,6 +526,9 @@ module qshell_route_dispatcher #(
             captured_service_slot <= '0;
             captured_service_generation <= '0;
             captured_end_of_round <= 1'b0;
+            dispatch_latency_pending <= 1'b0;
+            dispatch_latency_route <= '0;
+            dispatch_latency_start_cycle <= '0;
             route_config.response_valid <= 1'b0;
             route_config.result <= '0;
             route_config.read_context_id <= '0;
@@ -519,6 +553,10 @@ module qshell_route_dispatcher #(
             route_commits <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 telemetry_route_overflow_attempts[index] <= '0;
+                telemetry_dispatch_latency_samples[index] <= '0;
+                telemetry_dispatch_latency_minimum[index] <= '0;
+                telemetry_dispatch_latency_maximum[index] <= '0;
+                telemetry_dispatch_latency_total[index] <= '0;
                 route_valid[index] <= 1'b0;
                 route_enabled[index] <= 1'b0;
                 route_capability[index] <= '0;
@@ -549,12 +587,36 @@ module qshell_route_dispatcher #(
                     ownership_destination_endpoint[index][owner] <= '0;
                     ownership_correction_schema[index][owner] <= '0;
                     ownership_service_generation[index][owner] <= '0;
+                    ownership_service_slot[index][owner] <= '0;
+                    ownership_request_start_cycle[index][owner] <= '0;
                     ownership_expected_sequence[index][owner] <= '0;
                     ownership_age[index][owner] <= '0;
                     ownership_correction_closed[index][owner] <= 1'b0;
                 end
             end
         end else begin
+            if (dispatch_latency_pending && m_tvalid) begin : record_dispatch_latency
+                logic [63:0] latency;
+                latency = telemetry_cycle - dispatch_latency_start_cycle;
+                dispatch_latency_pending <= 1'b0;
+                if (telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                    dispatch_latency_start_cycle != 64'hffff_ffff_ffff_ffff) begin
+                    if (telemetry_dispatch_latency_samples[dispatch_latency_route] == 0 ||
+                        latency < telemetry_dispatch_latency_minimum[dispatch_latency_route])
+                        telemetry_dispatch_latency_minimum[dispatch_latency_route] <= latency;
+                    if (telemetry_dispatch_latency_samples[dispatch_latency_route] == 0 ||
+                        latency > telemetry_dispatch_latency_maximum[dispatch_latency_route])
+                        telemetry_dispatch_latency_maximum[dispatch_latency_route] <= latency;
+                    telemetry_dispatch_latency_samples[dispatch_latency_route] <=
+                        saturating_increment(
+                            telemetry_dispatch_latency_samples[dispatch_latency_route]);
+                    telemetry_dispatch_latency_total[dispatch_latency_route] <=
+                        saturating_add(
+                            telemetry_dispatch_latency_total[dispatch_latency_route],
+                            latency);
+                end
+            end
+
             if (route_config.response_valid && route_config.response_ready)
                 route_config.response_valid <= 1'b0;
             if (error_valid && error_ready)
@@ -773,8 +835,13 @@ module qshell_route_dispatcher #(
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
                         route_commits <= '0;
+                        dispatch_latency_pending <= 1'b0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
                             telemetry_route_overflow_attempts[index] <= '0;
+                            telemetry_dispatch_latency_samples[index] <= '0;
+                            telemetry_dispatch_latency_minimum[index] <= '0;
+                            telemetry_dispatch_latency_maximum[index] <= '0;
+                            telemetry_dispatch_latency_total[index] <= '0;
                             route_valid[index] <= 1'b0;
                             route_enabled[index] <= 1'b0;
                             route_pending_valid[index] <= 1'b0;
@@ -835,10 +902,15 @@ module qshell_route_dispatcher #(
                             if (first_record_complete) begin
                                 record_beats <= 1;
                                 output_index <= '0;
+                                dispatch_latency_pending <= 1'b1;
+                                dispatch_latency_route <= lookup_index;
+                                dispatch_latency_start_cycle <= telemetry_cycle;
                                 state <= ST_OUTPUT;
                                 ingress_accepted <= saturating_increment(ingress_accepted);
                                 if ((first_flags & QSHELL_FLAG_END_OF_ROUND) != 0) begin
-                                    retain_round_ownership(lookup_index);
+                                    retain_round_ownership(lookup_index,
+                                                           active_service_slot,
+                                                           telemetry_cycle);
                                     route_expected_sequence[lookup_index] <= '0;
                                     route_expected_round[lookup_index] <=
                                         route_expected_round[lookup_index] + 1'b1;
@@ -888,6 +960,9 @@ module qshell_route_dispatcher #(
                                 record_beats <= {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, capture_index} + 1'b1;
                                 output_index <= '0;
                                 remaining_payload <= '0;
+                                dispatch_latency_pending <= 1'b1;
+                                dispatch_latency_route <= captured_route_index;
+                                dispatch_latency_start_cycle <= telemetry_cycle;
                                 state <= ST_OUTPUT;
                                 accept_complete_record(captured_route_index);
                             end

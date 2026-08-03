@@ -22,6 +22,11 @@ module tb;
     logic [SERVICE_SLOTS-1:0][63:0] service_output_beats;
     logic [SERVICE_SLOTS-1:0][63:0] service_backpressure_cycles;
     logic [SERVICE_SLOTS-1:0][63:0] service_invalidated_records;
+    logic [63:0] telemetry_cycle;
+    logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_total;
     logic [31:0] s_route_slot;
     logic [31:0] s_service_slot;
     logic [31:0] s_service_generation;
@@ -35,6 +40,13 @@ module tb;
     logic [SERVICE_SLOTS-1:0] m_tlast;
     logic [SERVICE_SLOTS-1:0] m_tvalid;
     logic [SERVICE_SLOTS-1:0] m_tready;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     qshell_record_scheduler #(
         .ROUTE_SLOTS(ROUTE_SLOTS),
@@ -59,6 +71,11 @@ module tb;
         .service_output_beats(service_output_beats),
         .service_backpressure_cycles(service_backpressure_cycles),
         .service_invalidated_records(service_invalidated_records),
+        .telemetry_cycle(telemetry_cycle),
+        .route_queue_latency_samples(route_queue_latency_samples),
+        .route_queue_latency_minimum(route_queue_latency_minimum),
+        .route_queue_latency_maximum(route_queue_latency_maximum),
+        .route_queue_latency_total(route_queue_latency_total),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(s_service_generation),
@@ -287,6 +304,27 @@ module tb;
             $fatal(1, "route backpressure telemetry did not saturate");
         s_tvalid = 1'b0;
 
+        if (route_queue_latency_samples[0] == 0 ||
+            route_queue_latency_samples[1] == 0 ||
+            route_queue_latency_minimum[0] > route_queue_latency_maximum[0] ||
+            route_queue_latency_minimum[1] > route_queue_latency_maximum[1])
+            $fatal(1, "queue latency summaries are inconsistent");
+        if (route_queue_latency_minimum[1] != 0)
+            $fatal(1, "exclusive bypass did not contribute zero queue latency");
+        force dut.route_queue_latency_samples[1] = 64'hffff_ffff_ffff_ffff;
+        force dut.route_queue_latency_total[1] = 64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.route_queue_latency_samples[1];
+        release dut.route_queue_latency_total[1];
+        service_shared[1] = 1'b0;
+        service_generation[1] = 32'd3;
+        s_service_generation = 32'd3;
+        m_tready[1] = 1'b1;
+        send_record(1, 1, 32'hf2, 1);
+        if (route_queue_latency_samples[1] != 64'hffff_ffff_ffff_ffff ||
+            route_queue_latency_total[1] != 64'hffff_ffff_ffff_ffff)
+            $fatal(1, "queue latency summary did not saturate");
+
         @(negedge aclk);
         aresetn = 1'b0;
         repeat (2) @(posedge aclk);
@@ -295,7 +333,11 @@ module tb;
             route_backpressure_cycles != '0 ||
             service_request_records != '0 || service_output_beats != '0 ||
             service_backpressure_cycles != '0 ||
-            service_invalidated_records != '0 || m_tvalid != '0)
+            service_invalidated_records != '0 ||
+            route_queue_latency_samples != '0 ||
+            route_queue_latency_minimum != '0 ||
+            route_queue_latency_maximum != '0 ||
+            route_queue_latency_total != '0 || m_tvalid != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
 
         $display("qshell_record_scheduler_tb: PASS");

@@ -24,6 +24,7 @@ module qshell_control_target #(
     output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles,
     output logic quiesced,
     output logic [31:0] reset_generation,
+    output logic [63:0] datapath_shell_cycles,
     input logic [63:0] datapath_ingress_accepted,
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
@@ -39,6 +40,22 @@ module qshell_control_target #(
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_output_beats,
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_backpressure_cycles,
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_invalidated_records,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dispatch_latency_samples,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dispatch_latency_minimum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dispatch_latency_maximum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dispatch_latency_total,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_queue_latency_samples,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_queue_latency_minimum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_queue_latency_maximum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_queue_latency_total,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_return_latency_samples,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_return_latency_minimum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_return_latency_maximum,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_return_latency_total,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_samples,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_minimum,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_maximum,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_total,
     input logic aclk,
     input logic aresetn
 );
@@ -143,6 +160,22 @@ module qshell_control_target #(
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_generation_changes;
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_healthy_entries;
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_fault_entries;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dispatch_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dispatch_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dispatch_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dispatch_latency_total;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_queue_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_queue_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_queue_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_queue_latency_total;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_return_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_return_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_return_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_return_latency_total;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_samples;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_minimum;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_maximum;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_total;
 
     logic aw_held;
     logic w_held;
@@ -163,6 +196,8 @@ module qshell_control_target #(
     logic [AXIL_DATA_BITS-1:0] write_data;
     logic [AXIL_DATA_BITS/8-1:0] write_strb;
     logic write_allowed;
+
+    assign datapath_shell_cycles = shell_cycles;
 
     function automatic logic is_command_word(input logic [11:0] address);
         is_command_word = address >= COMMAND_BASE &&
@@ -330,6 +365,22 @@ module qshell_control_target #(
                         snapshot_service_generation_changes <= '0;
                         snapshot_service_healthy_entries <= '0;
                         snapshot_service_fault_entries <= '0;
+                        snapshot_route_dispatch_latency_samples <= '0;
+                        snapshot_route_dispatch_latency_minimum <= '0;
+                        snapshot_route_dispatch_latency_maximum <= '0;
+                        snapshot_route_dispatch_latency_total <= '0;
+                        snapshot_route_queue_latency_samples <= '0;
+                        snapshot_route_queue_latency_minimum <= '0;
+                        snapshot_route_queue_latency_maximum <= '0;
+                        snapshot_route_queue_latency_total <= '0;
+                        snapshot_route_return_latency_samples <= '0;
+                        snapshot_route_return_latency_minimum <= '0;
+                        snapshot_route_return_latency_maximum <= '0;
+                        snapshot_route_return_latency_total <= '0;
+                        snapshot_service_round_trip_latency_samples <= '0;
+                        snapshot_service_round_trip_latency_minimum <= '0;
+                        snapshot_service_round_trip_latency_maximum <= '0;
+                        snapshot_service_round_trip_latency_total <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -356,6 +407,8 @@ module qshell_control_target #(
         int free_service_index;
         int route_index;
         int datapath_service_index;
+        int datapath_latency_route_index;
+        logic [7:0] latency_metric;
         begin
             opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
             request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
@@ -365,6 +418,8 @@ module qshell_control_target #(
             free_service_index = -1;
             route_index = -1;
             datapath_service_index = -1;
+            datapath_latency_route_index = -1;
+            latency_metric = '0;
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 if (service_state_valid[slot] &&
                     service_endpoint_id[slot] == command_buffer[128 +: 32])
@@ -688,6 +743,38 @@ module qshell_control_target #(
                                 effective_service_healthy_entries;
                             snapshot_service_fault_entries <=
                                 effective_service_fault_entries;
+                            snapshot_route_dispatch_latency_samples <=
+                                datapath_route_dispatch_latency_samples;
+                            snapshot_route_dispatch_latency_minimum <=
+                                datapath_route_dispatch_latency_minimum;
+                            snapshot_route_dispatch_latency_maximum <=
+                                datapath_route_dispatch_latency_maximum;
+                            snapshot_route_dispatch_latency_total <=
+                                datapath_route_dispatch_latency_total;
+                            snapshot_route_queue_latency_samples <=
+                                datapath_route_queue_latency_samples;
+                            snapshot_route_queue_latency_minimum <=
+                                datapath_route_queue_latency_minimum;
+                            snapshot_route_queue_latency_maximum <=
+                                datapath_route_queue_latency_maximum;
+                            snapshot_route_queue_latency_total <=
+                                datapath_route_queue_latency_total;
+                            snapshot_route_return_latency_samples <=
+                                datapath_route_return_latency_samples;
+                            snapshot_route_return_latency_minimum <=
+                                datapath_route_return_latency_minimum;
+                            snapshot_route_return_latency_maximum <=
+                                datapath_route_return_latency_maximum;
+                            snapshot_route_return_latency_total <=
+                                datapath_route_return_latency_total;
+                            snapshot_service_round_trip_latency_samples <=
+                                datapath_service_round_trip_latency_samples;
+                            snapshot_service_round_trip_latency_minimum <=
+                                datapath_service_round_trip_latency_minimum;
+                            snapshot_service_round_trip_latency_maximum <=
+                                datapath_service_round_trip_latency_maximum;
+                            snapshot_service_round_trip_latency_total <=
+                                datapath_service_round_trip_latency_total;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
@@ -846,6 +933,152 @@ module qshell_control_target #(
                                 snapshot_service_fault_entries[datapath_service_index];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd39: begin // read_datapath_route_latency
+                        datapath_latency_route_index = command_buffer[
+                            128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32];
+                        latency_metric = command_buffer[
+                            128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8];
+                        if (body_bytes !=
+                                QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES ||
+                            command_buffer[
+                                128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_RESERVED_LSB +: 24] != 0 ||
+                            (latency_metric != QSHELL_LATENCY_METRIC_DISPATCH &&
+                             latency_metric != QSHELL_LATENCY_METRIC_QUEUE &&
+                             latency_metric != QSHELL_LATENCY_METRIC_RETURN_PATH)) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (datapath_latency_route_index < 0 ||
+                                     datapath_latency_route_index >= ROUTE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] !=
+                                     snapshot_route_capability_id[
+                                         datapath_latency_route_index]) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_ROUTE_SLOT_LSB +: 16] =
+                                datapath_latency_route_index[15:0];
+                            response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_METRIC_LSB +: 8] =
+                                latency_metric;
+                            response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_ROUTE_CAPABILITY_ID_LSB +: 32] =
+                                snapshot_route_capability_id[
+                                    datapath_latency_route_index];
+                            case (latency_metric)
+                                QSHELL_LATENCY_METRIC_DISPATCH: begin
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] =
+                                        snapshot_route_dispatch_latency_samples[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_dispatch_latency_minimum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_dispatch_latency_maximum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] =
+                                        snapshot_route_dispatch_latency_total[
+                                            datapath_latency_route_index];
+                                end
+                                QSHELL_LATENCY_METRIC_QUEUE: begin
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] =
+                                        snapshot_route_queue_latency_samples[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_queue_latency_minimum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_queue_latency_maximum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] =
+                                        snapshot_route_queue_latency_total[
+                                            datapath_latency_route_index];
+                                end
+                                default: begin
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] =
+                                        snapshot_route_return_latency_samples[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_return_latency_minimum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] =
+                                        snapshot_route_return_latency_maximum[
+                                            datapath_latency_route_index];
+                                    response_body[QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] =
+                                        snapshot_route_return_latency_total[
+                                            datapath_latency_route_index];
+                                end
+                            endcase
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd40: begin // read_datapath_service_latency
+                        datapath_service_index = command_buffer[
+                            128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
+                        if (body_bytes !=
+                            QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (datapath_service_index < 0 ||
+                                     datapath_service_index >= SERVICE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
+                                         snapshot_service_endpoint_id[datapath_service_index] ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
+                                         snapshot_service_generation[datapath_service_index]) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_SERVICE_SLOT_LSB +: 16] =
+                                datapath_service_index[15:0];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_LIFECYCLE_LSB +: 8] =
+                                {5'd0, snapshot_service_lifecycle[datapath_service_index]};
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_ENDPOINT_ID_LSB +: 32] =
+                                snapshot_service_endpoint_id[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_SERVICE_GENERATION_LSB +: 32] =
+                                snapshot_service_generation[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_SAMPLES_LSB +: 64] =
+                                snapshot_service_round_trip_latency_samples[
+                                    datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_MINIMUM_CYCLES_LSB +: 64] =
+                                snapshot_service_round_trip_latency_minimum[
+                                    datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_MAXIMUM_CYCLES_LSB +: 64] =
+                                snapshot_service_round_trip_latency_maximum[
+                                    datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_TOTAL_CYCLES_LSB +: 64] =
+                                snapshot_service_round_trip_latency_total[
+                                    datapath_service_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_DATAPATH_SERVICE_LATENCY_SNAPSHOT_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -1022,6 +1255,22 @@ module qshell_control_target #(
             snapshot_service_generation_changes <= '0;
             snapshot_service_healthy_entries <= '0;
             snapshot_service_fault_entries <= '0;
+            snapshot_route_dispatch_latency_samples <= '0;
+            snapshot_route_dispatch_latency_minimum <= '0;
+            snapshot_route_dispatch_latency_maximum <= '0;
+            snapshot_route_dispatch_latency_total <= '0;
+            snapshot_route_queue_latency_samples <= '0;
+            snapshot_route_queue_latency_minimum <= '0;
+            snapshot_route_queue_latency_maximum <= '0;
+            snapshot_route_queue_latency_total <= '0;
+            snapshot_route_return_latency_samples <= '0;
+            snapshot_route_return_latency_minimum <= '0;
+            snapshot_route_return_latency_maximum <= '0;
+            snapshot_route_return_latency_total <= '0;
+            snapshot_service_round_trip_latency_samples <= '0;
+            snapshot_service_round_trip_latency_minimum <= '0;
+            snapshot_service_round_trip_latency_maximum <= '0;
+            snapshot_service_round_trip_latency_total <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;
@@ -1186,6 +1435,8 @@ module qshell_control_target #(
     initial begin
         if (SERVICE_SLOTS < 1 || SERVICE_SLOTS > 65535)
             $fatal(1, "SERVICE_SLOTS must fit the service snapshot key");
+        if (ROUTE_SLOTS < 1 || ROUTE_SLOTS > 65535)
+            $fatal(1, "ROUTE_SLOTS must fit the route latency snapshot key");
         if (SERVICE_INIT_CYCLES < 1 || SERVICE_INIT_CYCLES > 65535)
             $fatal(1, "SERVICE_INIT_CYCLES must fit in 16 bits");
     end

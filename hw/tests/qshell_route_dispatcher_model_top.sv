@@ -51,6 +51,14 @@ module qshell_route_dispatcher_model_top (
 );
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
+    logic [63:0] telemetry_cycle;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     assign route_config.valid = cfg_valid;
     assign cfg_ready = route_config.ready;
@@ -101,6 +109,11 @@ module qshell_route_dispatcher_model_top (
         .scheduler_route_queue_limit(),
         .telemetry_route_capability_id(),
         .telemetry_route_overflow_attempts(),
+        .telemetry_cycle(telemetry_cycle),
+        .telemetry_dispatch_latency_samples(),
+        .telemetry_dispatch_latency_minimum(),
+        .telemetry_dispatch_latency_maximum(),
+        .telemetry_dispatch_latency_total(),
         .quiesced(quiesced),
         .configuration_safe(1'b1),
         .s_tdata(s_tdata),

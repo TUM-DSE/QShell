@@ -5,7 +5,9 @@
 module qshell_correction_router #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
-    parameter int MAX_RECORD_BEATS = 65
+    parameter int MAX_RECORD_BEATS = 65,
+    parameter int ROUTE_SLOTS = 4,
+    parameter int SERVICE_SLOTS = 1
 ) (
     input  logic              aclk,
     input  logic              aresetn,
@@ -14,6 +16,7 @@ module qshell_correction_router #(
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
     input  logic [31:0]       service_generation,
+    input  logic [63:0]       telemetry_cycle,
 
     input  logic [DATA_W-1:0] s_tdata,
     input  logic [KEEP_W-1:0] s_tkeep,
@@ -34,7 +37,15 @@ module qshell_correction_router #(
     output logic [63:0]       error_observed,
     output logic [63:0]       error_expected,
     output logic [63:0]       corrections_accepted,
-    output logic [63:0]       corrections_rejected
+    output logic [63:0]       corrections_rejected,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_samples,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_minimum,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_maximum,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_total,
+    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_samples,
+    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_minimum,
+    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_maximum,
+    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_total
 );
     `include "qshell_abi_generated.svh"
 
@@ -58,6 +69,9 @@ module qshell_correction_router #(
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
     logic [31:0] remaining_payload;
+    logic [63:0] correction_input_complete_cycle;
+    logic return_latency_pending;
+    logic [31:0] return_latency_route;
 
     logic [511:0] parser_data;
     logic [63:0] parser_keep;
@@ -112,6 +126,51 @@ module qshell_correction_router #(
     );
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
+
+    function automatic logic [63:0] saturating_add(
+        input logic [63:0] value,
+        input logic [63:0] delta
+    );
+        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
+                         64'hffff_ffff_ffff_ffff : value + delta;
+    endfunction
+
+    task automatic record_route_return_latency(
+        input logic [31:0] route,
+        input logic [63:0] latency
+    );
+        begin
+            if (route_return_latency_samples[route] == 0 ||
+                latency < route_return_latency_minimum[route])
+                route_return_latency_minimum[route] <= latency;
+            if (route_return_latency_samples[route] == 0 ||
+                latency > route_return_latency_maximum[route])
+                route_return_latency_maximum[route] <= latency;
+            route_return_latency_samples[route] <= saturating_increment(
+                route_return_latency_samples[route]);
+            route_return_latency_total[route] <= saturating_add(
+                route_return_latency_total[route], latency);
+        end
+    endtask
+
+    task automatic record_service_round_trip_latency(
+        input logic [31:0] service_slot,
+        input logic [63:0] latency
+    );
+        begin
+            if (service_round_trip_latency_samples[service_slot] == 0 ||
+                latency < service_round_trip_latency_minimum[service_slot])
+                service_round_trip_latency_minimum[service_slot] <= latency;
+            if (service_round_trip_latency_samples[service_slot] == 0 ||
+                latency > service_round_trip_latency_maximum[service_slot])
+                service_round_trip_latency_maximum[service_slot] <= latency;
+            service_round_trip_latency_samples[service_slot] <=
+                saturating_increment(
+                    service_round_trip_latency_samples[service_slot]);
+            service_round_trip_latency_total[service_slot] <= saturating_add(
+                service_round_trip_latency_total[service_slot], latency);
+        end
+    endtask
 
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
@@ -241,6 +300,9 @@ module qshell_correction_router #(
             record_beats <= '0;
             output_index <= '0;
             remaining_payload <= '0;
+            correction_input_complete_cycle <= '0;
+            return_latency_pending <= 1'b0;
+            return_latency_route <= '0;
             error_valid <= 1'b0;
             error_code <= '0;
             error_capability_id <= '0;
@@ -248,7 +310,26 @@ module qshell_correction_router #(
             error_expected <= '0;
             corrections_accepted <= '0;
             corrections_rejected <= '0;
+            route_return_latency_samples <= '0;
+            route_return_latency_minimum <= '0;
+            route_return_latency_maximum <= '0;
+            route_return_latency_total <= '0;
+            service_round_trip_latency_samples <= '0;
+            service_round_trip_latency_minimum <= '0;
+            service_round_trip_latency_maximum <= '0;
+            service_round_trip_latency_total <= '0;
         end else begin
+            if (return_latency_pending && m_tvalid) begin
+                return_latency_pending <= 1'b0;
+                if (return_latency_route < ROUTE_SLOTS &&
+                    telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                    correction_input_complete_cycle !=
+                        64'hffff_ffff_ffff_ffff)
+                    record_route_return_latency(
+                        return_latency_route,
+                        telemetry_cycle - correction_input_complete_cycle);
+            end
+
             if (error_valid && error_ready)
                 error_valid <= 1'b0;
 
@@ -273,6 +354,7 @@ module qshell_correction_router #(
                             capture_index <= 1;
                             if (first_record_complete) begin
                                 record_beats <= 1;
+                                correction_input_complete_cycle <= telemetry_cycle;
                                 state <= ST_VALIDATE;
                             end else begin
                                 remaining_payload <= first_remaining_payload;
@@ -305,6 +387,7 @@ module qshell_correction_router #(
                                     {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}},
                                      capture_index} + 1'b1;
                                 remaining_payload <= '0;
+                                correction_input_complete_cycle <= telemetry_cycle;
                                 state <= ST_VALIDATE;
                             end
                         end else if (valid_bytes != 64) begin
@@ -342,6 +425,17 @@ module qshell_correction_router #(
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);
+                    return_latency_pending <= 1'b1;
+                    return_latency_route <= correction_ownership.route_slot;
+                    if (correction_ownership.accept_end_of_round &&
+                        correction_ownership.service_slot < SERVICE_SLOTS &&
+                        telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                        correction_ownership.request_start_cycle !=
+                            64'hffff_ffff_ffff_ffff)
+                        record_service_round_trip_latency(
+                            correction_ownership.service_slot,
+                            telemetry_cycle -
+                                correction_ownership.request_start_cycle);
                     output_index <= '0;
                     state <= ST_OUTPUT;
                 end
@@ -366,6 +460,8 @@ module qshell_correction_router #(
             $fatal(1, "QShell correction validation requires a 512-bit stream");
         if (MAX_RECORD_BEATS < 1)
             $fatal(1, "MAX_RECORD_BEATS must be positive");
+        if (ROUTE_SLOTS < 1 || SERVICE_SLOTS < 1)
+            $fatal(1, "latency slot counts must be positive");
     end
 
 `ifndef SYNTHESIS

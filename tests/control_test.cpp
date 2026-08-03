@@ -9,6 +9,12 @@
 
 namespace {
 
+void require(bool condition, const char *message) {
+  if (!condition) {
+    throw std::runtime_error(message);
+  }
+}
+
 void append_u16(std::vector<std::uint8_t> &bytes, std::uint16_t value) {
   for (std::size_t i = 0; i < 2; ++i) {
     bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
@@ -41,6 +47,8 @@ public:
   bool good_identity = true;
   bool force_busy = false;
   bool stall_response = false;
+  bool malformed_latency_reserved = false;
+  bool mismatch_latency_key = false;
 
   void transact(std::vector<qshell::control_transfer> &transfers) override {
     for (auto &transfer : transfers) {
@@ -456,6 +464,98 @@ private:
       }
       break;
     }
+    case opcode::read_datapath_route_latency: {
+      const auto generation = read_u32(
+          body, qshell::abi::datapath_route_latency_snapshot_request_offset::
+                    snapshot_generation);
+      const auto route_slot = read_u32(
+          body, qshell::abi::datapath_route_latency_snapshot_request_offset::
+                    route_slot);
+      const auto capability = read_u32(
+          body, qshell::abi::datapath_route_latency_snapshot_request_offset::
+                    route_capability_id);
+      const auto metric = body
+          [qshell::abi::datapath_route_latency_snapshot_request_offset::metric];
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else if (route_slot != 0) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (capability != snapshot_route_capability_id_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u16(result, 0);
+        result.push_back(metric);
+        result.push_back(malformed_latency_reserved ? 1 : 0);
+        append_u32(result, mismatch_latency_key ? capability + 1 : capability);
+        append_u32(result, 0);
+        if (metric ==
+            static_cast<std::uint8_t>(qshell::abi::latency_metric::dispatch)) {
+          append_u64(result, 3);
+          append_u64(result, 1);
+          append_u64(result, 4);
+          append_u64(result, 8);
+        } else if (metric == static_cast<std::uint8_t>(
+                                 qshell::abi::latency_metric::queue)) {
+          append_u64(result, 2);
+          append_u64(result, 0);
+          append_u64(result, 5);
+          append_u64(result, 5);
+        } else {
+          append_u64(result, 1);
+          append_u64(result, 2);
+          append_u64(result, 2);
+          append_u64(result, 2);
+        }
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
+    case opcode::read_datapath_service_latency: {
+      const auto generation =
+          read_u32(body, qshell::abi::datapath_service_snapshot_request_offset::
+                             snapshot_generation);
+      const auto service_slot = read_u32(
+          body,
+          qshell::abi::datapath_service_snapshot_request_offset::service_slot);
+      const auto endpoint = read_u32(
+          body,
+          qshell::abi::datapath_service_snapshot_request_offset::endpoint_id);
+      const auto service_generation =
+          read_u32(body, qshell::abi::datapath_service_snapshot_request_offset::
+                             service_generation);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else if (service_slot != 0) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (endpoint != snapshot_service_endpoint_id_ ||
+                 service_generation != snapshot_service_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u16(result, 0);
+        result.push_back(snapshot_service_lifecycle_);
+        result.push_back(0);
+        append_u32(result, endpoint);
+        append_u32(result, service_generation);
+        append_u64(result, 1);
+        append_u64(result, 19);
+        append_u64(result, 19);
+        append_u64(result, 19);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -553,13 +653,14 @@ int main() {
   route.output_window_rounds = 8;
   route.queue_limit_records = 16;
 
-  assert(client.install_route(route).capability_id == route.capability_id);
+  const auto installed_route = client.install_route(route);
+  assert(installed_route.capability_id == route.capability_id);
   const qshell::abi::stage_route_body staged{route.capability_id,
                                              route.decoder_endpoint_id};
-  assert(client.stage_route(staged).decoder_endpoint_id ==
-         route.decoder_endpoint_id);
-  assert(client.read_route(route.capability_id).decoder_endpoint_id ==
-         route.decoder_endpoint_id);
+  const auto staged_route = client.stage_route(staged);
+  assert(staged_route.decoder_endpoint_id == route.decoder_endpoint_id);
+  const auto read_route = client.read_route(route.capability_id);
+  assert(read_route.decoder_endpoint_id == route.decoder_endpoint_id);
 
   qshell::abi::set_service_state_body service{0x30, true, false};
   const auto committed_service = client.set_service_state(service);
@@ -576,7 +677,8 @@ int main() {
   assert(read_policy.max_record_beats == 65);
   assert(read_policy.service_interval_cycles == 100);
 
-  assert(client.set_quiesced(true));
+  const auto quiesced = client.set_quiesced(true);
+  assert(quiesced);
   const auto status = client.status();
   assert(status.route_valid && status.service_state_valid && status.quiesced);
   const auto snapshot = client.snapshot_counters();
@@ -620,6 +722,68 @@ int main() {
   assert(service_health.generation_changes == 2);
   assert(service_health.healthy_entries == 1);
   assert(service_health.fault_entries == 1);
+  const auto dispatch_latency = client.read_datapath_route_latency(
+      datapath.snapshot_generation, 0, route.capability_id,
+      qshell::route_latency_metric::dispatch);
+  require(dispatch_latency.route_capability_id == route.capability_id,
+          "route latency capability mismatch");
+  require(dispatch_latency.metric == qshell::route_latency_metric::dispatch,
+          "route latency metric mismatch");
+  require(dispatch_latency.latency.samples == 3 &&
+              dispatch_latency.latency.minimum_cycles == 1 &&
+              dispatch_latency.latency.maximum_cycles == 4 &&
+              dispatch_latency.latency.total_cycles == 8,
+          "dispatch latency summary mismatch");
+  const auto queue_latency = client.read_datapath_route_latency(
+      datapath.snapshot_generation, 0, route.capability_id,
+      qshell::route_latency_metric::queue);
+  require(queue_latency.latency.samples == 2 &&
+              queue_latency.latency.minimum_cycles == 0 &&
+              queue_latency.latency.maximum_cycles == 5 &&
+              queue_latency.latency.total_cycles == 5,
+          "queue latency summary mismatch");
+  const auto service_latency = client.read_datapath_service_latency(
+      datapath.snapshot_generation, 0, service.endpoint_id, 1);
+  require(service_latency.lifecycle == 3 &&
+              service_latency.round_trip.samples == 1 &&
+              service_latency.round_trip.minimum_cycles == 19 &&
+              service_latency.round_trip.maximum_cycles == 19 &&
+              service_latency.round_trip.total_cycles == 19,
+          "service round-trip latency summary mismatch");
+  io.malformed_latency_reserved = true;
+  bool malformed_latency_rejected = false;
+  try {
+    (void)client.read_datapath_route_latency(
+        datapath.snapshot_generation, 0, route.capability_id,
+        qshell::route_latency_metric::dispatch);
+  } catch (const qshell::abi::codec_error &) {
+    malformed_latency_rejected = true;
+  }
+  io.malformed_latency_reserved = false;
+  require(malformed_latency_rejected,
+          "malformed route latency response was accepted");
+  io.mismatch_latency_key = true;
+  bool latency_key_mismatch_rejected = false;
+  try {
+    (void)client.read_datapath_route_latency(
+        datapath.snapshot_generation, 0, route.capability_id,
+        qshell::route_latency_metric::dispatch);
+  } catch (const qshell::abi::codec_error &) {
+    latency_key_mismatch_rejected = true;
+  }
+  io.mismatch_latency_key = false;
+  require(latency_key_mismatch_rejected,
+          "route latency response key mismatch was accepted");
+  bool invalid_latency_metric_rejected = false;
+  try {
+    (void)client.read_datapath_route_latency(
+        datapath.snapshot_generation, 0, route.capability_id,
+        static_cast<qshell::route_latency_metric>(9));
+  } catch (const std::invalid_argument &) {
+    invalid_latency_metric_rejected = true;
+  }
+  require(invalid_latency_metric_rejected,
+          "invalid route latency metric was accepted");
   bool wrong_service_identity_rejected = false;
   try {
     (void)client.read_datapath_service(datapath.snapshot_generation, 0,

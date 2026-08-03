@@ -68,6 +68,14 @@ module qshell_correction_model_top (
     logic [31:0] unused_syndrome_error_capability;
     logic [63:0] unused_syndrome_error_observed;
     logic [63:0] unused_syndrome_error_expected;
+    logic [63:0] telemetry_cycle;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     assign route_config.valid = cfg_valid;
     assign cfg_ready = route_config.ready;
@@ -111,6 +119,11 @@ module qshell_correction_model_top (
         .scheduler_route_queue_limit(),
         .telemetry_route_capability_id(),
         .telemetry_route_overflow_attempts(),
+        .telemetry_cycle(telemetry_cycle),
+        .telemetry_dispatch_latency_samples(),
+        .telemetry_dispatch_latency_minimum(),
+        .telemetry_dispatch_latency_maximum(),
+        .telemetry_dispatch_latency_total(),
         .quiesced(1'b0),
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),
@@ -138,7 +151,9 @@ module qshell_correction_model_top (
     );
 
     qshell_correction_router #(
-        .MAX_RECORD_BEATS(4)
+        .MAX_RECORD_BEATS(4),
+        .ROUTE_SLOTS(2),
+        .SERVICE_SLOTS(1)
     ) inst_validator (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -146,6 +161,7 @@ module qshell_correction_model_top (
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
+        .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_s_data),
         .s_tkeep(correction_s_keep),
         .s_tlast(correction_s_last),
@@ -163,6 +179,14 @@ module qshell_correction_model_top (
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
-        .corrections_rejected(corrections_rejected)
+        .corrections_rejected(corrections_rejected),
+        .route_return_latency_samples(),
+        .route_return_latency_minimum(),
+        .route_return_latency_maximum(),
+        .route_return_latency_total(),
+        .service_round_trip_latency_samples(),
+        .service_round_trip_latency_minimum(),
+        .service_round_trip_latency_maximum(),
+        .service_round_trip_latency_total()
     );
 endmodule

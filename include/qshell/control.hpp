@@ -139,6 +139,36 @@ struct datapath_service_health_snapshot {
   std::uint64_t fault_entries = 0;
 };
 
+enum class route_latency_metric : std::uint8_t {
+  dispatch = static_cast<std::uint8_t>(abi::latency_metric::dispatch),
+  queue = static_cast<std::uint8_t>(abi::latency_metric::queue),
+  return_path = static_cast<std::uint8_t>(abi::latency_metric::return_path),
+};
+
+struct latency_summary {
+  std::uint64_t samples = 0;
+  std::uint64_t minimum_cycles = 0;
+  std::uint64_t maximum_cycles = 0;
+  std::uint64_t total_cycles = 0;
+};
+
+struct datapath_route_latency_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t route_slot = 0;
+  route_latency_metric metric = route_latency_metric::dispatch;
+  std::uint32_t route_capability_id = 0;
+  latency_summary latency;
+};
+
+struct datapath_service_latency_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t service_slot = 0;
+  std::uint8_t lifecycle = 0;
+  std::uint32_t endpoint_id = 0;
+  std::uint32_t service_generation = 0;
+  latency_summary round_trip;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -166,6 +196,12 @@ public:
                         std::uint32_t service_slot, std::uint32_t endpoint_id,
                         std::uint32_t service_generation);
   datapath_service_health_snapshot read_datapath_service_health(
+      std::uint32_t snapshot_generation, std::uint32_t service_slot,
+      std::uint32_t endpoint_id, std::uint32_t service_generation);
+  datapath_route_latency_snapshot read_datapath_route_latency(
+      std::uint32_t snapshot_generation, std::uint32_t route_slot,
+      std::uint32_t route_capability_id, route_latency_metric metric);
+  datapath_service_latency_snapshot read_datapath_service_latency(
       std::uint32_t snapshot_generation, std::uint32_t service_slot,
       std::uint32_t endpoint_id, std::uint32_t service_generation);
   control_status status();

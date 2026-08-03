@@ -58,6 +58,11 @@ module tb;
     logic [3:0][31:0] scheduler_route_queue_limit;
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
+    logic [63:0] telemetry_cycle;
+    logic [3:0][63:0] telemetry_dispatch_latency_samples;
+    logic [3:0][63:0] telemetry_dispatch_latency_minimum;
+    logic [3:0][63:0] telemetry_dispatch_latency_maximum;
+    logic [3:0][63:0] telemetry_dispatch_latency_total;
     logic quiesced;
     logic configuration_safe;
 
@@ -84,6 +89,13 @@ module tb;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
     logic [63:0] route_commits;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            telemetry_cycle <= '0;
+        else
+            telemetry_cycle <= telemetry_cycle + 1'b1;
+    end
 
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
@@ -513,6 +525,20 @@ module tb;
         expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
         quiesced = 1'b0;
 
+        if (telemetry_dispatch_latency_samples[0] +
+                telemetry_dispatch_latency_samples[1] +
+                telemetry_dispatch_latency_samples[2] +
+                telemetry_dispatch_latency_samples[3] != ingress_accepted)
+            $fatal(1, "dispatch latency sample count mismatch");
+        for (int route = 0; route < 4; route++) begin
+            if (telemetry_dispatch_latency_samples[route] != 0 &&
+                (telemetry_dispatch_latency_minimum[route] != 1 ||
+                 telemetry_dispatch_latency_maximum[route] != 1 ||
+                 telemetry_dispatch_latency_total[route] !=
+                    telemetry_dispatch_latency_samples[route]))
+                $fatal(1, "dispatch latency summary mismatch for route %0d", route);
+        end
+
         clear_config_fields();
         transact_config(CFG_RESET, 16'd0);
         clear_config_fields();
@@ -520,7 +546,11 @@ module tb;
         transact_config(CFG_READ, 16'd5);
 
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
-            route_commits != 64'd0 || telemetry_route_overflow_attempts != '0)
+            route_commits != 64'd0 || telemetry_route_overflow_attempts != '0 ||
+            telemetry_dispatch_latency_samples != '0 ||
+            telemetry_dispatch_latency_minimum != '0 ||
+            telemetry_dispatch_latency_maximum != '0 ||
+            telemetry_dispatch_latency_total != '0)
             $fatal(1, "epoch reset counter mismatch: accepted=%0d rejected=%0d commits=%0d",
                    ingress_accepted, ingress_rejected, route_commits);
 

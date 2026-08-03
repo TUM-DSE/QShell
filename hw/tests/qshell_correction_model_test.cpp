@@ -266,7 +266,7 @@ route_install make_route() {
       5,
       7,
       2,
-      256,
+      8,
   };
 }
 

@@ -48,6 +48,13 @@ module tb;
     logic service_available;
     logic service_quarantined;
     logic [31:0] service_generation;
+    logic service_scheduler_configured;
+    logic service_scheduler_shared;
+    logic [31:0] service_scheduler_max_streams;
+    logic [31:0] service_scheduler_max_records;
+    logic [3:0][31:0] route_occupancy;
+    logic [3:0] scheduler_route_enabled;
+    logic [3:0][31:0] scheduler_route_queue_limit;
     logic quiesced;
     logic configuration_safe;
 
@@ -62,6 +69,7 @@ module tb;
     logic m_tvalid;
     logic m_tready;
     logic [31:0] m_service_slot;
+    logic [31:0] m_route_slot;
 
     logic error_valid;
     logic error_ready;
@@ -331,6 +339,11 @@ module tb;
         service_available = 1'b1;
         service_quarantined = 1'b0;
         service_generation = 32'd1;
+        service_scheduler_configured = 1'b1;
+        service_scheduler_shared = 1'b1;
+        service_scheduler_max_streams = 32'd4;
+        service_scheduler_max_records = 32'd8;
+        route_occupancy = '0;
         quiesced = 1'b0;
         configuration_safe = 1'b1;
         s_tdata = '0;
@@ -347,6 +360,23 @@ module tb;
         install_route(32'h100, 32'h10, 32'h20, 32'h30, 32'd5, 32'd7);
         install_route(32'h200, 32'h11, 32'h21, 32'h30, 32'd0, 32'd2);
 
+        // Installed service and physical limits reject excess routes/depth.
+        clear_config_fields();
+        cfg_capability_id = 32'h300;
+        cfg_context_id = 32'h12;
+        cfg_source_endpoint_id = 32'h22;
+        cfg_decoder_endpoint_id = 32'h30;
+        cfg_correction_endpoint_id = 32'h50;
+        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
+        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_initial_route_version = 1;
+        cfg_queue_limit_records = 9;
+        transact_config(CFG_INSTALL, 16'd6);
+        service_scheduler_max_streams = 32'd2;
+        cfg_queue_limit_records = 8;
+        transact_config(CFG_INSTALL, 16'd6);
+        service_scheduler_max_streams = 32'd4;
+
         clear_config_fields();
         cfg_capability_id = 32'h100;
         cfg_source_endpoint_id = 32'h20;
@@ -357,6 +387,12 @@ module tb;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 1;
         transact_config(CFG_INSTALL, 16'd6);
+
+        // A full installed queue rejects before consuming route sequence state.
+        route_occupancy[0] = 32'd8;
+        send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 0, 0, first);
+        expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
+        route_occupancy[0] = 32'd0;
 
         // A complete two-beat record is retained until framing is validated.
         first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
@@ -460,7 +496,7 @@ module tb;
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);
 
-        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd5 ||
+        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd6 ||
             route_commits != 64'd1)
             $fatal(1, "counter mismatch: accepted=%0d rejected=%0d commits=%0d",
                    ingress_accepted, ingress_rejected, route_commits);

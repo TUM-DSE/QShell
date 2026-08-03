@@ -7,7 +7,8 @@ module qshell_route_dispatcher #(
     parameter int ROUTE_SLOTS = 4,
     parameter int MAX_RECORD_BEATS = 65,
     parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16,
-    parameter int SERVICE_SLOTS = 1
+    parameter int SERVICE_SLOTS = 1,
+    parameter int QUEUE_DEPTH = 8
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -21,6 +22,13 @@ module qshell_route_dispatcher #(
     input  logic [SERVICE_SLOTS-1:0]       service_available,
     input  logic [SERVICE_SLOTS-1:0]       service_quarantined,
     input  logic [SERVICE_SLOTS-1:0][31:0] service_generation,
+    input  logic [SERVICE_SLOTS-1:0]       service_scheduler_configured,
+    input  logic [SERVICE_SLOTS-1:0]       service_scheduler_shared,
+    input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_streams,
+    input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_records,
+    input  logic [ROUTE_SLOTS-1:0][31:0]   route_occupancy,
+    output logic [ROUTE_SLOTS-1:0]         scheduler_route_enabled,
+    output logic [ROUTE_SLOTS-1:0][31:0]   scheduler_route_queue_limit,
     input  logic         quiesced,
     input  logic         configuration_safe,
 
@@ -36,6 +44,7 @@ module qshell_route_dispatcher #(
     output logic         m_tvalid,
     input  logic         m_tready,
     output logic [31:0]  m_service_slot,
+    output logic [31:0]  m_route_slot,
 
     output logic         error_valid,
     input  logic         error_ready,
@@ -272,7 +281,11 @@ module qshell_route_dispatcher #(
         route_config.table_nonempty = 1'b0;
         route_config.summary_capability_id = '0;
         route_config.summary_route_version = '0;
+        scheduler_route_enabled = '0;
+        scheduler_route_queue_limit = '0;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
+            scheduler_route_enabled[index] = route_enabled[index];
+            scheduler_route_queue_limit[index] = route_queue_limit[index];
             if (!lookup_found && route_valid[index] &&
                 route_capability[index] == first_route_capability_id) begin
                 lookup_found = 1'b1;
@@ -353,6 +366,14 @@ module qshell_route_dispatcher #(
         end else if (active_service_quarantined) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_QUARANTINED;
             semantic_observed = route_active_endpoint[lookup_index];
+        end else if (service_scheduler_shared[active_service_slot] &&
+                     (route_occupancy[lookup_index] >= QUEUE_DEPTH ||
+                      route_occupancy[lookup_index] >=
+                          route_queue_limit[lookup_index])) begin
+            semantic_error_code = QSHELL_V2_ERROR_QUEUE_OVERFLOW;
+            semantic_observed = route_occupancy[lookup_index];
+            semantic_expected = route_queue_limit[lookup_index] < QUEUE_DEPTH ?
+                                route_queue_limit[lookup_index] : QUEUE_DEPTH;
         end
     end
 
@@ -429,6 +450,7 @@ module qshell_route_dispatcher #(
         m_tkeep = beat_keep[output_index];
         m_tlast = beat_last[output_index];
         m_service_slot = captured_service_slot;
+        m_route_slot = 32'(captured_route_index);
     end
 
     always_ff @(posedge aclk) begin : state_and_configuration
@@ -528,10 +550,14 @@ module qshell_route_dispatcher #(
                 int free_index;
                 int config_service_index;
                 int install_index;
+                int admitted_routes;
+                int policy_max_streams;
                 found_index = -1;
                 free_index = -1;
                 config_service_index = -1;
                 install_index = -1;
+                admitted_routes = 0;
+                policy_max_streams = 1;
                 for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                     if (service_state_valid[slot] &&
                         service_endpoint_id[slot] == route_config.decoder_endpoint_id &&
@@ -545,6 +571,17 @@ module qshell_route_dispatcher #(
                         found_index = index;
                     if (!route_valid[index] && free_index < 0)
                         free_index = index;
+                end
+                if (config_service_index >= 0) begin
+                    policy_max_streams = service_scheduler_configured[config_service_index] ?
+                                         service_scheduler_max_streams[config_service_index] : 1;
+                    for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                        if (route_enabled[index] && index != found_index &&
+                            (route_active_endpoint[index] == route_config.decoder_endpoint_id ||
+                             (route_pending_valid[index] &&
+                              route_pending_endpoint[index] == route_config.decoder_endpoint_id)))
+                            admitted_routes++;
+                    end
                 end
                 install_index = free_index;
                 if (found_index >= 0 && !route_enabled[found_index] &&
@@ -590,6 +627,12 @@ module qshell_route_dispatcher #(
                         end else if (!service_available[config_service_index] ||
                                      service_quarantined[config_service_index] || quiesced) begin
                             route_config.result <= RESULT_CONFLICT;
+                        end else if (route_config.queue_limit_records > QUEUE_DEPTH ||
+                                     (service_scheduler_configured[config_service_index] &&
+                                      route_config.queue_limit_records >
+                                          service_scheduler_max_records[config_service_index]) ||
+                                     admitted_routes >= policy_max_streams) begin
+                            route_config.result <= RESULT_CONFLICT;
                         end else if ((found_index >= 0 && install_index != found_index) ||
                                      install_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
@@ -634,7 +677,12 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_CONFLICT;
                         else if (!service_available[config_service_index] ||
                                  service_quarantined[config_service_index] || quiesced ||
-                                 route_active_version[found_index] == 32'hffff_ffff)
+                                 route_active_version[found_index] == 32'hffff_ffff ||
+                                 route_queue_limit[found_index] > QUEUE_DEPTH ||
+                                 (service_scheduler_configured[config_service_index] &&
+                                  route_queue_limit[found_index] >
+                                      service_scheduler_max_records[config_service_index]) ||
+                                 admitted_routes >= policy_max_streams)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_pending_valid[found_index] <= 1'b1;
@@ -848,6 +896,8 @@ module qshell_route_dispatcher #(
             $fatal(1, "OWNERSHIP_SLOTS_PER_ROUTE must be positive");
         if (SERVICE_SLOTS < 1)
             $fatal(1, "SERVICE_SLOTS must be positive");
+        if (QUEUE_DEPTH < 1)
+            $fatal(1, "QUEUE_DEPTH must be positive");
     end
 
 `ifndef SYNTHESIS

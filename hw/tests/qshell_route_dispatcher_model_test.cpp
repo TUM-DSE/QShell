@@ -236,7 +236,7 @@ route_install make_route(std::uint32_t capability, std::uint32_t context,
       round,
       version,
       2,
-      256,
+      8,
   };
 }
 
@@ -267,8 +267,8 @@ int main(int argc, char **argv) {
     sim.reset();
 
     reference_model model;
-    service_state service{0x30, 1024, true, false, queue_policy::bounded,
-                          2,    65,   65};
+    service_state service{0x30, 8,  true, false, queue_policy::bounded,
+                          2,    65, 65};
     if (!model.add_service(service)) {
       throw std::runtime_error("failed to configure reference service");
     }

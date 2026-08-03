@@ -40,6 +40,10 @@ module qshell_dynamic_service (
     logic dispatcher_m_valid;
     logic dispatcher_m_ready;
     logic [31:0] dispatcher_service_slot;
+    logic [31:0] dispatcher_route_slot;
+    logic [3:0][31:0] scheduler_route_occupancy;
+    logic [3:0] scheduler_route_enabled;
+    logic [3:0][31:0] scheduler_route_queue_limit;
     logic dispatcher_error_valid;
     logic [15:0] dispatcher_error_code;
     logic [31:0] dispatcher_error_capability;
@@ -158,6 +162,13 @@ module qshell_dynamic_service (
         .service_available(service_available),
         .service_quarantined(service_quarantined),
         .service_generation(service_generation),
+        .service_scheduler_configured(service_scheduler_configured),
+        .service_scheduler_shared(service_scheduler_shared),
+        .service_scheduler_max_streams(service_scheduler_max_streams),
+        .service_scheduler_max_records(service_scheduler_max_records),
+        .route_occupancy(scheduler_route_occupancy),
+        .scheduler_route_enabled(scheduler_route_enabled),
+        .scheduler_route_queue_limit(scheduler_route_queue_limit),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
         .s_tdata(s_axis_host_in[0].tdata),
@@ -172,6 +183,7 @@ module qshell_dynamic_service (
         .m_tvalid(dispatcher_m_valid),
         .m_tready(dispatcher_m_ready),
         .m_service_slot(dispatcher_service_slot),
+        .m_route_slot(dispatcher_route_slot),
         .error_valid(dispatcher_error_valid),
         .error_ready(1'b1),
         .error_code(dispatcher_error_code),
@@ -185,6 +197,7 @@ module qshell_dynamic_service (
 
     always_comb begin : ingress_slot_steering
         dispatcher_m_ready = 1'b0;
+        scheduler_route_occupancy = '0;
         for (int slot = 0; slot < N_REGIONS; slot++) begin
             host_in_s_ready[slot] = 1'b0;
             host_in_m_data[slot] = '0;

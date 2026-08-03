@@ -71,12 +71,33 @@ module tb;
     logic [0:0][63:0] service_round_trip_latency_minimum;
     logic [0:0][63:0] service_round_trip_latency_maximum;
     logic [0:0][63:0] service_round_trip_latency_total;
+    logic round_trip_event_valid;
+    logic [31:0] round_trip_event_route_slot;
+    logic [31:0] round_trip_event_route_version;
+    logic [31:0] round_trip_event_service_generation;
+    logic [63:0] round_trip_event_latency;
+    logic [1:0] route_health_event_valid;
+    logic [1:0][31:0] route_health_event_route_version;
+    logic [1:0][31:0] route_health_event_service_generation;
+    logic [1:0][63:0] route_health_event_observed_cycles;
+    logic [1:0][63:0] route_health_event_threshold_cycles;
+    logic [1:0][63:0] route_health_event_cycle;
+    logic [31:0] round_trip_event_count;
 
     always_ff @(posedge aclk) begin
-        if (!aresetn)
+        if (!aresetn) begin
             telemetry_cycle <= '0;
-        else
+            round_trip_event_count <= '0;
+        end else begin
             telemetry_cycle <= telemetry_cycle + 1'b1;
+            if (round_trip_event_valid) begin
+                round_trip_event_count <= round_trip_event_count + 1'b1;
+                if (round_trip_event_route_slot != 0 ||
+                    round_trip_event_service_generation != 1 ||
+                    round_trip_event_latency == 0)
+                    $fatal(1, "round-trip threshold event metadata mismatch");
+            end
+        end
     end
 
     qshell_route_dispatcher #(
@@ -108,6 +129,19 @@ module tb;
         .telemetry_dispatch_latency_minimum(dispatch_latency_minimum),
         .telemetry_dispatch_latency_maximum(dispatch_latency_maximum),
         .telemetry_dispatch_latency_total(dispatch_latency_total),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency),
+        .route_health_event_valid(route_health_event_valid),
+        .route_health_event_route_version(route_health_event_route_version),
+        .route_health_event_service_generation(
+            route_health_event_service_generation),
+        .route_health_event_observed_cycles(route_health_event_observed_cycles),
+        .route_health_event_threshold_cycles(route_health_event_threshold_cycles),
+        .route_health_event_cycle(route_health_event_cycle),
         .quiesced(quiesced),
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),
@@ -171,7 +205,13 @@ module tb;
         .service_round_trip_latency_samples(service_round_trip_latency_samples),
         .service_round_trip_latency_minimum(service_round_trip_latency_minimum),
         .service_round_trip_latency_maximum(service_round_trip_latency_maximum),
-        .service_round_trip_latency_total(service_round_trip_latency_total)
+        .service_round_trip_latency_total(service_round_trip_latency_total),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency)
     );
 
     function automatic logic [63:0] keep_for_bytes(input int count);
@@ -567,6 +607,8 @@ module tb;
             route_return_latency_total[0] != 4 ||
             route_return_latency_samples[1] != 0)
             $fatal(1, "return latency summary mismatch");
+        if (round_trip_event_count != 2)
+            $fatal(1, "accepted correction EOR event count mismatch");
         if (service_round_trip_latency_samples[0] != 2 ||
             service_round_trip_latency_minimum[0] == 0 ||
             service_round_trip_latency_minimum[0] >

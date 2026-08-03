@@ -3,7 +3,7 @@
 interface qshell_route_config;
     logic valid;
     logic ready;
-    logic [2:0] op;
+    logic [3:0] op;
     logic [31:0] capability_id;
     logic [31:0] context_id;
     logic [31:0] source_endpoint_id;
@@ -15,6 +15,8 @@ interface qshell_route_config;
     logic [31:0] initial_route_version;
     logic [31:0] output_window_rounds;
     logic [31:0] queue_limit_records;
+    logic threshold_enabled;
+    logic [63:0] maximum_round_trip_cycles;
 
     logic response_valid;
     logic response_ready;
@@ -31,6 +33,8 @@ interface qshell_route_config;
     logic [31:0] read_queue_limit_records;
     logic read_pending_valid;
     logic [31:0] read_pending_endpoint_id;
+    logic read_threshold_enabled;
+    logic [63:0] read_maximum_round_trip_cycles;
 
     logic table_nonempty;
     logic [31:0] summary_capability_id;
@@ -51,6 +55,8 @@ interface qshell_route_config;
         output initial_route_version,
         output output_window_rounds,
         output queue_limit_records,
+        output threshold_enabled,
+        output maximum_round_trip_cycles,
         input response_valid,
         output response_ready,
         input result,
@@ -66,6 +72,8 @@ interface qshell_route_config;
         input read_queue_limit_records,
         input read_pending_valid,
         input read_pending_endpoint_id,
+        input read_threshold_enabled,
+        input read_maximum_round_trip_cycles,
         input table_nonempty,
         input summary_capability_id,
         input summary_route_version
@@ -86,6 +94,8 @@ interface qshell_route_config;
         input initial_route_version,
         input output_window_rounds,
         input queue_limit_records,
+        input threshold_enabled,
+        input maximum_round_trip_cycles,
         output response_valid,
         input response_ready,
         output result,
@@ -101,6 +111,8 @@ interface qshell_route_config;
         output read_queue_limit_records,
         output read_pending_valid,
         output read_pending_endpoint_id,
+        output read_threshold_enabled,
+        output read_maximum_round_trip_cycles,
         output table_nonempty,
         output summary_capability_id,
         output summary_route_version

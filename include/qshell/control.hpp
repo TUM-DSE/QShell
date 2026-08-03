@@ -169,6 +169,18 @@ struct datapath_service_latency_snapshot {
   latency_summary round_trip;
 };
 
+struct route_health_event {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t route_slot = 0;
+  std::uint32_t route_capability_id = 0;
+  bool valid = false;
+  std::uint32_t route_version = 0;
+  std::uint32_t service_generation = 0;
+  std::uint64_t observed_round_trip_cycles = 0;
+  std::uint64_t threshold_cycles = 0;
+  std::uint64_t event_cycle = 0;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -204,6 +216,14 @@ public:
   datapath_service_latency_snapshot read_datapath_service_latency(
       std::uint32_t snapshot_generation, std::uint32_t service_slot,
       std::uint32_t endpoint_id, std::uint32_t service_generation);
+  abi::route_health_threshold_body configure_route_health_threshold(
+      const abi::route_health_threshold_body &threshold);
+  abi::route_health_threshold_body
+  read_route_health_threshold(std::uint32_t capability_id);
+  route_health_event read_route_health_event(std::uint32_t snapshot_generation,
+                                             std::uint32_t route_slot,
+                                             std::uint32_t capability_id);
+  void clear_route_health_event(std::uint32_t capability_id);
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

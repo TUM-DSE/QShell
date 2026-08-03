@@ -37,6 +37,17 @@ module qshell_route_dispatcher #(
     output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_minimum,
     output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_maximum,
     output logic [ROUTE_SLOTS-1:0][63:0] telemetry_dispatch_latency_total,
+    input  logic round_trip_event_valid,
+    input  logic [31:0] round_trip_event_route_slot,
+    input  logic [31:0] round_trip_event_route_version,
+    input  logic [31:0] round_trip_event_service_generation,
+    input  logic [63:0] round_trip_event_latency,
+    output logic [ROUTE_SLOTS-1:0] route_health_event_valid,
+    output logic [ROUTE_SLOTS-1:0][31:0] route_health_event_route_version,
+    output logic [ROUTE_SLOTS-1:0][31:0] route_health_event_service_generation,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_health_event_observed_cycles,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_health_event_threshold_cycles,
+    output logic [ROUTE_SLOTS-1:0][63:0] route_health_event_cycle,
     input  logic         quiesced,
     input  logic         configuration_safe,
 
@@ -68,11 +79,14 @@ module qshell_route_dispatcher #(
 );
     `include "qshell_abi_generated.svh"
 
-    localparam logic [2:0] CFG_INSTALL = 3'd0;
-    localparam logic [2:0] CFG_STAGE = 3'd1;
-    localparam logic [2:0] CFG_REMOVE = 3'd2;
-    localparam logic [2:0] CFG_READ = 3'd3;
-    localparam logic [2:0] CFG_RESET = 3'd4;
+    localparam logic [3:0] CFG_INSTALL = 4'd0;
+    localparam logic [3:0] CFG_STAGE = 4'd1;
+    localparam logic [3:0] CFG_REMOVE = 4'd2;
+    localparam logic [3:0] CFG_READ = 4'd3;
+    localparam logic [3:0] CFG_RESET = 4'd4;
+    localparam logic [3:0] CFG_CONFIGURE_THRESHOLD = 4'd5;
+    localparam logic [3:0] CFG_READ_THRESHOLD = 4'd6;
+    localparam logic [3:0] CFG_CLEAR_HEALTH_EVENT = 4'd7;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -108,6 +122,8 @@ module qshell_route_dispatcher #(
     logic route_pending_valid[ROUTE_SLOTS];
     logic [31:0] route_pending_endpoint[ROUTE_SLOTS];
     logic [31:0] route_pending_service_generation[ROUTE_SLOTS];
+    logic route_threshold_enabled[ROUTE_SLOTS];
+    logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
 
     logic ownership_valid[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_capability[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
@@ -543,6 +559,8 @@ module qshell_route_dispatcher #(
             route_config.read_queue_limit_records <= '0;
             route_config.read_pending_valid <= 1'b0;
             route_config.read_pending_endpoint_id <= '0;
+            route_config.read_threshold_enabled <= 1'b0;
+            route_config.read_maximum_round_trip_cycles <= '0;
             error_valid <= 1'b0;
             error_code <= '0;
             error_capability_id <= '0;
@@ -576,6 +594,14 @@ module qshell_route_dispatcher #(
                 route_pending_valid[index] <= 1'b0;
                 route_pending_endpoint[index] <= '0;
                 route_pending_service_generation[index] <= '0;
+                route_threshold_enabled[index] <= 1'b0;
+                route_maximum_round_trip_cycles[index] <= '0;
+                route_health_event_valid[index] <= 1'b0;
+                route_health_event_route_version[index] <= '0;
+                route_health_event_service_generation[index] <= '0;
+                route_health_event_observed_cycles[index] <= '0;
+                route_health_event_threshold_cycles[index] <= '0;
+                route_health_event_cycle[index] <= '0;
                 ownership_insert_slot[index] <= '0;
                 for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
                     ownership_valid[index][owner] <= 1'b0;
@@ -617,6 +643,32 @@ module qshell_route_dispatcher #(
                 end
             end
 
+            if (round_trip_event_valid &&
+                round_trip_event_route_slot < ROUTE_SLOTS) begin : qualify_health_event
+                int event_route;
+                event_route = round_trip_event_route_slot;
+                if (route_valid[event_route] && route_enabled[event_route] &&
+                    route_threshold_enabled[event_route] &&
+                    round_trip_event_route_version ==
+                        route_active_version[event_route] &&
+                    round_trip_event_service_generation ==
+                        route_service_generation[event_route] &&
+                    round_trip_event_latency >
+                        route_maximum_round_trip_cycles[event_route] &&
+                    !route_health_event_valid[event_route]) begin
+                    route_health_event_valid[event_route] <= 1'b1;
+                    route_health_event_route_version[event_route] <=
+                        round_trip_event_route_version;
+                    route_health_event_service_generation[event_route] <=
+                        round_trip_event_service_generation;
+                    route_health_event_observed_cycles[event_route] <=
+                        round_trip_event_latency;
+                    route_health_event_threshold_cycles[event_route] <=
+                        route_maximum_round_trip_cycles[event_route];
+                    route_health_event_cycle[event_route] <= telemetry_cycle;
+                end
+            end
+
             if (route_config.response_valid && route_config.response_ready)
                 route_config.response_valid <= 1'b0;
             if (error_valid && error_ready)
@@ -647,12 +699,14 @@ module qshell_route_dispatcher #(
                 int install_index;
                 int admitted_routes;
                 int policy_max_streams;
+                int open_corrections;
                 found_index = -1;
                 free_index = -1;
                 config_service_index = -1;
                 install_index = -1;
                 admitted_routes = 0;
                 policy_max_streams = 1;
+                open_corrections = 0;
                 for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                     if (service_state_valid[slot] &&
                         service_endpoint_id[slot] == route_config.decoder_endpoint_id &&
@@ -666,6 +720,14 @@ module qshell_route_dispatcher #(
                         found_index = index;
                     if (!route_valid[index] && free_index < 0)
                         free_index = index;
+                end
+                if (found_index >= 0) begin
+                    for (int owner = 0;
+                         owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                        if (ownership_valid[found_index][owner] &&
+                            !ownership_correction_closed[found_index][owner])
+                            open_corrections++;
+                    end
                 end
                 if (config_service_index >= 0) begin
                     policy_max_streams = service_scheduler_configured[config_service_index] ?
@@ -701,6 +763,8 @@ module qshell_route_dispatcher #(
                 route_config.read_queue_limit_records <= '0;
                 route_config.read_pending_valid <= 1'b0;
                 route_config.read_pending_endpoint_id <= '0;
+                route_config.read_threshold_enabled <= 1'b0;
+                route_config.read_maximum_round_trip_cycles <= '0;
 
                 case (route_config.op)
                     CFG_INSTALL: begin
@@ -753,6 +817,14 @@ module qshell_route_dispatcher #(
                                 service_generation[config_service_index];
                             route_round_open[install_index] <= 1'b0;
                             route_pending_valid[install_index] <= 1'b0;
+                            route_threshold_enabled[install_index] <= 1'b0;
+                            route_maximum_round_trip_cycles[install_index] <= '0;
+                            route_health_event_valid[install_index] <= 1'b0;
+                            route_health_event_route_version[install_index] <= '0;
+                            route_health_event_service_generation[install_index] <= '0;
+                            route_health_event_observed_cycles[install_index] <= '0;
+                            route_health_event_threshold_cycles[install_index] <= '0;
+                            route_health_event_cycle[install_index] <= '0;
                             ownership_insert_slot[install_index] <= '0;
                             for (int owner = 0;
                                  owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
@@ -798,6 +870,8 @@ module qshell_route_dispatcher #(
                         else begin
                             route_enabled[found_index] <= 1'b0;
                             route_pending_valid[found_index] <= 1'b0;
+                            route_threshold_enabled[found_index] <= 1'b0;
+                            route_maximum_round_trip_cycles[found_index] <= '0;
                         end
                     end
 
@@ -831,6 +905,65 @@ module qshell_route_dispatcher #(
                         end
                     end
 
+                    CFG_CONFIGURE_THRESHOLD: begin
+                        if (route_config.capability_id == 0 ||
+                            (route_config.threshold_enabled &&
+                             route_config.maximum_round_trip_cycles == 0) ||
+                            (!route_config.threshold_enabled &&
+                             route_config.maximum_round_trip_cycles != 0))
+                            route_config.result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0 || !route_enabled[found_index])
+                            route_config.result <= RESULT_NOT_FOUND;
+                        else if (route_round_open[found_index] ||
+                                 open_corrections != 0)
+                            route_config.result <= RESULT_CONFLICT;
+                        else begin
+                            route_threshold_enabled[found_index] <=
+                                route_config.threshold_enabled;
+                            route_maximum_round_trip_cycles[found_index] <=
+                                route_config.maximum_round_trip_cycles;
+                            if (route_threshold_enabled[found_index] !=
+                                    route_config.threshold_enabled ||
+                                route_maximum_round_trip_cycles[found_index] !=
+                                    route_config.maximum_round_trip_cycles) begin
+                                route_health_event_valid[found_index] <= 1'b0;
+                                route_health_event_route_version[found_index] <= '0;
+                                route_health_event_service_generation[found_index] <= '0;
+                                route_health_event_observed_cycles[found_index] <= '0;
+                                route_health_event_threshold_cycles[found_index] <= '0;
+                                route_health_event_cycle[found_index] <= '0;
+                            end
+                        end
+                    end
+
+                    CFG_READ_THRESHOLD: begin
+                        if (route_config.capability_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0 || !route_enabled[found_index])
+                            route_config.result <= RESULT_NOT_FOUND;
+                        else begin
+                            route_config.read_threshold_enabled <=
+                                route_threshold_enabled[found_index];
+                            route_config.read_maximum_round_trip_cycles <=
+                                route_maximum_round_trip_cycles[found_index];
+                        end
+                    end
+
+                    CFG_CLEAR_HEALTH_EVENT: begin
+                        if (route_config.capability_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0)
+                            route_config.result <= RESULT_NOT_FOUND;
+                        else begin
+                            route_health_event_valid[found_index] <= 1'b0;
+                            route_health_event_route_version[found_index] <= '0;
+                            route_health_event_service_generation[found_index] <= '0;
+                            route_health_event_observed_cycles[found_index] <= '0;
+                            route_health_event_threshold_cycles[found_index] <= '0;
+                            route_health_event_cycle[found_index] <= '0;
+                        end
+                    end
+
                     CFG_RESET: begin
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
@@ -846,6 +979,14 @@ module qshell_route_dispatcher #(
                             route_enabled[index] <= 1'b0;
                             route_pending_valid[index] <= 1'b0;
                             route_round_open[index] <= 1'b0;
+                            route_threshold_enabled[index] <= 1'b0;
+                            route_maximum_round_trip_cycles[index] <= '0;
+                            route_health_event_valid[index] <= 1'b0;
+                            route_health_event_route_version[index] <= '0;
+                            route_health_event_service_generation[index] <= '0;
+                            route_health_event_observed_cycles[index] <= '0;
+                            route_health_event_threshold_cycles[index] <= '0;
+                            route_health_event_cycle[index] <= '0;
                             route_expected_sequence[index] <= '0;
                             ownership_insert_slot[index] <= '0;
                             for (int owner = 0;

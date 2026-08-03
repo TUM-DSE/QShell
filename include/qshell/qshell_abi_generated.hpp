@@ -35,6 +35,10 @@ enum class control_opcode : std::uint16_t {
   read_datapath_service_health = 38,
   read_datapath_route_latency = 39,
   read_datapath_service_latency = 40,
+  configure_route_health_threshold = 41,
+  read_route_health_threshold = 42,
+  read_route_health_event = 43,
+  clear_route_health_event = 44,
   reset_epoch = 255,
 };
 
@@ -314,6 +318,41 @@ inline constexpr std::size_t minimum_cycles = 24;
 inline constexpr std::size_t maximum_cycles = 32;
 inline constexpr std::size_t total_cycles = 40;
 } // namespace datapath_service_latency_snapshot_offset
+
+inline constexpr std::size_t route_health_threshold_bytes = 16;
+namespace route_health_threshold_offset {
+inline constexpr std::size_t capability_id = 0;
+inline constexpr std::size_t enabled = 4;
+inline constexpr std::size_t reserved = 5;
+inline constexpr std::size_t maximum_round_trip_cycles = 8;
+} // namespace route_health_threshold_offset
+
+inline constexpr std::size_t route_health_threshold_key_bytes = 4;
+namespace route_health_threshold_key_offset {
+inline constexpr std::size_t capability_id = 0;
+} // namespace route_health_threshold_key_offset
+
+inline constexpr std::size_t route_health_event_request_bytes = 12;
+namespace route_health_event_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_slot = 4;
+inline constexpr std::size_t route_capability_id = 8;
+} // namespace route_health_event_request_offset
+
+inline constexpr std::size_t route_health_event_bytes = 48;
+namespace route_health_event_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_capability_id = 4;
+inline constexpr std::size_t event_valid = 8;
+inline constexpr std::size_t reserved = 9;
+inline constexpr std::size_t route_version = 12;
+inline constexpr std::size_t service_generation = 16;
+inline constexpr std::size_t route_slot = 20;
+inline constexpr std::size_t identity_reserved = 22;
+inline constexpr std::size_t observed_round_trip_cycles = 24;
+inline constexpr std::size_t threshold_cycles = 32;
+inline constexpr std::size_t event_cycle = 40;
+} // namespace route_health_event_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

@@ -66,6 +66,8 @@ private:
   std::optional<qshell::abi::install_route_body> route_;
   std::optional<qshell::abi::set_service_state_body> service_state_;
   std::optional<qshell::abi::service_scheduler_policy_body> scheduler_policy_;
+  std::optional<qshell::abi::route_health_threshold_body> health_threshold_;
+  bool health_event_valid_ = false;
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
   std::uint32_t snapshot_generation_ = 0;
@@ -88,6 +90,12 @@ private:
   std::uint64_t snapshot_route_dequeued_records_ = 0;
   std::uint64_t snapshot_route_overflow_attempts_ = 0;
   std::uint64_t snapshot_route_backpressure_cycles_ = 0;
+  bool snapshot_health_event_valid_ = false;
+  std::uint32_t snapshot_health_event_route_version_ = 0;
+  std::uint32_t snapshot_health_event_service_generation_ = 0;
+  std::uint64_t snapshot_health_event_observed_cycles_ = 0;
+  std::uint64_t snapshot_health_event_threshold_cycles_ = 0;
+  std::uint64_t snapshot_health_event_cycle_ = 0;
   std::uint32_t service_generation_ = 1;
   std::uint8_t service_lifecycle_ = 3;
   std::uint64_t service_request_records_ = 9;
@@ -334,6 +342,49 @@ private:
       }
       break;
     }
+    case opcode::configure_route_health_threshold: {
+      const auto requested =
+          qshell::abi::decode_route_health_threshold_body(body);
+      if (!route_ || route_->capability_id != requested.capability_id) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        health_threshold_ = requested;
+        health_event_valid_ = requested.enabled;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi::encode_route_health_threshold_body(
+                    *health_threshold_));
+      }
+      break;
+    }
+    case opcode::read_route_health_threshold: {
+      const auto capability = read_u32(body, 0);
+      if (!health_threshold_ ||
+          health_threshold_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        ++readbacks_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi::encode_route_health_threshold_body(
+                    *health_threshold_));
+      }
+      break;
+    }
+    case opcode::clear_route_health_event: {
+      const auto capability = read_u32(body, 0);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        health_event_valid_ = false;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
     case opcode::snapshot_counters: {
       ++snapshot_generation_;
       ++readbacks_;
@@ -357,6 +408,16 @@ private:
       snapshot_route_dequeued_records_ = route_dequeued_records_;
       snapshot_route_overflow_attempts_ = route_overflow_attempts_;
       snapshot_route_backpressure_cycles_ = route_backpressure_cycles_;
+      snapshot_health_event_valid_ = health_event_valid_;
+      snapshot_health_event_route_version_ = health_event_valid_ ? 7 : 0;
+      snapshot_health_event_service_generation_ = health_event_valid_ ? 1 : 0;
+      snapshot_health_event_observed_cycles_ =
+          health_event_valid_ ? health_threshold_->maximum_round_trip_cycles + 1
+                              : 0;
+      snapshot_health_event_threshold_cycles_ =
+          health_event_valid_ ? health_threshold_->maximum_round_trip_cycles
+                              : 0;
+      snapshot_health_event_cycle_ = health_event_valid_ ? 100 : 0;
       snapshot_service_endpoint_id_ =
           service_state_ ? service_state_->endpoint_id : 0;
       snapshot_service_generation_ = service_generation_;
@@ -556,6 +617,42 @@ private:
       }
       break;
     }
+    case opcode::read_route_health_event: {
+      const auto generation = read_u32(
+          body,
+          qshell::abi::route_health_event_request_offset::snapshot_generation);
+      const auto route_slot = read_u32(
+          body, qshell::abi::route_health_event_request_offset::route_slot);
+      const auto capability = read_u32(
+          body,
+          qshell::abi::route_health_event_request_offset::route_capability_id);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else if (route_slot != 0) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (capability != snapshot_route_capability_id_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u32(result, capability);
+        result.push_back(snapshot_health_event_valid_ ? 1 : 0);
+        result.insert(result.end(), 3, 0);
+        append_u32(result, snapshot_health_event_route_version_);
+        append_u32(result, snapshot_health_event_service_generation_);
+        append_u16(result, 0);
+        append_u16(result, 0);
+        append_u64(result, snapshot_health_event_observed_cycles_);
+        append_u64(result, snapshot_health_event_threshold_cycles_);
+        append_u64(result, snapshot_health_event_cycle_);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -579,6 +676,8 @@ private:
       route_.reset();
       service_state_.reset();
       scheduler_policy_.reset();
+      health_threshold_.reset();
+      health_event_valid_ = false;
       quiesced_ = false;
       datapath_snapshot_generation_ = 0;
       shell_cycles_ = 0;
@@ -599,6 +698,12 @@ private:
       snapshot_route_dequeued_records_ = 0;
       snapshot_route_overflow_attempts_ = 0;
       snapshot_route_backpressure_cycles_ = 0;
+      snapshot_health_event_valid_ = false;
+      snapshot_health_event_route_version_ = 0;
+      snapshot_health_event_service_generation_ = 0;
+      snapshot_health_event_observed_cycles_ = 0;
+      snapshot_health_event_threshold_cycles_ = 0;
+      snapshot_health_event_cycle_ = 0;
       service_generation_ = 1;
       service_lifecycle_ = 0;
       service_request_records_ = 0;
@@ -676,6 +781,18 @@ int main() {
   assert(read_policy.max_records_per_stream == 3);
   assert(read_policy.max_record_beats == 65);
   assert(read_policy.service_interval_cycles == 100);
+  const qshell::abi::route_health_threshold_body threshold{route.capability_id,
+                                                           true, 50};
+  const auto configured_threshold =
+      client.configure_route_health_threshold(threshold);
+  require(configured_threshold.enabled &&
+              configured_threshold.maximum_round_trip_cycles == 50,
+          "route health threshold configuration mismatch");
+  const auto read_threshold =
+      client.read_route_health_threshold(route.capability_id);
+  require(read_threshold.enabled &&
+              read_threshold.maximum_round_trip_cycles == 50,
+          "route health threshold readback mismatch");
 
   const auto quiesced = client.set_quiesced(true);
   assert(quiesced);
@@ -750,6 +867,16 @@ int main() {
               service_latency.round_trip.maximum_cycles == 19 &&
               service_latency.round_trip.total_cycles == 19,
           "service round-trip latency summary mismatch");
+  const auto health_event = client.read_route_health_event(
+      datapath.snapshot_generation, 0, route.capability_id);
+  require(health_event.valid && health_event.route_slot == 0 &&
+              health_event.route_version == 7 &&
+              health_event.service_generation == 1 &&
+              health_event.observed_round_trip_cycles == 51 &&
+              health_event.threshold_cycles == 50 &&
+              health_event.event_cycle == 100,
+          "route health event decoding mismatch");
+  client.clear_route_health_event(route.capability_id);
   io.malformed_latency_reserved = true;
   bool malformed_latency_rejected = false;
   try {
@@ -795,6 +922,13 @@ int main() {
   assert(wrong_service_identity_rejected);
 
   const auto next_datapath = client.snapshot_datapath();
+  const auto cleared_health_event = client.read_route_health_event(
+      next_datapath.snapshot_generation, 0, route.capability_id);
+  require(!cleared_health_event.valid &&
+              cleared_health_event.observed_round_trip_cycles == 0 &&
+              cleared_health_event.threshold_cycles == 0 &&
+              cleared_health_event.event_cycle == 0,
+          "cleared route health event was not snapshot as empty");
   bool stale_service_snapshot_rejected = false;
   try {
     (void)client.read_datapath_service(datapath.snapshot_generation, 0,

@@ -120,6 +120,12 @@ struct service_scheduler_policy_body {
   std::uint32_t service_interval_cycles = 1;
 };
 
+struct route_health_threshold_body {
+  std::uint32_t capability_id = 0;
+  bool enabled = false;
+  std::uint64_t maximum_round_trip_cycles = 0;
+};
+
 std::vector<std::uint8_t>
 encode_install_route_body(const install_route_body &value);
 install_route_body
@@ -139,6 +145,10 @@ std::vector<std::uint8_t> encode_service_scheduler_policy_body(
     const service_scheduler_policy_body &value);
 service_scheduler_policy_body
 decode_service_scheduler_policy_body(const std::vector<std::uint8_t> &body);
+std::vector<std::uint8_t>
+encode_route_health_threshold_body(const route_health_threshold_body &value);
+route_health_threshold_body
+decode_route_health_threshold_body(const std::vector<std::uint8_t> &body);
 
 struct error_payload {
   error_code code = error_code::malformed_record;

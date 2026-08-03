@@ -75,6 +75,21 @@ int main() {
   static_assert(datapath_service_latency_snapshot_offset::minimum_cycles == 24);
   static_assert(datapath_service_latency_snapshot_offset::maximum_cycles == 32);
   static_assert(datapath_service_latency_snapshot_offset::total_cycles == 40);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::configure_route_health_threshold) == 41);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_route_health_threshold) == 42);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_route_health_event) == 43);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::clear_route_health_event) == 44);
+  static_assert(route_health_threshold_bytes == 16);
+  static_assert(route_health_event_request_bytes == 12);
+  static_assert(route_health_event_bytes == 48);
+  static_assert(route_health_event_offset::route_slot == 20);
+  static_assert(route_health_event_offset::observed_round_trip_cycles == 24);
+  static_assert(route_health_event_offset::threshold_cycles == 32);
+  static_assert(route_health_event_offset::event_cycle == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 
@@ -235,6 +250,18 @@ int main() {
     decode_service_scheduler_policy_body(
         encode_service_scheduler_policy_body(invalid_exclusive));
   }));
+
+  const route_health_threshold_body threshold{0xcafe, true, 100};
+  const auto decoded_threshold = decode_route_health_threshold_body(
+      encode_route_health_threshold_body(threshold));
+  assert(decoded_threshold.capability_id == threshold.capability_id);
+  assert(decoded_threshold.enabled);
+  assert(decoded_threshold.maximum_round_trip_cycles == 100);
+  auto bad_threshold = encode_route_health_threshold_body(threshold);
+  bad_threshold[route_health_threshold_offset::reserved] = 1;
+  assert(rejects([&] { decode_route_health_threshold_body(bad_threshold); }));
+  assert(
+      rejects([&] { encode_route_health_threshold_body({0xcafe, false, 1}); }));
 
   error_payload error{error_code::sequence_mismatch,
                       error_scope::abort_round,

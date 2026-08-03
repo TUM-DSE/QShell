@@ -69,6 +69,11 @@ module qshell_correction_model_top (
     logic [63:0] unused_syndrome_error_observed;
     logic [63:0] unused_syndrome_error_expected;
     logic [63:0] telemetry_cycle;
+    logic round_trip_event_valid;
+    logic [31:0] round_trip_event_route_slot;
+    logic [31:0] round_trip_event_route_version;
+    logic [31:0] round_trip_event_service_generation;
+    logic [63:0] round_trip_event_latency;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -124,6 +129,18 @@ module qshell_correction_model_top (
         .telemetry_dispatch_latency_minimum(),
         .telemetry_dispatch_latency_maximum(),
         .telemetry_dispatch_latency_total(),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency),
+        .route_health_event_valid(),
+        .route_health_event_route_version(),
+        .route_health_event_service_generation(),
+        .route_health_event_observed_cycles(),
+        .route_health_event_threshold_cycles(),
+        .route_health_event_cycle(),
         .quiesced(1'b0),
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),
@@ -187,6 +204,12 @@ module qshell_correction_model_top (
         .service_round_trip_latency_samples(),
         .service_round_trip_latency_minimum(),
         .service_round_trip_latency_maximum(),
-        .service_round_trip_latency_total()
+        .service_round_trip_latency_total(),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency)
     );
 endmodule

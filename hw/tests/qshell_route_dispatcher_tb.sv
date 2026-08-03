@@ -3,11 +3,14 @@
 module tb;
     `include "qshell_abi_generated.svh"
 
-    localparam logic [2:0] CFG_INSTALL = 3'd0;
-    localparam logic [2:0] CFG_STAGE = 3'd1;
-    localparam logic [2:0] CFG_REMOVE = 3'd2;
-    localparam logic [2:0] CFG_READ = 3'd3;
-    localparam logic [2:0] CFG_RESET = 3'd4;
+    localparam logic [3:0] CFG_INSTALL = 4'd0;
+    localparam logic [3:0] CFG_STAGE = 4'd1;
+    localparam logic [3:0] CFG_REMOVE = 4'd2;
+    localparam logic [3:0] CFG_READ = 4'd3;
+    localparam logic [3:0] CFG_RESET = 4'd4;
+    localparam logic [3:0] CFG_CONFIGURE_THRESHOLD = 4'd5;
+    localparam logic [3:0] CFG_READ_THRESHOLD = 4'd6;
+    localparam logic [3:0] CFG_CLEAR_HEALTH_EVENT = 4'd7;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -15,7 +18,7 @@ module tb;
 
     logic cfg_valid;
     logic cfg_ready;
-    logic [2:0] cfg_op;
+    logic [3:0] cfg_op;
     logic [31:0] cfg_capability_id;
     logic [31:0] cfg_context_id;
     logic [31:0] cfg_source_endpoint_id;
@@ -27,6 +30,8 @@ module tb;
     logic [31:0] cfg_initial_route_version;
     logic [31:0] cfg_output_window_rounds;
     logic [31:0] cfg_queue_limit_records;
+    logic cfg_threshold_enabled;
+    logic [63:0] cfg_maximum_round_trip_cycles;
     logic cfg_response_valid;
     logic cfg_response_ready;
     logic [15:0] cfg_result;
@@ -42,6 +47,8 @@ module tb;
     logic [31:0] cfg_read_queue_limit_records;
     logic cfg_read_pending_valid;
     logic [31:0] cfg_read_pending_endpoint_id;
+    logic cfg_read_threshold_enabled;
+    logic [63:0] cfg_read_maximum_round_trip_cycles;
 
     logic service_state_valid;
     logic [31:0] service_endpoint_id;
@@ -63,6 +70,17 @@ module tb;
     logic [3:0][63:0] telemetry_dispatch_latency_minimum;
     logic [3:0][63:0] telemetry_dispatch_latency_maximum;
     logic [3:0][63:0] telemetry_dispatch_latency_total;
+    logic round_trip_event_valid;
+    logic [31:0] round_trip_event_route_slot;
+    logic [31:0] round_trip_event_route_version;
+    logic [31:0] round_trip_event_service_generation;
+    logic [63:0] round_trip_event_latency;
+    logic [3:0] route_health_event_valid;
+    logic [3:0][31:0] route_health_event_route_version;
+    logic [3:0][31:0] route_health_event_service_generation;
+    logic [3:0][63:0] route_health_event_observed_cycles;
+    logic [3:0][63:0] route_health_event_threshold_cycles;
+    logic [3:0][63:0] route_health_event_cycle;
     logic quiesced;
     logic configuration_safe;
 
@@ -113,6 +131,9 @@ module tb;
     assign route_config.initial_route_version = cfg_initial_route_version;
     assign route_config.output_window_rounds = cfg_output_window_rounds;
     assign route_config.queue_limit_records = cfg_queue_limit_records;
+    assign route_config.threshold_enabled = cfg_threshold_enabled;
+    assign route_config.maximum_round_trip_cycles =
+        cfg_maximum_round_trip_cycles;
     assign cfg_response_valid = route_config.response_valid;
     assign route_config.response_ready = cfg_response_ready;
     assign cfg_result = route_config.result;
@@ -128,6 +149,9 @@ module tb;
     assign cfg_read_queue_limit_records = route_config.read_queue_limit_records;
     assign cfg_read_pending_valid = route_config.read_pending_valid;
     assign cfg_read_pending_endpoint_id = route_config.read_pending_endpoint_id;
+    assign cfg_read_threshold_enabled = route_config.read_threshold_enabled;
+    assign cfg_read_maximum_round_trip_cycles =
+        route_config.read_maximum_round_trip_cycles;
     assign correction_ownership.query_valid = 1'b0;
     assign correction_ownership.query_capability_id = '0;
     assign correction_ownership.query_round_id = '0;
@@ -199,11 +223,13 @@ module tb;
             cfg_initial_route_version = '0;
             cfg_output_window_rounds = '0;
             cfg_queue_limit_records = '0;
+            cfg_threshold_enabled = 1'b0;
+            cfg_maximum_round_trip_cycles = '0;
         end
     endtask
 
     task automatic transact_config(
-        input logic [2:0] operation,
+        input logic [3:0] operation,
         input logic [15:0] expected_result
     );
         begin
@@ -228,6 +254,25 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             cfg_response_ready = 1'b0;
+        end
+    endtask
+
+    task automatic send_round_trip_event(
+        input logic [31:0] route_slot,
+        input logic [31:0] route_version,
+        input logic [31:0] generation,
+        input logic [63:0] latency
+    );
+        begin
+            @(negedge aclk);
+            round_trip_event_route_slot = route_slot;
+            round_trip_event_route_version = route_version;
+            round_trip_event_service_generation = generation;
+            round_trip_event_latency = latency;
+            round_trip_event_valid = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            round_trip_event_valid = 1'b0;
         end
     endtask
 
@@ -363,6 +408,11 @@ module tb;
         route_occupancy = '0;
         quiesced = 1'b0;
         configuration_safe = 1'b1;
+        round_trip_event_valid = 1'b0;
+        round_trip_event_route_slot = '0;
+        round_trip_event_route_version = '0;
+        round_trip_event_service_generation = '0;
+        round_trip_event_latency = '0;
         s_tdata = '0;
         s_tkeep = '0;
         s_tlast = 1'b0;
@@ -569,6 +619,73 @@ module tb;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 8;
         transact_config(CFG_INSTALL, 16'd6);
+
+        // A preinstalled route threshold latches only the first over-limit
+        // completion from the active route owner.
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        cfg_threshold_enabled = 1'b1;
+        cfg_maximum_round_trip_cycles = 64'd10;
+        transact_config(CFG_CONFIGURE_THRESHOLD, 16'd0);
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        transact_config(CFG_READ_THRESHOLD, 16'd0);
+        if (!cfg_read_threshold_enabled ||
+            cfg_read_maximum_round_trip_cycles != 64'd10)
+            $fatal(1, "route threshold readback mismatch");
+
+        send_round_trip_event(0, 1, 1, 10);
+        send_round_trip_event(0, 2, 1, 11);
+        send_round_trip_event(0, 1, 2, 11);
+        if (route_health_event_valid[0])
+            $fatal(1, "equal or stale-owner latency triggered health event");
+        send_round_trip_event(0, 1, 1, 11);
+        if (!route_health_event_valid[0] ||
+            route_health_event_route_version[0] != 1 ||
+            route_health_event_service_generation[0] != 1 ||
+            route_health_event_observed_cycles[0] != 11 ||
+            route_health_event_threshold_cycles[0] != 10 ||
+            route_health_event_cycle[0] == 0)
+            $fatal(1, "active-owner threshold crossing was not attributed");
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        cfg_threshold_enabled = 1'b1;
+        cfg_maximum_round_trip_cycles = 64'd10;
+        transact_config(CFG_CONFIGURE_THRESHOLD, 16'd0);
+        if (!route_health_event_valid[0])
+            $fatal(1, "idempotent threshold update cleared sticky event");
+        send_round_trip_event(0, 1, 1, 99);
+        if (route_health_event_observed_cycles[0] != 11)
+            $fatal(1, "sticky health event provenance was overwritten");
+
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        transact_config(CFG_CLEAR_HEALTH_EVENT, 16'd0);
+        if (route_health_event_valid[0] ||
+            route_health_event_observed_cycles[0] != 0)
+            $fatal(1, "health event clear failed");
+
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 0, 0, 0, 0, first);
+        expected_first = first;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd1;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        cfg_threshold_enabled = 1'b1;
+        cfg_maximum_round_trip_cycles = 64'd12;
+        transact_config(CFG_CONFIGURE_THRESHOLD, 16'd6);
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 0, 0, 1,
+                           QSHELL_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd1;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+        clear_config_fields();
+        cfg_capability_id = 32'h400;
+        cfg_threshold_enabled = 1'b1;
+        cfg_maximum_round_trip_cycles = 64'd12;
+        transact_config(CFG_CONFIGURE_THRESHOLD, 16'd6);
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

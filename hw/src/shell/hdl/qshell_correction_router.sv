@@ -45,7 +45,12 @@ module qshell_correction_router #(
     output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_samples,
     output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_minimum,
     output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_maximum,
-    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_total
+    output logic [SERVICE_SLOTS-1:0][63:0] service_round_trip_latency_total,
+    output logic round_trip_event_valid,
+    output logic [31:0] round_trip_event_route_slot,
+    output logic [31:0] round_trip_event_route_version,
+    output logic [31:0] round_trip_event_service_generation,
+    output logic [63:0] round_trip_event_latency
 );
     `include "qshell_abi_generated.svh"
 
@@ -282,6 +287,21 @@ module qshell_correction_router #(
         correction_ownership.accept_owner_slot = correction_ownership.owner_slot;
         correction_ownership.accept_end_of_round =
             (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+    end
+
+    always_comb begin
+        round_trip_event_valid = correction_ownership.accept_valid &&
+                                 correction_ownership.accept_ready &&
+                                 correction_ownership.accept_end_of_round &&
+                                 telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                                 correction_ownership.request_start_cycle !=
+                                     64'hffff_ffff_ffff_ffff;
+        round_trip_event_route_slot = correction_ownership.route_slot;
+        round_trip_event_route_version = correction_ownership.route_version;
+        round_trip_event_service_generation =
+            correction_ownership.service_generation;
+        round_trip_event_latency =
+            telemetry_cycle - correction_ownership.request_start_cycle;
     end
 
     always_comb begin

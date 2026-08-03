@@ -70,6 +70,17 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_minimum;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_maximum;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_total;
+    logic round_trip_event_valid;
+    logic [31:0] round_trip_event_route_slot;
+    logic [31:0] round_trip_event_route_version;
+    logic [31:0] round_trip_event_service_generation;
+    logic [63:0] round_trip_event_latency;
+    logic [3:0] route_health_event_valid;
+    logic [3:0][31:0] route_health_event_route_version;
+    logic [3:0][31:0] route_health_event_service_generation;
+    logic [3:0][63:0] route_health_event_observed_cycles;
+    logic [3:0][63:0] route_health_event_threshold_cycles;
+    logic [3:0][63:0] route_health_event_cycle;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
     logic [N_REGIONS-1:0][511:0] scheduler_m_data;
@@ -207,6 +218,15 @@ module qshell_dynamic_service (
         .datapath_service_round_trip_latency_minimum(service_round_trip_latency_minimum),
         .datapath_service_round_trip_latency_maximum(service_round_trip_latency_maximum),
         .datapath_service_round_trip_latency_total(service_round_trip_latency_total),
+        .datapath_route_health_event_valid(route_health_event_valid),
+        .datapath_route_health_event_route_version(route_health_event_route_version),
+        .datapath_route_health_event_service_generation(
+            route_health_event_service_generation),
+        .datapath_route_health_event_observed_cycles(
+            route_health_event_observed_cycles),
+        .datapath_route_health_event_threshold_cycles(
+            route_health_event_threshold_cycles),
+        .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -244,6 +264,19 @@ module qshell_dynamic_service (
         .telemetry_dispatch_latency_minimum(dispatcher_route_latency_minimum),
         .telemetry_dispatch_latency_maximum(dispatcher_route_latency_maximum),
         .telemetry_dispatch_latency_total(dispatcher_route_latency_total),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency),
+        .route_health_event_valid(route_health_event_valid),
+        .route_health_event_route_version(route_health_event_route_version),
+        .route_health_event_service_generation(
+            route_health_event_service_generation),
+        .route_health_event_observed_cycles(route_health_event_observed_cycles),
+        .route_health_event_threshold_cycles(route_health_event_threshold_cycles),
+        .route_health_event_cycle(route_health_event_cycle),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
         .s_tdata(s_axis_host_in[0].tdata),
@@ -401,7 +434,13 @@ module qshell_dynamic_service (
         .service_round_trip_latency_samples(service_round_trip_latency_samples),
         .service_round_trip_latency_minimum(service_round_trip_latency_minimum),
         .service_round_trip_latency_maximum(service_round_trip_latency_maximum),
-        .service_round_trip_latency_total(service_round_trip_latency_total)
+        .service_round_trip_latency_total(service_round_trip_latency_total),
+        .round_trip_event_valid(round_trip_event_valid),
+        .round_trip_event_route_slot(round_trip_event_route_slot),
+        .round_trip_event_route_version(round_trip_event_route_version),
+        .round_trip_event_service_generation(
+            round_trip_event_service_generation),
+        .round_trip_event_latency(round_trip_event_latency)
     );
 
     always_comb begin : correction_slot_arbitration

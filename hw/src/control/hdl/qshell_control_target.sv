@@ -56,6 +56,12 @@ module qshell_control_target #(
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_minimum,
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_maximum,
     input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_round_trip_latency_total,
+    input logic [ROUTE_SLOTS-1:0] datapath_route_health_event_valid,
+    input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_health_event_route_version,
+    input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_health_event_service_generation,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_health_event_observed_cycles,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_health_event_threshold_cycles,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_health_event_cycle,
     input logic aclk,
     input logic aresetn
 );
@@ -83,11 +89,14 @@ module qshell_control_target #(
     localparam logic [2:0] STATE_ROUTE_REQUEST = 3'd3;
     localparam logic [2:0] STATE_ROUTE_RESPONSE = 3'd4;
 
-    localparam logic [2:0] ROUTE_INSTALL = 3'd0;
-    localparam logic [2:0] ROUTE_STAGE = 3'd1;
-    localparam logic [2:0] ROUTE_REMOVE = 3'd2;
-    localparam logic [2:0] ROUTE_READ = 3'd3;
-    localparam logic [2:0] ROUTE_RESET = 3'd4;
+    localparam logic [3:0] ROUTE_INSTALL = 4'd0;
+    localparam logic [3:0] ROUTE_STAGE = 4'd1;
+    localparam logic [3:0] ROUTE_REMOVE = 4'd2;
+    localparam logic [3:0] ROUTE_READ = 4'd3;
+    localparam logic [3:0] ROUTE_RESET = 4'd4;
+    localparam logic [3:0] ROUTE_CONFIGURE_THRESHOLD = 4'd5;
+    localparam logic [3:0] ROUTE_READ_THRESHOLD = 4'd6;
+    localparam logic [3:0] ROUTE_CLEAR_HEALTH_EVENT = 4'd7;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -113,7 +122,7 @@ module qshell_control_target #(
     logic [15:0] response_result;
     logic [31:0] response_request_id;
 
-    logic [2:0] route_operation;
+    logic [3:0] route_operation;
     logic [SERVICE_SLOTS-1:0] service_desired_available;
     logic [SERVICE_SLOTS-1:0] service_desired_quarantined;
     logic [SERVICE_SLOTS-1:0] slot_decoupled_d;
@@ -176,6 +185,12 @@ module qshell_control_target #(
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_minimum;
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_maximum;
     logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_round_trip_latency_total;
+    logic [ROUTE_SLOTS-1:0] snapshot_route_health_event_valid;
+    logic [ROUTE_SLOTS-1:0][31:0] snapshot_route_health_event_route_version;
+    logic [ROUTE_SLOTS-1:0][31:0] snapshot_route_health_event_service_generation;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_observed_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_threshold_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_cycle;
 
     logic aw_held;
     logic w_held;
@@ -317,6 +332,24 @@ module qshell_control_target #(
                             route_config.read_queue_limit_records;
                         count_readback = 1'b1;
                     end
+                    ROUTE_CONFIGURE_THRESHOLD: begin
+                        response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES;
+                        response_body[0 +: 128] = command_buffer[128 +: 128];
+                    end
+                    ROUTE_READ_THRESHOLD: begin
+                        response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES;
+                        response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] =
+                            command_buffer[128 +: 32];
+                        response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] =
+                            {7'd0, route_config.read_threshold_enabled};
+                        response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] =
+                            route_config.read_maximum_round_trip_cycles;
+                        count_readback = 1'b1;
+                    end
+                    ROUTE_CLEAR_HEALTH_EVENT: begin
+                        response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES;
+                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                    end
                     ROUTE_RESET: begin
                         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                             service_state_valid[slot] <= 1'b0;
@@ -381,6 +414,12 @@ module qshell_control_target #(
                         snapshot_service_round_trip_latency_minimum <= '0;
                         snapshot_service_round_trip_latency_maximum <= '0;
                         snapshot_service_round_trip_latency_total <= '0;
+                        snapshot_route_health_event_valid <= '0;
+                        snapshot_route_health_event_route_version <= '0;
+                        snapshot_route_health_event_service_generation <= '0;
+                        snapshot_route_health_event_observed_cycles <= '0;
+                        snapshot_route_health_event_threshold_cycles <= '0;
+                        snapshot_route_health_event_cycle <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -775,6 +814,18 @@ module qshell_control_target #(
                                 datapath_service_round_trip_latency_maximum;
                             snapshot_service_round_trip_latency_total <=
                                 datapath_service_round_trip_latency_total;
+                            snapshot_route_health_event_valid <=
+                                datapath_route_health_event_valid;
+                            snapshot_route_health_event_route_version <=
+                                datapath_route_health_event_route_version;
+                            snapshot_route_health_event_service_generation <=
+                                datapath_route_health_event_service_generation;
+                            snapshot_route_health_event_observed_cycles <=
+                                datapath_route_health_event_observed_cycles;
+                            snapshot_route_health_event_threshold_cycles <=
+                                datapath_route_health_event_threshold_cycles;
+                            snapshot_route_health_event_cycle <=
+                                datapath_route_health_event_cycle;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
@@ -1083,6 +1134,98 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd41: begin // configure_route_health_threshold
+                        if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES ||
+                            command_buffer[
+                                128 + QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] == 0 ||
+                            command_buffer[
+                                128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] > 1 ||
+                            command_buffer[
+                                128 + QSHELL_ROUTE_HEALTH_THRESHOLD_RESERVED_LSB +: 24] != 0 ||
+                            (command_buffer[
+                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] == 1 &&
+                             command_buffer[
+                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] == 0) ||
+                            (command_buffer[
+                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] == 0 &&
+                             command_buffer[
+                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] != 0)) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_CONFIGURE_THRESHOLD;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd42: begin // read_route_health_threshold
+                        if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_READ_THRESHOLD;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd43: begin // read_route_health_event
+                        route_index = command_buffer[
+                            128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_SLOT_LSB +: 32];
+                        if (body_bytes != QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (route_index < 0 || route_index >= ROUTE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else if (command_buffer[
+                                         128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] !=
+                                     snapshot_route_capability_id[route_index]) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_ROUTE_CAPABILITY_ID_LSB +: 32] =
+                                snapshot_route_capability_id[route_index];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_EVENT_VALID_LSB +: 8] =
+                                {7'd0, snapshot_route_health_event_valid[route_index]};
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_ROUTE_VERSION_LSB +: 32] =
+                                snapshot_route_health_event_route_version[route_index];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_SERVICE_GENERATION_LSB +: 32] =
+                                snapshot_route_health_event_service_generation[route_index];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_ROUTE_SLOT_LSB +: 16] =
+                                route_index[15:0];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_OBSERVED_ROUND_TRIP_CYCLES_LSB +: 64] =
+                                snapshot_route_health_event_observed_cycles[route_index];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_THRESHOLD_CYCLES_LSB +: 64] =
+                                snapshot_route_health_event_threshold_cycles[route_index];
+                            response_body[QSHELL_ROUTE_HEALTH_EVENT_EVENT_CYCLE_LSB +: 64] =
+                                snapshot_route_health_event_cycle[route_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_ROUTE_HEALTH_EVENT_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd44: begin // clear_route_health_event
+                        if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_CLEAR_HEALTH_EVENT;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -1126,6 +1269,10 @@ module qshell_control_target #(
             command_buffer[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
         route_config.queue_limit_records =
             command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32];
+        route_config.threshold_enabled =
+            command_buffer[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB];
+        route_config.maximum_round_trip_cycles = command_buffer[
+            128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
         service_lifecycle_change_pending = '0;
@@ -1271,6 +1418,12 @@ module qshell_control_target #(
             snapshot_service_round_trip_latency_minimum <= '0;
             snapshot_service_round_trip_latency_maximum <= '0;
             snapshot_service_round_trip_latency_total <= '0;
+            snapshot_route_health_event_valid <= '0;
+            snapshot_route_health_event_route_version <= '0;
+            snapshot_route_health_event_service_generation <= '0;
+            snapshot_route_health_event_observed_cycles <= '0;
+            snapshot_route_health_event_threshold_cycles <= '0;
+            snapshot_route_health_event_cycle <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;

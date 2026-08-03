@@ -455,6 +455,50 @@ decode_service_scheduler_policy_body(const std::vector<std::uint8_t> &body) {
   };
 }
 
+std::vector<std::uint8_t>
+encode_route_health_threshold_body(const route_health_threshold_body &value) {
+  if (value.capability_id == 0 ||
+      (value.enabled && value.maximum_round_trip_cycles == 0) ||
+      (!value.enabled && value.maximum_round_trip_cycles != 0)) {
+    throw codec_error("QShell route-health threshold is invalid");
+  }
+  std::vector<std::uint8_t> result;
+  result.reserve(route_health_threshold_bytes);
+  append_u32(result, value.capability_id);
+  result.push_back(value.enabled ? 1 : 0);
+  result.insert(result.end(), 3, 0);
+  append_u64(result, value.maximum_round_trip_cycles);
+  return result;
+}
+
+route_health_threshold_body
+decode_route_health_threshold_body(const std::vector<std::uint8_t> &body) {
+  const auto enabled = body.size() == route_health_threshold_bytes
+                           ? body[route_health_threshold_offset::enabled]
+                           : 0xff;
+  const auto maximum =
+      body.size() == route_health_threshold_bytes
+          ? read_le<std::uint64_t>(
+                body.data(),
+                route_health_threshold_offset::maximum_round_trip_cycles)
+          : 0;
+  if (body.size() != route_health_threshold_bytes || enabled > 1 ||
+      body[route_health_threshold_offset::reserved] != 0 ||
+      body[route_health_threshold_offset::reserved + 1] != 0 ||
+      body[route_health_threshold_offset::reserved + 2] != 0 ||
+      read_le<std::uint32_t>(
+          body.data(), route_health_threshold_offset::capability_id) == 0 ||
+      (enabled == 1 && maximum == 0) || (enabled == 0 && maximum != 0)) {
+    throw codec_error("QShell route-health threshold body is malformed");
+  }
+  return {
+      read_le<std::uint32_t>(body.data(),
+                             route_health_threshold_offset::capability_id),
+      enabled != 0,
+      maximum,
+  };
+}
+
 std::vector<std::uint8_t> encode_error_payload(const error_payload &value) {
   std::vector<std::uint8_t> result;
   result.reserve(error_payload_bytes);

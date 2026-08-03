@@ -537,6 +537,89 @@ datapath_service_latency_snapshot control_client::read_datapath_service_latency(
   };
 }
 
+abi::route_health_threshold_body
+control_client::configure_route_health_threshold(
+    const abi::route_health_threshold_body &threshold) {
+  return abi::decode_route_health_threshold_body(
+      execute(abi::control_opcode::configure_route_health_threshold,
+              abi::encode_route_health_threshold_body(threshold)));
+}
+
+abi::route_health_threshold_body
+control_client::read_route_health_threshold(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  return abi::decode_route_health_threshold_body(
+      execute(abi::control_opcode::read_route_health_threshold, request));
+}
+
+route_health_event
+control_client::read_route_health_event(std::uint32_t snapshot_generation,
+                                        std::uint32_t route_slot,
+                                        std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, route_slot);
+  append_u32(request, capability_id);
+  const auto body =
+      execute(abi::control_opcode::read_route_health_event, request);
+  if (body.size() != abi::route_health_event_bytes ||
+      body[abi::route_health_event_offset::event_valid] > 1 ||
+      body[abi::route_health_event_offset::reserved] != 0 ||
+      body[abi::route_health_event_offset::reserved + 1] != 0 ||
+      body[abi::route_health_event_offset::reserved + 2] != 0 ||
+      read_le<std::uint16_t>(
+          body, abi::route_health_event_offset::identity_reserved) != 0) {
+    throw abi::codec_error("QShell route health event is malformed");
+  }
+  const auto observed_snapshot = read_le<std::uint32_t>(
+      body, abi::route_health_event_offset::snapshot_generation);
+  const auto observed_slot =
+      read_le<std::uint16_t>(body, abi::route_health_event_offset::route_slot);
+  const auto observed_capability = read_le<std::uint32_t>(
+      body, abi::route_health_event_offset::route_capability_id);
+  const auto valid = body[abi::route_health_event_offset::event_valid] != 0;
+  const auto route_version = read_le<std::uint32_t>(
+      body, abi::route_health_event_offset::route_version);
+  const auto service_generation = read_le<std::uint32_t>(
+      body, abi::route_health_event_offset::service_generation);
+  const auto observed_cycles = read_le<std::uint64_t>(
+      body, abi::route_health_event_offset::observed_round_trip_cycles);
+  const auto threshold_cycles = read_le<std::uint64_t>(
+      body, abi::route_health_event_offset::threshold_cycles);
+  const auto event_cycle =
+      read_le<std::uint64_t>(body, abi::route_health_event_offset::event_cycle);
+  if (observed_snapshot != snapshot_generation || observed_slot != route_slot ||
+      observed_capability != capability_id) {
+    throw abi::codec_error("QShell route health event key mismatch");
+  }
+  if ((!valid &&
+       (route_version != 0 || service_generation != 0 || observed_cycles != 0 ||
+        threshold_cycles != 0 || event_cycle != 0)) ||
+      (valid && (route_version == 0 || service_generation == 0 ||
+                 observed_cycles <= threshold_cycles))) {
+    throw abi::codec_error("QShell route health event state is malformed");
+  }
+  return {
+      observed_snapshot,   observed_slot,
+      observed_capability, valid,
+      route_version,       service_generation,
+      observed_cycles,     threshold_cycles,
+      event_cycle,
+  };
+}
+
+void control_client::clear_route_health_event(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body =
+      execute(abi::control_opcode::clear_route_health_event, request);
+  if (body.size() != abi::route_health_threshold_key_bytes ||
+      read_le<std::uint32_t>(body, 0) != capability_id) {
+    throw abi::codec_error("QShell clear route health event response mismatch");
+  }
+}
+
 control_status control_client::status() {
   const auto body = execute(abi::control_opcode::get_control_status, {});
   if (body.size() != abi::control_status_bytes) {

@@ -490,6 +490,43 @@ module tb;
             $fatal(1, "mismatched acknowledgement released response");
         acknowledge(32'h11, 2'b00);
 
+        initialize_command(16'd41, 32'h39, QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES);
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] =
+            32'hcafe;
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] = 1;
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] =
+            64'd10;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES);
+        read_response();
+        if (response[128 +: 128] != command[128 +: 128])
+            $fatal(1, "route health threshold configure response mismatch");
+        acknowledge(32'h39, 2'b00);
+
+        initialize_command(16'd42, 32'h3a,
+                           QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES);
+        command[128 +: 32] = 32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES);
+        read_response();
+        if (response[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] != 1 ||
+            response[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] != 10)
+            $fatal(1, "route health threshold readback mismatch");
+        acknowledge(32'h3a, 2'b00);
+
+        initialize_command(16'd41, 32'h3e, QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES);
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] =
+            32'hcafe;
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] = 2;
+        command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] =
+            64'd10;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd4)
+            $fatal(1, "non-boolean route health threshold was accepted");
+        acknowledge(32'h3e, 2'b00);
+
         // Admit a second context to the bounded shared service, enqueue both
         // routes while the region is backpressured, and observe record-round-
         // robin service with per-route ordering at the physical boundary.
@@ -579,9 +616,21 @@ module tb;
 
         // One edge captures a coherent global datapath bank. The response
         // remains immutable while admitted traffic advances the live counters.
+        force dut.route_health_event_valid[0] = 1'b1;
+        force dut.route_health_event_route_version[0] = 32'd8;
+        force dut.route_health_event_service_generation[0] = 32'd3;
+        force dut.route_health_event_observed_cycles[0] = 64'd11;
+        force dut.route_health_event_threshold_cycles[0] = 64'd10;
+        force dut.route_health_event_cycle[0] = 64'd123;
         initialize_command(16'd35, 32'h25, 16'd0);
         stage_command(command);
         submit_command(16);
+        release dut.route_health_event_valid[0];
+        release dut.route_health_event_route_version[0];
+        release dut.route_health_event_service_generation[0];
+        release dut.route_health_event_observed_cycles[0];
+        release dut.route_health_event_threshold_cycles[0];
+        release dut.route_health_event_cycle[0];
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0 || value[31:16] != 64)
             $fatal(1, "datapath snapshot response info mismatch");
@@ -602,6 +651,59 @@ module tb;
         if (response !== snapshot_response)
             $fatal(1, "datapath snapshot changed with live traffic");
         acknowledge(32'h25, 2'b00);
+
+        initialize_command(16'd43, 32'h3b,
+                           QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_SLOT_LSB +: 32] = 0;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] =
+            32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        read_response();
+        snapshot_response = response;
+        if (response[128 + QSHELL_ROUTE_HEALTH_EVENT_EVENT_VALID_LSB +: 8] != 1 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_ROUTE_VERSION_LSB +: 32] != 8 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_SERVICE_GENERATION_LSB +: 32] != 3 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_ROUTE_SLOT_LSB +: 16] != 0 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_OBSERVED_ROUND_TRIP_CYCLES_LSB +: 64] != 11 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_THRESHOLD_CYCLES_LSB +: 64] != 10 ||
+            response[128 + QSHELL_ROUTE_HEALTH_EVENT_EVENT_CYCLE_LSB +: 64] != 123)
+            $fatal(1, "frozen route health event mismatch");
+        acknowledge(32'h3b, 2'b00);
+
+        initialize_command(16'd43, 32'h3f,
+                           QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_SLOT_LSB +: 32] = 0;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] =
+            32'hbeef;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "route health event capability mismatch did not fail closed");
+        acknowledge(32'h3f, 2'b00);
+
+        initialize_command(16'd44, 32'h3c,
+                           QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES);
+        command[128 +: 32] = 32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES);
+        acknowledge(32'h3c, 2'b00);
+
+        initialize_command(16'd43, 32'h3d,
+                           QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_SLOT_LSB +: 32] = 0;
+        command[128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] =
+            32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES);
+        read_response();
+        if (response[128 +: 384] !== snapshot_response[128 +: 384])
+            $fatal(1, "clearing live event changed frozen health snapshot");
+        acknowledge(32'h3d, 2'b00);
 
         initialize_command(16'd36, 32'h29,
                            QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
@@ -1029,7 +1131,9 @@ module tb;
         if (value[6:3] != 4'd0 || value[63:32] != 32'd1 ||
             dut.service_scheduler_configured != '0 ||
             dut.service_scheduler_shared != '0 ||
-            dut.scheduler_route_occupancy != '0)
+            dut.scheduler_route_occupancy != '0 ||
+            dut.route_health_event_valid != '0 ||
+            dut.inst_control_target.snapshot_route_health_event_valid != '0)
             $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)

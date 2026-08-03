@@ -92,6 +92,12 @@ module tb;
         .datapath_service_round_trip_latency_minimum('0),
         .datapath_service_round_trip_latency_maximum('0),
         .datapath_service_round_trip_latency_total('0),
+        .datapath_route_health_event_valid('0),
+        .datapath_route_health_event_route_version('0),
+        .datapath_route_health_event_service_generation('0),
+        .datapath_route_health_event_observed_cycles('0),
+        .datapath_route_health_event_threshold_cycles('0),
+        .datapath_route_health_event_cycle('0),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -111,6 +117,8 @@ module tb;
     assign route_config.read_queue_limit_records = '0;
     assign route_config.read_pending_valid = 1'b0;
     assign route_config.read_pending_endpoint_id = '0;
+    assign route_config.read_threshold_enabled = 1'b0;
+    assign route_config.read_maximum_round_trip_cycles = '0;
     assign route_config.table_nonempty = 1'b0;
     assign route_config.summary_capability_id = '0;
     assign route_config.summary_route_version = '0;

@@ -1,0 +1,233 @@
+`timescale 1ns / 1ps
+
+module tb;
+    localparam int ROUTE_SLOTS = 2;
+    localparam int SERVICE_SLOTS = 2;
+
+    logic aclk = 1'b0;
+    logic aresetn = 1'b0;
+    always #5 aclk = ~aclk;
+
+    logic [ROUTE_SLOTS-1:0] route_enabled;
+    logic [ROUTE_SLOTS-1:0][31:0] route_queue_limit;
+    logic [SERVICE_SLOTS-1:0] service_shared;
+    logic [SERVICE_SLOTS-1:0] service_available;
+    logic [ROUTE_SLOTS-1:0][31:0] route_occupancy;
+    logic [31:0] s_route_slot;
+    logic [31:0] s_service_slot;
+    logic [511:0] s_tdata;
+    logic [63:0] s_tkeep;
+    logic s_tlast;
+    logic s_tvalid;
+    logic s_tready;
+    logic [SERVICE_SLOTS-1:0][511:0] m_tdata;
+    logic [SERVICE_SLOTS-1:0][63:0] m_tkeep;
+    logic [SERVICE_SLOTS-1:0] m_tlast;
+    logic [SERVICE_SLOTS-1:0] m_tvalid;
+    logic [SERVICE_SLOTS-1:0] m_tready;
+
+    qshell_record_scheduler #(
+        .ROUTE_SLOTS(ROUTE_SLOTS),
+        .SERVICE_SLOTS(SERVICE_SLOTS),
+        .QUEUE_DEPTH(2),
+        .MAX_RECORD_BEATS(3)
+    ) dut (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .route_enabled(route_enabled),
+        .route_queue_limit(route_queue_limit),
+        .service_shared(service_shared),
+        .service_available(service_available),
+        .route_occupancy(route_occupancy),
+        .s_route_slot(s_route_slot),
+        .s_service_slot(s_service_slot),
+        .s_tdata(s_tdata),
+        .s_tkeep(s_tkeep),
+        .s_tlast(s_tlast),
+        .s_tvalid(s_tvalid),
+        .s_tready(s_tready),
+        .m_tdata(m_tdata),
+        .m_tkeep(m_tkeep),
+        .m_tlast(m_tlast),
+        .m_tvalid(m_tvalid),
+        .m_tready(m_tready)
+    );
+
+    function automatic logic [511:0] beat_data(input logic [31:0] tag,
+                                                input int beat);
+        logic [511:0] value;
+        begin
+            value = '0;
+            value[31:0] = tag;
+            value[63:32] = beat;
+            value[127:64] = {tag, tag};
+            beat_data = value;
+        end
+    endfunction
+
+    task automatic send_record(input int route,
+                               input int service,
+                               input logic [31:0] tag,
+                               input int beats);
+        for (int beat = 0; beat < beats; beat++) begin
+            @(negedge aclk);
+            s_route_slot = route;
+            s_service_slot = service;
+            s_tdata = beat_data(tag, beat);
+            s_tkeep = beat + 1 == beats ? 64'h0000_0000_0000_ffff : '1;
+            s_tlast = beat + 1 == beats;
+            s_tvalid = 1'b1;
+            #1;
+            for (int wait_cycles = 0; !s_tready; wait_cycles++) begin
+                if (wait_cycles == 20)
+                    $fatal(1, "input stalled route=%0d service=%0d tag=%h beat=%0d occupancy=%0d",
+                           route, service, tag, beat, route_occupancy[route]);
+                @(negedge aclk);
+                #1;
+            end
+            @(posedge aclk);
+        end
+        @(negedge aclk);
+        s_tvalid = 1'b0;
+        s_tlast = 1'b0;
+    endtask
+
+    task automatic receive_record(input int service,
+                                  input logic [31:0] tag,
+                                  input int beats,
+                                  input int stall_cycles);
+        logic [511:0] held_data;
+        logic [63:0] held_keep;
+        logic held_last;
+        for (int beat = 0; beat < beats; beat++) begin
+            while (!m_tvalid[service]) @(negedge aclk);
+            if (m_tdata[service] !== beat_data(tag, beat))
+                $fatal(1, "service %0d record %h beat %0d mismatch",
+                       service, tag, beat);
+            if (m_tlast[service] != (beat + 1 == beats))
+                $fatal(1, "service %0d last mismatch", service);
+            if (beat == 0 && stall_cycles != 0) begin
+                held_data = m_tdata[service];
+                held_keep = m_tkeep[service];
+                held_last = m_tlast[service];
+                repeat (stall_cycles) begin
+                    @(posedge aclk);
+                    #1;
+                    if (!m_tvalid[service] || m_tdata[service] !== held_data ||
+                        m_tkeep[service] !== held_keep ||
+                        m_tlast[service] !== held_last)
+                        $fatal(1, "service %0d output changed under backpressure",
+                               service);
+                end
+            end
+            @(negedge aclk);
+            m_tready[service] = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            m_tready[service] = 1'b0;
+            #1;
+        end
+    endtask
+
+    initial begin
+        route_enabled = '1;
+        route_queue_limit[0] = 2;
+        route_queue_limit[1] = 2;
+        service_shared = '1;
+        service_available = '1;
+        s_route_slot = '0;
+        s_service_slot = '0;
+        s_tdata = '0;
+        s_tkeep = '0;
+        s_tlast = 1'b0;
+        s_tvalid = 1'b0;
+        m_tready = '0;
+
+        repeat (3) @(posedge aclk);
+        @(negedge aclk);
+        aresetn = 1'b1;
+
+        // Fill two route-local queues while the shared service is stalled.
+        send_record(0, 0, 32'ha0, 1);
+        send_record(0, 0, 32'ha1, 2);
+        send_record(1, 0, 32'hb0, 1);
+        send_record(1, 0, 32'hb1, 3);
+        if (route_occupancy[0] != 2 || route_occupancy[1] != 2)
+            $fatal(1, "queue occupancy did not reach installed limits");
+
+        // A third route-0 record is backpressured before its first beat.
+        @(negedge aclk);
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_tdata = beat_data(32'ha2, 0);
+        s_tkeep = 64'hffff;
+        s_tlast = 1'b1;
+        s_tvalid = 1'b1;
+        repeat (3) begin
+            @(posedge aclk);
+            #1;
+            if (s_tready)
+                $fatal(1, "full route queue accepted another record");
+        end
+        @(negedge aclk);
+        s_tvalid = 1'b0;
+
+        // Record round robin preserves order within each route.
+        receive_record(0, 32'ha0, 1, 2);
+        receive_record(0, 32'hb0, 1, 0);
+        receive_record(0, 32'ha1, 2, 0);
+        receive_record(0, 32'hb1, 3, 0);
+        if (route_occupancy != '0)
+            $fatal(1, "shared queues did not drain");
+
+        // Independent service arbiters may make progress concurrently.
+        send_record(0, 0, 32'hc0, 1);
+        send_record(1, 1, 32'hd0, 1);
+        fork
+            receive_record(0, 32'hc0, 1, 1);
+            receive_record(1, 32'hd0, 1, 1);
+        join
+
+        // An exclusive service bypasses complete-record queue storage.
+        service_shared[1] = 1'b0;
+        fork
+            send_record(1, 1, 32'he0, 2);
+            receive_record(1, 32'he0, 2, 2);
+        join
+        if (route_occupancy[1] != 0)
+            $fatal(1, "exclusive bypass consumed queue capacity");
+
+        // Disabled routes and zero installed limits fail closed.
+        route_enabled[0] = 1'b0;
+        @(negedge aclk);
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_tvalid = 1'b1;
+        s_tlast = 1'b1;
+        #1;
+        if (s_tready)
+            $fatal(1, "disabled route became ready");
+        s_tvalid = 1'b0;
+        route_enabled[0] = 1'b1;
+        route_queue_limit[0] = 0;
+        #1;
+        s_tvalid = 1'b1;
+        if (s_tready)
+            $fatal(1, "zero route limit became ready");
+        s_tvalid = 1'b0;
+
+        @(negedge aclk);
+        aresetn = 1'b0;
+        repeat (2) @(posedge aclk);
+        if (route_occupancy != '0 || m_tvalid != '0)
+            $fatal(1, "reset did not clear scheduler state");
+
+        $display("qshell_record_scheduler_tb: PASS");
+        $finish;
+    end
+
+    initial begin
+        #200000;
+        $fatal(1, "qshell_record_scheduler_tb timeout");
+    end
+endmodule

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -11,6 +12,8 @@ using qshell::abi_v2::error_code;
 using qshell::abi_v2::flag_end_of_round;
 using qshell::abi_v2::record;
 using qshell::abi_v2::record_class;
+using qshell::model::queue_delay_cycles;
+using qshell::model::queue_policy;
 using qshell::model::reference_model;
 using qshell::model::route_install;
 using qshell::model::service_state;
@@ -27,6 +30,16 @@ record syndrome(std::uint32_t round, std::uint32_t sequence, bool end = false) {
   value.header.record_sequence = sequence;
   value.payload = {static_cast<std::uint8_t>(round),
                    static_cast<std::uint8_t>(sequence)};
+  return value;
+}
+
+record syndrome_for(std::uint32_t capability, std::uint32_t context,
+                    std::uint32_t source, std::uint32_t round,
+                    std::uint32_t sequence, bool end = true) {
+  auto value = syndrome(round, sequence, end);
+  value.header.route_capability_id = capability;
+  value.header.context_id = context;
+  value.header.source_endpoint_id = source;
   return value;
 }
 
@@ -145,6 +158,73 @@ int main() {
     assert(model.schedule_next(0x101));
     assert(model.accept_syndrome(syndrome(10, 1, true)).accepted);
   }
+
+  // Per-route queues preserve context order while each service uses record
+  // round robin. A full route queue rejects without consuming round state.
+  {
+    reference_model model;
+    const service_state shared{0x200, 2, true, false, queue_policy::bounded,
+                               2,     4, 8};
+    assert(model.add_service(shared));
+
+    auto route_a = base_route(0, 1, 0);
+    route_a.capability_id = 0x100;
+    route_a.context_id = 1;
+    route_a.source_endpoint_id = 0x11;
+    route_a.decoder_endpoint_id = 0x200;
+    route_a.queue_limit_records = 2;
+    auto route_b = route_a;
+    route_b.capability_id = 0x200;
+    route_b.context_id = 2;
+    route_b.source_endpoint_id = 0x12;
+    assert(model.install_route(route_a));
+    assert(model.install_route(route_b));
+
+    assert(model.accept_syndrome(syndrome_for(0x100, 1, 0x11, 0, 0)).accepted);
+    assert(model.accept_syndrome(syndrome_for(0x100, 1, 0x11, 1, 0)).accepted);
+    const auto full = model.accept_syndrome(syndrome_for(0x100, 1, 0x11, 2, 0));
+    assert(!full.accepted && full.error.code == error_code::queue_overflow);
+    assert(model.accept_syndrome(syndrome_for(0x200, 2, 0x12, 0, 0)).accepted);
+    assert(model.accept_syndrome(syndrome_for(0x200, 2, 0x12, 1, 0)).accepted);
+
+    const auto a0 = model.schedule_next(0x200);
+    const auto b0 = model.schedule_next(0x200);
+    const auto a1 = model.schedule_next(0x200);
+    const auto b1 = model.schedule_next(0x200);
+    assert(a0 && a0->header.route_capability_id == 0x100 &&
+           a0->header.round_id == 0);
+    assert(b0 && b0->header.route_capability_id == 0x200 &&
+           b0->header.round_id == 0);
+    assert(a1 && a1->header.route_capability_id == 0x100 &&
+           a1->header.round_id == 1);
+    assert(b1 && b1->header.route_capability_id == 0x200 &&
+           b1->header.round_id == 1);
+    assert(!model.schedule_next(0x200));
+    assert(model.accept_syndrome(syndrome_for(0x100, 1, 0x11, 2, 0)).accepted);
+  }
+
+  // Exclusive services reject a second admitted stream.
+  {
+    reference_model model;
+    assert(model.add_service(service_state{0x200, 2, true, false}));
+    auto route_a = base_route();
+    route_a.capability_id = 0x100;
+    route_a.decoder_endpoint_id = 0x200;
+    route_a.queue_limit_records = 2;
+    auto route_b = route_a;
+    route_b.capability_id = 0x200;
+    assert(model.install_route(route_a));
+    assert(!model.install_route(route_b));
+  }
+
+  assert(queue_delay_cycles(2, 3, 4, 10, 2) == 52);
+  bool invalid_bound = false;
+  try {
+    (void)queue_delay_cycles(0, 1, 1, 1, 0);
+  } catch (const std::invalid_argument &) {
+    invalid_bound = true;
+  }
+  assert(invalid_bound);
 
   // Exact modulo progression permits round wrap but rejects replay.
   {

@@ -53,6 +53,7 @@ if(NOT BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
         INCLUDE_DIRS

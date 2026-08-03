@@ -1,0 +1,82 @@
+`timescale 1ns / 1ps
+
+module qshell_record_scheduler_model_top (
+    input  logic         aclk,
+    input  logic         aresetn,
+    input  logic [1:0]   route_enabled,
+    input  logic [31:0]  route_queue_limit_0,
+    input  logic [31:0]  route_queue_limit_1,
+    input  logic [1:0]   service_shared,
+    input  logic [1:0]   service_available,
+    output logic [31:0]  route_occupancy_0,
+    output logic [31:0]  route_occupancy_1,
+    input  logic [31:0]  s_route_slot,
+    input  logic [31:0]  s_service_slot,
+    input  logic [63:0]  s_tdata,
+    input  logic [7:0]   s_tkeep,
+    input  logic         s_tlast,
+    input  logic         s_tvalid,
+    output logic         s_tready,
+    output logic [63:0]  m_0_tdata,
+    output logic [7:0]   m_0_tkeep,
+    output logic         m_0_tlast,
+    output logic         m_0_tvalid,
+    input  logic         m_0_tready,
+    output logic [63:0]  m_1_tdata,
+    output logic [7:0]   m_1_tkeep,
+    output logic         m_1_tlast,
+    output logic         m_1_tvalid,
+    input  logic         m_1_tready
+);
+    logic [1:0][31:0] route_queue_limit;
+    logic [1:0][31:0] route_occupancy;
+    logic [1:0][63:0] m_tdata;
+    logic [1:0][7:0] m_tkeep;
+    logic [1:0] m_tlast;
+    logic [1:0] m_tvalid;
+    logic [1:0] m_tready;
+
+    assign route_queue_limit[0] = route_queue_limit_0;
+    assign route_queue_limit[1] = route_queue_limit_1;
+    assign route_occupancy_0 = route_occupancy[0];
+    assign route_occupancy_1 = route_occupancy[1];
+    assign m_0_tdata = m_tdata[0];
+    assign m_0_tkeep = m_tkeep[0];
+    assign m_0_tlast = m_tlast[0];
+    assign m_0_tvalid = m_tvalid[0];
+    assign m_tready[0] = m_0_tready;
+    assign m_1_tdata = m_tdata[1];
+    assign m_1_tkeep = m_tkeep[1];
+    assign m_1_tlast = m_tlast[1];
+    assign m_1_tvalid = m_tvalid[1];
+    assign m_tready[1] = m_1_tready;
+
+    qshell_record_scheduler #(
+        .DATA_W(64),
+        .KEEP_W(8),
+        .ROUTE_SLOTS(2),
+        .SERVICE_SLOTS(2),
+        .QUEUE_DEPTH(4),
+        .MAX_RECORD_BEATS(4)
+    ) dut (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .route_enabled(route_enabled),
+        .route_queue_limit(route_queue_limit),
+        .service_shared(service_shared),
+        .service_available(service_available),
+        .route_occupancy(route_occupancy),
+        .s_route_slot(s_route_slot),
+        .s_service_slot(s_service_slot),
+        .s_tdata(s_tdata),
+        .s_tkeep(s_tkeep),
+        .s_tlast(s_tlast),
+        .s_tvalid(s_tvalid),
+        .s_tready(s_tready),
+        .m_tdata(m_tdata),
+        .m_tkeep(m_tkeep),
+        .m_tlast(m_tlast),
+        .m_tvalid(m_tvalid),
+        .m_tready(m_tready)
+    );
+endmodule

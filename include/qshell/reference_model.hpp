@@ -10,12 +10,24 @@
 
 namespace qshell::model {
 
+enum class queue_policy { exclusive, bounded };
+
 struct service_state {
   std::uint32_t endpoint_id = 0;
   std::size_t queue_limit_records = 1;
   bool available = true;
   bool quarantined = false;
+  queue_policy policy = queue_policy::exclusive;
+  std::size_t max_streams = 1;
+  std::size_t max_record_beats = 1;
+  std::size_t service_interval_cycles = 1;
 };
+
+std::uint64_t queue_delay_cycles(std::size_t admitted_streams,
+                                 std::size_t records_per_stream,
+                                 std::size_t max_record_beats,
+                                 std::size_t service_interval_cycles,
+                                 std::size_t scheduler_latency_cycles);
 
 struct route_install {
   std::uint32_t capability_id = 0;
@@ -109,9 +121,13 @@ private:
                              std::uint64_t observed = 0,
                              std::uint64_t expected = 0);
 
+  std::size_t admitted_streams(std::uint32_t endpoint_id,
+                               std::uint32_t excluded_capability = 0) const;
+
   std::map<std::uint32_t, service_state> services_;
   std::map<std::uint32_t, route_state> routes_;
   std::map<std::uint32_t, std::deque<abi_v2::record>> queues_;
+  std::map<std::uint32_t, std::uint32_t> scheduler_cursor_;
   counters counters_;
 };
 

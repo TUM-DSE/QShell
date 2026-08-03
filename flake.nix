@@ -616,6 +616,46 @@
               touch "$out"
             '';
 
+        recordSchedulerSystemVerilogCheck =
+          pkgs.runCommand "qshell-record-scheduler-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                  ./hw/tests/qshell_record_scheduler_tb.sv
+                  ./hw/tests/qshell_record_scheduler_model_top.sv
+                  ./hw/tests/qshell_record_scheduler_model_test.cpp
+                  ./include/qshell/abi.hpp
+                  ./include/qshell/qshell_abi_generated.hpp
+                  ./include/qshell/reference_model.hpp
+                  ./src/abi.cpp
+                  ./src/reference_model.cpp
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                "$src/hw/tests/qshell_record_scheduler_tb.sv"
+              ./obj_dir/Vtb
+
+              verilator --cc --exe --build \
+                --top-module qshell_record_scheduler_model_top \
+                -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
+                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                "$src/hw/tests/qshell_record_scheduler_model_top.sv" \
+                "$src/hw/tests/qshell_record_scheduler_model_test.cpp" \
+                "$src/src/abi.cpp" "$src/src/reference_model.cpp"
+              ./obj_model/Vqshell_record_scheduler_model_top
+              touch "$out"
+            '';
+
         correctionSystemVerilogCheck =
           pkgs.runCommand "qshell-correction-validator-systemverilog-check"
             {
@@ -941,6 +981,7 @@
           qshell-control-systemverilog = controlSystemVerilogCheck;
           qshell-correction-validator = correctionSystemVerilogCheck;
           qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
+          qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
           qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
           qshell-slot-routing = slotRoutingSystemVerilogCheck;
         }

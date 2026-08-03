@@ -4,7 +4,11 @@
 
 ## Service state
 
-A service endpoint is usable only when it is registered, available, not quarantined, and has a nonzero record queue limit. Queue overflow rejects the candidate record without changing round or sequence state, which corresponds to ready/valid backpressure in hardware. Scheduling is deterministic FIFO at record boundaries and never reorders records already accepted for one endpoint.
+A service endpoint is usable only when it is registered, available, not quarantined, and has nonzero record, stream, record-beat, and service-interval bounds. A service is either exclusive with exactly one admitted stream or bounded-sharing with an explicit maximum stream count. Queue overflow rejects the candidate record without changing round or sequence state, which corresponds to ready/valid backpressure in hardware.
+
+Each route capability owns a FIFO of complete records. A service schedules the heads of eligible route FIFOs with deterministic record round robin, preserves order within each route/context, and never interleaves beats from different records. The scheduler cursor advances only after choosing a complete record. A queued record retains the decoder endpoint stamped when it was admitted, so later route changes cannot reorder it onto a new endpoint.
+
+For admitted streams `n`, records per stream `q`, maximum record beats `b`, conservative service interval `p`, and fixed scheduler latency `L`, `queue_delay_cycles` returns `(n*q - 1) * max(b,p) + L` with checked arithmetic. Zero or overflowing bounds are rejected rather than silently weakening admission.
 
 ## Route state
 
@@ -41,7 +45,7 @@ A correction is accepted only against a retained `(capability, round, version)` 
 
 ## Counters and reset
 
-The model counts accepted/rejected syndrome and correction records, route commits, and queue overflows. `reset_epoch()` clears services, routes, ownership, queues, counters, and identifier-reuse state. Later RTL counters may add detail but must preserve these scoreboard-visible outcomes.
+The model counts accepted/rejected syndrome and correction records, route commits, and queue overflows. `reset_epoch()` clears services, routes, ownership, per-route queues, scheduler cursors, counters, and identifier-reuse state. Later RTL counters may add detail but must preserve these scoreboard-visible outcomes.
 
 ## Decoder contract
 

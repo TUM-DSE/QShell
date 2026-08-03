@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 namespace qshell::model {
 namespace {
@@ -12,6 +13,29 @@ bool service_usable(const service_state &service) {
 }
 
 } // namespace
+
+std::uint64_t queue_delay_cycles(std::size_t admitted_streams,
+                                 std::size_t records_per_stream,
+                                 std::size_t max_record_beats,
+                                 std::size_t service_interval_cycles,
+                                 std::size_t scheduler_latency_cycles) {
+  if (admitted_streams == 0 || records_per_stream == 0 ||
+      max_record_beats == 0 || service_interval_cycles == 0) {
+    throw std::invalid_argument("queue bounds must be positive");
+  }
+
+  const auto record_cycles =
+      std::max(max_record_beats, service_interval_cycles);
+  const auto maximum = std::numeric_limits<std::uint64_t>::max();
+  if (admitted_streams > maximum / records_per_stream) {
+    throw std::overflow_error("queue record bound overflow");
+  }
+  const auto records_ahead = admitted_streams * records_per_stream - 1;
+  if (records_ahead > (maximum - scheduler_latency_cycles) / record_cycles) {
+    throw std::overflow_error("queue delay bound overflow");
+  }
+  return records_ahead * record_cycles + scheduler_latency_cycles;
+}
 
 void reference_model::assign_failure(failure *target, abi_v2::error_code code,
                                      abi_v2::error_scope scope,
@@ -25,6 +49,9 @@ void reference_model::assign_failure(failure *target, abi_v2::error_code code,
 bool reference_model::add_service(const service_state &service,
                                   failure *error) {
   if (service.endpoint_id == 0 || service.queue_limit_records == 0 ||
+      service.max_streams == 0 || service.max_record_beats == 0 ||
+      service.service_interval_cycles == 0 ||
+      (service.policy == queue_policy::exclusive && service.max_streams != 1) ||
       services_.count(service.endpoint_id) != 0) {
     assign_failure(error, abi_v2::error_code::invalid_transition,
                    abi_v2::error_scope::quarantine_service, service.endpoint_id,
@@ -32,8 +59,23 @@ bool reference_model::add_service(const service_state &service,
     return false;
   }
   services_.emplace(service.endpoint_id, service);
-  queues_.emplace(service.endpoint_id, std::deque<abi_v2::record>{});
+  scheduler_cursor_.emplace(service.endpoint_id, 0);
   return true;
+}
+
+std::size_t
+reference_model::admitted_streams(std::uint32_t endpoint_id,
+                                  std::uint32_t excluded_capability) const {
+  return static_cast<std::size_t>(
+      std::count_if(routes_.begin(), routes_.end(), [&](const auto &entry) {
+        const auto &[capability, route] = entry;
+        if (!route.enabled || capability == excluded_capability) {
+          return false;
+        }
+        return route.active_endpoint_id == endpoint_id ||
+               (route.pending_endpoint_id.has_value() &&
+                *route.pending_endpoint_id == endpoint_id);
+      }));
 }
 
 bool reference_model::set_service_state(std::uint32_t endpoint_id,
@@ -68,12 +110,22 @@ bool reference_model::install_route(const route_install &route,
                    route.decoder_endpoint_id, 0);
     return false;
   }
+  if (route.queue_limit_records > service->second.queue_limit_records ||
+      admitted_streams(route.decoder_endpoint_id) >=
+          service->second.max_streams) {
+    assign_failure(error, abi_v2::error_code::queue_overflow,
+                   abi_v2::error_scope::disable_route,
+                   admitted_streams(route.decoder_endpoint_id),
+                   service->second.max_streams);
+    return false;
+  }
   route_state state;
   state.contract = route;
   state.active_endpoint_id = route.decoder_endpoint_id;
   state.active_version = route.initial_route_version;
   state.expected_round_id = route.initial_round_id;
   routes_.emplace(route.capability_id, state);
+  queues_.emplace(route.capability_id, std::deque<abi_v2::record>{});
   return true;
 }
 
@@ -90,6 +142,17 @@ bool reference_model::stage_route(std::uint32_t capability_id,
   if (service == services_.end() || !service_usable(service->second)) {
     assign_failure(error, abi_v2::error_code::service_unavailable,
                    abi_v2::error_scope::disable_route, decoder_endpoint_id, 0);
+    return false;
+  }
+  if (route->second.contract.queue_limit_records >
+          service->second.queue_limit_records ||
+      (route->second.active_endpoint_id != decoder_endpoint_id &&
+       admitted_streams(decoder_endpoint_id, capability_id) >=
+           service->second.max_streams)) {
+    assign_failure(error, abi_v2::error_code::queue_overflow,
+                   abi_v2::error_scope::disable_route,
+                   admitted_streams(decoder_endpoint_id, capability_id),
+                   service->second.max_streams);
     return false;
   }
   if (route->second.active_version ==
@@ -199,13 +262,9 @@ dispatch_result reference_model::accept_syndrome(const abi_v2::record &input) {
     return reject_syndrome(abi_v2::error_code::service_quarantined,
                            route.active_endpoint_id, 0);
   }
-  auto &queue = queues_.at(route.active_endpoint_id);
-  const auto route_queued = static_cast<std::size_t>(std::count_if(
-      queue.begin(), queue.end(), [&](const abi_v2::record &queued) {
-        return queued.header.route_capability_id ==
-               route.contract.capability_id;
-      }));
-  if (queue.size() >= service_it->second.queue_limit_records ||
+  auto &queue = queues_.at(route.contract.capability_id);
+  const auto route_queued = queue.size();
+  if (route_queued >= service_it->second.queue_limit_records ||
       route_queued >= route.contract.queue_limit_records) {
     return reject_syndrome(
         abi_v2::error_code::queue_overflow, route_queued,
@@ -319,12 +378,39 @@ reference_model::accept_correction(const abi_v2::record &input) {
 
 std::optional<abi_v2::record>
 reference_model::schedule_next(std::uint32_t decoder_endpoint_id) {
-  auto queue = queues_.find(decoder_endpoint_id);
-  if (queue == queues_.end() || queue->second.empty()) {
+  if (services_.count(decoder_endpoint_id) == 0) {
     return std::nullopt;
   }
-  abi_v2::record result = std::move(queue->second.front());
-  queue->second.pop_front();
+
+  const auto cursor = scheduler_cursor_[decoder_endpoint_id];
+  auto selected = queues_.end();
+  for (auto queue = queues_.upper_bound(cursor); queue != queues_.end();
+       ++queue) {
+    if (!queue->second.empty() &&
+        queue->second.front().header.destination_endpoint_id ==
+            decoder_endpoint_id) {
+      selected = queue;
+      break;
+    }
+  }
+  if (selected == queues_.end()) {
+    for (auto queue = queues_.begin();
+         queue != queues_.end() && queue->first <= cursor; ++queue) {
+      if (!queue->second.empty() &&
+          queue->second.front().header.destination_endpoint_id ==
+              decoder_endpoint_id) {
+        selected = queue;
+        break;
+      }
+    }
+  }
+  if (selected == queues_.end()) {
+    return std::nullopt;
+  }
+
+  scheduler_cursor_[decoder_endpoint_id] = selected->first;
+  abi_v2::record result = std::move(selected->second.front());
+  selected->second.pop_front();
   return result;
 }
 
@@ -348,14 +434,22 @@ reference_model::active_version(std::uint32_t capability_id) const {
 
 std::size_t
 reference_model::queued_records(std::uint32_t decoder_endpoint_id) const {
-  const auto queue = queues_.find(decoder_endpoint_id);
-  return queue == queues_.end() ? 0 : queue->second.size();
+  std::size_t result = 0;
+  for (const auto &[capability, queue] : queues_) {
+    (void)capability;
+    result += static_cast<std::size_t>(std::count_if(
+        queue.begin(), queue.end(), [&](const abi_v2::record &record) {
+          return record.header.destination_endpoint_id == decoder_endpoint_id;
+        }));
+  }
+  return result;
 }
 
 void reference_model::reset_epoch() {
   routes_.clear();
   services_.clear();
   queues_.clear();
+  scheduler_cursor_.clear();
   counters_ = {};
 }
 

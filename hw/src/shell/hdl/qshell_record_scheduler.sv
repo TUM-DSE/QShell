@@ -1,0 +1,289 @@
+`timescale 1ns / 1ps
+
+module qshell_record_scheduler #(
+    parameter int DATA_W = 512,
+    parameter int KEEP_W = DATA_W / 8,
+    parameter int ROUTE_SLOTS = 4,
+    parameter int SERVICE_SLOTS = 1,
+    parameter int QUEUE_DEPTH = 8,
+    parameter int MAX_RECORD_BEATS = 65
+) (
+    input  logic                                      aclk,
+    input  logic                                      aresetn,
+
+    input  logic [ROUTE_SLOTS-1:0]                    route_enabled,
+    input  logic [ROUTE_SLOTS-1:0][31:0]              route_queue_limit,
+    input  logic [SERVICE_SLOTS-1:0]                  service_shared,
+    input  logic [SERVICE_SLOTS-1:0]                  service_available,
+    output logic [ROUTE_SLOTS-1:0][31:0]              route_occupancy,
+
+    input  logic [31:0]                               s_route_slot,
+    input  logic [31:0]                               s_service_slot,
+    input  logic [DATA_W-1:0]                         s_tdata,
+    input  logic [KEEP_W-1:0]                         s_tkeep,
+    input  logic                                      s_tlast,
+    input  logic                                      s_tvalid,
+    output logic                                      s_tready,
+
+    output logic [SERVICE_SLOTS-1:0][DATA_W-1:0]      m_tdata,
+    output logic [SERVICE_SLOTS-1:0][KEEP_W-1:0]      m_tkeep,
+    output logic [SERVICE_SLOTS-1:0]                  m_tlast,
+    output logic [SERVICE_SLOTS-1:0]                  m_tvalid,
+    input  logic [SERVICE_SLOTS-1:0]                  m_tready
+);
+    localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
+    localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
+    localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
+    localparam logic [ROUTE_INDEX_W-1:0] LAST_ROUTE = ROUTE_INDEX_W'(ROUTE_SLOTS - 1);
+    localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
+    localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
+
+    logic [DATA_W-1:0] queue_data
+        [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
+    logic [KEEP_W-1:0] queue_keep
+        [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
+    logic queue_last [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
+    logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
+
+    logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_head;
+    logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_tail;
+    logic [ROUTE_SLOTS-1:0][31:0] occupancy;
+
+    logic capture_active;
+    logic [ROUTE_INDEX_W-1:0] capture_route;
+    logic [BEAT_INDEX_W-1:0] capture_beat;
+
+    logic bypass_active;
+    logic [ROUTE_INDEX_W-1:0] bypass_route;
+    logic [SERVICE_INDEX_W-1:0] bypass_service;
+
+    logic [SERVICE_SLOTS-1:0] output_active;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
+    logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
+    logic [SERVICE_SLOTS-1:0] candidate_valid;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
+    logic [ROUTE_SLOTS-1:0] enqueue_record;
+    logic [ROUTE_SLOTS-1:0] dequeue_record;
+
+    logic input_route_valid;
+    logic input_service_valid;
+    logic [ROUTE_INDEX_W-1:0] input_route;
+    logic [SERVICE_INDEX_W-1:0] input_service;
+    logic input_shared;
+
+    always_comb begin : input_metadata
+        input_route_valid = s_route_slot < ROUTE_SLOTS;
+        input_service_valid = s_service_slot < SERVICE_SLOTS;
+        input_route = s_route_slot[ROUTE_INDEX_W-1:0];
+        input_service = s_service_slot[SERVICE_INDEX_W-1:0];
+        input_shared = input_service_valid && service_shared[input_service];
+    end
+
+    always_comb begin : select_candidates
+        candidate_valid = '0;
+        candidate_route = '0;
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            for (int offset = 1; offset <= ROUTE_SLOTS; offset++) begin
+                int route;
+                route = int'(round_robin_cursor[service]) + offset;
+                if (route >= ROUTE_SLOTS)
+                    route = route - ROUTE_SLOTS;
+                if (!candidate_valid[service] && occupancy[route] != 0 &&
+                    queue_service[route][queue_head[route]] ==
+                        SERVICE_INDEX_W'(service)) begin
+                    candidate_valid[service] = 1'b1;
+                    candidate_route[service] = route[ROUTE_INDEX_W-1:0];
+                end
+            end
+        end
+    end
+
+    always_comb begin : stream_outputs
+        s_tready = 1'b0;
+        m_tdata = '0;
+        m_tkeep = '0;
+        m_tlast = '0;
+        m_tvalid = '0;
+        route_occupancy = occupancy;
+
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (output_active[service] && service_available[service]) begin
+                m_tdata[service] = queue_data[output_route[service]]
+                    [queue_head[output_route[service]]][output_beat[service]];
+                m_tkeep[service] = queue_keep[output_route[service]]
+                    [queue_head[output_route[service]]][output_beat[service]];
+                m_tlast[service] = queue_last[output_route[service]]
+                    [queue_head[output_route[service]]][output_beat[service]];
+                m_tvalid[service] = 1'b1;
+            end
+        end
+
+        if (capture_active) begin
+            s_tready = 1'b1;
+        end else if (bypass_active) begin
+            m_tdata[bypass_service] = s_tdata;
+            m_tkeep[bypass_service] = s_tkeep;
+            m_tlast[bypass_service] = s_tlast;
+            m_tvalid[bypass_service] = s_tvalid &&
+                                       service_available[bypass_service];
+            s_tready = m_tready[bypass_service] &&
+                       service_available[bypass_service];
+        end else if (input_route_valid && input_service_valid &&
+                     route_enabled[input_route] &&
+                     service_available[input_service]) begin
+            if (input_shared) begin
+                s_tready = route_queue_limit[input_route] != 0 &&
+                           occupancy[input_route] < QUEUE_DEPTH &&
+                           occupancy[input_route] < route_queue_limit[input_route];
+            end else if (!output_active[input_service]) begin
+                m_tdata[input_service] = s_tdata;
+                m_tkeep[input_service] = s_tkeep;
+                m_tlast[input_service] = s_tlast;
+                m_tvalid[input_service] = s_tvalid;
+                s_tready = m_tready[input_service];
+            end
+        end
+    end
+
+    always_comb begin : occupancy_events
+        enqueue_record = '0;
+        dequeue_record = '0;
+        if (s_tvalid && s_tready && s_tlast &&
+            (capture_active || input_shared)) begin
+            if (capture_active)
+                enqueue_record[capture_route] = 1'b1;
+            else if (input_route_valid)
+                enqueue_record[input_route] = 1'b1;
+        end
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (output_active[service] && m_tvalid[service] &&
+                m_tready[service] && m_tlast[service])
+                dequeue_record[output_route[service]] = 1'b1;
+        end
+    end
+
+    always_ff @(posedge aclk) begin : scheduler_state
+        if (!aresetn) begin
+            queue_head <= '0;
+            queue_tail <= '0;
+            occupancy <= '0;
+            capture_active <= 1'b0;
+            capture_route <= '0;
+            capture_beat <= '0;
+            bypass_active <= 1'b0;
+            bypass_route <= '0;
+            bypass_service <= '0;
+            output_active <= '0;
+            output_route <= '0;
+            output_beat <= '0;
+            for (int service = 0; service < SERVICE_SLOTS; service++)
+                round_robin_cursor[service] <= LAST_ROUTE;
+        end else begin
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                case ({enqueue_record[route], dequeue_record[route]})
+                    2'b10: occupancy[route] <= occupancy[route] + 1'b1;
+                    2'b01: occupancy[route] <= occupancy[route] - 1'b1;
+                    default: begin end
+                endcase
+            end
+
+            if (s_tvalid && s_tready) begin
+                if (capture_active) begin
+                    queue_data[capture_route][queue_tail[capture_route]]
+                        [capture_beat] <= s_tdata;
+                    queue_keep[capture_route][queue_tail[capture_route]]
+                        [capture_beat] <= s_tkeep;
+                    queue_last[capture_route][queue_tail[capture_route]]
+                        [capture_beat] <= s_tlast;
+                    if (s_tlast) begin
+                        capture_active <= 1'b0;
+                        capture_beat <= '0;
+                        if (queue_tail[capture_route] == LAST_QUEUE)
+                            queue_tail[capture_route] <= '0;
+                        else
+                            queue_tail[capture_route] <=
+                                queue_tail[capture_route] + 1'b1;
+                    end else begin
+                        capture_beat <= capture_beat + 1'b1;
+                    end
+                end else if (bypass_active) begin
+                    if (s_tlast) begin
+                        bypass_active <= 1'b0;
+                        round_robin_cursor[bypass_service] <= bypass_route;
+                    end
+                end else if (input_shared) begin
+                    queue_data[input_route][queue_tail[input_route]][0] <= s_tdata;
+                    queue_keep[input_route][queue_tail[input_route]][0] <= s_tkeep;
+                    queue_last[input_route][queue_tail[input_route]][0] <= s_tlast;
+                    queue_service[input_route][queue_tail[input_route]] <= input_service;
+                    if (s_tlast) begin
+                        if (queue_tail[input_route] == LAST_QUEUE)
+                            queue_tail[input_route] <= '0;
+                        else
+                            queue_tail[input_route] <= queue_tail[input_route] + 1'b1;
+                    end else begin
+                        capture_active <= 1'b1;
+                        capture_route <= input_route;
+                        capture_beat <= 1;
+                    end
+                end else if (!s_tlast) begin
+                    bypass_active <= 1'b1;
+                    bypass_route <= input_route;
+                    bypass_service <= input_service;
+                end else begin
+                    round_robin_cursor[input_service] <= input_route;
+                end
+            end
+
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (output_active[service]) begin
+                    if (m_tvalid[service] && m_tready[service]) begin
+                        if (m_tlast[service]) begin
+                            output_active[service] <= 1'b0;
+                            output_beat[service] <= '0;
+                            if (queue_head[output_route[service]] == LAST_QUEUE)
+                                queue_head[output_route[service]] <= '0;
+                            else
+                                queue_head[output_route[service]] <=
+                                    queue_head[output_route[service]] + 1'b1;
+                            round_robin_cursor[service] <= output_route[service];
+                        end else begin
+                            output_beat[service] <= output_beat[service] + 1'b1;
+                        end
+                    end
+                end else if (service_shared[service] &&
+                             service_available[service] &&
+                             candidate_valid[service]) begin
+                    output_active[service] <= 1'b1;
+                    output_route[service] <= candidate_route[service];
+                    output_beat[service] <= '0;
+                end
+            end
+        end
+    end
+
+    initial begin
+        if (DATA_W < 8 || DATA_W % 8 != 0)
+            $fatal(1, "DATA_W must be a positive byte multiple");
+        if (KEEP_W != DATA_W / 8)
+            $fatal(1, "KEEP_W must match DATA_W");
+        if (ROUTE_SLOTS < 1 || SERVICE_SLOTS < 1)
+            $fatal(1, "scheduler slot counts must be positive");
+        if (QUEUE_DEPTH < 1 || MAX_RECORD_BEATS < 1)
+            $fatal(1, "scheduler storage bounds must be positive");
+    end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk) begin
+        if (aresetn && capture_active && s_tvalid && s_tready &&
+            !s_tlast && capture_beat == LAST_BEAT)
+            $fatal(1, "record exceeds scheduler beat capacity");
+        if (aresetn && bypass_active && s_tvalid && s_tready &&
+            (s_route_slot != 32'(bypass_route) ||
+             s_service_slot != 32'(bypass_service)))
+            $fatal(1, "bypass metadata changed within a record");
+    end
+`endif
+endmodule

@@ -13,6 +13,7 @@ namespace {
 
 using qshell::abi_v2::axis_beat;
 using qshell::abi_v2::record;
+using qshell::model::queue_policy;
 using qshell::model::reference_model;
 using qshell::model::route_install;
 using qshell::model::service_state;
@@ -266,7 +267,8 @@ int main(int argc, char **argv) {
     sim.reset();
 
     reference_model model;
-    service_state service{0x30, 1024, true, false};
+    service_state service{0x30, 1024, true, false, queue_policy::bounded,
+                          2,    65,   65};
     if (!model.add_service(service)) {
       throw std::runtime_error("failed to configure reference service");
     }

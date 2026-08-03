@@ -44,6 +44,19 @@ int main() {
   static_assert(datapath_route_snapshot_offset::dequeued_records == 24);
   static_assert(datapath_route_snapshot_offset::overflow_attempts == 32);
   static_assert(datapath_route_snapshot_offset::backpressure_cycles == 40);
+  static_assert(datapath_service_snapshot_request_bytes == 16);
+  static_assert(datapath_service_snapshot_bytes == 48);
+  static_assert(datapath_service_snapshot_offset::request_records == 16);
+  static_assert(datapath_service_snapshot_offset::output_beats == 24);
+  static_assert(datapath_service_snapshot_offset::backpressure_cycles == 32);
+  static_assert(datapath_service_snapshot_offset::invalidated_records == 40);
+  static_assert(datapath_service_health_snapshot_bytes == 48);
+  static_assert(datapath_service_health_snapshot_offset::lifecycle_changes ==
+                16);
+  static_assert(datapath_service_health_snapshot_offset::generation_changes ==
+                24);
+  static_assert(datapath_service_health_snapshot_offset::healthy_entries == 32);
+  static_assert(datapath_service_health_snapshot_offset::fault_entries == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

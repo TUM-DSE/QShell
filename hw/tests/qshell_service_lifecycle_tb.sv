@@ -36,6 +36,7 @@ module tb;
     logic [31:0] reset_generation;
     logic route_response_pending;
     logic [511:0] command;
+    logic [511:0] response;
     logic [63:0] value;
 
     qshell_control_target #(
@@ -70,6 +71,10 @@ module tb;
         .datapath_route_dequeued_records('0),
         .datapath_route_overflow_attempts('0),
         .datapath_route_backpressure_cycles('0),
+        .datapath_service_request_records('0),
+        .datapath_service_output_beats('0),
+        .datapath_service_backpressure_cycles('0),
+        .datapath_service_invalidated_records('0),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -162,9 +167,16 @@ module tb;
         control.rready = 1'b0;
     endtask
 
-    task automatic submit(input logic [15:0] bytes,
-                          input logic [31:0] request_id,
-                          input logic [15:0] expected_result);
+    task automatic read_response;
+        for (int word = 0; word < 8; word++) begin
+            read64(64'h180 + word * 8, value);
+            response[word * 64 +: 64] = value;
+        end
+    endtask
+
+    task automatic submit_and_hold(input logic [15:0] bytes,
+                                   input logic [31:0] request_id,
+                                   input logic [15:0] expected_result);
         for (int word = 0; word < 8; word++)
             write64(64'h100 + word * 8, command[word * 64 +: 64]);
         write64(64'h018, 64'h8000_0000_0000_0000 | bytes);
@@ -174,6 +186,12 @@ module tb;
         read64(64'h028, value);
         if (value[15:0] != expected_result || value[63:32] != request_id)
             $fatal(1, "command response mismatch: %h", value);
+    endtask
+
+    task automatic submit(input logic [15:0] bytes,
+                          input logic [31:0] request_id,
+                          input logic [15:0] expected_result);
+        submit_and_hold(bytes, request_id, expected_result);
         write64(64'h020, 64'h8000_0000_0000_0000 | request_id);
     endtask
 
@@ -229,6 +247,7 @@ module tb;
         control.wvalid = 1'b0;
         slot_decoupled = '0;
         command = '0;
+        response = '0;
 
         repeat (3) @(posedge aclk);
         @(negedge aclk);
@@ -279,6 +298,38 @@ module tb;
         if (!service_available[1])
             $fatal(1, "slot 0 quarantine corrupted slot 1");
 
+        initialize_command(16'd35, 32'h17, 16'd0);
+        submit_and_hold(16, 32'h17, 16'd0);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 1)
+            $fatal(1, "service-health fixture snapshot failed");
+        write64(64'h020, 64'h8000_0000_0000_0000 | 32'h17);
+
+        initialize_command(16'd38, 32'h18,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd2;
+        submit_and_hold(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES,
+                        32'h18, 16'd0);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_LSB +: 8] != SERVICE_FAULTY ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_CHANGES_LSB +: 64] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_GENERATION_CHANGES_LSB +: 64] != 2 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_HEALTHY_ENTRIES_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_FAULT_ENTRIES_LSB +: 64] != 1)
+            $fatal(1, "service lifecycle telemetry mismatch");
+        write64(64'h020, 64'h8000_0000_0000_0000 | 32'h18);
+
+        set_service(32'h30, 1'b0, 1'b0, 32'h19, 16'd0);
+        force dut.service_fault_entries[0] = 64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.service_fault_entries[0];
+        set_service(32'h30, 1'b0, 1'b1, 32'h1a, 16'd0);
+        if (dut.service_fault_entries[0] != 64'hffff_ffff_ffff_ffff)
+            $fatal(1, "service fault telemetry did not saturate");
+
         set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
 
         force dut.service_generation[1] = 32'hffff_ffff;
@@ -293,8 +344,12 @@ module tb;
         initialize_command(16'd255, 32'h16, 16'd0);
         submit(16, 32'h16, 16'd0);
         if (service_state_valid != '0 || service_lifecycle != '0 ||
-            service_generation[0] != 1 || service_generation[1] != 1)
-            $fatal(1, "epoch reset did not clear service directory");
+            service_generation[0] != 1 || service_generation[1] != 1 ||
+            dut.service_lifecycle_changes != '0 ||
+            dut.service_generation_changes != '0 ||
+            dut.service_healthy_entries != '0 ||
+            dut.service_fault_entries != '0)
+            $fatal(1, "epoch reset did not clear service directory or telemetry");
 
         $display("qshell_service_lifecycle_tb: PASS");
         $finish;

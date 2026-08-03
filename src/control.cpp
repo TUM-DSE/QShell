@@ -330,6 +330,100 @@ control_client::read_datapath_route(std::uint32_t snapshot_generation,
   };
 }
 
+datapath_service_snapshot control_client::read_datapath_service(
+    std::uint32_t snapshot_generation, std::uint32_t service_slot,
+    std::uint32_t endpoint_id, std::uint32_t service_generation) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, service_slot);
+  append_u32(request, endpoint_id);
+  append_u32(request, service_generation);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_service, request);
+  if (body.size() != abi::datapath_service_snapshot_bytes ||
+      body[abi::datapath_service_snapshot_offset::reserved] != 0 ||
+      body[abi::datapath_service_snapshot_offset::lifecycle] > 5) {
+    throw abi::codec_error("QShell datapath service snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_snapshot_offset::snapshot_generation);
+  const auto observed_slot = read_le<std::uint16_t>(
+      body, abi::datapath_service_snapshot_offset::service_slot);
+  const auto observed_endpoint = read_le<std::uint32_t>(
+      body, abi::datapath_service_snapshot_offset::endpoint_id);
+  const auto observed_service_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_snapshot_offset::service_generation);
+  if (observed_generation != snapshot_generation ||
+      observed_slot != service_slot || observed_endpoint != endpoint_id ||
+      observed_service_generation != service_generation) {
+    throw abi::codec_error("QShell datapath service snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      observed_slot,
+      body[abi::datapath_service_snapshot_offset::lifecycle],
+      observed_endpoint,
+      observed_service_generation,
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_snapshot_offset::request_records),
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_snapshot_offset::output_beats),
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_snapshot_offset::backpressure_cycles),
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_snapshot_offset::invalidated_records),
+  };
+}
+
+datapath_service_health_snapshot control_client::read_datapath_service_health(
+    std::uint32_t snapshot_generation, std::uint32_t service_slot,
+    std::uint32_t endpoint_id, std::uint32_t service_generation) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, service_slot);
+  append_u32(request, endpoint_id);
+  append_u32(request, service_generation);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_service_health, request);
+  if (body.size() != abi::datapath_service_health_snapshot_bytes ||
+      body[abi::datapath_service_health_snapshot_offset::reserved] != 0 ||
+      body[abi::datapath_service_health_snapshot_offset::lifecycle] > 5) {
+    throw abi::codec_error(
+        "QShell datapath service health snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_health_snapshot_offset::snapshot_generation);
+  const auto observed_slot = read_le<std::uint16_t>(
+      body, abi::datapath_service_health_snapshot_offset::service_slot);
+  const auto observed_endpoint = read_le<std::uint32_t>(
+      body, abi::datapath_service_health_snapshot_offset::endpoint_id);
+  const auto observed_service_generation = read_le<std::uint32_t>(
+      body, abi::datapath_service_health_snapshot_offset::service_generation);
+  if (observed_generation != snapshot_generation ||
+      observed_slot != service_slot || observed_endpoint != endpoint_id ||
+      observed_service_generation != service_generation) {
+    throw abi::codec_error(
+        "QShell datapath service health snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      observed_slot,
+      body[abi::datapath_service_health_snapshot_offset::lifecycle],
+      observed_endpoint,
+      observed_service_generation,
+      read_le<std::uint64_t>(
+          body,
+          abi::datapath_service_health_snapshot_offset::lifecycle_changes),
+      read_le<std::uint64_t>(
+          body,
+          abi::datapath_service_health_snapshot_offset::generation_changes),
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_health_snapshot_offset::healthy_entries),
+      read_le<std::uint64_t>(
+          body, abi::datapath_service_health_snapshot_offset::fault_entries),
+  };
+}
+
 control_status control_client::status() {
   const auto body = execute(abi::control_opcode::get_control_status, {});
   if (body.size() != abi::control_status_bytes) {

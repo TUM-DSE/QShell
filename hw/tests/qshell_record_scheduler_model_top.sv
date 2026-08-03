@@ -18,6 +18,14 @@ module qshell_record_scheduler_model_top (
     output logic [63:0]  route_dequeued_records_1,
     output logic [63:0]  route_backpressure_cycles_0,
     output logic [63:0]  route_backpressure_cycles_1,
+    output logic [63:0]  service_request_records_0,
+    output logic [63:0]  service_request_records_1,
+    output logic [63:0]  service_output_beats_0,
+    output logic [63:0]  service_output_beats_1,
+    output logic [63:0]  service_backpressure_cycles_0,
+    output logic [63:0]  service_backpressure_cycles_1,
+    output logic [63:0]  service_invalidated_records_0,
+    output logic [63:0]  service_invalidated_records_1,
     input  logic [31:0]  s_route_slot,
     input  logic [31:0]  s_service_slot,
     input  logic [63:0]  s_tdata,
@@ -42,6 +50,10 @@ module qshell_record_scheduler_model_top (
     logic [1:0][63:0] route_enqueued_records;
     logic [1:0][63:0] route_dequeued_records;
     logic [1:0][63:0] route_backpressure_cycles;
+    logic [1:0][63:0] service_request_records;
+    logic [1:0][63:0] service_output_beats;
+    logic [1:0][63:0] service_backpressure_cycles;
+    logic [1:0][63:0] service_invalidated_records;
     logic [1:0][63:0] m_tdata;
     logic [1:0][7:0] m_tkeep;
     logic [1:0] m_tlast;
@@ -60,6 +72,14 @@ module qshell_record_scheduler_model_top (
     assign route_dequeued_records_1 = route_dequeued_records[1];
     assign route_backpressure_cycles_0 = route_backpressure_cycles[0];
     assign route_backpressure_cycles_1 = route_backpressure_cycles[1];
+    assign service_request_records_0 = service_request_records[0];
+    assign service_request_records_1 = service_request_records[1];
+    assign service_output_beats_0 = service_output_beats[0];
+    assign service_output_beats_1 = service_output_beats[1];
+    assign service_backpressure_cycles_0 = service_backpressure_cycles[0];
+    assign service_backpressure_cycles_1 = service_backpressure_cycles[1];
+    assign service_invalidated_records_0 = service_invalidated_records[0];
+    assign service_invalidated_records_1 = service_invalidated_records[1];
     assign m_0_tdata = m_tdata[0];
     assign m_0_tkeep = m_tkeep[0];
     assign m_0_tlast = m_tlast[0];
@@ -92,6 +112,10 @@ module qshell_record_scheduler_model_top (
         .route_enqueued_records(route_enqueued_records),
         .route_dequeued_records(route_dequeued_records),
         .route_backpressure_cycles(route_backpressure_cycles),
+        .service_request_records(service_request_records),
+        .service_output_beats(service_output_beats),
+        .service_backpressure_cycles(service_backpressure_cycles),
+        .service_invalidated_records(service_invalidated_records),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(32'd1),

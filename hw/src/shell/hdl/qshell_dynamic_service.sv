@@ -47,6 +47,10 @@ module qshell_dynamic_service (
     logic [3:0][63:0] scheduler_route_enqueued_records;
     logic [3:0][63:0] scheduler_route_dequeued_records;
     logic [3:0][63:0] scheduler_route_backpressure_cycles;
+    logic [N_REGIONS-1:0][63:0] scheduler_service_request_records;
+    logic [N_REGIONS-1:0][63:0] scheduler_service_output_beats;
+    logic [N_REGIONS-1:0][63:0] scheduler_service_backpressure_cycles;
+    logic [N_REGIONS-1:0][63:0] scheduler_service_invalidated_records;
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
     logic [3:0] scheduler_route_enabled;
@@ -165,6 +169,10 @@ module qshell_dynamic_service (
         .datapath_route_dequeued_records(scheduler_route_dequeued_records),
         .datapath_route_overflow_attempts(telemetry_route_overflow_attempts),
         .datapath_route_backpressure_cycles(scheduler_route_backpressure_cycles),
+        .datapath_service_request_records(scheduler_service_request_records),
+        .datapath_service_output_beats(scheduler_service_output_beats),
+        .datapath_service_backpressure_cycles(scheduler_service_backpressure_cycles),
+        .datapath_service_invalidated_records(scheduler_service_invalidated_records),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -254,6 +262,10 @@ module qshell_dynamic_service (
         .route_enqueued_records(scheduler_route_enqueued_records),
         .route_dequeued_records(scheduler_route_dequeued_records),
         .route_backpressure_cycles(scheduler_route_backpressure_cycles),
+        .service_request_records(scheduler_service_request_records),
+        .service_output_beats(scheduler_service_output_beats),
+        .service_backpressure_cycles(scheduler_service_backpressure_cycles),
+        .service_invalidated_records(scheduler_service_invalidated_records),
         .s_route_slot(dispatcher_route_slot),
         .s_service_slot(dispatcher_service_slot),
         .s_service_generation(dispatcher_service_generation),

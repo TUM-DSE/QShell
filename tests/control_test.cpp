@@ -9,6 +9,12 @@
 
 namespace {
 
+void append_u16(std::vector<std::uint8_t> &bytes, std::uint16_t value) {
+  for (std::size_t i = 0; i < 2; ++i) {
+    bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+  }
+}
+
 void append_u32(std::vector<std::uint8_t> &bytes, std::uint32_t value) {
   for (std::size_t i = 0; i < 4; ++i) {
     bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
@@ -74,6 +80,27 @@ private:
   std::uint64_t snapshot_route_dequeued_records_ = 0;
   std::uint64_t snapshot_route_overflow_attempts_ = 0;
   std::uint64_t snapshot_route_backpressure_cycles_ = 0;
+  std::uint32_t service_generation_ = 1;
+  std::uint8_t service_lifecycle_ = 3;
+  std::uint64_t service_request_records_ = 9;
+  std::uint64_t service_output_beats_ = 17;
+  std::uint64_t service_backpressure_cycles_ = 6;
+  std::uint64_t service_invalidated_records_ = 2;
+  std::uint64_t service_lifecycle_changes_ = 4;
+  std::uint64_t service_generation_changes_ = 2;
+  std::uint64_t service_healthy_entries_ = 1;
+  std::uint64_t service_fault_entries_ = 1;
+  std::uint32_t snapshot_service_endpoint_id_ = 0;
+  std::uint32_t snapshot_service_generation_ = 0;
+  std::uint8_t snapshot_service_lifecycle_ = 0;
+  std::uint64_t snapshot_service_request_records_ = 0;
+  std::uint64_t snapshot_service_output_beats_ = 0;
+  std::uint64_t snapshot_service_backpressure_cycles_ = 0;
+  std::uint64_t snapshot_service_invalidated_records_ = 0;
+  std::uint64_t snapshot_service_lifecycle_changes_ = 0;
+  std::uint64_t snapshot_service_generation_changes_ = 0;
+  std::uint64_t snapshot_service_healthy_entries_ = 0;
+  std::uint64_t snapshot_service_fault_entries_ = 0;
   std::uint64_t accepted_ = 0;
   std::uint64_t rejected_ = 0;
   std::uint64_t readbacks_ = 0;
@@ -322,6 +349,18 @@ private:
       snapshot_route_dequeued_records_ = route_dequeued_records_;
       snapshot_route_overflow_attempts_ = route_overflow_attempts_;
       snapshot_route_backpressure_cycles_ = route_backpressure_cycles_;
+      snapshot_service_endpoint_id_ =
+          service_state_ ? service_state_->endpoint_id : 0;
+      snapshot_service_generation_ = service_generation_;
+      snapshot_service_lifecycle_ = service_lifecycle_;
+      snapshot_service_request_records_ = service_request_records_;
+      snapshot_service_output_beats_ = service_output_beats_;
+      snapshot_service_backpressure_cycles_ = service_backpressure_cycles_;
+      snapshot_service_invalidated_records_ = service_invalidated_records_;
+      snapshot_service_lifecycle_changes_ = service_lifecycle_changes_;
+      snapshot_service_generation_changes_ = service_generation_changes_;
+      snapshot_service_healthy_entries_ = service_healthy_entries_;
+      snapshot_service_fault_entries_ = service_fault_entries_;
       std::vector<std::uint8_t> result;
       append_u32(result, datapath_snapshot_generation_);
       append_u32(result, reset_generation_);
@@ -363,6 +402,55 @@ private:
                    route_slot == 0 ? snapshot_route_overflow_attempts_ : 0);
         append_u64(result,
                    route_slot == 0 ? snapshot_route_backpressure_cycles_ : 0);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
+    case opcode::read_datapath_service:
+    case opcode::read_datapath_service_health: {
+      const auto generation =
+          read_u32(body, qshell::abi::datapath_service_snapshot_request_offset::
+                             snapshot_generation);
+      const auto service_slot = read_u32(
+          body,
+          qshell::abi::datapath_service_snapshot_request_offset::service_slot);
+      const auto endpoint = read_u32(
+          body,
+          qshell::abi::datapath_service_snapshot_request_offset::endpoint_id);
+      const auto service_generation =
+          read_u32(body, qshell::abi::datapath_service_snapshot_request_offset::
+                             service_generation);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else if (service_slot != 0) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (endpoint != snapshot_service_endpoint_id_ ||
+                 service_generation != snapshot_service_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        ++readbacks_;
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u16(result, 0);
+        result.push_back(snapshot_service_lifecycle_);
+        result.push_back(0);
+        append_u32(result, snapshot_service_endpoint_id_);
+        append_u32(result, snapshot_service_generation_);
+        if (header.opcode == opcode::read_datapath_service) {
+          append_u64(result, snapshot_service_request_records_);
+          append_u64(result, snapshot_service_output_beats_);
+          append_u64(result, snapshot_service_backpressure_cycles_);
+          append_u64(result, snapshot_service_invalidated_records_);
+        } else {
+          append_u64(result, snapshot_service_lifecycle_changes_);
+          append_u64(result, snapshot_service_generation_changes_);
+          append_u64(result, snapshot_service_healthy_entries_);
+          append_u64(result, snapshot_service_fault_entries_);
+        }
         respond(header.opcode, header.request_id,
                 qshell::control_result::success, result);
       }
@@ -411,6 +499,27 @@ private:
       snapshot_route_dequeued_records_ = 0;
       snapshot_route_overflow_attempts_ = 0;
       snapshot_route_backpressure_cycles_ = 0;
+      service_generation_ = 1;
+      service_lifecycle_ = 0;
+      service_request_records_ = 0;
+      service_output_beats_ = 0;
+      service_backpressure_cycles_ = 0;
+      service_invalidated_records_ = 0;
+      service_lifecycle_changes_ = 0;
+      service_generation_changes_ = 0;
+      service_healthy_entries_ = 0;
+      service_fault_entries_ = 0;
+      snapshot_service_endpoint_id_ = 0;
+      snapshot_service_generation_ = 1;
+      snapshot_service_lifecycle_ = 0;
+      snapshot_service_request_records_ = 0;
+      snapshot_service_output_beats_ = 0;
+      snapshot_service_backpressure_cycles_ = 0;
+      snapshot_service_invalidated_records_ = 0;
+      snapshot_service_lifecycle_changes_ = 0;
+      snapshot_service_generation_changes_ = 0;
+      snapshot_service_healthy_entries_ = 0;
+      snapshot_service_fault_entries_ = 0;
       ++reset_generation_;
       std::vector<std::uint8_t> result;
       append_u32(result, reset_generation_);
@@ -493,8 +602,44 @@ int main() {
   assert(route_datapath.dequeued_records == 7);
   assert(route_datapath.overflow_attempts == 4);
   assert(route_datapath.backpressure_cycles == 12);
+  const auto service_datapath = client.read_datapath_service(
+      datapath.snapshot_generation, 0, service.endpoint_id, 1);
+  assert(service_datapath.snapshot_generation == datapath.snapshot_generation);
+  assert(service_datapath.service_slot == 0);
+  assert(service_datapath.lifecycle == 3);
+  assert(service_datapath.endpoint_id == service.endpoint_id);
+  assert(service_datapath.service_generation == 1);
+  assert(service_datapath.request_records == 9);
+  assert(service_datapath.output_beats == 17);
+  assert(service_datapath.backpressure_cycles == 6);
+  assert(service_datapath.invalidated_records == 2);
+  const auto service_health = client.read_datapath_service_health(
+      datapath.snapshot_generation, 0, service.endpoint_id, 1);
+  assert(service_health.lifecycle == 3);
+  assert(service_health.lifecycle_changes == 4);
+  assert(service_health.generation_changes == 2);
+  assert(service_health.healthy_entries == 1);
+  assert(service_health.fault_entries == 1);
+  bool wrong_service_identity_rejected = false;
+  try {
+    (void)client.read_datapath_service(datapath.snapshot_generation, 0,
+                                       service.endpoint_id + 1, 1);
+  } catch (const qshell::control_error &error) {
+    wrong_service_identity_rejected =
+        error.result() == qshell::control_result::conflict;
+  }
+  assert(wrong_service_identity_rejected);
 
   const auto next_datapath = client.snapshot_datapath();
+  bool stale_service_snapshot_rejected = false;
+  try {
+    (void)client.read_datapath_service(datapath.snapshot_generation, 0,
+                                       service.endpoint_id, 1);
+  } catch (const qshell::control_error &error) {
+    stale_service_snapshot_rejected =
+        error.result() == qshell::control_result::conflict;
+  }
+  assert(stale_service_snapshot_rejected);
   bool stale_snapshot_rejected = false;
   try {
     (void)client.read_datapath_route(datapath.snapshot_generation, 0);

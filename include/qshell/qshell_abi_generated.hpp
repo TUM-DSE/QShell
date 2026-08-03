@@ -31,6 +31,8 @@ enum class control_opcode : std::uint16_t {
   set_quiesce = 34,
   snapshot_datapath = 35,
   read_datapath_route = 36,
+  read_datapath_service = 37,
+  read_datapath_service_health = 38,
   reset_epoch = 255,
 };
 
@@ -231,6 +233,42 @@ inline constexpr std::size_t dequeued_records = 24;
 inline constexpr std::size_t overflow_attempts = 32;
 inline constexpr std::size_t backpressure_cycles = 40;
 } // namespace datapath_route_snapshot_offset
+
+inline constexpr std::size_t datapath_service_snapshot_request_bytes = 16;
+namespace datapath_service_snapshot_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t service_slot = 4;
+inline constexpr std::size_t endpoint_id = 8;
+inline constexpr std::size_t service_generation = 12;
+} // namespace datapath_service_snapshot_request_offset
+
+inline constexpr std::size_t datapath_service_snapshot_bytes = 48;
+namespace datapath_service_snapshot_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t service_slot = 4;
+inline constexpr std::size_t lifecycle = 6;
+inline constexpr std::size_t reserved = 7;
+inline constexpr std::size_t endpoint_id = 8;
+inline constexpr std::size_t service_generation = 12;
+inline constexpr std::size_t request_records = 16;
+inline constexpr std::size_t output_beats = 24;
+inline constexpr std::size_t backpressure_cycles = 32;
+inline constexpr std::size_t invalidated_records = 40;
+} // namespace datapath_service_snapshot_offset
+
+inline constexpr std::size_t datapath_service_health_snapshot_bytes = 48;
+namespace datapath_service_health_snapshot_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t service_slot = 4;
+inline constexpr std::size_t lifecycle = 6;
+inline constexpr std::size_t reserved = 7;
+inline constexpr std::size_t endpoint_id = 8;
+inline constexpr std::size_t service_generation = 12;
+inline constexpr std::size_t lifecycle_changes = 16;
+inline constexpr std::size_t generation_changes = 24;
+inline constexpr std::size_t healthy_entries = 32;
+inline constexpr std::size_t fault_entries = 40;
+} // namespace datapath_service_health_snapshot_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

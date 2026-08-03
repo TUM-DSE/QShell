@@ -18,6 +18,10 @@ module tb;
     logic [ROUTE_SLOTS-1:0][63:0] route_enqueued_records;
     logic [ROUTE_SLOTS-1:0][63:0] route_dequeued_records;
     logic [ROUTE_SLOTS-1:0][63:0] route_backpressure_cycles;
+    logic [SERVICE_SLOTS-1:0][63:0] service_request_records;
+    logic [SERVICE_SLOTS-1:0][63:0] service_output_beats;
+    logic [SERVICE_SLOTS-1:0][63:0] service_backpressure_cycles;
+    logic [SERVICE_SLOTS-1:0][63:0] service_invalidated_records;
     logic [31:0] s_route_slot;
     logic [31:0] s_service_slot;
     logic [31:0] s_service_generation;
@@ -51,6 +55,10 @@ module tb;
         .route_enqueued_records(route_enqueued_records),
         .route_dequeued_records(route_dequeued_records),
         .route_backpressure_cycles(route_backpressure_cycles),
+        .service_request_records(service_request_records),
+        .service_output_beats(service_output_beats),
+        .service_backpressure_cycles(service_backpressure_cycles),
+        .service_invalidated_records(service_invalidated_records),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(s_service_generation),
@@ -209,6 +217,15 @@ module tb;
             receive_record(1, 32'hd0, 1, 1);
         join
 
+        // Every stale route head is attributed when one service generation
+        // invalidates multiple queued records on the same shell edge.
+        send_record(0, 0, 32'hc1, 1);
+        send_record(1, 0, 32'hc2, 1);
+        service_generation[0] = 32'd2;
+        repeat (3) @(posedge aclk);
+        if (route_occupancy != '0 || service_invalidated_records[0] != 2)
+            $fatal(1, "multi-route service invalidation telemetry mismatch");
+
         // An exclusive service bypasses complete-record queue storage.
         service_shared[1] = 1'b0;
         fork
@@ -224,8 +241,24 @@ module tb;
         send_record(1, 1, 32'hf0, 2);
         service_generation[1] = 32'd2;
         repeat (3) @(posedge aclk);
-        if (route_occupancy[1] != 0 || m_tvalid[1])
-            $fatal(1, "stale service-generation record was not discarded");
+        if (route_occupancy[1] != 0 || m_tvalid[1] ||
+            service_request_records[0] != 7 ||
+            service_request_records[1] != 3 ||
+            service_output_beats[0] != 8 || service_output_beats[1] != 3 ||
+            service_backpressure_cycles[0] == 0 ||
+            service_backpressure_cycles[1] == 0 ||
+            service_invalidated_records[0] != 2 ||
+            service_invalidated_records[1] != 1)
+            $fatal(1, "service traffic telemetry mismatch");
+        force dut.service_invalidated_records[1] = 64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.service_invalidated_records[1];
+        s_service_generation = 32'd2;
+        send_record(1, 1, 32'hf1, 1);
+        service_generation[1] = 32'd3;
+        repeat (3) @(posedge aclk);
+        if (service_invalidated_records[1] != 64'hffff_ffff_ffff_ffff)
+            $fatal(1, "service invalidation telemetry did not saturate");
         s_service_generation = 32'd1;
 
         // Disabled routes and zero installed limits fail closed.
@@ -241,6 +274,7 @@ module tb;
         s_tvalid = 1'b0;
         route_enabled[0] = 1'b1;
         route_queue_limit[0] = 0;
+        s_service_generation = 32'd2;
         #1;
         s_tvalid = 1'b1;
         if (s_tready)
@@ -258,7 +292,10 @@ module tb;
         repeat (2) @(posedge aclk);
         if (route_occupancy != '0 || route_high_water_occupancy != '0 ||
             route_enqueued_records != '0 || route_dequeued_records != '0 ||
-            route_backpressure_cycles != '0 || m_tvalid != '0)
+            route_backpressure_cycles != '0 ||
+            service_request_records != '0 || service_output_beats != '0 ||
+            service_backpressure_cycles != '0 ||
+            service_invalidated_records != '0 || m_tvalid != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
 
         $display("qshell_record_scheduler_tb: PASS");

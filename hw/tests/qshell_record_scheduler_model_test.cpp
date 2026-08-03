@@ -154,7 +154,12 @@ int main(int argc, char **argv) {
       top.route_enqueued_records_0 != 4 || top.route_enqueued_records_1 != 4 ||
       top.route_dequeued_records_0 != 0 || top.route_dequeued_records_1 != 0 ||
       top.route_backpressure_cycles_0 != 0 ||
-      top.route_backpressure_cycles_1 != 0) {
+      top.route_backpressure_cycles_1 != 0 ||
+      top.service_request_records_0 != 8 ||
+      top.service_request_records_1 != 0 || top.service_output_beats_0 != 0 ||
+      top.service_output_beats_1 != 0 ||
+      top.service_invalidated_records_0 != 0 ||
+      top.service_invalidated_records_1 != 0) {
     throw std::runtime_error("RTL queue telemetry does not match the model");
   }
 
@@ -216,7 +221,13 @@ int main(int argc, char **argv) {
       top.route_enqueued_records_0 - top.route_dequeued_records_0 !=
           top.route_occupancy_0 ||
       top.route_enqueued_records_1 - top.route_dequeued_records_1 !=
-          top.route_occupancy_1) {
+          top.route_occupancy_1 ||
+      top.service_request_records_0 != 8 ||
+      top.service_request_records_1 != 0 || top.service_output_beats_0 != 20 ||
+      top.service_output_beats_1 != 0 ||
+      top.service_backpressure_cycles_0 == 0 ||
+      top.service_invalidated_records_0 != 0 ||
+      top.service_invalidated_records_1 != 0) {
     throw std::runtime_error("RTL queue telemetry did not drain coherently");
   }
 

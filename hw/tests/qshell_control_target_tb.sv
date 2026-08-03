@@ -628,6 +628,90 @@ module tb;
             $fatal(1, "route snapshot changed with live queue traffic");
         acknowledge(32'h29, 2'b00);
 
+        initialize_command(16'd37, 32'h2c,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd3;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        snapshot_response = response;
+        if (response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_SERVICE_SLOT_LSB +: 16] != 0 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_LIFECYCLE_LSB +: 8] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_SERVICE_GENERATION_LSB +: 32] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_RECORDS_LSB +: 64] != 6 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_OUTPUT_BEATS_LSB +: 64] != 6 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_BACKPRESSURE_CYCLES_LSB +: 64] == 0 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_INVALIDATED_RECORDS_LSB +: 64] != 0)
+            $fatal(1, "frozen service traffic snapshot mismatch");
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd3,
+                              16'd0, 32'd3, snapshot_traffic);
+        receive_scheduled_record(snapshot_traffic);
+        read_response();
+        if (response !== snapshot_response)
+            $fatal(1, "service snapshot changed with live service traffic");
+        acknowledge(32'h2c, 2'b00);
+
+        initialize_command(16'd38, 32'h2d,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd3;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_LSB +: 8] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_CHANGES_LSB +: 64] != 2 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_GENERATION_CHANGES_LSB +: 64] != 3 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_HEALTHY_ENTRIES_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_FAULT_ENTRIES_LSB +: 64] != 0)
+            $fatal(1, "frozen service health snapshot mismatch");
+        acknowledge(32'h2d, 2'b00);
+
+        initialize_command(16'd37, 32'h2e,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h31;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd3;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "service snapshot endpoint mismatch did not fail closed");
+        acknowledge(32'h2e, 2'b00);
+
+        initialize_command(16'd37, 32'h2f,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd4;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "service snapshot generation mismatch did not fail closed");
+        acknowledge(32'h2f, 2'b00);
+
+        initialize_command(16'd37, 32'h30,
+                           QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] = 32'd3;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd5)
+            $fatal(1, "service snapshot physical slot mismatch did not fail closed");
+        acknowledge(32'h30, 2'b00);
+
         force dut.inst_control_target.shell_cycles = 64'hffff_ffff_ffff_fffe;
         @(posedge aclk);
         release dut.inst_control_target.shell_cycles;
@@ -738,7 +822,7 @@ module tb;
 
         // Quiesce blocks an occupied scheduler without releasing its record;
         // epoch reset below must flush the retained occupancy.
-        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd3,
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd4,
                               16'd0, 32'd3, quiesced_record);
         for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
             if (timeout > 32)

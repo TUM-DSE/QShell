@@ -55,6 +55,8 @@
     "set_quiesce": 34,
     "snapshot_datapath": 35,
     "read_datapath_route": 36,
+    "read_datapath_service": 37,
+    "read_datapath_service_health": 38,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -236,6 +238,45 @@
         {"name": "dequeued_records", "offset": 24, "bytes": 8, "kind": "u64"},
         {"name": "overflow_attempts", "offset": 32, "bytes": 8, "kind": "u64"},
         {"name": "backpressure_cycles", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "datapath_service_snapshot_request": {
+      "bytes": 16,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "service_slot", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "endpoint_id", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "service_generation", "offset": 12, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "datapath_service_snapshot": {
+      "bytes": 48,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "service_slot", "offset": 4, "bytes": 2, "kind": "u16"},
+        {"name": "lifecycle", "offset": 6, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 7, "bytes": 1, "kind": "reserved"},
+        {"name": "endpoint_id", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "service_generation", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "request_records", "offset": 16, "bytes": 8, "kind": "u64"},
+        {"name": "output_beats", "offset": 24, "bytes": 8, "kind": "u64"},
+        {"name": "backpressure_cycles", "offset": 32, "bytes": 8, "kind": "u64"},
+        {"name": "invalidated_records", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "datapath_service_health_snapshot": {
+      "bytes": 48,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "service_slot", "offset": 4, "bytes": 2, "kind": "u16"},
+        {"name": "lifecycle", "offset": 6, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 7, "bytes": 1, "kind": "reserved"},
+        {"name": "endpoint_id", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "service_generation", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "lifecycle_changes", "offset": 16, "bytes": 8, "kind": "u64"},
+        {"name": "generation_changes", "offset": 24, "bytes": 8, "kind": "u64"},
+        {"name": "healthy_entries", "offset": 32, "bytes": 8, "kind": "u64"},
+        {"name": "fault_entries", "offset": 40, "bytes": 8, "kind": "u64"}
       ]
     },
     "reset_epoch_response": {

@@ -115,6 +115,30 @@ struct datapath_route_snapshot {
   std::uint64_t backpressure_cycles = 0;
 };
 
+struct datapath_service_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t service_slot = 0;
+  std::uint8_t lifecycle = 0;
+  std::uint32_t endpoint_id = 0;
+  std::uint32_t service_generation = 0;
+  std::uint64_t request_records = 0;
+  std::uint64_t output_beats = 0;
+  std::uint64_t backpressure_cycles = 0;
+  std::uint64_t invalidated_records = 0;
+};
+
+struct datapath_service_health_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t service_slot = 0;
+  std::uint8_t lifecycle = 0;
+  std::uint32_t endpoint_id = 0;
+  std::uint32_t service_generation = 0;
+  std::uint64_t lifecycle_changes = 0;
+  std::uint64_t generation_changes = 0;
+  std::uint64_t healthy_entries = 0;
+  std::uint64_t fault_entries = 0;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -137,6 +161,13 @@ public:
   datapath_snapshot snapshot_datapath();
   datapath_route_snapshot read_datapath_route(std::uint32_t snapshot_generation,
                                               std::uint32_t route_slot);
+  datapath_service_snapshot
+  read_datapath_service(std::uint32_t snapshot_generation,
+                        std::uint32_t service_slot, std::uint32_t endpoint_id,
+                        std::uint32_t service_generation);
+  datapath_service_health_snapshot read_datapath_service_health(
+      std::uint32_t snapshot_generation, std::uint32_t service_slot,
+      std::uint32_t endpoint_id, std::uint32_t service_generation);
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

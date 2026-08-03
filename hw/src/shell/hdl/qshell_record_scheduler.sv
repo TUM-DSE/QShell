@@ -22,6 +22,10 @@ module qshell_record_scheduler #(
     output logic [ROUTE_SLOTS-1:0][63:0]              route_enqueued_records,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_dequeued_records,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_backpressure_cycles,
+    output logic [SERVICE_SLOTS-1:0][63:0]            service_request_records,
+    output logic [SERVICE_SLOTS-1:0][63:0]            service_output_beats,
+    output logic [SERVICE_SLOTS-1:0][63:0]            service_backpressure_cycles,
+    output logic [SERVICE_SLOTS-1:0][63:0]            service_invalidated_records,
 
     input  logic [31:0]                               s_route_slot,
     input  logic [31:0]                               s_service_slot,
@@ -79,6 +83,10 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0] telemetry_enqueue_record;
     logic [ROUTE_SLOTS-1:0] telemetry_dequeue_record;
     logic [ROUTE_SLOTS-1:0] telemetry_backpressure_cycle;
+    logic [SERVICE_SLOTS-1:0] telemetry_service_request_record;
+    logic [SERVICE_SLOTS-1:0] telemetry_service_output_beat;
+    logic [SERVICE_SLOTS-1:0] telemetry_service_backpressure_cycle;
+    logic [SERVICE_SLOTS-1:0][63:0] telemetry_service_invalidation_delta;
     logic [ROUTE_SLOTS-1:0] stale_head;
 
     logic input_route_valid;
@@ -86,6 +94,14 @@ module qshell_record_scheduler #(
     logic [ROUTE_INDEX_W-1:0] input_route;
     logic [SERVICE_INDEX_W-1:0] input_service;
     logic input_shared;
+
+    function automatic logic [63:0] saturating_add(
+        input logic [63:0] value,
+        input logic [63:0] delta
+    );
+        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
+                         64'hffff_ffff_ffff_ffff : value + delta;
+    endfunction
 
     always_comb begin : input_metadata
         input_route_valid = s_route_slot < ROUTE_SLOTS;
@@ -183,6 +199,21 @@ module qshell_record_scheduler #(
         telemetry_enqueue_record = '0;
         telemetry_dequeue_record = stale_head;
         telemetry_backpressure_cycle = '0;
+        telemetry_service_request_record = '0;
+        telemetry_service_output_beat = '0;
+        telemetry_service_backpressure_cycle = '0;
+        telemetry_service_invalidation_delta = '0;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            if (stale_head[route])
+                telemetry_service_invalidation_delta[
+                    queue_service[route][queue_head[route]]] =
+                    telemetry_service_invalidation_delta[
+                        queue_service[route][queue_head[route]]] + 1'b1;
+        end
+        if (bypass_active &&
+            bypass_generation != service_generation[bypass_service])
+            telemetry_service_invalidation_delta[bypass_service] =
+                telemetry_service_invalidation_delta[bypass_service] + 1'b1;
         if (s_tvalid && !s_tready) begin
             if (capture_active)
                 telemetry_backpressure_cycle[capture_route] = 1'b1;
@@ -192,14 +223,18 @@ module qshell_record_scheduler #(
                 telemetry_backpressure_cycle[input_route] = 1'b1;
         end
         if (s_tvalid && s_tready && s_tlast && !drop_active) begin
-            if (capture_active)
+            if (capture_active) begin
                 telemetry_enqueue_record[capture_route] = 1'b1;
-            else if (bypass_active) begin
+                telemetry_service_request_record[
+                    queue_service[capture_route][queue_tail[capture_route]]] = 1'b1;
+            end else if (bypass_active) begin
                 telemetry_enqueue_record[bypass_route] = 1'b1;
                 telemetry_dequeue_record[bypass_route] = 1'b1;
+                telemetry_service_request_record[bypass_service] = 1'b1;
             end else if (input_route_valid && input_service_valid &&
                          s_service_generation == service_generation[input_service]) begin
                 telemetry_enqueue_record[input_route] = 1'b1;
+                telemetry_service_request_record[input_service] = 1'b1;
                 if (!input_shared)
                     telemetry_dequeue_record[input_route] = 1'b1;
             end
@@ -214,6 +249,10 @@ module qshell_record_scheduler #(
                 enqueue_record[input_route] = 1'b1;
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            telemetry_service_output_beat[service] =
+                m_tvalid[service] && m_tready[service];
+            telemetry_service_backpressure_cycle[service] =
+                m_tvalid[service] && !m_tready[service];
             if (output_active[service] && m_tvalid[service] &&
                 m_tready[service] && m_tlast[service]) begin
                 dequeue_record[output_route[service]] = 1'b1;
@@ -231,6 +270,10 @@ module qshell_record_scheduler #(
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
             route_backpressure_cycles <= '0;
+            service_request_records <= '0;
+            service_output_beats <= '0;
+            service_backpressure_cycles <= '0;
+            service_invalidated_records <= '0;
             capture_active <= 1'b0;
             drop_active <= 1'b0;
             capture_route <= '0;
@@ -340,6 +383,19 @@ module qshell_record_scheduler #(
             end
 
             for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (telemetry_service_request_record[service])
+                    service_request_records[service] <= saturating_add(
+                        service_request_records[service], 64'd1);
+                if (telemetry_service_output_beat[service])
+                    service_output_beats[service] <= saturating_add(
+                        service_output_beats[service], 64'd1);
+                if (telemetry_service_backpressure_cycle[service])
+                    service_backpressure_cycles[service] <= saturating_add(
+                        service_backpressure_cycles[service], 64'd1);
+                if (telemetry_service_invalidation_delta[service] != 0)
+                    service_invalidated_records[service] <= saturating_add(
+                        service_invalidated_records[service],
+                        telemetry_service_invalidation_delta[service]);
                 if (output_active[service]) begin
                     if (queue_generation[output_route[service]]
                             [queue_head[output_route[service]]] !=

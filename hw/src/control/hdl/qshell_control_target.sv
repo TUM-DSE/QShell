@@ -35,6 +35,10 @@ module qshell_control_target #(
     input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dequeued_records,
     input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_overflow_attempts,
     input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_backpressure_cycles,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_request_records,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_output_beats,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_backpressure_cycles,
+    input logic [SERVICE_SLOTS-1:0][63:0] datapath_service_invalidated_records,
     input logic aclk,
     input logic aresetn
 );
@@ -116,6 +120,29 @@ module qshell_control_target #(
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dequeued_records;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_overflow_attempts;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_backpressure_cycles;
+    logic [SERVICE_SLOTS-1:0][31:0] snapshot_service_endpoint_id;
+    logic [SERVICE_SLOTS-1:0][31:0] snapshot_service_generation;
+    logic [SERVICE_SLOTS-1:0][2:0] snapshot_service_lifecycle;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_request_records;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_output_beats;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_backpressure_cycles;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_invalidated_records;
+    logic [SERVICE_SLOTS-1:0][2:0] observed_service_lifecycle;
+    logic [SERVICE_SLOTS-1:0][31:0] observed_service_generation;
+    logic [SERVICE_SLOTS-1:0][63:0] service_lifecycle_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] service_generation_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] service_healthy_entries;
+    logic [SERVICE_SLOTS-1:0][63:0] service_fault_entries;
+    logic [SERVICE_SLOTS-1:0] service_lifecycle_change_pending;
+    logic [SERVICE_SLOTS-1:0] service_generation_change_pending;
+    logic [SERVICE_SLOTS-1:0][63:0] effective_service_lifecycle_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] effective_service_generation_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] effective_service_healthy_entries;
+    logic [SERVICE_SLOTS-1:0][63:0] effective_service_fault_entries;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_lifecycle_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_generation_changes;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_healthy_entries;
+    logic [SERVICE_SLOTS-1:0][63:0] snapshot_service_fault_entries;
 
     logic aw_held;
     logic w_held;
@@ -147,6 +174,12 @@ module qshell_control_target #(
         is_response_word = address >= RESPONSE_BASE &&
                            address < RESPONSE_BASE + RESPONSE_BYTES &&
                            address[2:0] == 3'b000;
+    endfunction
+
+    function automatic logic [63:0] saturating_increment(
+        input logic [63:0] value
+    );
+        saturating_increment = &value ? value : value + 1'b1;
     endfunction
 
     function automatic logic command_header_valid;
@@ -280,6 +313,23 @@ module qshell_control_target #(
                         snapshot_route_dequeued_records <= '0;
                         snapshot_route_overflow_attempts <= '0;
                         snapshot_route_backpressure_cycles <= '0;
+                        snapshot_service_endpoint_id <= '0;
+                        snapshot_service_generation <= '0;
+                        snapshot_service_lifecycle <= '0;
+                        snapshot_service_request_records <= '0;
+                        snapshot_service_output_beats <= '0;
+                        snapshot_service_backpressure_cycles <= '0;
+                        snapshot_service_invalidated_records <= '0;
+                        observed_service_lifecycle <= '0;
+                        observed_service_generation <= {SERVICE_SLOTS{32'd1}};
+                        service_lifecycle_changes <= '0;
+                        service_generation_changes <= '0;
+                        service_healthy_entries <= '0;
+                        service_fault_entries <= '0;
+                        snapshot_service_lifecycle_changes <= '0;
+                        snapshot_service_generation_changes <= '0;
+                        snapshot_service_healthy_entries <= '0;
+                        snapshot_service_fault_entries <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -305,6 +355,7 @@ module qshell_control_target #(
         int service_index;
         int free_service_index;
         int route_index;
+        int datapath_service_index;
         begin
             opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
             request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
@@ -313,6 +364,7 @@ module qshell_control_target #(
             service_index = -1;
             free_service_index = -1;
             route_index = -1;
+            datapath_service_index = -1;
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 if (service_state_valid[slot] &&
                     service_endpoint_id[slot] == command_buffer[128 +: 32])
@@ -617,6 +669,25 @@ module qshell_control_target #(
                                 datapath_route_overflow_attempts;
                             snapshot_route_backpressure_cycles <=
                                 datapath_route_backpressure_cycles;
+                            snapshot_service_endpoint_id <= service_endpoint_id;
+                            snapshot_service_generation <= service_generation;
+                            snapshot_service_lifecycle <= service_lifecycle;
+                            snapshot_service_request_records <=
+                                datapath_service_request_records;
+                            snapshot_service_output_beats <=
+                                datapath_service_output_beats;
+                            snapshot_service_backpressure_cycles <=
+                                datapath_service_backpressure_cycles;
+                            snapshot_service_invalidated_records <=
+                                datapath_service_invalidated_records;
+                            snapshot_service_lifecycle_changes <=
+                                effective_service_lifecycle_changes;
+                            snapshot_service_generation_changes <=
+                                effective_service_generation_changes;
+                            snapshot_service_healthy_entries <=
+                                effective_service_healthy_entries;
+                            snapshot_service_fault_entries <=
+                                effective_service_fault_entries;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
@@ -677,6 +748,108 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd37: begin // read_datapath_service
+                        datapath_service_index = command_buffer[
+                            128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
+                        if (body_bytes !=
+                            QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (datapath_service_index < 0 ||
+                                     datapath_service_index >= SERVICE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
+                                         snapshot_service_endpoint_id[datapath_service_index] ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
+                                         snapshot_service_generation[datapath_service_index]) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_SERVICE_SLOT_LSB +: 16] =
+                                datapath_service_index[15:0];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_LIFECYCLE_LSB +: 8] =
+                                {5'd0, snapshot_service_lifecycle[datapath_service_index]};
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_ENDPOINT_ID_LSB +: 32] =
+                                snapshot_service_endpoint_id[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_SERVICE_GENERATION_LSB +: 32] =
+                                snapshot_service_generation[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_RECORDS_LSB +: 64] =
+                                snapshot_service_request_records[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_OUTPUT_BEATS_LSB +: 64] =
+                                snapshot_service_output_beats[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_BACKPRESSURE_CYCLES_LSB +: 64] =
+                                snapshot_service_backpressure_cycles[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_SNAPSHOT_INVALIDATED_RECORDS_LSB +: 64] =
+                                snapshot_service_invalidated_records[datapath_service_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_DATAPATH_SERVICE_SNAPSHOT_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd38: begin // read_datapath_service_health
+                        datapath_service_index = command_buffer[
+                            128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
+                        if (body_bytes !=
+                            QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (datapath_service_index < 0 ||
+                                     datapath_service_index >= SERVICE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
+                                         snapshot_service_endpoint_id[datapath_service_index] ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
+                                         snapshot_service_generation[datapath_service_index]) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_SERVICE_SLOT_LSB +: 16] =
+                                datapath_service_index[15:0];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_LSB +: 8] =
+                                {5'd0, snapshot_service_lifecycle[datapath_service_index]};
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_ENDPOINT_ID_LSB +: 32] =
+                                snapshot_service_endpoint_id[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_SERVICE_GENERATION_LSB +: 32] =
+                                snapshot_service_generation[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_LIFECYCLE_CHANGES_LSB +: 64] =
+                                snapshot_service_lifecycle_changes[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_GENERATION_CHANGES_LSB +: 64] =
+                                snapshot_service_generation_changes[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_HEALTHY_ENTRIES_LSB +: 64] =
+                                snapshot_service_healthy_entries[datapath_service_index];
+                            response_body[QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_FAULT_ENTRIES_LSB +: 64] =
+                                snapshot_service_fault_entries[datapath_service_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_DATAPATH_SERVICE_HEALTH_SNAPSHOT_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -722,7 +895,33 @@ module qshell_control_target #(
             command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
+        service_lifecycle_change_pending = '0;
+        service_generation_change_pending = '0;
+        effective_service_lifecycle_changes = service_lifecycle_changes;
+        effective_service_generation_changes = service_generation_changes;
+        effective_service_healthy_entries = service_healthy_entries;
+        effective_service_fault_entries = service_fault_entries;
         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            service_lifecycle_change_pending[slot] =
+                service_state_valid[slot] &&
+                service_lifecycle[slot] != observed_service_lifecycle[slot];
+            service_generation_change_pending[slot] =
+                service_state_valid[slot] &&
+                service_generation[slot] != observed_service_generation[slot];
+            if (service_lifecycle_change_pending[slot]) begin
+                effective_service_lifecycle_changes[slot] =
+                    saturating_increment(service_lifecycle_changes[slot]);
+                if (service_lifecycle[slot] == SERVICE_HEALTHY)
+                    effective_service_healthy_entries[slot] =
+                        saturating_increment(service_healthy_entries[slot]);
+                if (service_lifecycle[slot] == SERVICE_FAULTY)
+                    effective_service_fault_entries[slot] =
+                        saturating_increment(service_fault_entries[slot]);
+            end
+            if (service_generation_change_pending[slot])
+                effective_service_generation_changes[slot] =
+                    saturating_increment(service_generation_changes[slot]);
+
             service_available[slot] = service_state_valid[slot] &&
                                       service_lifecycle[slot] == SERVICE_HEALTHY &&
                                       !slot_decoupled[slot];
@@ -806,6 +1005,23 @@ module qshell_control_target #(
             snapshot_route_dequeued_records <= '0;
             snapshot_route_overflow_attempts <= '0;
             snapshot_route_backpressure_cycles <= '0;
+            snapshot_service_endpoint_id <= '0;
+            snapshot_service_generation <= '0;
+            snapshot_service_lifecycle <= '0;
+            snapshot_service_request_records <= '0;
+            snapshot_service_output_beats <= '0;
+            snapshot_service_backpressure_cycles <= '0;
+            snapshot_service_invalidated_records <= '0;
+            observed_service_lifecycle <= '0;
+            observed_service_generation <= '0;
+            service_lifecycle_changes <= '0;
+            service_generation_changes <= '0;
+            service_healthy_entries <= '0;
+            service_fault_entries <= '0;
+            snapshot_service_lifecycle_changes <= '0;
+            snapshot_service_generation_changes <= '0;
+            snapshot_service_healthy_entries <= '0;
+            snapshot_service_fault_entries <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;
@@ -823,6 +1039,20 @@ module qshell_control_target #(
 
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 slot_decoupled_d[slot] <= slot_decoupled[slot];
+                if (service_lifecycle_change_pending[slot]) begin
+                    observed_service_lifecycle[slot] <= service_lifecycle[slot];
+                    service_lifecycle_changes[slot] <=
+                        effective_service_lifecycle_changes[slot];
+                    service_healthy_entries[slot] <=
+                        effective_service_healthy_entries[slot];
+                    service_fault_entries[slot] <=
+                        effective_service_fault_entries[slot];
+                end
+                if (service_generation_change_pending[slot]) begin
+                    observed_service_generation[slot] <= service_generation[slot];
+                    service_generation_changes[slot] <=
+                        effective_service_generation_changes[slot];
+                end
                 if (service_state_valid[slot]) begin
                     if (service_generation[slot] == 32'hffff_ffff &&
                         service_lifecycle[slot] == SERVICE_FAULTY) begin
@@ -954,8 +1184,8 @@ module qshell_control_target #(
     end
 
     initial begin
-        if (SERVICE_SLOTS < 1)
-            $fatal(1, "SERVICE_SLOTS must be positive");
+        if (SERVICE_SLOTS < 1 || SERVICE_SLOTS > 65535)
+            $fatal(1, "SERVICE_SLOTS must fit the service snapshot key");
         if (SERVICE_INIT_CYCLES < 1 || SERVICE_INIT_CYCLES > 65535)
             $fatal(1, "SERVICE_INIT_CYCLES must fit in 16 bits");
     end

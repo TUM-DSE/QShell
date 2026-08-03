@@ -175,6 +175,26 @@ int main() {
   bad_service[set_service_state_v1_offset::available] = 2;
   assert(rejects([&] { decode_set_service_state_body(bad_service); }));
 
+  const service_scheduler_policy_body policy{
+      0x101, scheduler_mode::bounded, 4, 3, 65, 100};
+  const auto decoded_policy = decode_service_scheduler_policy_body(
+      encode_service_scheduler_policy_body(policy));
+  assert(decoded_policy.endpoint_id == policy.endpoint_id);
+  assert(decoded_policy.mode == scheduler_mode::bounded);
+  assert(decoded_policy.max_streams == 4);
+  assert(decoded_policy.max_records_per_stream == 3);
+  assert(decoded_policy.max_record_beats == 65);
+  assert(decoded_policy.service_interval_cycles == 100);
+  auto bad_policy = encode_service_scheduler_policy_body(policy);
+  bad_policy[service_scheduler_policy_v1_offset::reserved] = 1;
+  assert(rejects([&] { decode_service_scheduler_policy_body(bad_policy); }));
+  const service_scheduler_policy_body invalid_exclusive{
+      0x101, scheduler_mode::exclusive, 2, 1, 1, 1};
+  assert(rejects([&] {
+    decode_service_scheduler_policy_body(
+        encode_service_scheduler_policy_body(invalid_exclusive));
+  }));
+
   error_payload error{error_code::sequence_mismatch,
                       error_scope::abort_round,
                       record_class::syndrome,

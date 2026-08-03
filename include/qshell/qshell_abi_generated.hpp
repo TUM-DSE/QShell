@@ -24,10 +24,17 @@ enum class control_opcode : std::uint16_t {
   read_route = 4,
   set_service_state = 16,
   read_service_state = 17,
+  configure_service_scheduler = 18,
+  read_service_scheduler = 19,
   snapshot_counters = 32,
   get_control_status = 33,
   set_quiesce = 34,
   reset_epoch = 255,
+};
+
+enum class scheduler_mode : std::uint8_t {
+  exclusive = 0,
+  bounded = 1,
 };
 
 enum class error_scope : std::uint8_t {
@@ -151,6 +158,22 @@ inline constexpr std::size_t read_service_state_v1_bytes = 4;
 namespace read_service_state_v1_offset {
 inline constexpr std::size_t endpoint_id = 0;
 } // namespace read_service_state_v1_offset
+
+inline constexpr std::size_t service_scheduler_policy_v1_bytes = 24;
+namespace service_scheduler_policy_v1_offset {
+inline constexpr std::size_t endpoint_id = 0;
+inline constexpr std::size_t mode = 4;
+inline constexpr std::size_t reserved = 5;
+inline constexpr std::size_t max_streams = 8;
+inline constexpr std::size_t max_records_per_stream = 12;
+inline constexpr std::size_t max_record_beats = 16;
+inline constexpr std::size_t service_interval_cycles = 20;
+} // namespace service_scheduler_policy_v1_offset
+
+inline constexpr std::size_t read_service_scheduler_v1_bytes = 4;
+namespace read_service_scheduler_v1_offset {
+inline constexpr std::size_t endpoint_id = 0;
+} // namespace read_service_scheduler_v1_offset
 
 inline constexpr std::size_t set_quiesce_v1_bytes = 8;
 namespace set_quiesce_v1_offset {

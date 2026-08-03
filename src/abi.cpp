@@ -398,6 +398,65 @@ decode_set_service_state_body(const std::vector<std::uint8_t> &body) {
   };
 }
 
+std::vector<std::uint8_t> encode_service_scheduler_policy_body(
+    const service_scheduler_policy_body &value) {
+  std::vector<std::uint8_t> result;
+  result.reserve(service_scheduler_policy_v1_bytes);
+  append_u32(result, value.endpoint_id);
+  result.push_back(static_cast<std::uint8_t>(value.mode));
+  result.insert(result.end(), 3, 0);
+  append_u32(result, value.max_streams);
+  append_u32(result, value.max_records_per_stream);
+  append_u32(result, value.max_record_beats);
+  append_u32(result, value.service_interval_cycles);
+  return result;
+}
+
+service_scheduler_policy_body
+decode_service_scheduler_policy_body(const std::vector<std::uint8_t> &body) {
+  const auto mode = body.size() == service_scheduler_policy_v1_bytes
+                        ? body[service_scheduler_policy_v1_offset::mode]
+                        : 0xff;
+  const auto max_streams =
+      body.size() == service_scheduler_policy_v1_bytes
+          ? read_le<std::uint32_t>(
+                body.data(), service_scheduler_policy_v1_offset::max_streams)
+          : 0;
+  if (body.size() != service_scheduler_policy_v1_bytes ||
+      mode > static_cast<std::uint8_t>(scheduler_mode::bounded) ||
+      body[service_scheduler_policy_v1_offset::reserved] != 0 ||
+      body[service_scheduler_policy_v1_offset::reserved + 1] != 0 ||
+      body[service_scheduler_policy_v1_offset::reserved + 2] != 0 ||
+      max_streams == 0 ||
+      read_le<std::uint32_t>(
+          body.data(),
+          service_scheduler_policy_v1_offset::max_records_per_stream) == 0 ||
+      read_le<std::uint32_t>(
+          body.data(), service_scheduler_policy_v1_offset::max_record_beats) ==
+          0 ||
+      read_le<std::uint32_t>(
+          body.data(),
+          service_scheduler_policy_v1_offset::service_interval_cycles) == 0 ||
+      (mode == static_cast<std::uint8_t>(scheduler_mode::exclusive) &&
+       max_streams != 1)) {
+    throw codec_error("QShell service-scheduler policy body is malformed");
+  }
+  return {
+      read_le<std::uint32_t>(body.data(),
+                             service_scheduler_policy_v1_offset::endpoint_id),
+      static_cast<scheduler_mode>(mode),
+      max_streams,
+      read_le<std::uint32_t>(
+          body.data(),
+          service_scheduler_policy_v1_offset::max_records_per_stream),
+      read_le<std::uint32_t>(
+          body.data(), service_scheduler_policy_v1_offset::max_record_beats),
+      read_le<std::uint32_t>(
+          body.data(),
+          service_scheduler_policy_v1_offset::service_interval_cycles),
+  };
+}
+
 std::vector<std::uint8_t> encode_error_payload(const error_payload &value) {
   std::vector<std::uint8_t> result;
   result.reserve(error_payload_bytes);

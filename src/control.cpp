@@ -194,8 +194,8 @@ control_client::execute(abi_v2::control_opcode opcode,
 
   if (result != control_result::success) {
     std::ostringstream message;
-    message << "QShell control command failed with result "
-            << static_cast<std::uint16_t>(result);
+    message << "QShell control opcode " << static_cast<std::uint16_t>(opcode)
+            << " failed with result " << static_cast<std::uint16_t>(result);
     throw control_error(result, message.str());
   }
   return body_result;
@@ -242,6 +242,22 @@ control_client::read_service_state(std::uint32_t endpoint_id) {
   append_u32(body, endpoint_id);
   return abi_v2::decode_set_service_state_body(
       execute(abi_v2::control_opcode::read_service_state, body));
+}
+
+abi_v2::service_scheduler_policy_body
+control_client::configure_service_scheduler(
+    const abi_v2::service_scheduler_policy_body &policy) {
+  return abi_v2::decode_service_scheduler_policy_body(
+      execute(abi_v2::control_opcode::configure_service_scheduler,
+              abi_v2::encode_service_scheduler_policy_body(policy)));
+}
+
+abi_v2::service_scheduler_policy_body
+control_client::read_service_scheduler(std::uint32_t endpoint_id) {
+  std::vector<std::uint8_t> body;
+  append_u32(body, endpoint_id);
+  return abi_v2::decode_service_scheduler_policy_body(
+      execute(abi_v2::control_opcode::read_service_scheduler, body));
 }
 
 counter_snapshot control_client::snapshot_counters() {

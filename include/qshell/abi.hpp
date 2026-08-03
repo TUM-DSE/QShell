@@ -111,6 +111,15 @@ struct set_service_state_body {
   bool quarantined = false;
 };
 
+struct service_scheduler_policy_body {
+  std::uint32_t endpoint_id = 0;
+  scheduler_mode mode = scheduler_mode::exclusive;
+  std::uint32_t max_streams = 1;
+  std::uint32_t max_records_per_stream = 1;
+  std::uint32_t max_record_beats = 1;
+  std::uint32_t service_interval_cycles = 1;
+};
+
 std::vector<std::uint8_t>
 encode_install_route_body(const install_route_body &value);
 install_route_body
@@ -126,6 +135,10 @@ std::vector<std::uint8_t>
 encode_set_service_state_body(const set_service_state_body &value);
 set_service_state_body
 decode_set_service_state_body(const std::vector<std::uint8_t> &body);
+std::vector<std::uint8_t> encode_service_scheduler_policy_body(
+    const service_scheduler_policy_body &value);
+service_scheduler_policy_body
+decode_service_scheduler_policy_body(const std::vector<std::uint8_t> &body);
 
 struct error_payload {
   error_code code = error_code::malformed_record;

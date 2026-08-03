@@ -15,6 +15,12 @@ module qshell_control_target #(
     output logic [SERVICE_SLOTS-1:0] service_quarantined,
     output logic [SERVICE_SLOTS-1:0][31:0] service_generation,
     output logic [SERVICE_SLOTS-1:0][2:0] service_lifecycle,
+    output logic [SERVICE_SLOTS-1:0] service_scheduler_configured,
+    output logic [SERVICE_SLOTS-1:0] service_scheduler_shared,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_streams,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_records,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_record_beats,
+    output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles,
     output logic quiesced,
     output logic [31:0] reset_generation,
     input logic aclk,
@@ -225,6 +231,12 @@ module qshell_control_target #(
                             service_desired_quarantined[slot] <= 1'b0;
                             service_generation[slot] <= 32'd1;
                             service_lifecycle[slot] <= SERVICE_EMPTY;
+                            service_scheduler_configured[slot] <= 1'b0;
+                            service_scheduler_shared[slot] <= 1'b0;
+                            service_scheduler_max_streams[slot] <= 32'd1;
+                            service_scheduler_max_records[slot] <= 32'd1;
+                            service_scheduler_max_record_beats[slot] <= 32'd1;
+                            service_scheduler_interval_cycles[slot] <= 32'd1;
                             service_init_count[slot] <= '0;
                         end
                         quiesced <= 1'b0;
@@ -345,6 +357,12 @@ module qshell_control_target #(
                                 service_state_valid[service_index] <= 1'b1;
                                 service_endpoint_id[service_index] <= command_buffer[128 +: 32];
                                 service_generation[service_index] <= 32'd1;
+                                service_scheduler_configured[service_index] <= 1'b0;
+                                service_scheduler_shared[service_index] <= 1'b0;
+                                service_scheduler_max_streams[service_index] <= 32'd1;
+                                service_scheduler_max_records[service_index] <= 32'd1;
+                                service_scheduler_max_record_beats[service_index] <= 32'd1;
+                                service_scheduler_interval_cycles[service_index] <= 32'd1;
                             end else if (service_desired_available[service_index] !=
                                          command_buffer[128 + 32] ||
                                          service_desired_quarantined[service_index] !=
@@ -388,6 +406,95 @@ module qshell_control_target #(
                                 service_desired_quarantined[service_index]};
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd18: begin // configure_service_scheduler
+                        if (body_bytes != QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] >
+                                QSHELL_V2_SCHEDULER_MODE_BOUNDED ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_RESERVED_LSB +: 24] != 24'd0 ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] == 32'd0 ||
+                            (command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] ==
+                                 QSHELL_V2_SCHEDULER_MODE_EXCLUSIVE &&
+                             command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] != 32'd1)) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                        end else if (service_index == -1) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
+                        end else if (service_desired_available[service_index] ||
+                                     route_config.table_nonempty) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else if ((!service_scheduler_configured[service_index] ||
+                                      service_scheduler_shared[service_index] !=
+                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB] ||
+                                      service_scheduler_max_streams[service_index] !=
+                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] ||
+                                      service_scheduler_max_records[service_index] !=
+                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
+                                      service_scheduler_max_record_beats[service_index] !=
+                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] ||
+                                      service_scheduler_interval_cycles[service_index] !=
+                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32]) &&
+                                     service_generation[service_index] == 32'hffff_ffff) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else begin
+                            if (!service_scheduler_configured[service_index] ||
+                                service_scheduler_shared[service_index] !=
+                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB] ||
+                                service_scheduler_max_streams[service_index] !=
+                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] ||
+                                service_scheduler_max_records[service_index] !=
+                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
+                                service_scheduler_max_record_beats[service_index] !=
+                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] ||
+                                service_scheduler_interval_cycles[service_index] !=
+                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32])
+                                service_generation[service_index] <=
+                                    service_generation[service_index] + 1'b1;
+                            service_scheduler_configured[service_index] <= 1'b1;
+                            service_scheduler_shared[service_index] <=
+                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB];
+                            service_scheduler_max_streams[service_index] <=
+                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32];
+                            service_scheduler_max_records[service_index] <=
+                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32];
+                            service_scheduler_max_record_beats[service_index] <=
+                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32];
+                            service_scheduler_interval_cycles[service_index] <=
+                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32];
+                            response_body[0 +: 192] = command_buffer[128 +: 192];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES,
+                                            response_body, 1'b0);
+                        end
+                    end
+
+                    16'd19: begin // read_service_scheduler
+                        key = command_buffer[128 +: 32];
+                        if (body_bytes != QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES || key == 32'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                        end else if (service_index == -1) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] =
+                                service_endpoint_id[service_index];
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
+                                {7'd0, service_scheduler_shared[service_index]};
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] =
+                                service_scheduler_max_streams[service_index];
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                                service_scheduler_max_records[service_index];
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] =
+                                service_scheduler_max_record_beats[service_index];
+                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                                service_scheduler_interval_cycles[service_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -540,6 +647,12 @@ module qshell_control_target #(
             service_desired_quarantined <= '0;
             service_generation <= '0;
             service_lifecycle <= '0;
+            service_scheduler_configured <= '0;
+            service_scheduler_shared <= '0;
+            service_scheduler_max_streams <= '0;
+            service_scheduler_max_records <= '0;
+            service_scheduler_max_record_beats <= '0;
+            service_scheduler_interval_cycles <= '0;
             slot_decoupled_d <= '0;
             service_init_count <= '0;
             quiesced <= 1'b0;

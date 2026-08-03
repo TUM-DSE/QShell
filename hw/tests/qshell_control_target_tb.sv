@@ -330,13 +330,54 @@ module tb;
         if (value[5] || value[1:0] != 2'd0)
             $fatal(1, "interrupted command became visible");
 
-        // Make the decoder service available before admitting a route.
+        // Bind an unavailable decoder, install explicit bounded scheduling
+        // policy, and verify typed readback before making the slot healthy.
         initialize_command(16'd16, 32'h10, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        command[128 +: 32] = 32'h30;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        acknowledge(32'h10, 2'b00);
+
+        initialize_command(16'd18, 32'h20,
+                           QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
+            QSHELL_V2_SCHEDULER_MODE_BOUNDED;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd4;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd100;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 40 ||
+            !dut.service_scheduler_configured[0] ||
+            !dut.service_scheduler_shared[0] ||
+            dut.service_generation[0] != 2)
+            $fatal(1, "scheduler policy was not committed atomically");
+        acknowledge(32'h20, 2'b00);
+
+        initialize_command(16'd19, 32'h21,
+                           QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES);
+        command[128 +: 32] = 32'h30;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES);
+        read_response();
+        if (response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] !=
+                QSHELL_V2_SCHEDULER_MODE_BOUNDED ||
+            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] != 32'd2 ||
+            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] != 32'd4 ||
+            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] != 32'd65 ||
+            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] != 32'd100)
+            $fatal(1, "scheduler policy readback mismatch");
+        acknowledge(32'h21, 2'b00);
+
+        initialize_command(16'd16, 32'h22, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
         command[128 +: 32] = 32'h30;
         command[160 +: 8] = 8'd1;
         stage_command(command);
         submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
-        acknowledge(32'h10, 2'b00);
+        acknowledge(32'h22, 2'b00);
 
         // Install one complete route atomically.
         initialize_command(16'd1, 32'h11, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
@@ -482,6 +523,24 @@ module tb;
             $fatal(1, "different service key did not conflict");
         acknowledge(32'h16, 2'b00);
 
+        // Policy cannot change while the service is requested available or
+        // while routes remain installed.
+        initialize_command(16'd18, 32'h23,
+                           QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
+            QSHELL_V2_SCHEDULER_MODE_EXCLUSIVE;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
+        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd65;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6 || !dut.service_scheduler_shared[0])
+            $fatal(1, "live scheduler policy change did not fail closed");
+        acknowledge(32'h23, 2'b00);
+
         // Quiesce and coherent typed status are independent of stream flow.
         initialize_command(16'd34, 32'h17, QSHELL_V2_SET_QUIESCE_V1_BYTES);
         command[128 +: 8] = 8'd1;
@@ -534,8 +593,10 @@ module tb;
             $fatal(1, "reset response generation mismatch");
         acknowledge(32'h1b, 2'b00);
         read64(64'h010, 2'b00, value);
-        if (value[6:3] != 4'd0 || value[63:32] != 32'd1)
-            $fatal(1, "reset did not clear state or advance generation");
+        if (value[6:3] != 4'd0 || value[63:32] != 32'd1 ||
+            dut.service_scheduler_configured != '0 ||
+            dut.service_scheduler_shared != '0)
+            $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)
             $fatal(1, "reset did not clear staged command state");

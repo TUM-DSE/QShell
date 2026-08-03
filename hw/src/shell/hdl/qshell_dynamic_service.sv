@@ -21,6 +21,12 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] service_quarantined;
     logic [N_REGIONS-1:0][31:0] service_generation;
     logic [N_REGIONS-1:0][2:0] service_lifecycle;
+    logic [N_REGIONS-1:0] service_scheduler_configured;
+    logic [N_REGIONS-1:0] service_scheduler_shared;
+    logic [N_REGIONS-1:0][31:0] service_scheduler_max_streams;
+    logic [N_REGIONS-1:0][31:0] service_scheduler_max_records;
+    logic [N_REGIONS-1:0][31:0] service_scheduler_max_record_beats;
+    logic [N_REGIONS-1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
     logic [31:0] reset_generation;
 
@@ -122,6 +128,12 @@ module qshell_dynamic_service (
         .service_quarantined(service_quarantined),
         .service_generation(service_generation),
         .service_lifecycle(service_lifecycle),
+        .service_scheduler_configured(service_scheduler_configured),
+        .service_scheduler_shared(service_scheduler_shared),
+        .service_scheduler_max_streams(service_scheduler_max_streams),
+        .service_scheduler_max_records(service_scheduler_max_records),
+        .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
+        .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
         .aclk(aclk),

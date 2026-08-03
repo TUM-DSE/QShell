@@ -48,10 +48,16 @@
     "read_route": 4,
     "set_service_state": 16,
     "read_service_state": 17,
+    "configure_service_scheduler": 18,
+    "read_service_scheduler": 19,
     "snapshot_counters": 32,
     "get_control_status": 33,
     "set_quiesce": 34,
     "reset_epoch": 255
+  },
+  "scheduler_modes": {
+    "exclusive": 0,
+    "bounded": 1
   },
   "error_scopes": {
     "drop_record": 1,
@@ -146,6 +152,24 @@
       ]
     },
     "read_service_state_v1": {
+      "bytes": 4,
+      "fields": [
+        {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "service_scheduler_policy_v1": {
+      "bytes": 24,
+      "fields": [
+        {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "mode", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 5, "bytes": 3, "kind": "bytes"},
+        {"name": "max_streams", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "max_records_per_stream", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "max_record_beats", "offset": 16, "bytes": 4, "kind": "u32"},
+        {"name": "service_interval_cycles", "offset": 20, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "read_service_scheduler_v1": {
       "bytes": 4,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}

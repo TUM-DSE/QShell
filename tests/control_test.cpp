@@ -51,6 +51,8 @@ private:
   std::array<std::uint8_t, qshell::control_response_bytes> response_{};
   std::optional<qshell::abi_v2::install_route_body> route_;
   std::optional<qshell::abi_v2::set_service_state_body> service_state_;
+  std::optional<qshell::abi_v2::service_scheduler_policy_body>
+      scheduler_policy_;
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
   std::uint32_t snapshot_generation_ = 0;
@@ -250,6 +252,36 @@ private:
       }
       break;
     }
+    case opcode::configure_service_scheduler: {
+      const auto requested =
+          qshell::abi_v2::decode_service_scheduler_policy_body(body);
+      if (!service_state_ ||
+          service_state_->endpoint_id != requested.endpoint_id) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        scheduler_policy_ = requested;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_service_scheduler_policy_body(
+                    *scheduler_policy_));
+      }
+      break;
+    }
+    case opcode::read_service_scheduler: {
+      const auto endpoint = read_u32(body, 0);
+      if (!scheduler_policy_ || scheduler_policy_->endpoint_id != endpoint) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        ++readbacks_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success,
+                qshell::abi_v2::encode_service_scheduler_policy_body(
+                    *scheduler_policy_));
+      }
+      break;
+    }
     case opcode::snapshot_counters: {
       ++snapshot_generation_;
       ++readbacks_;
@@ -285,6 +317,7 @@ private:
     case opcode::reset_epoch: {
       route_.reset();
       service_state_.reset();
+      scheduler_policy_.reset();
       quiesced_ = false;
       ++reset_generation_;
       std::vector<std::uint8_t> result;
@@ -328,9 +361,19 @@ int main() {
          route.decoder_endpoint_id);
 
   qshell::abi_v2::set_service_state_body service{0x30, true, false};
-  assert(client.set_service_state(service).available);
-  assert(client.read_service_state(service.endpoint_id).endpoint_id ==
-         service.endpoint_id);
+  const auto committed_service = client.set_service_state(service);
+  assert(committed_service.available);
+  const auto read_service = client.read_service_state(service.endpoint_id);
+  assert(read_service.endpoint_id == service.endpoint_id);
+  const qshell::abi_v2::service_scheduler_policy_body policy{
+      0x30, qshell::abi_v2::scheduler_mode::bounded, 2, 3, 65, 100};
+  const auto configured_policy = client.configure_service_scheduler(policy);
+  assert(configured_policy.max_streams == 2);
+  const auto read_policy = client.read_service_scheduler(policy.endpoint_id);
+  assert(read_policy.mode == qshell::abi_v2::scheduler_mode::bounded);
+  assert(read_policy.max_records_per_stream == 3);
+  assert(read_policy.max_record_beats == 65);
+  assert(read_policy.service_interval_cycles == 100);
 
   assert(client.set_quiesced(true));
   const auto status = client.status();

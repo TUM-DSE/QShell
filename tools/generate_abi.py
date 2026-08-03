@@ -35,6 +35,7 @@ def validate_spec(spec):
         "flags",
         "schemas",
         "control_opcodes",
+        "scheduler_modes",
         "error_scopes",
         "error_codes",
     ):
@@ -115,6 +116,7 @@ def generate_cpp_abi(spec):
     for group, enum_name, ctype in [
         ("record_classes", "record_class", "std::uint8_t"),
         ("control_opcodes", "control_opcode", "std::uint16_t"),
+        ("scheduler_modes", "scheduler_mode", "std::uint8_t"),
         ("error_scopes", "error_scope", "std::uint8_t"),
         ("error_codes", "error_code", "std::uint16_t"),
     ]:
@@ -181,6 +183,10 @@ def generate_sv_abi(spec):
     for name, value in spec["schemas"].items():
         lines.append(
             f"localparam logic [31:0] QSHELL_V2_SCHEMA_{upper(name)} = 32'h{value:08x};"
+        )
+    for name, value in spec["scheduler_modes"].items():
+        lines.append(
+            f"localparam logic [7:0] QSHELL_V2_SCHEDULER_MODE_{upper(name)} = 8'h{value:02x};"
         )
     for name, value in spec["error_codes"].items():
         lines.append(

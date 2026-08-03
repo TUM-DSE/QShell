@@ -107,6 +107,10 @@ public:
   abi_v2::set_service_state_body
   set_service_state(const abi_v2::set_service_state_body &state);
   abi_v2::set_service_state_body read_service_state(std::uint32_t endpoint_id);
+  abi_v2::service_scheduler_policy_body configure_service_scheduler(
+      const abi_v2::service_scheduler_policy_body &policy);
+  abi_v2::service_scheduler_policy_body
+  read_service_scheduler(std::uint32_t endpoint_id);
 
   counter_snapshot snapshot_counters();
   control_status status();

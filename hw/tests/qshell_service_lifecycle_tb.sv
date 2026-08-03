@@ -26,6 +26,12 @@ module tb;
     logic [1:0] service_quarantined;
     logic [1:0][31:0] service_generation;
     logic [1:0][2:0] service_lifecycle;
+    logic [1:0] service_scheduler_configured;
+    logic [1:0] service_scheduler_shared;
+    logic [1:0][31:0] service_scheduler_max_streams;
+    logic [1:0][31:0] service_scheduler_max_records;
+    logic [1:0][31:0] service_scheduler_max_record_beats;
+    logic [1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
     logic [31:0] reset_generation;
     logic route_response_pending;
@@ -45,6 +51,12 @@ module tb;
         .service_quarantined(service_quarantined),
         .service_generation(service_generation),
         .service_lifecycle(service_lifecycle),
+        .service_scheduler_configured(service_scheduler_configured),
+        .service_scheduler_shared(service_scheduler_shared),
+        .service_scheduler_max_streams(service_scheduler_max_streams),
+        .service_scheduler_max_records(service_scheduler_max_records),
+        .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
+        .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
         .aclk(aclk),

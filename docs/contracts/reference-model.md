@@ -8,7 +8,7 @@ A service endpoint is usable only when it is registered, available, not quaranti
 
 Each route capability owns a FIFO of complete records. A service schedules the heads of eligible route FIFOs with deterministic record round robin, preserves order within each route/context, and never interleaves beats from different records. The scheduler cursor advances only after choosing a complete record. A queued record retains the decoder endpoint stamped when it was admitted, so later route changes cannot reorder it onto a new endpoint.
 
-For admitted streams `n`, records per stream `q`, maximum record beats `b`, conservative service interval `p`, and fixed scheduler latency `L`, `queue_delay_cycles` returns `(n*q - 1) * max(b,p) + L` with checked arithmetic. Zero or overflowing bounds are rejected rather than silently weakening admission.
+For admitted streams `n`, records per stream `q`, maximum record beats `b`, conservative service interval `p`, and fixed scheduler latency `L`, `queue_delay_cycles` returns `(n*q - 1) * max(b,p) + L` with checked arithmetic. The current implementation exports a conservative shared-path `L = 2` shell cycles and exclusive-bypass latency `0` through `shared_scheduler_latency_cycles` and `exclusive_scheduler_latency_cycles`. The dispatcher rejects records exceeding the installed `b`, so the timing input is enforceable rather than descriptive. Zero or overflowing bounds are rejected rather than silently weakening admission.
 
 ## Route state
 

@@ -174,6 +174,7 @@ module qshell_dynamic_service (
         .service_scheduler_shared(service_scheduler_shared),
         .service_scheduler_max_streams(service_scheduler_max_streams),
         .service_scheduler_max_records(service_scheduler_max_records),
+        .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
         .route_occupancy(scheduler_route_occupancy),
         .scheduler_route_enabled(scheduler_route_enabled),
         .scheduler_route_queue_limit(scheduler_route_queue_limit),

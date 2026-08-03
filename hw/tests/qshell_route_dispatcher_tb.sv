@@ -52,6 +52,7 @@ module tb;
     logic service_scheduler_shared;
     logic [31:0] service_scheduler_max_streams;
     logic [31:0] service_scheduler_max_records;
+    logic [31:0] service_scheduler_max_record_beats;
     logic [3:0][31:0] route_occupancy;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
@@ -344,6 +345,7 @@ module tb;
         service_scheduler_shared = 1'b1;
         service_scheduler_max_streams = 32'd4;
         service_scheduler_max_records = 32'd8;
+        service_scheduler_max_record_beats = 32'd4;
         route_occupancy = '0;
         quiesced = 1'b0;
         configuration_safe = 1'b1;
@@ -395,11 +397,18 @@ module tb;
         expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
         route_occupancy[0] = 32'd0;
 
-        // A complete two-beat record is retained until framing is validated.
+        // The installed timing-model beat bound is enforced before capture.
         first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
                                 QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
                                 5, 0, 0, 0, 80);
         continuation = 512'h8877_6655_4433_2211;
+        service_scheduler_max_record_beats = 32'd1;
+        send_beat(first, '1, 1'b0);
+        expect_error(QSHELL_V2_ERROR_INVALID_LENGTH, 32'h100);
+        send_beat(continuation, '1, 1'b1);
+        service_scheduler_max_record_beats = 32'd4;
+
+        // A complete two-beat record is retained until framing is validated.
         send_beat(first, '1, 1'b0);
         repeat (3) begin
             @(posedge aclk);
@@ -497,10 +506,26 @@ module tb;
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);
 
-        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd6 ||
+        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd7 ||
             route_commits != 64'd1)
             $fatal(1, "counter mismatch: accepted=%0d rejected=%0d commits=%0d",
                    ingress_accepted, ingress_rejected, route_commits);
+
+        // Explicit exclusive policy admits exactly one route.
+        service_scheduler_shared = 1'b0;
+        service_scheduler_max_streams = 32'd1;
+        install_route(32'h400, 32'h14, 32'h24, 32'h30, 32'd0, 32'd1);
+        clear_config_fields();
+        cfg_capability_id = 32'h500;
+        cfg_context_id = 32'h15;
+        cfg_source_endpoint_id = 32'h25;
+        cfg_decoder_endpoint_id = 32'h30;
+        cfg_correction_endpoint_id = 32'h50;
+        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
+        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_initial_route_version = 1;
+        cfg_queue_limit_records = 8;
+        transact_config(CFG_INSTALL, 16'd6);
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

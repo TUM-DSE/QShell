@@ -95,6 +95,7 @@ module qshell_route_dispatcher_model_top (
         .service_scheduler_shared(1'b1),
         .service_scheduler_max_streams(32'd4),
         .service_scheduler_max_records(32'd8),
+        .service_scheduler_max_record_beats(32'd4),
         .route_occupancy('0),
         .scheduler_route_enabled(),
         .scheduler_route_queue_limit(),

@@ -17,6 +17,7 @@ using qshell::model::queue_policy;
 using qshell::model::reference_model;
 using qshell::model::route_install;
 using qshell::model::service_state;
+using qshell::model::shared_scheduler_latency_cycles;
 
 record syndrome(std::uint32_t round, std::uint32_t sequence, bool end = false) {
   record value;
@@ -217,7 +218,8 @@ int main() {
     assert(!model.install_route(route_b));
   }
 
-  assert(queue_delay_cycles(2, 3, 4, 10, 2) == 52);
+  assert(queue_delay_cycles(2, 3, 4, 10, shared_scheduler_latency_cycles) ==
+         52);
   bool invalid_bound = false;
   try {
     (void)queue_delay_cycles(0, 1, 1, 1, 0);

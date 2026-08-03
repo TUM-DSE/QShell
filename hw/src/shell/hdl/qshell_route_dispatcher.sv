@@ -26,6 +26,7 @@ module qshell_route_dispatcher #(
     input  logic [SERVICE_SLOTS-1:0]       service_scheduler_shared,
     input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_streams,
     input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_records,
+    input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_record_beats,
     input  logic [ROUTE_SLOTS-1:0][31:0]   route_occupancy,
     output logic [ROUTE_SLOTS-1:0]         scheduler_route_enabled,
     output logic [ROUTE_SLOTS-1:0][31:0]   scheduler_route_queue_limit,
@@ -152,7 +153,10 @@ module qshell_route_dispatcher #(
     logic active_service_available;
     logic active_service_quarantined;
     logic [31:0] active_service_generation;
+    logic active_service_scheduler_configured;
+    logic [31:0] active_service_max_record_beats;
     logic [31:0] active_service_slot;
+    logic [31:0] first_total_beats;
 
     qshell_record_first_beat inst_first_beat_checker (
         .data(s_tdata),
@@ -304,7 +308,11 @@ module qshell_route_dispatcher #(
         active_service_available = 1'b0;
         active_service_quarantined = 1'b0;
         active_service_generation = '0;
+        active_service_scheduler_configured = 1'b0;
+        active_service_max_record_beats = '0;
         active_service_slot = '0;
+        first_total_beats = first_payload_bytes <= 16 ? 32'd1 :
+                            32'd2 + (first_payload_bytes - 17) / 64;
         if (lookup_found) begin
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 if (!active_service_found && service_state_valid[slot] &&
@@ -313,6 +321,10 @@ module qshell_route_dispatcher #(
                     active_service_available = service_available[slot];
                     active_service_quarantined = service_quarantined[slot];
                     active_service_generation = service_generation[slot];
+                    active_service_scheduler_configured =
+                        service_scheduler_configured[slot];
+                    active_service_max_record_beats =
+                        service_scheduler_max_record_beats[slot];
                     active_service_slot = slot;
                 end
             end
@@ -368,6 +380,11 @@ module qshell_route_dispatcher #(
         end else if (active_service_quarantined) begin
             semantic_error_code = QSHELL_V2_ERROR_SERVICE_QUARANTINED;
             semantic_observed = route_active_endpoint[lookup_index];
+        end else if (active_service_scheduler_configured &&
+                     first_total_beats > active_service_max_record_beats) begin
+            semantic_error_code = QSHELL_V2_ERROR_INVALID_LENGTH;
+            semantic_observed = first_total_beats;
+            semantic_expected = active_service_max_record_beats;
         end else if (service_scheduler_shared[active_service_slot] &&
                      (route_occupancy[lookup_index] >= QUEUE_DEPTH ||
                       route_occupancy[lookup_index] >=

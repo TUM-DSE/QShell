@@ -12,6 +12,9 @@ namespace qshell::model {
 
 enum class queue_policy { exclusive, bounded };
 
+inline constexpr std::size_t shared_scheduler_latency_cycles = 2;
+inline constexpr std::size_t exclusive_scheduler_latency_cycles = 0;
+
 struct service_state {
   std::uint32_t endpoint_id = 0;
   std::size_t queue_limit_records = 1;

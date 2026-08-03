@@ -227,6 +227,66 @@ module tb;
         end
     endtask
 
+    task automatic enqueue_routed_record(
+        input logic [31:0] capability,
+        input logic [31:0] context_id,
+        input logic [31:0] source_endpoint,
+        input logic [31:0] round_id,
+        input logic [31:0] record_sequence,
+        input logic [15:0] flags,
+        input logic [31:0] expected_version,
+        output logic [511:0] expected_data
+    );
+        logic [511:0] record_data;
+        begin
+            record_data = '0;
+            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
+            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
+            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
+            record_data[QSHELL_V2_FLAGS_LSB +: 16] = flags;
+            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
+            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
+            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            record_data[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
+            expected_data = record_data;
+            expected_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            expected_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = record_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+        end
+    endtask
+
+    task automatic receive_scheduled_record(input logic [511:0] expected_data);
+        begin
+            while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+            repeat (2) begin
+                @(posedge aclk);
+                if (!axis_host_in_user[0].tvalid ||
+                    axis_host_in_user[0].tdata !== expected_data)
+                    $fatal(1, "scheduled record changed under backpressure");
+            end
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b1;
+            if (axis_host_in_user[0].tdata !== expected_data ||
+                axis_host_in_user[0].tkeep !== 64'h0000_ffff_ffff_ffff ||
+                !axis_host_in_user[0].tlast)
+                $fatal(1, "scheduled record mismatch");
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b0;
+        end
+    endtask
+
     task automatic send_valid_correction(
         input logic [31:0] round_id,
         input logic [31:0] route_version
@@ -283,6 +343,11 @@ module tb;
     endtask
 
     initial begin
+        logic [511:0] shared_a0;
+        logic [511:0] shared_b0;
+        logic [511:0] shared_a1;
+        logic [511:0] quiesced_record;
+
         control.araddr = '0;
         control.arprot = '0;
         control.arqos = '0;
@@ -423,6 +488,47 @@ module tb;
             $fatal(1, "mismatched acknowledgement released response");
         acknowledge(32'h11, 2'b00);
 
+        // Admit a second context to the bounded shared service, enqueue both
+        // routes while the region is backpressured, and observe record-round-
+        // robin service with per-route ordering at the physical boundary.
+        initialize_command(16'd1, 32'h24, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = 32'h11;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h21;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h41;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd3;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0)
+            $fatal(1, "second bounded route was not admitted");
+        acknowledge(32'h24, 2'b00);
+
+        enqueue_routed_record(32'hcafe, 32'h10, 32'h20, 32'd5, 32'd0,
+                              16'd0, 32'd7, shared_a0);
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd0,
+                              16'd0, 32'd3, shared_b0);
+        enqueue_routed_record(32'hcafe, 32'h10, 32'h20, 32'd5, 32'd1,
+                              16'd0, 32'd7, shared_a1);
+        for (int timeout = 0;
+             dut.scheduler_route_occupancy[0] != 2 ||
+             dut.scheduler_route_occupancy[1] != 1; timeout++) begin
+            if (timeout > 32)
+                $fatal(1, "integrated scheduler occupancy mismatch: route0=%0d route1=%0d",
+                       dut.scheduler_route_occupancy[0],
+                       dut.scheduler_route_occupancy[1]);
+            @(posedge aclk);
+        end
+        receive_scheduled_record(shared_a0);
+        receive_scheduled_record(shared_b0);
+        receive_scheduled_record(shared_a1);
+
         // Readback uses a separate typed command and returns the exact object.
         initialize_command(16'd4, 32'h12, QSHELL_V2_READ_ROUTE_V1_BYTES);
         command[128 +: 32] = 32'hcafe;
@@ -437,7 +543,7 @@ module tb;
         acknowledge(32'h12, 2'b00);
 
         // Route traffic through the configured table and stage the next owner.
-        send_routed_record(32'd5, 32'd0, 16'd0, 32'h30, 32'd7);
+        send_routed_record(32'd5, 32'd2, 16'd0, 32'h30, 32'd7);
         initialize_command(16'd2, 32'h1c, QSHELL_V2_STAGE_ROUTE_V1_BYTES);
         command[128 + QSHELL_V2_STAGE_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
         command[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
@@ -451,11 +557,11 @@ module tb;
                 acknowledge(32'h1c, 2'b00);
             end
             begin
-                send_routed_record(32'd5, 32'd1, 16'd0, 32'h30, 32'd7);
+                send_routed_record(32'd5, 32'd3, 16'd0, 32'h30, 32'd7);
             end
         join
 
-        send_routed_record(32'd5, 32'd2, QSHELL_V2_FLAG_END_OF_ROUND,
+        send_routed_record(32'd5, 32'd4, QSHELL_V2_FLAG_END_OF_ROUND,
                            32'h30, 32'd7);
         send_valid_correction(32'd5, 32'd7);
         initialize_command(16'd4, 32'h1d, QSHELL_V2_READ_ROUTE_V1_BYTES);
@@ -541,6 +647,16 @@ module tb;
             $fatal(1, "live scheduler policy change did not fail closed");
         acknowledge(32'h23, 2'b00);
 
+        // Quiesce blocks an occupied scheduler without releasing its record;
+        // epoch reset below must flush the retained occupancy.
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd1,
+                              16'd0, 32'd3, quiesced_record);
+        for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
+            if (timeout > 32)
+                $fatal(1, "quiesce fixture did not reach scheduler");
+            @(posedge aclk);
+        end
+
         // Quiesce and coherent typed status are independent of stream flow.
         initialize_command(16'd34, 32'h17, QSHELL_V2_SET_QUIESCE_V1_BYTES);
         command[128 +: 8] = 8'd1;
@@ -548,8 +664,9 @@ module tb;
         submit_command(16 + QSHELL_V2_SET_QUIESCE_V1_BYTES);
         acknowledge(32'h17, 2'b00);
         read64(64'h010, 2'b00, value);
-        if (!value[3])
-            $fatal(1, "quiesce state was not committed");
+        if (!value[3] || axis_host_in_user[0].tvalid ||
+            dut.scheduler_route_occupancy[1] != 1)
+            $fatal(1, "quiesce did not hold occupied scheduler state");
 
         initialize_command(16'd33, 32'h18, 16'd0);
         stage_command(command);
@@ -595,7 +712,8 @@ module tb;
         read64(64'h010, 2'b00, value);
         if (value[6:3] != 4'd0 || value[63:32] != 32'd1 ||
             dut.service_scheduler_configured != '0 ||
-            dut.service_scheduler_shared != '0)
+            dut.service_scheduler_shared != '0 ||
+            dut.scheduler_route_occupancy != '0)
             $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)

@@ -43,6 +43,12 @@ module qshell_dynamic_service (
     logic [31:0] dispatcher_service_generation;
     logic [31:0] dispatcher_route_slot;
     logic [3:0][31:0] scheduler_route_occupancy;
+    logic [3:0][31:0] scheduler_route_high_water_occupancy;
+    logic [3:0][63:0] scheduler_route_enqueued_records;
+    logic [3:0][63:0] scheduler_route_dequeued_records;
+    logic [3:0][63:0] scheduler_route_backpressure_cycles;
+    logic [3:0][31:0] telemetry_route_capability_id;
+    logic [3:0][63:0] telemetry_route_overflow_attempts;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
     logic [N_REGIONS-1:0][511:0] scheduler_m_data;
@@ -152,6 +158,13 @@ module qshell_dynamic_service (
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
         .datapath_corrections_rejected(corrections_rejected),
+        .datapath_route_capability_id(telemetry_route_capability_id),
+        .datapath_route_occupancy(scheduler_route_occupancy),
+        .datapath_route_high_water_occupancy(scheduler_route_high_water_occupancy),
+        .datapath_route_enqueued_records(scheduler_route_enqueued_records),
+        .datapath_route_dequeued_records(scheduler_route_dequeued_records),
+        .datapath_route_overflow_attempts(telemetry_route_overflow_attempts),
+        .datapath_route_backpressure_cycles(scheduler_route_backpressure_cycles),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -182,6 +195,8 @@ module qshell_dynamic_service (
         .route_occupancy(scheduler_route_occupancy),
         .scheduler_route_enabled(scheduler_route_enabled),
         .scheduler_route_queue_limit(scheduler_route_queue_limit),
+        .telemetry_route_capability_id(telemetry_route_capability_id),
+        .telemetry_route_overflow_attempts(telemetry_route_overflow_attempts),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
         .s_tdata(s_axis_host_in[0].tdata),
@@ -235,6 +250,10 @@ module qshell_dynamic_service (
         .service_available(service_available & {N_REGIONS{!quiesced}}),
         .service_generation(service_generation),
         .route_occupancy(scheduler_route_occupancy),
+        .route_high_water_occupancy(scheduler_route_high_water_occupancy),
+        .route_enqueued_records(scheduler_route_enqueued_records),
+        .route_dequeued_records(scheduler_route_dequeued_records),
+        .route_backpressure_cycles(scheduler_route_backpressure_cycles),
         .s_route_slot(dispatcher_route_slot),
         .s_service_slot(dispatcher_service_slot),
         .s_service_generation(dispatcher_service_generation),

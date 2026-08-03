@@ -63,6 +63,13 @@ module tb;
         .datapath_ingress_rejected(64'd0),
         .datapath_corrections_accepted(64'd0),
         .datapath_corrections_rejected(64'd0),
+        .datapath_route_capability_id('0),
+        .datapath_route_occupancy('0),
+        .datapath_route_high_water_occupancy('0),
+        .datapath_route_enqueued_records('0),
+        .datapath_route_dequeued_records('0),
+        .datapath_route_overflow_attempts('0),
+        .datapath_route_backpressure_cycles('0),
         .aclk(aclk),
         .aresetn(aresetn)
     );

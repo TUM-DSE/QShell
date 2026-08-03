@@ -14,6 +14,10 @@ module tb;
     logic [SERVICE_SLOTS-1:0] service_available;
     logic [SERVICE_SLOTS-1:0][31:0] service_generation;
     logic [ROUTE_SLOTS-1:0][31:0] route_occupancy;
+    logic [ROUTE_SLOTS-1:0][31:0] route_high_water_occupancy;
+    logic [ROUTE_SLOTS-1:0][63:0] route_enqueued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] route_dequeued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] route_backpressure_cycles;
     logic [31:0] s_route_slot;
     logic [31:0] s_service_slot;
     logic [31:0] s_service_generation;
@@ -43,6 +47,10 @@ module tb;
         .service_available(service_available),
         .service_generation(service_generation),
         .route_occupancy(route_occupancy),
+        .route_high_water_occupancy(route_high_water_occupancy),
+        .route_enqueued_records(route_enqueued_records),
+        .route_dequeued_records(route_dequeued_records),
+        .route_backpressure_cycles(route_backpressure_cycles),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(s_service_generation),
@@ -159,8 +167,11 @@ module tb;
         send_record(0, 0, 32'ha1, 2);
         send_record(1, 0, 32'hb0, 1);
         send_record(1, 0, 32'hb1, 3);
-        if (route_occupancy[0] != 2 || route_occupancy[1] != 2)
-            $fatal(1, "queue occupancy did not reach installed limits");
+        if (route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
+            route_high_water_occupancy[0] != 2 ||
+            route_high_water_occupancy[1] != 2 ||
+            route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2)
+            $fatal(1, "queue telemetry did not reach installed limits");
 
         // A third route-0 record is backpressured before its first beat.
         @(negedge aclk);
@@ -178,14 +189,17 @@ module tb;
         end
         @(negedge aclk);
         s_tvalid = 1'b0;
+        if (route_backpressure_cycles[0] != 3)
+            $fatal(1, "route backpressure telemetry mismatch");
 
         // Record round robin preserves order within each route.
         receive_record(0, 32'ha0, 1, 2);
         receive_record(0, 32'hb0, 1, 0);
         receive_record(0, 32'ha1, 2, 0);
         receive_record(0, 32'hb1, 3, 0);
-        if (route_occupancy != '0)
-            $fatal(1, "shared queues did not drain");
+        if (route_occupancy != '0 || route_dequeued_records[0] != 2 ||
+            route_dequeued_records[1] != 2)
+            $fatal(1, "shared queue dequeue telemetry mismatch");
 
         // Independent service arbiters may make progress concurrently.
         send_record(0, 0, 32'hc0, 1);
@@ -231,13 +245,21 @@ module tb;
         s_tvalid = 1'b1;
         if (s_tready)
             $fatal(1, "zero route limit became ready");
+        force dut.route_backpressure_cycles[0] = 64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.route_backpressure_cycles[0];
+        @(posedge aclk);
+        if (route_backpressure_cycles[0] != 64'hffff_ffff_ffff_ffff)
+            $fatal(1, "route backpressure telemetry did not saturate");
         s_tvalid = 1'b0;
 
         @(negedge aclk);
         aresetn = 1'b0;
         repeat (2) @(posedge aclk);
-        if (route_occupancy != '0 || m_tvalid != '0)
-            $fatal(1, "reset did not clear scheduler state");
+        if (route_occupancy != '0 || route_high_water_occupancy != '0 ||
+            route_enqueued_records != '0 || route_dequeued_records != '0 ||
+            route_backpressure_cycles != '0 || m_tvalid != '0)
+            $fatal(1, "reset did not clear scheduler state or telemetry");
 
         $display("qshell_record_scheduler_tb: PASS");
         $finish;

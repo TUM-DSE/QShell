@@ -30,6 +30,7 @@ enum class control_opcode : std::uint16_t {
   get_control_status = 33,
   set_quiesce = 34,
   snapshot_datapath = 35,
+  read_datapath_route = 36,
   reset_epoch = 255,
 };
 
@@ -212,6 +213,24 @@ inline constexpr std::size_t ingress_rejected = 24;
 inline constexpr std::size_t corrections_accepted = 32;
 inline constexpr std::size_t corrections_rejected = 40;
 } // namespace datapath_snapshot_v1_offset
+
+inline constexpr std::size_t datapath_route_snapshot_request_v1_bytes = 8;
+namespace datapath_route_snapshot_request_v1_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_slot = 4;
+} // namespace datapath_route_snapshot_request_v1_offset
+
+inline constexpr std::size_t datapath_route_snapshot_v1_bytes = 48;
+namespace datapath_route_snapshot_v1_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t route_capability_id = 4;
+inline constexpr std::size_t current_occupancy = 8;
+inline constexpr std::size_t high_water_occupancy = 12;
+inline constexpr std::size_t enqueued_records = 16;
+inline constexpr std::size_t dequeued_records = 24;
+inline constexpr std::size_t overflow_attempts = 32;
+inline constexpr std::size_t backpressure_cycles = 40;
+} // namespace datapath_route_snapshot_v1_offset
 
 inline constexpr std::size_t reset_epoch_response_v1_bytes = 4;
 namespace reset_epoch_response_v1_offset {

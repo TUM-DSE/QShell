@@ -30,6 +30,8 @@ module qshell_route_dispatcher #(
     input  logic [ROUTE_SLOTS-1:0][31:0]   route_occupancy,
     output logic [ROUTE_SLOTS-1:0]         scheduler_route_enabled,
     output logic [ROUTE_SLOTS-1:0][31:0]   scheduler_route_queue_limit,
+    output logic [ROUTE_SLOTS-1:0][31:0]   telemetry_route_capability_id,
+    output logic [ROUTE_SLOTS-1:0][63:0]   telemetry_route_overflow_attempts,
     input  logic         quiesced,
     input  logic         configuration_safe,
 
@@ -295,9 +297,12 @@ module qshell_route_dispatcher #(
         route_config.summary_route_version = '0;
         scheduler_route_enabled = '0;
         scheduler_route_queue_limit = '0;
+        telemetry_route_capability_id = '0;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
             scheduler_route_enabled[index] = route_enabled[index];
             scheduler_route_queue_limit[index] = route_queue_limit[index];
+            if (route_valid[index])
+                telemetry_route_capability_id[index] = route_capability[index];
             if (!lookup_found && route_valid[index] &&
                 route_capability[index] == first_route_capability_id) begin
                 lookup_found = 1'b1;
@@ -513,6 +518,7 @@ module qshell_route_dispatcher #(
             ingress_rejected <= '0;
             route_commits <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                telemetry_route_overflow_attempts[index] <= '0;
                 route_valid[index] <= 1'b0;
                 route_enabled[index] <= 1'b0;
                 route_capability[index] <= '0;
@@ -768,6 +774,7 @@ module qshell_route_dispatcher #(
                         ingress_rejected <= '0;
                         route_commits <= '0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
+                            telemetry_route_overflow_attempts[index] <= '0;
                             route_valid[index] <= 1'b0;
                             route_enabled[index] <= 1'b0;
                             route_pending_valid[index] <= 1'b0;
@@ -802,6 +809,11 @@ module qshell_route_dispatcher #(
                                           first_payload_bytes,
                                           MAX_PAYLOAD_BYTES, s_tlast);
                         end else if (semantic_error_code != 0) begin
+                            if (semantic_error_code == QSHELL_V2_ERROR_QUEUE_OVERFLOW &&
+                                lookup_found &&
+                                !&telemetry_route_overflow_attempts[lookup_index])
+                                telemetry_route_overflow_attempts[lookup_index] <=
+                                    telemetry_route_overflow_attempts[lookup_index] + 1'b1;
                             reject_record(semantic_error_code,
                                           first_route_capability_id,
                                           semantic_observed,

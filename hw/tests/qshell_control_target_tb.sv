@@ -603,6 +603,31 @@ module tb;
             $fatal(1, "datapath snapshot changed with live traffic");
         acknowledge(32'h25, 2'b00);
 
+        initialize_command(16'd36, 32'h29,
+                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        read_response();
+        snapshot_response = response;
+        if (response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ROUTE_CAPABILITY_ID_LSB +: 32] != 32'hbeef ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_CURRENT_OCCUPANCY_LSB +: 32] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_HIGH_WATER_OCCUPANCY_LSB +: 32] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ENQUEUED_RECORDS_LSB +: 64] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_DEQUEUED_RECORDS_LSB +: 64] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_OVERFLOW_ATTEMPTS_LSB +: 64] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BACKPRESSURE_CYCLES_LSB +: 64] != 0)
+            $fatal(1, "frozen route snapshot mismatch");
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd2,
+                              16'd0, 32'd3, snapshot_traffic);
+        receive_scheduled_record(snapshot_traffic);
+        read_response();
+        if (response !== snapshot_response)
+            $fatal(1, "route snapshot changed with live queue traffic");
+        acknowledge(32'h29, 2'b00);
+
         force dut.inst_control_target.shell_cycles = 64'hffff_ffff_ffff_fffe;
         @(posedge aclk);
         release dut.inst_control_target.shell_cycles;
@@ -616,6 +641,28 @@ module tb;
                 64'hffff_ffff_ffff_ffff)
             $fatal(1, "shell-cycle telemetry did not saturate");
         acknowledge(32'h28, 2'b00);
+
+        initialize_command(16'd36, 32'h2a,
+                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd1;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "stale route snapshot generation did not fail closed");
+        acknowledge(32'h2a, 2'b00);
+
+        initialize_command(16'd36, 32'h2b,
+                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd4;
+        stage_command(command);
+        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd5)
+            $fatal(1, "invalid route snapshot slot did not fail closed");
+        acknowledge(32'h2b, 2'b00);
 
         // An invalid typed replacement fails closed and preserves the live route.
         initialize_command(16'd1, 32'h13, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
@@ -691,7 +738,7 @@ module tb;
 
         // Quiesce blocks an occupied scheduler without releasing its record;
         // epoch reset below must flush the retained occupancy.
-        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd2,
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd3,
                               16'd0, 32'd3, quiesced_record);
         for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
             if (timeout > 32)

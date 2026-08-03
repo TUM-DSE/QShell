@@ -34,6 +34,16 @@ void write_u32(std::array<std::uint8_t, 64> &data, std::size_t offset,
 
 int main() {
   using namespace qshell::abi_v2;
+  static_assert(datapath_route_snapshot_request_v1_bytes == 8);
+  static_assert(datapath_route_snapshot_v1_bytes == 48);
+  static_assert(datapath_route_snapshot_v1_offset::snapshot_generation == 0);
+  static_assert(datapath_route_snapshot_v1_offset::route_capability_id == 4);
+  static_assert(datapath_route_snapshot_v1_offset::current_occupancy == 8);
+  static_assert(datapath_route_snapshot_v1_offset::high_water_occupancy == 12);
+  static_assert(datapath_route_snapshot_v1_offset::enqueued_records == 16);
+  static_assert(datapath_route_snapshot_v1_offset::dequeued_records == 24);
+  static_assert(datapath_route_snapshot_v1_offset::overflow_attempts == 32);
+  static_assert(datapath_route_snapshot_v1_offset::backpressure_cycles == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

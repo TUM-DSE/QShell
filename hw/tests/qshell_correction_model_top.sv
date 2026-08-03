@@ -109,6 +109,8 @@ module qshell_correction_model_top (
         .route_occupancy('0),
         .scheduler_route_enabled(),
         .scheduler_route_queue_limit(),
+        .telemetry_route_capability_id(),
+        .telemetry_route_overflow_attempts(),
         .quiesced(1'b0),
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),

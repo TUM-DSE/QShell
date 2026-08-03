@@ -10,6 +10,14 @@ module qshell_record_scheduler_model_top (
     input  logic [1:0]   service_available,
     output logic [31:0]  route_occupancy_0,
     output logic [31:0]  route_occupancy_1,
+    output logic [31:0]  route_high_water_occupancy_0,
+    output logic [31:0]  route_high_water_occupancy_1,
+    output logic [63:0]  route_enqueued_records_0,
+    output logic [63:0]  route_enqueued_records_1,
+    output logic [63:0]  route_dequeued_records_0,
+    output logic [63:0]  route_dequeued_records_1,
+    output logic [63:0]  route_backpressure_cycles_0,
+    output logic [63:0]  route_backpressure_cycles_1,
     input  logic [31:0]  s_route_slot,
     input  logic [31:0]  s_service_slot,
     input  logic [63:0]  s_tdata,
@@ -30,6 +38,10 @@ module qshell_record_scheduler_model_top (
 );
     logic [1:0][31:0] route_queue_limit;
     logic [1:0][31:0] route_occupancy;
+    logic [1:0][31:0] route_high_water_occupancy;
+    logic [1:0][63:0] route_enqueued_records;
+    logic [1:0][63:0] route_dequeued_records;
+    logic [1:0][63:0] route_backpressure_cycles;
     logic [1:0][63:0] m_tdata;
     logic [1:0][7:0] m_tkeep;
     logic [1:0] m_tlast;
@@ -40,6 +52,14 @@ module qshell_record_scheduler_model_top (
     assign route_queue_limit[1] = route_queue_limit_1;
     assign route_occupancy_0 = route_occupancy[0];
     assign route_occupancy_1 = route_occupancy[1];
+    assign route_high_water_occupancy_0 = route_high_water_occupancy[0];
+    assign route_high_water_occupancy_1 = route_high_water_occupancy[1];
+    assign route_enqueued_records_0 = route_enqueued_records[0];
+    assign route_enqueued_records_1 = route_enqueued_records[1];
+    assign route_dequeued_records_0 = route_dequeued_records[0];
+    assign route_dequeued_records_1 = route_dequeued_records[1];
+    assign route_backpressure_cycles_0 = route_backpressure_cycles[0];
+    assign route_backpressure_cycles_1 = route_backpressure_cycles[1];
     assign m_0_tdata = m_tdata[0];
     assign m_0_tkeep = m_tkeep[0];
     assign m_0_tlast = m_tlast[0];
@@ -68,6 +88,10 @@ module qshell_record_scheduler_model_top (
         .service_available(service_available),
         .service_generation({2{32'd1}}),
         .route_occupancy(route_occupancy),
+        .route_high_water_occupancy(route_high_water_occupancy),
+        .route_enqueued_records(route_enqueued_records),
+        .route_dequeued_records(route_dequeued_records),
+        .route_backpressure_cycles(route_backpressure_cycles),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
         .s_service_generation(32'd1),

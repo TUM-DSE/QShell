@@ -56,6 +56,8 @@ module tb;
     logic [3:0][31:0] route_occupancy;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
+    logic [3:0][31:0] telemetry_route_capability_id;
+    logic [3:0][63:0] telemetry_route_overflow_attempts;
     logic quiesced;
     logic configuration_safe;
 
@@ -395,6 +397,17 @@ module tb;
         route_occupancy[0] = 32'd8;
         send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 0, 0, first);
         expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
+        if (telemetry_route_capability_id[0] != 32'h100 ||
+            telemetry_route_overflow_attempts[0] != 1)
+            $fatal(1, "route overflow telemetry mismatch");
+        force dut.telemetry_route_overflow_attempts[0] =
+            64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.telemetry_route_overflow_attempts[0];
+        send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 0, 0, first);
+        expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
+        if (telemetry_route_overflow_attempts[0] != 64'hffff_ffff_ffff_ffff)
+            $fatal(1, "route overflow telemetry did not saturate");
         route_occupancy[0] = 32'd0;
 
         // The installed timing-model beat bound is enforced before capture.
@@ -507,7 +520,7 @@ module tb;
         transact_config(CFG_READ, 16'd5);
 
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
-            route_commits != 64'd0)
+            route_commits != 64'd0 || telemetry_route_overflow_attempts != '0)
             $fatal(1, "epoch reset counter mismatch: accepted=%0d rejected=%0d commits=%0d",
                    ingress_accepted, ingress_rejected, route_commits);
 

@@ -302,6 +302,40 @@ datapath_snapshot control_client::snapshot_datapath() {
   };
 }
 
+datapath_route_snapshot
+control_client::read_datapath_route(std::uint32_t snapshot_generation,
+                                    std::uint32_t route_slot) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  append_u32(request, route_slot);
+  const auto body =
+      execute(abi_v2::control_opcode::read_datapath_route, request);
+  if (body.size() != abi_v2::datapath_route_snapshot_v1_bytes) {
+    throw abi_v2::codec_error(
+        "QShell datapath route snapshot has the wrong size");
+  }
+  return {
+      read_le<std::uint32_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::snapshot_generation),
+      route_slot,
+      read_le<std::uint32_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::route_capability_id),
+      read_le<std::uint32_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::current_occupancy),
+      read_le<std::uint32_t>(
+          body,
+          abi_v2::datapath_route_snapshot_v1_offset::high_water_occupancy),
+      read_le<std::uint64_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::enqueued_records),
+      read_le<std::uint64_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::dequeued_records),
+      read_le<std::uint64_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::overflow_attempts),
+      read_le<std::uint64_t>(
+          body, abi_v2::datapath_route_snapshot_v1_offset::backpressure_cycles),
+  };
+}
+
 control_status control_client::status() {
   const auto body = execute(abi_v2::control_opcode::get_control_status, {});
   if (body.size() != abi_v2::control_status_v1_bytes) {

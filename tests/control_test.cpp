@@ -62,6 +62,19 @@ private:
   std::uint64_t ingress_rejected_ = 3;
   std::uint64_t corrections_accepted_ = 7;
   std::uint64_t corrections_rejected_ = 2;
+  std::uint32_t route_occupancy_ = 2;
+  std::uint32_t route_high_water_occupancy_ = 3;
+  std::uint64_t route_enqueued_records_ = 9;
+  std::uint64_t route_dequeued_records_ = 7;
+  std::uint64_t route_overflow_attempts_ = 4;
+  std::uint64_t route_backpressure_cycles_ = 12;
+  std::uint32_t snapshot_route_capability_id_ = 0;
+  std::uint32_t snapshot_route_occupancy_ = 0;
+  std::uint32_t snapshot_route_high_water_occupancy_ = 0;
+  std::uint64_t snapshot_route_enqueued_records_ = 0;
+  std::uint64_t snapshot_route_dequeued_records_ = 0;
+  std::uint64_t snapshot_route_overflow_attempts_ = 0;
+  std::uint64_t snapshot_route_backpressure_cycles_ = 0;
   std::uint64_t accepted_ = 0;
   std::uint64_t rejected_ = 0;
   std::uint64_t readbacks_ = 0;
@@ -304,6 +317,13 @@ private:
     case opcode::snapshot_datapath: {
       ++datapath_snapshot_generation_;
       ++readbacks_;
+      snapshot_route_capability_id_ = route_ ? route_->capability_id : 0;
+      snapshot_route_occupancy_ = route_occupancy_;
+      snapshot_route_high_water_occupancy_ = route_high_water_occupancy_;
+      snapshot_route_enqueued_records_ = route_enqueued_records_;
+      snapshot_route_dequeued_records_ = route_dequeued_records_;
+      snapshot_route_overflow_attempts_ = route_overflow_attempts_;
+      snapshot_route_backpressure_cycles_ = route_backpressure_cycles_;
       std::vector<std::uint8_t> result;
       append_u32(result, datapath_snapshot_generation_);
       append_u32(result, reset_generation_);
@@ -314,6 +334,40 @@ private:
       append_u64(result, corrections_rejected_);
       respond(header.opcode, header.request_id, qshell::control_result::success,
               result);
+      break;
+    }
+    case opcode::read_datapath_route: {
+      const auto generation = read_u32(
+          body, qshell::abi_v2::datapath_route_snapshot_request_v1_offset::
+                    snapshot_generation);
+      const auto route_slot = read_u32(
+          body, qshell::abi_v2::datapath_route_snapshot_request_v1_offset::
+                    route_slot);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else if (route_slot >= 4) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        ++readbacks_;
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u32(result, route_slot == 0 ? snapshot_route_capability_id_ : 0);
+        append_u32(result, route_slot == 0 ? snapshot_route_occupancy_ : 0);
+        append_u32(result,
+                   route_slot == 0 ? snapshot_route_high_water_occupancy_ : 0);
+        append_u64(result,
+                   route_slot == 0 ? snapshot_route_enqueued_records_ : 0);
+        append_u64(result,
+                   route_slot == 0 ? snapshot_route_dequeued_records_ : 0);
+        append_u64(result,
+                   route_slot == 0 ? snapshot_route_overflow_attempts_ : 0);
+        append_u64(result,
+                   route_slot == 0 ? snapshot_route_backpressure_cycles_ : 0);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
       break;
     }
     case opcode::get_control_status: {
@@ -346,6 +400,19 @@ private:
       ingress_rejected_ = 0;
       corrections_accepted_ = 0;
       corrections_rejected_ = 0;
+      route_occupancy_ = 0;
+      route_high_water_occupancy_ = 0;
+      route_enqueued_records_ = 0;
+      route_dequeued_records_ = 0;
+      route_overflow_attempts_ = 0;
+      route_backpressure_cycles_ = 0;
+      snapshot_route_capability_id_ = 0;
+      snapshot_route_occupancy_ = 0;
+      snapshot_route_high_water_occupancy_ = 0;
+      snapshot_route_enqueued_records_ = 0;
+      snapshot_route_dequeued_records_ = 0;
+      snapshot_route_overflow_attempts_ = 0;
+      snapshot_route_backpressure_cycles_ = 0;
       ++reset_generation_;
       std::vector<std::uint8_t> result;
       append_u32(result, reset_generation_);
@@ -417,6 +484,35 @@ int main() {
   assert(datapath.ingress_rejected == 3);
   assert(datapath.corrections_accepted == 7);
   assert(datapath.corrections_rejected == 2);
+  const auto route_datapath =
+      client.read_datapath_route(datapath.snapshot_generation, 0);
+  assert(route_datapath.snapshot_generation == datapath.snapshot_generation);
+  assert(route_datapath.route_slot == 0);
+  assert(route_datapath.route_capability_id == route.capability_id);
+  assert(route_datapath.current_occupancy == 2);
+  assert(route_datapath.high_water_occupancy == 3);
+  assert(route_datapath.enqueued_records == 9);
+  assert(route_datapath.dequeued_records == 7);
+  assert(route_datapath.overflow_attempts == 4);
+  assert(route_datapath.backpressure_cycles == 12);
+
+  const auto next_datapath = client.snapshot_datapath();
+  bool stale_snapshot_rejected = false;
+  try {
+    (void)client.read_datapath_route(datapath.snapshot_generation, 0);
+  } catch (const qshell::control_error &error) {
+    stale_snapshot_rejected =
+        error.result() == qshell::control_result::conflict;
+  }
+  assert(stale_snapshot_rejected);
+  bool invalid_route_slot_rejected = false;
+  try {
+    (void)client.read_datapath_route(next_datapath.snapshot_generation, 4);
+  } catch (const qshell::control_error &error) {
+    invalid_route_slot_rejected =
+        error.result() == qshell::control_result::not_found;
+  }
+  assert(invalid_route_slot_rejected);
 
   bool not_found = false;
   try {

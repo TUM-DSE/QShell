@@ -148,8 +148,14 @@ int main(int argc, char **argv) {
     enqueue(top, 1, round, random);
   }
   top.eval();
-  if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4) {
-    throw std::runtime_error("RTL occupancy does not match the model");
+  if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4 ||
+      top.route_high_water_occupancy_0 != 4 ||
+      top.route_high_water_occupancy_1 != 4 ||
+      top.route_enqueued_records_0 != 4 || top.route_enqueued_records_1 != 4 ||
+      top.route_dequeued_records_0 != 0 || top.route_dequeued_records_1 != 0 ||
+      top.route_backpressure_cycles_0 != 0 ||
+      top.route_backpressure_cycles_1 != 0) {
+    throw std::runtime_error("RTL queue telemetry does not match the model");
   }
 
   std::deque<expected_record> expected;
@@ -205,8 +211,13 @@ int main(int argc, char **argv) {
     throw std::runtime_error("scheduler output did not make bounded progress");
   }
   top.eval();
-  if (top.route_occupancy_0 != 0 || top.route_occupancy_1 != 0) {
-    throw std::runtime_error("RTL occupancy did not drain");
+  if (top.route_occupancy_0 != 0 || top.route_occupancy_1 != 0 ||
+      top.route_dequeued_records_0 != 4 || top.route_dequeued_records_1 != 4 ||
+      top.route_enqueued_records_0 - top.route_dequeued_records_0 !=
+          top.route_occupancy_0 ||
+      top.route_enqueued_records_1 - top.route_dequeued_records_1 !=
+          top.route_occupancy_1) {
+    throw std::runtime_error("RTL queue telemetry did not drain coherently");
   }
 
   std::cout << "qshell_record_scheduler_model_test: PASS\n";

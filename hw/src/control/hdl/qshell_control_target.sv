@@ -4,6 +4,7 @@ import lynxTypes::*;
 
 module qshell_control_target #(
     parameter int SERVICE_SLOTS = 1,
+    parameter int ROUTE_SLOTS = 4,
     parameter int SERVICE_INIT_CYCLES = 2
 ) (
     AXI4L.s s_axi_ctrl,
@@ -27,6 +28,13 @@ module qshell_control_target #(
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
     input logic [63:0] datapath_corrections_rejected,
+    input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_capability_id,
+    input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_occupancy,
+    input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_high_water_occupancy,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_enqueued_records,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_dequeued_records,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_overflow_attempts,
+    input logic [ROUTE_SLOTS-1:0][63:0] datapath_route_backpressure_cycles,
     input logic aclk,
     input logic aresetn
 );
@@ -101,6 +109,13 @@ module qshell_control_target #(
     logic [63:0] snapshot_ingress_rejected;
     logic [63:0] snapshot_corrections_accepted;
     logic [63:0] snapshot_corrections_rejected;
+    logic [ROUTE_SLOTS-1:0][31:0] snapshot_route_capability_id;
+    logic [ROUTE_SLOTS-1:0][31:0] snapshot_route_occupancy;
+    logic [ROUTE_SLOTS-1:0][31:0] snapshot_route_high_water_occupancy;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_enqueued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_dequeued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_overflow_attempts;
+    logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_backpressure_cycles;
 
     logic aw_held;
     logic w_held;
@@ -258,6 +273,13 @@ module qshell_control_target #(
                         snapshot_ingress_rejected <= '0;
                         snapshot_corrections_accepted <= '0;
                         snapshot_corrections_rejected <= '0;
+                        snapshot_route_capability_id <= '0;
+                        snapshot_route_occupancy <= '0;
+                        snapshot_route_high_water_occupancy <= '0;
+                        snapshot_route_enqueued_records <= '0;
+                        snapshot_route_dequeued_records <= '0;
+                        snapshot_route_overflow_attempts <= '0;
+                        snapshot_route_backpressure_cycles <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -282,6 +304,7 @@ module qshell_control_target #(
         logic [31:0] next_snapshot_generation;
         int service_index;
         int free_service_index;
+        int route_index;
         begin
             opcode = command_buffer[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16];
             request_id = command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
@@ -289,6 +312,7 @@ module qshell_control_target #(
             response_body = '0;
             service_index = -1;
             free_service_index = -1;
+            route_index = -1;
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 if (service_state_valid[slot] &&
                     service_endpoint_id[slot] == command_buffer[128 +: 32])
@@ -580,6 +604,19 @@ module qshell_control_target #(
                                 datapath_corrections_accepted;
                             snapshot_corrections_rejected <=
                                 datapath_corrections_rejected;
+                            snapshot_route_capability_id <=
+                                datapath_route_capability_id;
+                            snapshot_route_occupancy <= datapath_route_occupancy;
+                            snapshot_route_high_water_occupancy <=
+                                datapath_route_high_water_occupancy;
+                            snapshot_route_enqueued_records <=
+                                datapath_route_enqueued_records;
+                            snapshot_route_dequeued_records <=
+                                datapath_route_dequeued_records;
+                            snapshot_route_overflow_attempts <=
+                                datapath_route_overflow_attempts;
+                            snapshot_route_backpressure_cycles <=
+                                datapath_route_backpressure_cycles;
                             response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
                             response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] =
@@ -596,6 +633,46 @@ module qshell_control_target #(
                                 datapath_corrections_rejected;
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_V2_DATAPATH_SNAPSHOT_V1_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
+                    16'd36: begin // read_datapath_route
+                        route_index = command_buffer[
+                            128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32];
+                        if (body_bytes !=
+                            QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT,
+                                            16'd0, '0, 1'b1);
+                        end else if (route_index < 0 || route_index >= ROUTE_SLOTS) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ROUTE_CAPABILITY_ID_LSB +: 32] =
+                                snapshot_route_capability_id[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_CURRENT_OCCUPANCY_LSB +: 32] =
+                                snapshot_route_occupancy[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_HIGH_WATER_OCCUPANCY_LSB +: 32] =
+                                snapshot_route_high_water_occupancy[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ENQUEUED_RECORDS_LSB +: 64] =
+                                snapshot_route_enqueued_records[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_DEQUEUED_RECORDS_LSB +: 64] =
+                                snapshot_route_dequeued_records[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_OVERFLOW_ATTEMPTS_LSB +: 64] =
+                                snapshot_route_overflow_attempts[route_index];
+                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BACKPRESSURE_CYCLES_LSB +: 64] =
+                                snapshot_route_backpressure_cycles[route_index];
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -722,6 +799,13 @@ module qshell_control_target #(
             snapshot_ingress_rejected <= '0;
             snapshot_corrections_accepted <= '0;
             snapshot_corrections_rejected <= '0;
+            snapshot_route_capability_id <= '0;
+            snapshot_route_occupancy <= '0;
+            snapshot_route_high_water_occupancy <= '0;
+            snapshot_route_enqueued_records <= '0;
+            snapshot_route_dequeued_records <= '0;
+            snapshot_route_overflow_attempts <= '0;
+            snapshot_route_backpressure_cycles <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;

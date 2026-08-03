@@ -18,6 +18,10 @@ module qshell_record_scheduler #(
     input  logic [SERVICE_SLOTS-1:0]                  service_available,
     input  logic [SERVICE_SLOTS-1:0][31:0]            service_generation,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_occupancy,
+    output logic [ROUTE_SLOTS-1:0][31:0]              route_high_water_occupancy,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_enqueued_records,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_dequeued_records,
+    output logic [ROUTE_SLOTS-1:0][63:0]              route_backpressure_cycles,
 
     input  logic [31:0]                               s_route_slot,
     input  logic [31:0]                               s_service_slot,
@@ -72,6 +76,9 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
     logic [ROUTE_SLOTS-1:0] enqueue_record;
     logic [ROUTE_SLOTS-1:0] dequeue_record;
+    logic [ROUTE_SLOTS-1:0] telemetry_enqueue_record;
+    logic [ROUTE_SLOTS-1:0] telemetry_dequeue_record;
+    logic [ROUTE_SLOTS-1:0] telemetry_backpressure_cycle;
     logic [ROUTE_SLOTS-1:0] stale_head;
 
     logic input_route_valid;
@@ -173,6 +180,30 @@ module qshell_record_scheduler #(
     always_comb begin : occupancy_events
         enqueue_record = '0;
         dequeue_record = stale_head;
+        telemetry_enqueue_record = '0;
+        telemetry_dequeue_record = stale_head;
+        telemetry_backpressure_cycle = '0;
+        if (s_tvalid && !s_tready) begin
+            if (capture_active)
+                telemetry_backpressure_cycle[capture_route] = 1'b1;
+            else if (bypass_active)
+                telemetry_backpressure_cycle[bypass_route] = 1'b1;
+            else if (input_route_valid)
+                telemetry_backpressure_cycle[input_route] = 1'b1;
+        end
+        if (s_tvalid && s_tready && s_tlast && !drop_active) begin
+            if (capture_active)
+                telemetry_enqueue_record[capture_route] = 1'b1;
+            else if (bypass_active) begin
+                telemetry_enqueue_record[bypass_route] = 1'b1;
+                telemetry_dequeue_record[bypass_route] = 1'b1;
+            end else if (input_route_valid && input_service_valid &&
+                         s_service_generation == service_generation[input_service]) begin
+                telemetry_enqueue_record[input_route] = 1'b1;
+                if (!input_shared)
+                    telemetry_dequeue_record[input_route] = 1'b1;
+            end
+        end
         if (s_tvalid && s_tready && s_tlast && !drop_active &&
             (capture_active ||
              (input_shared && input_service_valid &&
@@ -184,8 +215,10 @@ module qshell_record_scheduler #(
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service] && m_tvalid[service] &&
-                m_tready[service] && m_tlast[service])
+                m_tready[service] && m_tlast[service]) begin
                 dequeue_record[output_route[service]] = 1'b1;
+                telemetry_dequeue_record[output_route[service]] = 1'b1;
+            end
         end
     end
 
@@ -194,6 +227,10 @@ module qshell_record_scheduler #(
             queue_head <= '0;
             queue_tail <= '0;
             occupancy <= '0;
+            route_high_water_occupancy <= '0;
+            route_enqueued_records <= '0;
+            route_dequeued_records <= '0;
+            route_backpressure_cycles <= '0;
             capture_active <= 1'b0;
             drop_active <= 1'b0;
             capture_route <= '0;
@@ -210,10 +247,28 @@ module qshell_record_scheduler #(
         end else begin
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 case ({enqueue_record[route], dequeue_record[route]})
-                    2'b10: occupancy[route] <= occupancy[route] + 1'b1;
+                    2'b10: begin
+                        occupancy[route] <= occupancy[route] + 1'b1;
+                        if (occupancy[route] + 1'b1 >
+                            route_high_water_occupancy[route])
+                            route_high_water_occupancy[route] <=
+                                occupancy[route] + 1'b1;
+                    end
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
+                if (telemetry_enqueue_record[route] &&
+                    !&route_enqueued_records[route])
+                    route_enqueued_records[route] <=
+                        route_enqueued_records[route] + 1'b1;
+                if (telemetry_dequeue_record[route] &&
+                    !&route_dequeued_records[route])
+                    route_dequeued_records[route] <=
+                        route_dequeued_records[route] + 1'b1;
+                if (telemetry_backpressure_cycle[route] &&
+                    !&route_backpressure_cycles[route])
+                    route_backpressure_cycles[route] <=
+                        route_backpressure_cycles[route] + 1'b1;
                 if (dequeue_record[route]) begin
                     if (queue_head[route] == LAST_QUEUE)
                         queue_head[route] <= '0;

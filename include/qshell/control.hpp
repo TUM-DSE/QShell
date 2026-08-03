@@ -103,6 +103,18 @@ struct datapath_snapshot {
   std::uint64_t corrections_rejected = 0;
 };
 
+struct datapath_route_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t route_slot = 0;
+  std::uint32_t route_capability_id = 0;
+  std::uint32_t current_occupancy = 0;
+  std::uint32_t high_water_occupancy = 0;
+  std::uint64_t enqueued_records = 0;
+  std::uint64_t dequeued_records = 0;
+  std::uint64_t overflow_attempts = 0;
+  std::uint64_t backpressure_cycles = 0;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -124,6 +136,8 @@ public:
 
   counter_snapshot snapshot_counters();
   datapath_snapshot snapshot_datapath();
+  datapath_route_snapshot read_datapath_route(std::uint32_t snapshot_generation,
+                                              std::uint32_t route_slot);
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

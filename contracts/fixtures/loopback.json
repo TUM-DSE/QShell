@@ -9,11 +9,11 @@
   "resources": {"luts": 0, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
   "auxiliary": {"kind": "none", "exclusive": false, "runtime": null, "time_sharing_model": "none"},
   "syndrome_interface": {
-    "schema_id": 1, "schema_name": "opaque-loopback-v1", "record_classes": ["syndrome"],
+    "schema_id": 1, "schema_name": "opaque-loopback", "record_classes": ["syndrome"],
     "max_payload_bytes": 1048576, "requires_end_of_round": true
   },
   "correction_interface": {
-    "schema_id": 1, "schema_name": "opaque-loopback-v1", "record_classes": ["correction"],
+    "schema_id": 1, "schema_name": "opaque-loopback", "record_classes": ["correction"],
     "max_payload_bytes": 1048576, "requires_end_of_round": true
   },
   "context_model": {"kind": "stateless", "max_contexts": 1, "reset_between_tenants": true},

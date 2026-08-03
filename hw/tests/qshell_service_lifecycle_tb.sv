@@ -181,10 +181,10 @@ module tb;
                                       input logic [31:0] request_id,
                                       input logic [15:0] body_bytes);
         command = '0;
-        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
-        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+        command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
     endtask
 
     task automatic set_service(input logic [31:0] endpoint,
@@ -193,11 +193,11 @@ module tb;
                                input logic [31:0] request_id,
                                input logic [15:0] expected_result);
         initialize_command(16'd16, request_id,
-                           QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+                           QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = endpoint;
         command[160 +: 8] = {7'd0, available};
         command[168 +: 8] = {7'd0, quarantined};
-        submit(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+        submit(16 + QSHELL_SET_SERVICE_STATE_BYTES,
                request_id, expected_result);
     endtask
 

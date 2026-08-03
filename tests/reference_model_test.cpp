@@ -8,10 +8,10 @@
 
 namespace {
 
-using qshell::abi_v2::error_code;
-using qshell::abi_v2::flag_end_of_round;
-using qshell::abi_v2::record;
-using qshell::abi_v2::record_class;
+using qshell::abi::error_code;
+using qshell::abi::flag_end_of_round;
+using qshell::abi::record;
+using qshell::abi::record_class;
 using qshell::model::queue_delay_cycles;
 using qshell::model::queue_policy;
 using qshell::model::reference_model;

@@ -185,20 +185,20 @@ module tb;
         logic [511:0] expected_data;
         begin
             record_data = '0;
-            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
-            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
-            record_data[QSHELL_V2_FLAGS_LSB +: 16] = flags;
-            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
-            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h10;
-            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
-            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10001;
-            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
-            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
-            record_data[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            record_data[QSHELL_FLAGS_LSB +: 16] = flags;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
             expected_data = record_data;
-            expected_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = expected_endpoint;
-            expected_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+            expected_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = expected_endpoint;
+            expected_data[QSHELL_ROUTE_VERSION_LSB +: 32] = expected_version;
 
             @(negedge aclk);
             axis_host_in_shell[0].tdata = record_data;
@@ -240,20 +240,20 @@ module tb;
         logic [511:0] record_data;
         begin
             record_data = '0;
-            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
-            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
-            record_data[QSHELL_V2_FLAGS_LSB +: 16] = flags;
-            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
-            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
-            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
-            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10001;
-            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
-            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
-            record_data[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            record_data[QSHELL_FLAGS_LSB +: 16] = flags;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = context_id;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            record_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
             expected_data = record_data;
-            expected_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-            expected_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+            expected_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            expected_data[QSHELL_ROUTE_VERSION_LSB +: 32] = expected_version;
 
             @(negedge aclk);
             axis_host_in_shell[0].tdata = record_data;
@@ -294,18 +294,18 @@ module tb;
         logic [511:0] record_data;
         begin
             record_data = '0;
-            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
-            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_CORRECTION;
-            record_data[QSHELL_V2_FLAGS_LSB +: 16] = QSHELL_V2_FLAG_END_OF_ROUND;
-            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
-            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h10;
-            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
-            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10002;
-            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
-            record_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
-            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
-            record_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_CORRECTION;
+            record_data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10002;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            record_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
 
             @(negedge aclk);
             axis_host_out_user[0].tdata = record_data;
@@ -336,10 +336,10 @@ module tb;
         input logic [15:0] body_bytes
     );
         command = '0;
-        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
-        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+        command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
     endtask
 
     initial begin
@@ -399,23 +399,23 @@ module tb;
 
         // Bind an unavailable decoder, install explicit bounded scheduling
         // policy, and verify typed readback before making the slot healthy.
-        initialize_command(16'd16, 32'h10, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        initialize_command(16'd16, 32'h10, QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = 32'h30;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
         acknowledge(32'h10, 2'b00);
 
         initialize_command(16'd18, 32'h20,
-                           QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
-            QSHELL_V2_SCHEDULER_MODE_BOUNDED;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] = 32'd2;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd4;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd100;
+                           QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+            QSHELL_SCHEDULER_MODE_BOUNDED;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd4;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd100;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        submit_command(16 + QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0 || value[31:16] != 40 ||
             !dut.service_scheduler_configured[0] ||
@@ -425,46 +425,46 @@ module tb;
         acknowledge(32'h20, 2'b00);
 
         initialize_command(16'd19, 32'h21,
-                           QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES);
+                           QSHELL_READ_SERVICE_SCHEDULER_BYTES);
         command[128 +: 32] = 32'h30;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES);
+        submit_command(16 + QSHELL_READ_SERVICE_SCHEDULER_BYTES);
         read_response();
-        if (response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] !=
-                QSHELL_V2_SCHEDULER_MODE_BOUNDED ||
-            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] != 32'd2 ||
-            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] != 32'd4 ||
-            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] != 32'd65 ||
-            response[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] != 32'd100)
+        if (response[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] !=
+                QSHELL_SCHEDULER_MODE_BOUNDED ||
+            response[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] != 32'd2 ||
+            response[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] != 32'd4 ||
+            response[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] != 32'd65 ||
+            response[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] != 32'd100)
             $fatal(1, "scheduler policy readback mismatch");
         acknowledge(32'h21, 2'b00);
 
-        initialize_command(16'd16, 32'h22, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        initialize_command(16'd16, 32'h22, QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = 32'h30;
         command[160 +: 8] = 8'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
         acknowledge(32'h22, 2'b00);
 
         // Install one complete route atomically.
-        initialize_command(16'd1, 32'h11, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = 32'h10;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = 32'h5;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'h7;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h8;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        initialize_command(16'd1, 32'h11, QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = 32'h5;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'h7;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h8;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
         installed_route = command[128 +: 352];
         fork
             begin
                 repeat (4) @(posedge aclk);
                 stage_command(command);
-                submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+                submit_command(16 + QSHELL_INSTALL_ROUTE_BYTES);
             end
             exercise_ingress_stream();
             exercise_egress_stream();
@@ -474,8 +474,8 @@ module tb;
         if (value[15:0] != 0 || value[31:16] != 60 || value[63:32] != 32'h11)
             $fatal(1, "install response info mismatch: %h", value);
         read_response();
-        if (response[QSHELL_V2_CONTROL_HEADER_FLAGS_LSB +: 16] != 16'h1 ||
-            response[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'h11 ||
+        if (response[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] != 16'h1 ||
+            response[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'h11 ||
             response[128 +: 352] != command[128 +: 352])
             $fatal(1, "install response/readback mismatch");
         read64(64'h030, 2'b00, value);
@@ -493,20 +493,20 @@ module tb;
         // Admit a second context to the bounded shared service, enqueue both
         // routes while the region is backpressured, and observe record-round-
         // robin service with per-route ordering at the physical boundary.
-        initialize_command(16'd1, 32'h24, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = 32'h11;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h21;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h41;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = 32'd0;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd3;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        initialize_command(16'd1, 32'h24, QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = 32'h11;
+        command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h21;
+        command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h41;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = 32'd0;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd3;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        submit_command(16 + QSHELL_INSTALL_ROUTE_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0)
             $fatal(1, "second bounded route was not admitted");
@@ -532,10 +532,10 @@ module tb;
         receive_scheduled_record(shared_a1);
 
         // Readback uses a separate typed command and returns the exact object.
-        initialize_command(16'd4, 32'h12, QSHELL_V2_READ_ROUTE_V1_BYTES);
+        initialize_command(16'd4, 32'h12, QSHELL_READ_ROUTE_BYTES);
         command[128 +: 32] = 32'hcafe;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_READ_ROUTE_V1_BYTES);
+        submit_command(16 + QSHELL_READ_ROUTE_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0 || value[31:16] != 60 || value[63:32] != 32'h12)
             $fatal(1, "read-route response info mismatch");
@@ -546,13 +546,13 @@ module tb;
 
         // Route traffic through the configured table and stage the next owner.
         send_routed_record(32'd5, 32'd2, 16'd0, 32'h30, 32'd7);
-        initialize_command(16'd2, 32'h1c, QSHELL_V2_STAGE_ROUTE_V1_BYTES);
-        command[128 + QSHELL_V2_STAGE_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
-        command[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        initialize_command(16'd2, 32'h1c, QSHELL_STAGE_ROUTE_BYTES);
+        command[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
         stage_command(command);
         fork
             begin
-                submit_command(16 + QSHELL_V2_STAGE_ROUTE_V1_BYTES);
+                submit_command(16 + QSHELL_STAGE_ROUTE_BYTES);
                 read64(64'h028, 2'b00, value);
                 if (value[15:0] != 0)
                     $fatal(1, "stage-route command failed");
@@ -563,17 +563,17 @@ module tb;
             end
         join
 
-        send_routed_record(32'd5, 32'd4, QSHELL_V2_FLAG_END_OF_ROUND,
+        send_routed_record(32'd5, 32'd4, QSHELL_FLAG_END_OF_ROUND,
                            32'h30, 32'd7);
         send_valid_correction(32'd5, 32'd7);
-        initialize_command(16'd4, 32'h1d, QSHELL_V2_READ_ROUTE_V1_BYTES);
+        initialize_command(16'd4, 32'h1d, QSHELL_READ_ROUTE_BYTES);
         command[128 +: 32] = 32'hcafe;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_READ_ROUTE_V1_BYTES);
+        submit_command(16 + QSHELL_READ_ROUTE_BYTES);
         read_response();
-        if (response[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
-            response[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] != 32'd8 ||
-            response[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] != 32'd6)
+        if (response[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
+            response[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] != 32'd8 ||
+            response[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] != 32'd6)
             $fatal(1, "route promotion was not visible through readback");
         acknowledge(32'h1d, 2'b00);
 
@@ -587,13 +587,13 @@ module tb;
             $fatal(1, "datapath snapshot response info mismatch");
         read_response();
         snapshot_response = response;
-        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] == 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] != 6 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] != 0)
+        if (response[128 + QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] != 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] == 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] != 6 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] != 0)
             $fatal(1, "coherent datapath snapshot mismatch");
         enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd1,
                               16'd0, 32'd3, snapshot_traffic);
@@ -604,21 +604,21 @@ module tb;
         acknowledge(32'h25, 2'b00);
 
         initialize_command(16'd36, 32'h29,
-                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd1;
+                           QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
         read_response();
         snapshot_response = response;
-        if (response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ROUTE_CAPABILITY_ID_LSB +: 32] != 32'hbeef ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_CURRENT_OCCUPANCY_LSB +: 32] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_HIGH_WATER_OCCUPANCY_LSB +: 32] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ENQUEUED_RECORDS_LSB +: 64] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_DEQUEUED_RECORDS_LSB +: 64] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_OVERFLOW_ATTEMPTS_LSB +: 64] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BACKPRESSURE_CYCLES_LSB +: 64] != 0)
+        if (response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_ROUTE_CAPABILITY_ID_LSB +: 32] != 32'hbeef ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_CURRENT_OCCUPANCY_LSB +: 32] != 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_HIGH_WATER_OCCUPANCY_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_ENQUEUED_RECORDS_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_DEQUEUED_RECORDS_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_OVERFLOW_ATTEMPTS_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_BACKPRESSURE_CYCLES_LSB +: 64] != 0)
             $fatal(1, "frozen route snapshot mismatch");
         enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd2,
                               16'd0, 32'd3, snapshot_traffic);
@@ -636,44 +636,44 @@ module tb;
         stage_command(command);
         submit_command(16);
         read_response();
-        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 2 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] !=
+        if (response[128 + QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 2 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] !=
                 64'hffff_ffff_ffff_ffff)
             $fatal(1, "shell-cycle telemetry did not saturate");
         acknowledge(32'h28, 2'b00);
 
         initialize_command(16'd36, 32'h2a,
-                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd1;
+                           QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 16'd6)
             $fatal(1, "stale route snapshot generation did not fail closed");
         acknowledge(32'h2a, 2'b00);
 
         initialize_command(16'd36, 32'h2b,
-                           QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] = 32'd2;
-        command[128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32] = 32'd4;
+                           QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32] = 32'd4;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES);
+        submit_command(16 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 16'd5)
             $fatal(1, "invalid route snapshot slot did not fail closed");
         acknowledge(32'h2b, 2'b00);
 
         // An invalid typed replacement fails closed and preserves the live route.
-        initialize_command(16'd1, 32'h13, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h1;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h2;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h1;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'h1;
+        initialize_command(16'd1, 32'h13, QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h1;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h2;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h1;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'h1;
         // initial_route_version remains zero
         stage_command(command);
-        submit_command(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
+        submit_command(16 + QSHELL_INSTALL_ROUTE_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 16'd4)
             $fatal(1, "malformed route did not report invalid body");
@@ -698,21 +698,21 @@ module tb;
 
         // Service-state updates are typed and cannot silently replace a
         // differently keyed object in the single control slot.
-        initialize_command(16'd16, 32'h15, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        initialize_command(16'd16, 32'h15, QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = 32'h30;
         command[160 +: 8] = 8'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0 || value[31:16] != 24)
             $fatal(1, "service-state response mismatch");
         acknowledge(32'h15, 2'b00);
 
-        initialize_command(16'd16, 32'h16, QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        initialize_command(16'd16, 32'h16, QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = 32'h31;
         command[160 +: 8] = 8'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+        submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 16'd6)
             $fatal(1, "different service key did not conflict");
@@ -721,16 +721,16 @@ module tb;
         // Policy cannot change while the service is requested available or
         // while routes remain installed.
         initialize_command(16'd18, 32'h23,
-                           QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
-            QSHELL_V2_SCHEDULER_MODE_EXCLUSIVE;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] = 32'd1;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd1;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
-        command[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd65;
+                           QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+            QSHELL_SCHEDULER_MODE_EXCLUSIVE;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] = 32'd65;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd65;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES);
+        submit_command(16 + QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 16'd6 || !dut.service_scheduler_shared[0])
             $fatal(1, "live scheduler policy change did not fail closed");
@@ -747,10 +747,10 @@ module tb;
         end
 
         // Quiesce and coherent typed status are independent of stream flow.
-        initialize_command(16'd34, 32'h17, QSHELL_V2_SET_QUIESCE_V1_BYTES);
+        initialize_command(16'd34, 32'h17, QSHELL_SET_QUIESCE_BYTES);
         command[128 +: 8] = 8'd1;
         stage_command(command);
-        submit_command(16 + QSHELL_V2_SET_QUIESCE_V1_BYTES);
+        submit_command(16 + QSHELL_SET_QUIESCE_BYTES);
         acknowledge(32'h17, 2'b00);
         read64(64'h010, 2'b00, value);
         if (!value[3] || axis_host_in_user[0].tvalid ||
@@ -770,7 +770,7 @@ module tb;
 
         // Framing and unsupported-opcode errors leave all live objects intact.
         initialize_command(16'd33, 32'h19, 16'd0);
-        command[QSHELL_V2_CONTROL_HEADER_RESERVED_LSB +: 32] = 32'd1;
+        command[QSHELL_CONTROL_HEADER_RESERVED_LSB +: 32] = 32'd1;
         stage_command(command);
         submit_command(16);
         read64(64'h028, 2'b00, value);
@@ -822,12 +822,12 @@ module tb;
         stage_command(command);
         submit_command(16);
         read_response();
-        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] != 1 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] != 0 ||
-            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] != 0)
+        if (response[128 + QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] != 0)
             $fatal(1, "epoch reset did not clear datapath telemetry");
         acknowledge(32'h26, 2'b00);
 

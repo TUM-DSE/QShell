@@ -1,6 +1,6 @@
-# QShell resident control mailbox v1
+# QShell resident control mailbox
 
-QShell control ABI `qshell-control-v1` occupies Coyote's generic 4 KiB resident-service control page. All registers are little-endian 64-bit AXI4-Lite words. This page is a transport for the versioned control header and bodies in `abi/qshell-abi-v2.json`; it is not a second set of untyped route registers.
+QShell control ABI `qshell-control` occupies Coyote's generic 4 KiB resident-service control page. All registers are little-endian 64-bit AXI4-Lite words. This page transports the validated control header and current bodies in `abi/qshell-abi.json`; it is not a second set of untyped route registers.
 
 ## Register map
 
@@ -50,7 +50,7 @@ The mailbox drives the resident dispatcher's authoritative route table; it does 
 
 The resident RTL has four logical route entries and a bounded service directory sized to the shell's application-region count. The currently packaged U280/V80 shells retain their proven one-region topology; the structural lifecycle and routing checks instantiate two region-backed slots. Every installed or staged decoder endpoint must resolve to one healthy, coupled, non-quarantined directory entry. Multiple capabilities and contexts may target an endpoint only under its installed scheduler policy. A staged owner becomes active, and its route version increments, only after the dispatcher accepts the route's end-of-round record. Each route can retain at most 16 closed-round owners, so `output_window_rounds` must be at most 15; larger installs fail with `invalid_body`. Readback reports committed route state, including the next expected round; the summary register reports the first enabled capability and active version.
 
-Legacy pass-through is available only before the first successful route install in an epoch. Once enforcement is active, removing the last enabled route does not reopen pass-through: ingress remains fail-closed while retained correction ownership remains usable. Only epoch reset returns both streams to the compatibility path.
+Unconfigured pass-through is available only before the first successful route install in an epoch. Once enforcement is active, removing the last enabled route does not reopen pass-through: ingress remains fail-closed while retained correction ownership remains usable. Only epoch reset returns both streams to the unconfigured path.
 
 A successful `set_service_state` binds a previously unseen endpoint to the first unbound physical slot or updates the existing binding. Bindings remain stable until epoch reset; a new endpoint fails with `conflict` when the directory is full. The existing `available` and `quarantined` fields remain desired management state and reserved bits remain zero. Internally, each slot moves through empty, loading, resetting, healthy, quiescing, or faulty state. Physical Coyote decoupling overrides requested availability and increments the slot's independent service generation before traffic can resume. Generation exhaustion leaves the slot faulty until epoch reset rather than wrapping authority to zero.
 
@@ -60,7 +60,7 @@ A successful `set_service_state` binds a previously unseen endpoint to the first
 
 `read_datapath_route` (`opcode 36`) accepts an 8-byte snapshot-generation/physical-route-slot key. It rejects zero or stale generations with `conflict` and out-of-range physical slots with `not_found`. Its 48-byte frozen response carries the generation, snapshotted capability ID, current and high-water record occupancy, and unsigned 64-bit saturating enqueue, dequeue, queue-overflow-attempt, and input-backpressure-cycle totals. Dequeue includes stale queued records discarded after service-generation invalidation, preserving the occupancy identity; exclusive bypass records enqueue and dequeue without consuming occupancy. Backpressure counts shell cycles for which a valid scheduler input record beat cannot advance and is attributed to its route slot.
 
-All counters use the resident shell clock; `qshell-control-v1` is the package-visible counter ABI/timebase identifier for these banks. Shared timing and occupancy telemetry is privileged and may expose a timing side channel.
+All counters use the resident shell clock; `qshell-control` is the package-visible counter ABI/timebase identifier for these banks. Shared timing and occupancy telemetry is privileged and may expose a timing side channel.
 
 Quiesce disables route admission. A service-generation change makes existing routes to that endpoint stale. After the slot is healthy, management recovers the same capability by removing and reinstalling it with the desired initial round and route version; a disabled route slot is reusable only when the same endpoint has advanced to a different service generation, which makes clearing its old-generation correction ownership safe. Ordinary removal without a generation change continues to retain delayed correction authority and cannot be silently overwritten.
 

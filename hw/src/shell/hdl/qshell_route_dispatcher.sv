@@ -344,63 +344,63 @@ module qshell_route_dispatcher #(
         semantic_error_code = '0;
         semantic_observed = '0;
         semantic_expected = '0;
-        if (first_record_class != QSHELL_V2_CLASS_SYNDROME) begin
-            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_RECORD_CLASS;
+        if (first_record_class != QSHELL_CLASS_SYNDROME) begin
+            semantic_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
             semantic_observed = {24'd0, first_record_class};
-            semantic_expected = {24'd0, QSHELL_V2_CLASS_SYNDROME};
+            semantic_expected = {24'd0, QSHELL_CLASS_SYNDROME};
         end else if (!lookup_found) begin
-            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_CAPABILITY;
+            semantic_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
             semantic_observed = first_route_capability_id;
         end else if (!route_enabled[lookup_index] || quiesced) begin
-            semantic_error_code = QSHELL_V2_ERROR_ROUTE_DISABLED;
+            semantic_error_code = QSHELL_ERROR_ROUTE_DISABLED;
             semantic_observed = first_route_capability_id;
         end else if (first_route_version != 0) begin
-            semantic_error_code = QSHELL_V2_ERROR_INGRESS_ROUTE_VERSION_NONZERO;
+            semantic_error_code = QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO;
             semantic_observed = first_route_version;
         end else if (first_source_endpoint_id != route_source_endpoint[lookup_index]) begin
-            semantic_error_code = QSHELL_V2_ERROR_SOURCE_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_SOURCE_MISMATCH;
             semantic_observed = first_source_endpoint_id;
             semantic_expected = route_source_endpoint[lookup_index];
         end else if (first_destination_endpoint_id != 0) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_DESTINATION_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
             semantic_observed = first_destination_endpoint_id;
         end else if (first_context_id != route_context[lookup_index]) begin
-            semantic_error_code = QSHELL_V2_ERROR_CONTEXT_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
             semantic_observed = first_context_id;
             semantic_expected = route_context[lookup_index];
         end else if (first_schema_id != route_syndrome_schema[lookup_index]) begin
-            semantic_error_code = QSHELL_V2_ERROR_SCHEMA_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_SCHEMA_MISMATCH;
             semantic_observed = first_schema_id;
             semantic_expected = route_syndrome_schema[lookup_index];
         end else if (first_round_id != route_expected_round[lookup_index]) begin
-            semantic_error_code = QSHELL_V2_ERROR_ROUND_REPLAY;
+            semantic_error_code = QSHELL_ERROR_ROUND_REPLAY;
             semantic_observed = first_round_id;
             semantic_expected = route_expected_round[lookup_index];
         end else if (first_record_sequence != route_expected_sequence[lookup_index]) begin
-            semantic_error_code = QSHELL_V2_ERROR_SEQUENCE_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
             semantic_observed = first_record_sequence;
             semantic_expected = route_expected_sequence[lookup_index];
         end else if (!active_service_found || !active_service_available) begin
-            semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
+            semantic_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = route_active_endpoint[lookup_index];
         end else if (route_service_generation[lookup_index] !=
                      active_service_generation) begin
-            semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
+            semantic_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = active_service_generation;
             semantic_expected = route_service_generation[lookup_index];
         end else if (active_service_quarantined) begin
-            semantic_error_code = QSHELL_V2_ERROR_SERVICE_QUARANTINED;
+            semantic_error_code = QSHELL_ERROR_SERVICE_QUARANTINED;
             semantic_observed = route_active_endpoint[lookup_index];
         end else if (active_service_scheduler_configured &&
                      first_total_beats > active_service_max_record_beats) begin
-            semantic_error_code = QSHELL_V2_ERROR_INVALID_LENGTH;
+            semantic_error_code = QSHELL_ERROR_INVALID_LENGTH;
             semantic_observed = first_total_beats;
             semantic_expected = active_service_max_record_beats;
         end else if (service_scheduler_shared[active_service_slot] &&
                      (route_occupancy[lookup_index] >= QUEUE_DEPTH ||
                       route_occupancy[lookup_index] >=
                           route_queue_limit[lookup_index])) begin
-            semantic_error_code = QSHELL_V2_ERROR_QUEUE_OVERFLOW;
+            semantic_error_code = QSHELL_ERROR_QUEUE_OVERFLOW;
             semantic_observed = route_occupancy[lookup_index];
             semantic_expected = route_queue_limit[lookup_index] < QUEUE_DEPTH ?
                                 route_queue_limit[lookup_index] : QUEUE_DEPTH;
@@ -804,12 +804,12 @@ module qshell_route_dispatcher #(
                                           first_route_capability_id, 0, 0,
                                           s_tlast);
                         end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
+                            reject_record(QSHELL_ERROR_INVALID_LENGTH,
                                           first_route_capability_id,
                                           first_payload_bytes,
                                           MAX_PAYLOAD_BYTES, s_tlast);
                         end else if (semantic_error_code != 0) begin
-                            if (semantic_error_code == QSHELL_V2_ERROR_QUEUE_OVERFLOW &&
+                            if (semantic_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
                                 lookup_found &&
                                 !&telemetry_route_overflow_attempts[lookup_index])
                                 telemetry_route_overflow_attempts[lookup_index] <=
@@ -820,9 +820,9 @@ module qshell_route_dispatcher #(
                                           semantic_expected, s_tlast);
                         end else begin
                             beat_data[0] <= s_tdata;
-                            beat_data[0][QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
+                            beat_data[0][QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
                                 route_active_endpoint[lookup_index];
-                            beat_data[0][QSHELL_V2_ROUTE_VERSION_LSB +: 32] <=
+                            beat_data[0][QSHELL_ROUTE_VERSION_LSB +: 32] <=
                                 route_active_version[lookup_index];
                             beat_keep[0] <= s_tkeep;
                             beat_last[0] <= s_tlast;
@@ -830,14 +830,14 @@ module qshell_route_dispatcher #(
                             captured_service_slot <= active_service_slot;
                             captured_service_generation <= active_service_generation;
                             captured_end_of_round <=
-                                (first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0;
+                                (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
                             capture_index <= 1;
                             if (first_record_complete) begin
                                 record_beats <= 1;
                                 output_index <= '0;
                                 state <= ST_OUTPUT;
                                 ingress_accepted <= saturating_increment(ingress_accepted);
-                                if ((first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0) begin
+                                if ((first_flags & QSHELL_FLAG_END_OF_ROUND) != 0) begin
                                     retain_round_ownership(lookup_index);
                                     route_expected_sequence[lookup_index] <= '0;
                                     route_expected_round[lookup_index] <=
@@ -867,18 +867,18 @@ module qshell_route_dispatcher #(
 
                     ST_CAPTURE: begin
                         if (valid_bytes <= 0) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
+                            reject_record(QSHELL_ERROR_INVALID_KEEP,
                                           route_capability[captured_route_index],
                                           valid_bytes, remaining_payload,
                                           s_tlast);
                         end else if (remaining_payload <= 64) begin
                             if (valid_bytes != remaining_payload) begin
-                                reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
+                                reject_record(QSHELL_ERROR_INVALID_LENGTH,
                                               route_capability[captured_route_index],
                                               valid_bytes, remaining_payload,
                                               s_tlast);
                             end else if (!s_tlast) begin
-                                reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
+                                reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
                                               route_capability[captured_route_index],
                                               0, 1, 1'b0);
                             end else begin
@@ -892,11 +892,11 @@ module qshell_route_dispatcher #(
                                 accept_complete_record(captured_route_index);
                             end
                         end else if (valid_bytes != 64) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
+                            reject_record(QSHELL_ERROR_INVALID_KEEP,
                                           route_capability[captured_route_index],
                                           valid_bytes, 64, s_tlast);
                         end else if (s_tlast) begin
-                            reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
+                            reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
                                           route_capability[captured_route_index],
                                           1, 0, 1'b1);
                         end else begin

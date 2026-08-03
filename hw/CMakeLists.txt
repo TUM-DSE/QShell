@@ -44,7 +44,7 @@ if(NOT BUILD_APP)
         NAME qshell-pass-through
         TOP qshell_dynamic_service
         ABI 1
-        CONTROL_ABI qshell-control-v1
+        CONTROL_ABI qshell-control
         SLOT_STATUS
         SOURCES
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/00_qshell_pkg.sv"

@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace qshell::abi_v2 {
+namespace qshell::abi {
 inline constexpr std::uint8_t version = 2;
 inline constexpr std::size_t beat_bytes = 64;
 inline constexpr std::size_t header_bytes = 48;
@@ -81,13 +81,13 @@ inline constexpr std::uint16_t flag_end_of_round = 0x0001u;
 inline constexpr std::uint16_t flag_control_response = 0x0002u;
 inline constexpr std::uint16_t known_flags = 0x0003u;
 
-inline constexpr std::uint32_t schema_opaque_loopback_v1 = 0x00000001u;
-inline constexpr std::uint32_t schema_helios_phenom_syndrome_v1 = 0x00010001u;
-inline constexpr std::uint32_t schema_helios_sparse_correction_v1 = 0x00010002u;
-inline constexpr std::uint32_t schema_microblossom_command_v1 = 0x00020001u;
-inline constexpr std::uint32_t schema_microblossom_response_v1 = 0x00020002u;
-inline constexpr std::uint32_t schema_control_v1 = 0xffff0001u;
-inline constexpr std::uint32_t schema_error_v1 = 0xffff0002u;
+inline constexpr std::uint32_t schema_opaque_loopback = 0x00000001u;
+inline constexpr std::uint32_t schema_helios_phenom_syndrome = 0x00010001u;
+inline constexpr std::uint32_t schema_helios_sparse_correction = 0x00010002u;
+inline constexpr std::uint32_t schema_microblossom_command = 0x00020001u;
+inline constexpr std::uint32_t schema_microblossom_response = 0x00020002u;
+inline constexpr std::uint32_t schema_control = 0xffff0001u;
+inline constexpr std::uint32_t schema_error = 0xffff0002u;
 
 namespace offset {
 inline constexpr std::size_t magic = 0;
@@ -117,8 +117,8 @@ inline constexpr std::size_t body_bytes = 10;
 inline constexpr std::size_t reserved = 12;
 } // namespace control_header_offset
 
-inline constexpr std::size_t install_route_v1_bytes = 44;
-namespace install_route_v1_offset {
+inline constexpr std::size_t install_route_bytes = 44;
+namespace install_route_offset {
 inline constexpr std::size_t capability_id = 0;
 inline constexpr std::size_t context_id = 4;
 inline constexpr std::size_t source_endpoint_id = 8;
@@ -130,39 +130,39 @@ inline constexpr std::size_t initial_round_id = 28;
 inline constexpr std::size_t initial_route_version = 32;
 inline constexpr std::size_t output_window_rounds = 36;
 inline constexpr std::size_t queue_limit_records = 40;
-} // namespace install_route_v1_offset
+} // namespace install_route_offset
 
-inline constexpr std::size_t stage_route_v1_bytes = 8;
-namespace stage_route_v1_offset {
+inline constexpr std::size_t stage_route_bytes = 8;
+namespace stage_route_offset {
 inline constexpr std::size_t capability_id = 0;
 inline constexpr std::size_t decoder_endpoint_id = 4;
-} // namespace stage_route_v1_offset
+} // namespace stage_route_offset
 
-inline constexpr std::size_t remove_route_v1_bytes = 4;
-namespace remove_route_v1_offset {
+inline constexpr std::size_t remove_route_bytes = 4;
+namespace remove_route_offset {
 inline constexpr std::size_t capability_id = 0;
-} // namespace remove_route_v1_offset
+} // namespace remove_route_offset
 
-inline constexpr std::size_t read_route_v1_bytes = 4;
-namespace read_route_v1_offset {
+inline constexpr std::size_t read_route_bytes = 4;
+namespace read_route_offset {
 inline constexpr std::size_t capability_id = 0;
-} // namespace read_route_v1_offset
+} // namespace read_route_offset
 
-inline constexpr std::size_t set_service_state_v1_bytes = 8;
-namespace set_service_state_v1_offset {
+inline constexpr std::size_t set_service_state_bytes = 8;
+namespace set_service_state_offset {
 inline constexpr std::size_t endpoint_id = 0;
 inline constexpr std::size_t available = 4;
 inline constexpr std::size_t quarantined = 5;
 inline constexpr std::size_t reserved = 6;
-} // namespace set_service_state_v1_offset
+} // namespace set_service_state_offset
 
-inline constexpr std::size_t read_service_state_v1_bytes = 4;
-namespace read_service_state_v1_offset {
+inline constexpr std::size_t read_service_state_bytes = 4;
+namespace read_service_state_offset {
 inline constexpr std::size_t endpoint_id = 0;
-} // namespace read_service_state_v1_offset
+} // namespace read_service_state_offset
 
-inline constexpr std::size_t service_scheduler_policy_v1_bytes = 24;
-namespace service_scheduler_policy_v1_offset {
+inline constexpr std::size_t service_scheduler_policy_bytes = 24;
+namespace service_scheduler_policy_offset {
 inline constexpr std::size_t endpoint_id = 0;
 inline constexpr std::size_t mode = 4;
 inline constexpr std::size_t reserved = 5;
@@ -170,21 +170,21 @@ inline constexpr std::size_t max_streams = 8;
 inline constexpr std::size_t max_records_per_stream = 12;
 inline constexpr std::size_t max_record_beats = 16;
 inline constexpr std::size_t service_interval_cycles = 20;
-} // namespace service_scheduler_policy_v1_offset
+} // namespace service_scheduler_policy_offset
 
-inline constexpr std::size_t read_service_scheduler_v1_bytes = 4;
-namespace read_service_scheduler_v1_offset {
+inline constexpr std::size_t read_service_scheduler_bytes = 4;
+namespace read_service_scheduler_offset {
 inline constexpr std::size_t endpoint_id = 0;
-} // namespace read_service_scheduler_v1_offset
+} // namespace read_service_scheduler_offset
 
-inline constexpr std::size_t set_quiesce_v1_bytes = 8;
-namespace set_quiesce_v1_offset {
+inline constexpr std::size_t set_quiesce_bytes = 8;
+namespace set_quiesce_offset {
 inline constexpr std::size_t quiesced = 0;
 inline constexpr std::size_t reserved = 1;
-} // namespace set_quiesce_v1_offset
+} // namespace set_quiesce_offset
 
-inline constexpr std::size_t control_status_v1_bytes = 16;
-namespace control_status_v1_offset {
+inline constexpr std::size_t control_status_bytes = 16;
+namespace control_status_offset {
 inline constexpr std::size_t reset_generation = 0;
 inline constexpr std::size_t route_valid = 4;
 inline constexpr std::size_t service_state_valid = 5;
@@ -192,19 +192,19 @@ inline constexpr std::size_t quiesced = 6;
 inline constexpr std::size_t faulted = 7;
 inline constexpr std::size_t snapshot_generation = 8;
 inline constexpr std::size_t reserved = 12;
-} // namespace control_status_v1_offset
+} // namespace control_status_offset
 
-inline constexpr std::size_t counter_snapshot_v1_bytes = 32;
-namespace counter_snapshot_v1_offset {
+inline constexpr std::size_t counter_snapshot_bytes = 32;
+namespace counter_snapshot_offset {
 inline constexpr std::size_t snapshot_generation = 0;
 inline constexpr std::size_t reset_generation = 4;
 inline constexpr std::size_t accepted_commands = 8;
 inline constexpr std::size_t rejected_commands = 16;
 inline constexpr std::size_t readback_commands = 24;
-} // namespace counter_snapshot_v1_offset
+} // namespace counter_snapshot_offset
 
-inline constexpr std::size_t datapath_snapshot_v1_bytes = 48;
-namespace datapath_snapshot_v1_offset {
+inline constexpr std::size_t datapath_snapshot_bytes = 48;
+namespace datapath_snapshot_offset {
 inline constexpr std::size_t snapshot_generation = 0;
 inline constexpr std::size_t reset_generation = 4;
 inline constexpr std::size_t shell_cycles = 8;
@@ -212,16 +212,16 @@ inline constexpr std::size_t ingress_accepted = 16;
 inline constexpr std::size_t ingress_rejected = 24;
 inline constexpr std::size_t corrections_accepted = 32;
 inline constexpr std::size_t corrections_rejected = 40;
-} // namespace datapath_snapshot_v1_offset
+} // namespace datapath_snapshot_offset
 
-inline constexpr std::size_t datapath_route_snapshot_request_v1_bytes = 8;
-namespace datapath_route_snapshot_request_v1_offset {
+inline constexpr std::size_t datapath_route_snapshot_request_bytes = 8;
+namespace datapath_route_snapshot_request_offset {
 inline constexpr std::size_t snapshot_generation = 0;
 inline constexpr std::size_t route_slot = 4;
-} // namespace datapath_route_snapshot_request_v1_offset
+} // namespace datapath_route_snapshot_request_offset
 
-inline constexpr std::size_t datapath_route_snapshot_v1_bytes = 48;
-namespace datapath_route_snapshot_v1_offset {
+inline constexpr std::size_t datapath_route_snapshot_bytes = 48;
+namespace datapath_route_snapshot_offset {
 inline constexpr std::size_t snapshot_generation = 0;
 inline constexpr std::size_t route_capability_id = 4;
 inline constexpr std::size_t current_occupancy = 8;
@@ -230,12 +230,12 @@ inline constexpr std::size_t enqueued_records = 16;
 inline constexpr std::size_t dequeued_records = 24;
 inline constexpr std::size_t overflow_attempts = 32;
 inline constexpr std::size_t backpressure_cycles = 40;
-} // namespace datapath_route_snapshot_v1_offset
+} // namespace datapath_route_snapshot_offset
 
-inline constexpr std::size_t reset_epoch_response_v1_bytes = 4;
-namespace reset_epoch_response_v1_offset {
+inline constexpr std::size_t reset_epoch_response_bytes = 4;
+namespace reset_epoch_response_offset {
 inline constexpr std::size_t reset_generation = 0;
-} // namespace reset_epoch_response_v1_offset
+} // namespace reset_epoch_response_offset
 
 inline constexpr std::size_t error_payload_bytes = 24;
 namespace error_payload_offset {
@@ -247,4 +247,4 @@ inline constexpr std::size_t observed = 8;
 inline constexpr std::size_t expected = 16;
 } // namespace error_payload_offset
 
-} // namespace qshell::abi_v2
+} // namespace qshell::abi

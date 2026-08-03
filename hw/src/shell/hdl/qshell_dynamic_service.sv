@@ -30,8 +30,8 @@ module qshell_dynamic_service (
     logic quiesced;
     logic [31:0] reset_generation;
 
-    logic legacy_record_active;
-    logic legacy_correction_active;
+    logic passthrough_record_active;
+    logic passthrough_correction_active;
     logic configuration_safe;
     logic dispatcher_s_ready;
     logic [511:0] dispatcher_m_data;
@@ -170,9 +170,9 @@ module qshell_dynamic_service (
     );
 
     assign configuration_safe = correction_ownership.validation_active ||
-                                (!legacy_record_active &&
+                                (!passthrough_record_active &&
                                  !s_axis_host_in[0].tvalid &&
-                                 !legacy_correction_active &&
+                                 !passthrough_correction_active &&
                                  !s_axis_host_out[0].tvalid);
 
     qshell_route_dispatcher #(
@@ -299,11 +299,11 @@ module qshell_dynamic_service (
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
-            legacy_record_active <= 1'b0;
+            passthrough_record_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
-            legacy_record_active <= 1'b0;
+            passthrough_record_active <= 1'b0;
         end else if (s_axis_host_in[0].tvalid && s_axis_host_in[0].tready) begin
-            legacy_record_active <= !s_axis_host_in[0].tlast;
+            passthrough_record_active <= !s_axis_host_in[0].tlast;
         end
     end
 
@@ -407,12 +407,12 @@ module qshell_dynamic_service (
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
-            legacy_correction_active <= 1'b0;
+            passthrough_correction_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
-            legacy_correction_active <= 1'b0;
+            passthrough_correction_active <= 1'b0;
         end else if (s_axis_host_out[0].tvalid &&
                      s_axis_host_out[0].tready) begin
-            legacy_correction_active <= !s_axis_host_out[0].tlast;
+            passthrough_correction_active <= !s_axis_host_out[0].tlast;
         end
     end
 

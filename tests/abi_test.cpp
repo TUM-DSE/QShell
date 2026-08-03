@@ -12,7 +12,7 @@ bool rejects(const std::function<void()> &action) {
   try {
     action();
     return false;
-  } catch (const qshell::abi_v2::codec_error &) {
+  } catch (const qshell::abi::codec_error &) {
     return true;
   }
 }
@@ -33,17 +33,17 @@ void write_u32(std::array<std::uint8_t, 64> &data, std::size_t offset,
 } // namespace
 
 int main() {
-  using namespace qshell::abi_v2;
-  static_assert(datapath_route_snapshot_request_v1_bytes == 8);
-  static_assert(datapath_route_snapshot_v1_bytes == 48);
-  static_assert(datapath_route_snapshot_v1_offset::snapshot_generation == 0);
-  static_assert(datapath_route_snapshot_v1_offset::route_capability_id == 4);
-  static_assert(datapath_route_snapshot_v1_offset::current_occupancy == 8);
-  static_assert(datapath_route_snapshot_v1_offset::high_water_occupancy == 12);
-  static_assert(datapath_route_snapshot_v1_offset::enqueued_records == 16);
-  static_assert(datapath_route_snapshot_v1_offset::dequeued_records == 24);
-  static_assert(datapath_route_snapshot_v1_offset::overflow_attempts == 32);
-  static_assert(datapath_route_snapshot_v1_offset::backpressure_cycles == 40);
+  using namespace qshell::abi;
+  static_assert(datapath_route_snapshot_request_bytes == 8);
+  static_assert(datapath_route_snapshot_bytes == 48);
+  static_assert(datapath_route_snapshot_offset::snapshot_generation == 0);
+  static_assert(datapath_route_snapshot_offset::route_capability_id == 4);
+  static_assert(datapath_route_snapshot_offset::current_occupancy == 8);
+  static_assert(datapath_route_snapshot_offset::high_water_occupancy == 12);
+  static_assert(datapath_route_snapshot_offset::enqueued_records == 16);
+  static_assert(datapath_route_snapshot_offset::dequeued_records == 24);
+  static_assert(datapath_route_snapshot_offset::overflow_attempts == 32);
+  static_assert(datapath_route_snapshot_offset::backpressure_cycles == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 
@@ -120,7 +120,7 @@ int main() {
   assert(fixture_control.opcode == control_opcode::install_route);
   assert(fixture_control.request_id == 0x11223344);
   assert(fixture_control.body_version == 1);
-  assert(fixture_control.body_bytes == install_route_v1_bytes);
+  assert(fixture_control.body_bytes == install_route_bytes);
   const std::vector<std::uint8_t> fixture_control_body(
       control_fixture.payload.begin() + control_header_bytes,
       control_fixture.payload.end());
@@ -130,8 +130,8 @@ int main() {
   assert(install.source_endpoint_id == 0x11);
   assert(install.decoder_endpoint_id == 0x101);
   assert(install.correction_endpoint_id == 0x21);
-  assert(install.syndrome_schema_id == schema_helios_phenom_syndrome_v1);
-  assert(install.correction_schema_id == schema_helios_sparse_correction_v1);
+  assert(install.syndrome_schema_id == schema_helios_phenom_syndrome);
+  assert(install.correction_schema_id == schema_helios_sparse_correction);
   assert(install.initial_round_id == 0x89abcdef);
   assert(install.initial_route_version == 9);
   assert(install.output_window_rounds == 2);
@@ -182,7 +182,7 @@ int main() {
   assert(decoded_service.endpoint_id == service.endpoint_id);
   assert(decoded_service.available && !decoded_service.quarantined);
   auto bad_service = encode_set_service_state_body(service);
-  bad_service[set_service_state_v1_offset::available] = 2;
+  bad_service[set_service_state_offset::available] = 2;
   assert(rejects([&] { decode_set_service_state_body(bad_service); }));
 
   const service_scheduler_policy_body policy{
@@ -196,7 +196,7 @@ int main() {
   assert(decoded_policy.max_record_beats == 65);
   assert(decoded_policy.service_interval_cycles == 100);
   auto bad_policy = encode_service_scheduler_policy_body(policy);
-  bad_policy[service_scheduler_policy_v1_offset::reserved] = 1;
+  bad_policy[service_scheduler_policy_offset::reserved] = 1;
   assert(rejects([&] { decode_service_scheduler_policy_body(bad_policy); }));
   const service_scheduler_policy_body invalid_exclusive{
       0x101, scheduler_mode::exclusive, 2, 1, 1, 1};

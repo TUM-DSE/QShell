@@ -152,15 +152,15 @@ module qshell_control_target #(
     function automatic logic command_header_valid;
         logic [15:0] body_bytes;
         begin
-            body_bytes = command_buffer[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
+            body_bytes = command_buffer[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             command_header_valid =
-                submitted_bytes >= QSHELL_V2_CONTROL_HEADER_BYTES &&
+                submitted_bytes >= QSHELL_CONTROL_HEADER_BYTES &&
                 submitted_bytes <= COMMAND_BYTES &&
-                command_buffer[QSHELL_V2_CONTROL_HEADER_FLAGS_LSB +: 16] == 16'd0 &&
-                command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'd0 &&
-                command_buffer[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] == 16'd1 &&
-                body_bytes == submitted_bytes - QSHELL_V2_CONTROL_HEADER_BYTES &&
-                command_buffer[QSHELL_V2_CONTROL_HEADER_RESERVED_LSB +: 32] == 32'd0;
+                command_buffer[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] == 16'd0 &&
+                command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'd0 &&
+                command_buffer[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] == 16'd1 &&
+                body_bytes == submitted_bytes - QSHELL_CONTROL_HEADER_BYTES &&
+                command_buffer[QSHELL_CONTROL_HEADER_RESERVED_LSB +: 32] == 32'd0;
         end
     endfunction
 
@@ -175,14 +175,14 @@ module qshell_control_target #(
         logic [511:0] next_response;
         begin
             next_response = '0;
-            next_response[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
-            next_response[QSHELL_V2_CONTROL_HEADER_FLAGS_LSB +: 16] = CONTROL_RESPONSE_FLAG;
-            next_response[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
-            next_response[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
-            next_response[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+            next_response[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+            next_response[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] = CONTROL_RESPONSE_FLAG;
+            next_response[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+            next_response[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+            next_response[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
             next_response[128 +: 384] = body;
             response_buffer <= next_response;
-            response_bytes <= QSHELL_V2_CONTROL_HEADER_BYTES + body_bytes;
+            response_bytes <= QSHELL_CONTROL_HEADER_BYTES + body_bytes;
             response_result <= result;
             response_request_id <= request_id;
             state <= STATE_DONE;
@@ -203,8 +203,8 @@ module qshell_control_target #(
         logic [383:0] response_body;
         logic count_readback;
         begin
-            opcode = command_buffer[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16];
-            request_id = command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
             response_body_bytes = 16'd0;
             response_body = '0;
             count_readback = 1'b0;
@@ -212,40 +212,40 @@ module qshell_control_target #(
             if (route_config.result == RESULT_SUCCESS) begin
                 case (route_operation)
                     ROUTE_INSTALL: begin
-                        response_body_bytes = QSHELL_V2_INSTALL_ROUTE_V1_BYTES;
+                        response_body_bytes = QSHELL_INSTALL_ROUTE_BYTES;
                         response_body[0 +: 352] = command_buffer[128 +: 352];
                     end
                     ROUTE_STAGE: begin
-                        response_body_bytes = QSHELL_V2_STAGE_ROUTE_V1_BYTES;
+                        response_body_bytes = QSHELL_STAGE_ROUTE_BYTES;
                         response_body[0 +: 64] = command_buffer[128 +: 64];
                     end
                     ROUTE_REMOVE: begin
-                        response_body_bytes = QSHELL_V2_REMOVE_ROUTE_V1_BYTES;
+                        response_body_bytes = QSHELL_REMOVE_ROUTE_BYTES;
                         response_body[0 +: 32] = command_buffer[128 +: 32];
                     end
                     ROUTE_READ: begin
-                        response_body_bytes = QSHELL_V2_INSTALL_ROUTE_V1_BYTES;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] =
+                        response_body_bytes = QSHELL_INSTALL_ROUTE_BYTES;
+                        response_body[QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] =
                             command_buffer[128 +: 32];
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] =
                             route_config.read_context_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] =
                             route_config.read_source_endpoint_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] =
                             route_config.read_decoder_endpoint_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] =
                             route_config.read_correction_endpoint_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] =
                             route_config.read_syndrome_schema_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] =
                             route_config.read_correction_schema_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] =
                             route_config.read_expected_round_id;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] =
                             route_config.read_active_route_version;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] =
                             route_config.read_output_window_rounds;
-                        response_body[QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] =
+                        response_body[QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] =
                             route_config.read_queue_limit_records;
                         count_readback = 1'b1;
                     end
@@ -283,7 +283,7 @@ module qshell_control_target #(
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
-                        response_body_bytes = QSHELL_V2_RESET_EPOCH_RESPONSE_V1_BYTES;
+                        response_body_bytes = QSHELL_RESET_EPOCH_RESPONSE_BYTES;
                         response_body[0 +: 32] = reset_generation + 1'b1;
                     end
                     default: begin end
@@ -306,9 +306,9 @@ module qshell_control_target #(
         int free_service_index;
         int route_index;
         begin
-            opcode = command_buffer[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16];
-            request_id = command_buffer[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
-            body_bytes = command_buffer[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
+            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            body_bytes = command_buffer[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             response_body = '0;
             service_index = -1;
             free_service_index = -1;
@@ -326,17 +326,17 @@ module qshell_control_target #(
             end else begin
                 case (opcode)
                     16'd1: begin // install_route
-                        if (body_bytes != QSHELL_V2_INSTALL_ROUTE_V1_BYTES ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB + 31] ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB + 31]) begin
+                        if (body_bytes != QSHELL_INSTALL_ROUTE_BYTES ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB + 31] ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB + 31]) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_INSTALL;
@@ -345,9 +345,9 @@ module qshell_control_target #(
                     end
 
                     16'd2: begin // stage_route
-                        if (body_bytes != QSHELL_V2_STAGE_ROUTE_V1_BYTES ||
-                            command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0) begin
+                        if (body_bytes != QSHELL_STAGE_ROUTE_BYTES ||
+                            command_buffer[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_STAGE;
@@ -357,7 +357,7 @@ module qshell_control_target #(
 
                     16'd3: begin // remove_route
                         key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_V2_REMOVE_ROUTE_V1_BYTES || key == 32'd0) begin
+                        if (body_bytes != QSHELL_REMOVE_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_REMOVE;
@@ -367,7 +367,7 @@ module qshell_control_target #(
 
                     16'd4: begin // read_route
                         key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_V2_READ_ROUTE_V1_BYTES || key == 32'd0) begin
+                        if (body_bytes != QSHELL_READ_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_READ;
@@ -376,7 +376,7 @@ module qshell_control_target #(
                     end
 
                     16'd16: begin // set_service_state
-                        if (body_bytes != QSHELL_V2_SET_SERVICE_STATE_V1_BYTES ||
+                        if (body_bytes != QSHELL_SET_SERVICE_STATE_BYTES ||
                             command_buffer[128 +: 32] == 32'd0 ||
                             command_buffer[128 + 32 +: 8] > 8'd1 ||
                             command_buffer[128 + 40 +: 8] > 8'd1 ||
@@ -429,14 +429,14 @@ module qshell_control_target #(
                             end
                             response_body[0 +: 64] = command_buffer[128 +: 64];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+                                            QSHELL_SET_SERVICE_STATE_BYTES,
                                             response_body, 1'b0);
                         end
                     end
 
                     16'd17: begin // read_service_state
                         key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_V2_READ_SERVICE_STATE_V1_BYTES || key == 32'd0) begin
+                        if (body_bytes != QSHELL_READ_SERVICE_STATE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else if (service_index == -1) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
@@ -447,24 +447,24 @@ module qshell_control_target #(
                             response_body[40 +: 8] = {7'd0,
                                 service_desired_quarantined[service_index]};
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+                                            QSHELL_SET_SERVICE_STATE_BYTES,
                                             response_body, 1'b1);
                         end
                     end
 
                     16'd18: begin // configure_service_scheduler
-                        if (body_bytes != QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] >
-                                QSHELL_V2_SCHEDULER_MODE_BOUNDED ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_RESERVED_LSB +: 24] != 24'd0 ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] == 32'd0 ||
-                            (command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] ==
-                                 QSHELL_V2_SCHEDULER_MODE_EXCLUSIVE &&
-                             command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] != 32'd1)) begin
+                        if (body_bytes != QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] >
+                                QSHELL_SCHEDULER_MODE_BOUNDED ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_RESERVED_LSB +: 24] != 24'd0 ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] == 32'd0 ||
+                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] == 32'd0 ||
+                            (command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] ==
+                                 QSHELL_SCHEDULER_MODE_EXCLUSIVE &&
+                             command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] != 32'd1)) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else if (service_index == -1) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
@@ -473,70 +473,70 @@ module qshell_control_target #(
                             finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else if ((!service_scheduler_configured[service_index] ||
                                       service_scheduler_shared[service_index] !=
-                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB] ||
+                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
                                       service_scheduler_max_streams[service_index] !=
-                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] ||
+                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
                                       service_scheduler_max_records[service_index] !=
-                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
+                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
                                       service_scheduler_max_record_beats[service_index] !=
-                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] ||
+                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
                                       service_scheduler_interval_cycles[service_index] !=
-                                          command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32]) &&
+                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32]) &&
                                      service_generation[service_index] == 32'hffff_ffff) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
                             if (!service_scheduler_configured[service_index] ||
                                 service_scheduler_shared[service_index] !=
-                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB] ||
+                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
                                 service_scheduler_max_streams[service_index] !=
-                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] ||
+                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
                                 service_scheduler_max_records[service_index] !=
-                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
+                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
                                 service_scheduler_max_record_beats[service_index] !=
-                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] ||
+                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
                                 service_scheduler_interval_cycles[service_index] !=
-                                    command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32])
+                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32])
                                 service_generation[service_index] <=
                                     service_generation[service_index] + 1'b1;
                             service_scheduler_configured[service_index] <= 1'b1;
                             service_scheduler_shared[service_index] <=
-                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB];
+                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB];
                             service_scheduler_max_streams[service_index] <=
-                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32];
+                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32];
                             service_scheduler_max_records[service_index] <=
-                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32];
+                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32];
                             service_scheduler_max_record_beats[service_index] <=
-                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32];
+                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32];
                             service_scheduler_interval_cycles[service_index] <=
-                                command_buffer[128 + QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32];
+                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32];
                             response_body[0 +: 192] = command_buffer[128 +: 192];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES,
+                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
                                             response_body, 1'b0);
                         end
                     end
 
                     16'd19: begin // read_service_scheduler
                         key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_V2_READ_SERVICE_SCHEDULER_V1_BYTES || key == 32'd0) begin
+                        if (body_bytes != QSHELL_READ_SERVICE_SCHEDULER_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else if (service_index == -1) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
                         end else begin
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_ENDPOINT_ID_LSB +: 32] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
                                 service_endpoint_id[service_index];
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MODE_LSB +: 8] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
                                 {7'd0, service_scheduler_shared[service_index]};
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_STREAMS_LSB +: 32] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
                                 service_scheduler_max_streams[service_index];
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
                                 service_scheduler_max_records[service_index];
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_MAX_RECORD_BEATS_LSB +: 32] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
                                 service_scheduler_max_record_beats[service_index];
-                            response_body[QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
                                 service_scheduler_interval_cycles[service_index];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_SERVICE_SCHEDULER_POLICY_V1_BYTES,
+                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -553,7 +553,7 @@ module qshell_control_target #(
                             response_body[128 +: 64] = rejected_commands;
                             response_body[192 +: 64] = readback_commands + 1'b1;
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_COUNTER_SNAPSHOT_V1_BYTES,
+                                            QSHELL_COUNTER_SNAPSHOT_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -569,13 +569,13 @@ module qshell_control_target #(
                             response_body[56 +: 8] = {7'd0, faulted};
                             response_body[64 +: 32] = snapshot_generation;
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_CONTROL_STATUS_V1_BYTES,
+                                            QSHELL_CONTROL_STATUS_BYTES,
                                             response_body, 1'b1);
                         end
                     end
 
                     16'd34: begin // set_quiesce
-                        if (body_bytes != QSHELL_V2_SET_QUIESCE_V1_BYTES ||
+                        if (body_bytes != QSHELL_SET_QUIESCE_BYTES ||
                             command_buffer[128 +: 8] > 8'd1 ||
                             command_buffer[136 +: 56] != 56'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -583,7 +583,7 @@ module qshell_control_target #(
                             quiesced <= command_buffer[128];
                             response_body[0 +: 64] = command_buffer[128 +: 64];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_SET_QUIESCE_V1_BYTES,
+                                            QSHELL_SET_QUIESCE_BYTES,
                                             response_body, 1'b0);
                         end
                     end
@@ -617,37 +617,37 @@ module qshell_control_target #(
                                 datapath_route_overflow_attempts;
                             snapshot_route_backpressure_cycles <=
                                 datapath_route_backpressure_cycles;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
                                 reset_generation;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] =
                                 shell_cycles;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] =
                                 datapath_ingress_accepted;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] =
                                 datapath_ingress_rejected;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] =
                                 datapath_corrections_accepted;
-                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] =
                                 datapath_corrections_rejected;
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_DATAPATH_SNAPSHOT_V1_BYTES,
+                                            QSHELL_DATAPATH_SNAPSHOT_BYTES,
                                             response_body, 1'b1);
                         end
                     end
 
                     16'd36: begin // read_datapath_route
                         route_index = command_buffer[
-                            128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_ROUTE_SLOT_LSB +: 32];
+                            128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32];
                         if (body_bytes !=
-                            QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_BYTES) begin
+                            QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else if (command_buffer[
-                                         128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                         128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
                                      command_buffer[
-                                         128 + QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_REQUEST_V1_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
                                             16'd0, '0, 1'b1);
@@ -655,24 +655,24 @@ module qshell_control_target #(
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
                         end else begin
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 datapath_snapshot_generation;
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ROUTE_CAPABILITY_ID_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_ROUTE_CAPABILITY_ID_LSB +: 32] =
                                 snapshot_route_capability_id[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_CURRENT_OCCUPANCY_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_CURRENT_OCCUPANCY_LSB +: 32] =
                                 snapshot_route_occupancy[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_HIGH_WATER_OCCUPANCY_LSB +: 32] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_HIGH_WATER_OCCUPANCY_LSB +: 32] =
                                 snapshot_route_high_water_occupancy[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_ENQUEUED_RECORDS_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_ENQUEUED_RECORDS_LSB +: 64] =
                                 snapshot_route_enqueued_records[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_DEQUEUED_RECORDS_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_DEQUEUED_RECORDS_LSB +: 64] =
                                 snapshot_route_dequeued_records[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_OVERFLOW_ATTEMPTS_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_OVERFLOW_ATTEMPTS_LSB +: 64] =
                                 snapshot_route_overflow_attempts[route_index];
-                            response_body[QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BACKPRESSURE_CYCLES_LSB +: 64] =
+                            response_body[QSHELL_DATAPATH_ROUTE_SNAPSHOT_BACKPRESSURE_CYCLES_LSB +: 64] =
                                 snapshot_route_backpressure_cycles[route_index];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_V2_DATAPATH_ROUTE_SNAPSHOT_V1_BYTES,
+                                            QSHELL_DATAPATH_ROUTE_SNAPSHOT_BYTES,
                                             response_body, 1'b1);
                         end
                     end
@@ -698,28 +698,28 @@ module qshell_control_target #(
         route_config.op = route_operation;
         route_config.capability_id = command_buffer[128 +: 32];
         route_config.context_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32];
         route_config.source_endpoint_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32];
         route_config.decoder_endpoint_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
         if (route_operation == ROUTE_STAGE)
             route_config.decoder_endpoint_id =
-                command_buffer[128 + QSHELL_V2_STAGE_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32];
+                command_buffer[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
         route_config.correction_endpoint_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32];
         route_config.syndrome_schema_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32];
         route_config.correction_schema_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32];
         route_config.initial_round_id =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32];
         route_config.initial_route_version =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32];
         route_config.output_window_rounds =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
         route_config.queue_limit_records =
-            command_buffer[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32];
+            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
@@ -753,7 +753,7 @@ module qshell_control_target #(
         end else if (write_addr[11:0] == REG_DOORBELL) begin
             write_allowed = state == STATE_IDLE && write_strb == 8'hff &&
                             write_data[63] && write_data[62:16] == 47'd0 &&
-                            write_data[15:0] >= QSHELL_V2_CONTROL_HEADER_BYTES &&
+                            write_data[15:0] >= QSHELL_CONTROL_HEADER_BYTES &&
                             write_data[15:0] <= COMMAND_BYTES;
         end else if (write_addr[11:0] == REG_ACK) begin
             write_allowed = state == STATE_DONE && write_strb == 8'hff &&

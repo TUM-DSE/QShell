@@ -120,7 +120,7 @@ initial begin : tests
         1'b1,
         1'b1,
         1'b1,
-        QSHELL_V2_ERROR_INVALID_KEEP,
+        QSHELL_ERROR_INVALID_KEEP,
         1'b1
     );
 
@@ -131,15 +131,15 @@ initial begin : tests
     send_and_check(QSHELL_GOLDEN_DATA[beat_index + 1],
                    QSHELL_GOLDEN_KEEP[beat_index + 1] >> 1,
                    1'b1, 1'b0, 1'b1, 1'b1,
-                   QSHELL_V2_ERROR_INVALID_LENGTH, 1'b0);
+                   QSHELL_ERROR_INVALID_LENGTH, 1'b0);
 
     // Failure before tlast enters discard and does not reinterpret payload as a header.
     send_and_check(QSHELL_GOLDEN_DATA[1], 64'h0000_ffff_ffff_ffef,
-                   1'b0, 1'b1, 1'b0, 1'b1, QSHELL_V2_ERROR_INVALID_KEEP, 1'b0);
+                   1'b0, 1'b1, 1'b0, 1'b1, QSHELL_ERROR_INVALID_KEEP, 1'b0);
     send_and_check('0, 64'h1, 1'b0, 1'b0, 1'b0, 1'b1,
-                   QSHELL_V2_ERROR_MALFORMED_RECORD, 1'b0);
+                   QSHELL_ERROR_MALFORMED_RECORD, 1'b0);
     send_and_check('0, 64'h1, 1'b1, 1'b0, 1'b1, 1'b1,
-                   QSHELL_V2_ERROR_MALFORMED_RECORD, 1'b0);
+                   QSHELL_ERROR_MALFORMED_RECORD, 1'b0);
     send_and_check(QSHELL_GOLDEN_DATA[0], QSHELL_GOLDEN_KEEP[0],
                    QSHELL_GOLDEN_LAST[0], 1'b1, 1'b1, 1'b0, '0, 1'b0);
 

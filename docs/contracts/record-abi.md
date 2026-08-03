@@ -1,8 +1,8 @@
-# QShell record ABI 2
+# QShell record ABI
 
-The machine-readable authority is [`abi/qshell-abi-v2.json`](../../abi/qshell-abi-v2.json). Generated C++ and SystemVerilog constants are checked by `nix flake check`; this document defines behavior that is not expressible as field offsets.
+The machine-readable authority is [`abi/qshell-abi.json`](../../abi/qshell-abi.json). Generated C++ and SystemVerilog constants are checked by `nix flake check`; this document defines behavior that is not expressible as field offsets.
 
-ABI 1 is the legacy one-beat MVP/Helios envelope. ABI 2 is a distinct full-QShell protocol and never guesses an ABI-1 payload length from zero padding.
+Only this envelope is supported. The mandatory numeric wire marker remains `2` so malformed or incompatible records fail closed, but QShell exposes no parallel versioned source API or compatibility decoder.
 
 ## Envelope
 
@@ -64,7 +64,7 @@ Control records travel on a logically separate management channel. Their payload
 | 10–11 | body bytes |
 | 12–15 | reserved zero |
 
-Bodies are versioned per opcode. Command body version 1 is machine-described in the ABI source and uses these little-endian layouts:
+The mandatory command-body marker is currently `1`; only the layouts machine-described in the current ABI source are supported:
 
 | Opcode | Body |
 |---|---|
@@ -79,6 +79,6 @@ Bodies are versioned per opcode. Command body version 1 is machine-described in 
 | set quiesce | boolean byte followed by seven reserved-zero bytes |
 | reset epoch | empty request; response returns the new reset generation |
 
-A command is atomic: malformed/unsupported commands do not partially change model or hardware state. Queue limits must be nonzero; retention windows may be zero, and both bounds remain below 2^31. Snapshot response evolution may append counters only under a new body version.
+A command is atomic: malformed/unsupported commands do not partially change model or hardware state. Queue limits must be nonzero; retention windows may be zero, and both bounds remain below 2^31. Changing a body layout updates the single current ABI and its mandatory body marker; no compatibility alias or parallel decoder is retained.
 
 Error-record payloads are exactly 24 bytes: error code (u16), termination scope (u8), offending class (u8), detail (u32), observed (u64), and expected (u64). Scope is one of drop-record, abort-round, disable-route, or quarantine-service. Errors fail closed and cannot redirect payload to another endpoint. Golden fixtures include both an install-route control request and a sequence-error envelope, so all four record classes are checked in C++ and SystemVerilog.

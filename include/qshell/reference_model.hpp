@@ -47,15 +47,15 @@ struct route_install {
 };
 
 struct failure {
-  abi_v2::error_code code = abi_v2::error_code::malformed_record;
-  abi_v2::error_scope scope = abi_v2::error_scope::drop_record;
+  abi::error_code code = abi::error_code::malformed_record;
+  abi::error_scope scope = abi::error_scope::drop_record;
   std::uint64_t observed = 0;
   std::uint64_t expected = 0;
 };
 
 struct dispatch_result {
   bool accepted = false;
-  abi_v2::record forwarded;
+  abi::record forwarded;
   failure error;
 };
 
@@ -78,10 +78,9 @@ public:
                    std::uint32_t decoder_endpoint_id, failure *error = nullptr);
   bool remove_route(std::uint32_t capability_id, failure *error = nullptr);
 
-  dispatch_result accept_syndrome(const abi_v2::record &input);
-  dispatch_result accept_correction(const abi_v2::record &input);
-  std::optional<abi_v2::record>
-  schedule_next(std::uint32_t decoder_endpoint_id);
+  dispatch_result accept_syndrome(const abi::record &input);
+  dispatch_result accept_correction(const abi::record &input);
+  std::optional<abi::record> schedule_next(std::uint32_t decoder_endpoint_id);
 
   std::optional<std::uint32_t>
   active_endpoint(std::uint32_t capability_id) const;
@@ -113,15 +112,14 @@ private:
     std::deque<ownership> retained;
   };
 
-  dispatch_result reject_syndrome(abi_v2::error_code code,
+  dispatch_result reject_syndrome(abi::error_code code,
                                   std::uint64_t observed = 0,
                                   std::uint64_t expected = 0);
-  dispatch_result reject_correction(abi_v2::error_code code,
+  dispatch_result reject_correction(abi::error_code code,
                                     std::uint64_t observed = 0,
                                     std::uint64_t expected = 0);
-  static void assign_failure(failure *target, abi_v2::error_code code,
-                             abi_v2::error_scope scope,
-                             std::uint64_t observed = 0,
+  static void assign_failure(failure *target, abi::error_code code,
+                             abi::error_scope scope, std::uint64_t observed = 0,
                              std::uint64_t expected = 0);
 
   std::size_t admitted_streams(std::uint32_t endpoint_id,
@@ -129,7 +127,7 @@ private:
 
   std::map<std::uint32_t, service_state> services_;
   std::map<std::uint32_t, route_state> routes_;
-  std::map<std::uint32_t, std::deque<abi_v2::record>> queues_;
+  std::map<std::uint32_t, std::deque<abi::record>> queues_;
   std::map<std::uint32_t, std::uint32_t> scheduler_cursor_;
   counters counters_;
 };

@@ -91,10 +91,10 @@ module tb;
                                       input logic [31:0] request_id,
                                       input logic [15:0] body_bytes);
         command = '0;
-        command[QSHELL_V2_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
-        command[QSHELL_V2_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
-        command[QSHELL_V2_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
+        command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] = opcode;
+        command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = request_id;
+        command[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
     endtask
 
     task automatic submit(input logic [15:0] bytes,
@@ -115,11 +115,11 @@ module tb;
                                      input logic quarantined,
                                      input logic [31:0] request_id);
         initialize_command(16'd16, request_id,
-                           QSHELL_V2_SET_SERVICE_STATE_V1_BYTES);
+                           QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = endpoint;
         command[160 +: 8] = {7'd0, available};
         command[168 +: 8] = {7'd0, quarantined};
-        submit(16 + QSHELL_V2_SET_SERVICE_STATE_V1_BYTES,
+        submit(16 + QSHELL_SET_SERVICE_STATE_BYTES,
                request_id, 16'd0);
     endtask
 
@@ -136,28 +136,28 @@ module tb;
                                  input logic [31:0] initial_round_id,
                                  input logic [31:0] request_id);
         initialize_command(16'd1, request_id,
-                           QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = capability;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CONTEXT_ID_LSB +: 32] = context_id;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_DECODER_ENDPOINT_ID_LSB +: 32] = decoder_endpoint;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_ENDPOINT_ID_LSB +: 32] = correction_endpoint;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUND_ID_LSB +: 32] = initial_round_id;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd7;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
-        command[128 + QSHELL_V2_INSTALL_ROUTE_V1_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
-        submit(16 + QSHELL_V2_INSTALL_ROUTE_V1_BYTES,
+                           QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+        command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = context_id;
+        command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+        command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = decoder_endpoint;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = correction_endpoint;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = initial_round_id;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        submit(16 + QSHELL_INSTALL_ROUTE_BYTES,
                request_id, 16'd0);
     endtask
 
     task automatic remove_route(input logic [31:0] capability,
                                 input logic [31:0] request_id);
         initialize_command(16'd3, request_id,
-                           QSHELL_V2_REMOVE_ROUTE_V1_BYTES);
+                           QSHELL_REMOVE_ROUTE_BYTES);
         command[128 +: 32] = capability;
-        submit(16 + QSHELL_V2_REMOVE_ROUTE_V1_BYTES,
+        submit(16 + QSHELL_REMOVE_ROUTE_BYTES,
                request_id, 16'd0);
     endtask
 
@@ -174,22 +174,22 @@ module tb;
         logic [511:0] record_data;
         begin
             record_data = '0;
-            record_data[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            record_data[QSHELL_V2_ABI_VERSION_LSB +: 8] =
-                QSHELL_V2_ABI_VERSION[7:0];
-            record_data[QSHELL_V2_RECORD_CLASS_LSB +: 8] = record_class;
-            record_data[QSHELL_V2_FLAGS_LSB +: 16] =
-                QSHELL_V2_FLAG_END_OF_ROUND;
-            record_data[QSHELL_V2_HEADER_BYTES_LSB +: 16] =
-                QSHELL_V2_HEADER_BYTES[15:0];
-            record_data[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
-            record_data[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
-            record_data[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema_id;
-            record_data[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
-            record_data[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] =
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] =
+                QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = record_class;
+            record_data[QSHELL_FLAGS_LSB +: 16] =
+                QSHELL_FLAG_END_OF_ROUND;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] =
+                QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = context_id;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = schema_id;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            record_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] =
                 destination_endpoint;
-            record_data[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
-            record_data[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            record_data[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
             record_header = record_data;
         end
     endfunction
@@ -203,7 +203,7 @@ module tb;
         logic [511:0] record_data;
         logic [63:0] rejected_before;
         begin
-            record_data = record_header(QSHELL_V2_CLASS_SYNDROME,
+            record_data = record_header(QSHELL_CLASS_SYNDROME,
                 capability, context_id, source_endpoint, 0,
                 32'h10001, round_id, 0);
             rejected_before = dut.ingress_rejected;
@@ -219,7 +219,7 @@ module tb;
                 while (!axis_host_in_user[0].tvalid) @(negedge aclk);
                 if (axis_host_in_user[1].tvalid ||
                     axis_host_in_user[0].tdata[
-                        QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
                     dut.service_endpoint_id[0])
                     $fatal(1, "slot 0 syndrome steering mismatch");
                 axis_host_in_user[0].tready = 1'b1;
@@ -230,7 +230,7 @@ module tb;
                 while (!axis_host_in_user[1].tvalid) @(negedge aclk);
                 if (axis_host_in_user[0].tvalid ||
                     axis_host_in_user[1].tdata[
-                        QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
                     dut.service_endpoint_id[1])
                     $fatal(1, "slot 1 syndrome steering mismatch");
                 axis_host_in_user[1].tready = 1'b1;
@@ -252,7 +252,7 @@ module tb;
         logic [511:0] record_data;
         logic [63:0] rejected_before;
         begin
-            record_data = record_header(QSHELL_V2_CLASS_CORRECTION,
+            record_data = record_header(QSHELL_CLASS_CORRECTION,
                 32'hcafe, 32'h10, 32'h40, 32'h50,
                 32'h10002, round_id, 32'd7);
             rejected_before = dut.corrections_rejected;

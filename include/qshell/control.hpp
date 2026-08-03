@@ -120,18 +120,17 @@ public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
                                               std::chrono::milliseconds(100));
 
-  abi_v2::install_route_body
-  install_route(const abi_v2::install_route_body &route);
-  abi_v2::stage_route_body stage_route(const abi_v2::stage_route_body &route);
-  abi_v2::install_route_body read_route(std::uint32_t capability_id);
+  abi::install_route_body install_route(const abi::install_route_body &route);
+  abi::stage_route_body stage_route(const abi::stage_route_body &route);
+  abi::install_route_body read_route(std::uint32_t capability_id);
   void remove_route(std::uint32_t capability_id);
 
-  abi_v2::set_service_state_body
-  set_service_state(const abi_v2::set_service_state_body &state);
-  abi_v2::set_service_state_body read_service_state(std::uint32_t endpoint_id);
-  abi_v2::service_scheduler_policy_body configure_service_scheduler(
-      const abi_v2::service_scheduler_policy_body &policy);
-  abi_v2::service_scheduler_policy_body
+  abi::set_service_state_body
+  set_service_state(const abi::set_service_state_body &state);
+  abi::set_service_state_body read_service_state(std::uint32_t endpoint_id);
+  abi::service_scheduler_policy_body
+  configure_service_scheduler(const abi::service_scheduler_policy_body &policy);
+  abi::service_scheduler_policy_body
   read_service_scheduler(std::uint32_t endpoint_id);
 
   counter_snapshot snapshot_counters();
@@ -148,7 +147,7 @@ private:
   std::uint32_t next_request_id_ = 1;
   std::mutex mutex_;
 
-  std::vector<std::uint8_t> execute(abi_v2::control_opcode opcode,
+  std::vector<std::uint8_t> execute(abi::control_opcode opcode,
                                     const std::vector<std::uint8_t> &body);
 };
 

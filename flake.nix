@@ -254,7 +254,7 @@
                     slotClass = "proven-single-region-${board}";
                     resourceEnvelope = "existing-routed-floorplan";
                     streamAbi = "1";
-                    controlAbi = "qshell-control-v1";
+                    controlAbi = "qshell-control";
                   }
                 ];
               };
@@ -463,7 +463,7 @@
               "$root/src/abi.cpp" \
               "$root/src/control.cpp" \
               "$root/src/reference_model.cpp" \
-              "$root/tests/abi_v2_test.cpp" \
+              "$root/tests/abi_test.cpp" \
               "$root/tests/control_test.cpp" \
               "$root/tests/reference_model_test.cpp"
           '';
@@ -477,6 +477,7 @@
                 pkgs.coreutils
                 pkgs.diffutils
                 pkgs.git
+                pkgs.gnugrep
                 pkgs.python3
               ];
               src = qshellContractSource;
@@ -484,6 +485,12 @@
             ''
               export QSHELL_ROOT="$src"
               bash "$src/tools/update_generated_abi.sh" --check
+              if grep -R -n -E 'abi_v[0-9]|QSHELL_V[0-9]|_v[0-9]|_V[0-9]|qshell-control-v[0-9]' \
+                  "$src/abi" "$src/contracts" "$src/docs/contracts" \
+                  "$src/include" "$src/hw" "$src/tests" "$src/tools"; then
+                echo "version-suffixed QShell ABI symbol remains" >&2
+                exit 1
+              fi
               touch "$out"
             '';
 
@@ -506,9 +513,9 @@
               validator = jsonschema.Draft202012Validator(schema)
               fixtures = sorted((root / "contracts/fixtures").glob("*.json"))
               assert {path.name for path in fixtures} == {
-                  "loopback-v1.json",
-                  "helios-d3-phenom-v1.json",
-                  "microblossom-d3-host-v1.json",
+                  "loopback.json",
+                  "helios-d3-phenom.json",
+                  "microblossom-d3-host.json",
               }
               values = []
               for fixture in fixtures:
@@ -845,7 +852,7 @@
                   ./src/abi.cpp
                   ./src/control.cpp
                   ./src/reference_model.cpp
-                  ./tests/abi_v2_test.cpp
+                  ./tests/abi_test.cpp
                   ./tests/control_test.cpp
                   ./tests/reference_model_test.cpp
                 ];
@@ -1009,7 +1016,7 @@
             controlPayloadAbi = 2;
             coyoteExternalServiceInterface = 1;
             coyoteResidentControlInterface = 1;
-            controlAbi = "qshell-control-v1";
+            controlAbi = "qshell-control";
             hostStreams = 1;
             peerStreams = false;
             serviceMmio = true;

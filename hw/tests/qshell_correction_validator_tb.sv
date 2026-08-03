@@ -163,21 +163,21 @@ module tb;
         logic [511:0] value;
         begin
             value = '0;
-            value[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            value[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
-            value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = record_class;
-            value[QSHELL_V2_FLAGS_LSB +: 16] = flags;
-            value[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
-            value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
-            value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_id;
-            value[QSHELL_V2_ROUND_ID_LSB +: 32] = round_id;
-            value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema_id;
-            value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
-            value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] =
+            value[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            value[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            value[QSHELL_RECORD_CLASS_LSB +: 8] = record_class;
+            value[QSHELL_FLAGS_LSB +: 16] = flags;
+            value[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            value[QSHELL_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
+            value[QSHELL_CONTEXT_ID_LSB +: 32] = context_id;
+            value[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            value[QSHELL_SCHEMA_ID_LSB +: 32] = schema_id;
+            value[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = source_endpoint;
+            value[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] =
                 destination_endpoint;
-            value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
-            value[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = route_version;
-            value[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = sequence_id;
+            value[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            value[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
+            value[QSHELL_RECORD_SEQUENCE_LSB +: 32] = sequence_id;
             make_first_beat = value;
         end
     endfunction
@@ -252,14 +252,14 @@ module tb;
         logic [511:0] value;
         logic [511:0] expected;
         begin
-            value = make_first_beat(QSHELL_V2_CLASS_SYNDROME, 32'h100,
+            value = make_first_beat(QSHELL_CLASS_SYNDROME, 32'h100,
                                     32'h10, 32'h20, 0, 32'h10001,
                                     round_id, 0, 0,
-                                    QSHELL_V2_FLAG_END_OF_ROUND, 4);
+                                    QSHELL_FLAG_END_OF_ROUND, 4);
             value[384 +: 32] = 32'h4433_2211;
             expected = value;
-            expected[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-            expected[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = expected_version;
+            expected[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            expected[QSHELL_ROUTE_VERSION_LSB +: 32] = expected_version;
             @(negedge aclk);
             syndrome_s_data = value;
             syndrome_s_keep = keep_for_bytes(52);
@@ -388,9 +388,9 @@ module tb;
         input logic [31:0] sequence_id
     );
         correction = make_first_beat(
-            QSHELL_V2_CLASS_CORRECTION, 32'h100, 32'h10,
+            QSHELL_CLASS_CORRECTION, 32'h100, 32'h10,
             32'h30, 32'h50, 32'h10002, round_id, version,
-            sequence_id, QSHELL_V2_FLAG_END_OF_ROUND, 4);
+            sequence_id, QSHELL_FLAG_END_OF_ROUND, 4);
     endfunction
 
     initial begin : tests
@@ -427,42 +427,42 @@ module tb;
 
         value = correction(5, 8, 0);
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_VERSION_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_CORRECTION_VERSION_MISMATCH);
 
         value = correction(5, 7, 0);
-        value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = 32'h11;
+        value[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h11;
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CONTEXT_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_CONTEXT_MISMATCH);
 
         value = correction(5, 7, 0);
-        value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h31;
+        value[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h31;
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH);
 
         value = correction(5, 7, 0);
-        value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h51;
+        value[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h51;
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_DESTINATION_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH);
 
         value = correction(5, 7, 0);
-        value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = 32'h10003;
+        value[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10003;
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_SCHEMA_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_CORRECTION_SCHEMA_MISMATCH);
 
         value = correction(5, 7, 1);
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_SEQUENCE_MISMATCH);
+        expect_correction_error(QSHELL_ERROR_SEQUENCE_MISMATCH);
 
         service_generation = 32'd2;
         value = correction(5, 7, 0);
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_SERVICE_UNAVAILABLE);
+        expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
         service_generation = 32'd1;
 
         malformed_first = make_first_beat(
-            QSHELL_V2_CLASS_CORRECTION, 32'h100, 32'h10,
+            QSHELL_CLASS_CORRECTION, 32'h100, 32'h10,
             32'h30, 32'h50, 32'h10002, 5, 7, 0,
-            QSHELL_V2_FLAG_END_OF_ROUND, 80);
+            QSHELL_FLAG_END_OF_ROUND, 80);
         @(negedge aclk);
         correction_s_data = malformed_first;
         correction_s_keep = '1;
@@ -478,15 +478,15 @@ module tb;
         @(posedge aclk);
         @(negedge aclk);
         correction_s_valid = 1'b0;
-        expect_correction_error(QSHELL_V2_ERROR_INVALID_KEEP);
+        expect_correction_error(QSHELL_ERROR_INVALID_KEEP);
 
         value = correction(5, 7, 0);
-        value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
+        value[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
         send_multibeat_correction(value);
 
         value = correction(5, 7, 1);
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_CORRECTION_DUPLICATE);
+        expect_correction_error(QSHELL_ERROR_CORRECTION_DUPLICATE);
 
         send_syndrome_eor(32'd6, 32'd8);
         send_syndrome_eor(32'd7, 32'd8);
@@ -498,22 +498,22 @@ module tb;
 
         value = correction(5, 7, 1);
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_STALE_CORRECTION);
+        expect_correction_error(QSHELL_ERROR_STALE_CORRECTION);
 
         value = correction(6, 8, 0);
         send_correction_first(value);
         expect_correction_output(value);
 
         value = correction(6, 8, 1);
-        value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
+        value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
         send_correction_first(value);
-        expect_correction_error(QSHELL_V2_ERROR_UNKNOWN_RECORD_CLASS);
+        expect_correction_error(QSHELL_ERROR_UNKNOWN_RECORD_CLASS);
 
         value = correction(6, 8, 1);
-        value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hdead;
+        value[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hdead;
         send_correction_first(value);
         while (!correction_error_valid) @(negedge aclk);
-        if (correction_error_code !== QSHELL_V2_ERROR_UNKNOWN_CAPABILITY ||
+        if (correction_error_code !== QSHELL_ERROR_UNKNOWN_CAPABILITY ||
             correction_error_capability !== 32'hdead)
             $fatal(1, "unknown capability error mismatch");
         correction_error_ready = 1'b1;

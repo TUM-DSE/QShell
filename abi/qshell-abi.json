@@ -33,13 +33,13 @@
     "control_response": 2
   },
   "schemas": {
-    "opaque_loopback_v1": 1,
-    "helios_phenom_syndrome_v1": 65537,
-    "helios_sparse_correction_v1": 65538,
-    "microblossom_command_v1": 131073,
-    "microblossom_response_v1": 131074,
-    "control_v1": 4294901761,
-    "error_v1": 4294901762
+    "opaque_loopback": 1,
+    "helios_phenom_syndrome": 65537,
+    "helios_sparse_correction": 65538,
+    "microblossom_command": 131073,
+    "microblossom_response": 131074,
+    "control": 4294901761,
+    "error": 4294901762
   },
   "control_opcodes": {
     "install_route": 1,
@@ -109,7 +109,7 @@
         {"name": "reserved", "offset": 12, "bytes": 4, "kind": "u32"}
       ]
     },
-    "install_route_v1": {
+    "install_route": {
       "bytes": 44,
       "fields": [
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -125,26 +125,26 @@
         {"name": "queue_limit_records", "offset": 40, "bytes": 4, "kind": "u32"}
       ]
     },
-    "stage_route_v1": {
+    "stage_route": {
       "bytes": 8,
       "fields": [
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"},
         {"name": "decoder_endpoint_id", "offset": 4, "bytes": 4, "kind": "u32"}
       ]
     },
-    "remove_route_v1": {
+    "remove_route": {
       "bytes": 4,
       "fields": [
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
-    "read_route_v1": {
+    "read_route": {
       "bytes": 4,
       "fields": [
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
-    "set_service_state_v1": {
+    "set_service_state": {
       "bytes": 8,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -153,13 +153,13 @@
         {"name": "reserved", "offset": 6, "bytes": 2, "kind": "u16"}
       ]
     },
-    "read_service_state_v1": {
+    "read_service_state": {
       "bytes": 4,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
-    "service_scheduler_policy_v1": {
+    "service_scheduler_policy": {
       "bytes": 24,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -171,20 +171,20 @@
         {"name": "service_interval_cycles", "offset": 20, "bytes": 4, "kind": "u32"}
       ]
     },
-    "read_service_scheduler_v1": {
+    "read_service_scheduler": {
       "bytes": 4,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
-    "set_quiesce_v1": {
+    "set_quiesce": {
       "bytes": 8,
       "fields": [
         {"name": "quiesced", "offset": 0, "bytes": 1, "kind": "u8"},
         {"name": "reserved", "offset": 1, "bytes": 7, "kind": "bytes"}
       ]
     },
-    "control_status_v1": {
+    "control_status": {
       "bytes": 16,
       "fields": [
         {"name": "reset_generation", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -196,7 +196,7 @@
         {"name": "reserved", "offset": 12, "bytes": 4, "kind": "u32"}
       ]
     },
-    "counter_snapshot_v1": {
+    "counter_snapshot": {
       "bytes": 32,
       "fields": [
         {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -206,7 +206,7 @@
         {"name": "readback_commands", "offset": 24, "bytes": 8, "kind": "u64"}
       ]
     },
-    "datapath_snapshot_v1": {
+    "datapath_snapshot": {
       "bytes": 48,
       "fields": [
         {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -218,14 +218,14 @@
         {"name": "corrections_rejected", "offset": 40, "bytes": 8, "kind": "u64"}
       ]
     },
-    "datapath_route_snapshot_request_v1": {
+    "datapath_route_snapshot_request": {
       "bytes": 8,
       "fields": [
         {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
         {"name": "route_slot", "offset": 4, "bytes": 4, "kind": "u32"}
       ]
     },
-    "datapath_route_snapshot_v1": {
+    "datapath_route_snapshot": {
       "bytes": 48,
       "fields": [
         {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
@@ -238,7 +238,7 @@
         {"name": "backpressure_cycles", "offset": 40, "bytes": 8, "kind": "u64"}
       ]
     },
-    "reset_epoch_response_v1": {
+    "reset_epoch_response": {
       "bytes": 4,
       "fields": [
         {"name": "reset_generation", "offset": 0, "bytes": 4, "kind": "u32"}

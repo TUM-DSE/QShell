@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 python3 "$root/tools/generate_abi.py" \
-  --spec "$root/abi/qshell-abi-v2.json" \
+  --spec "$root/abi/qshell-abi.json" \
   --fixtures "$root/abi/golden-fixtures.json" \
   --out "$tmp"
 

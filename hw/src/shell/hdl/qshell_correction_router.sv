@@ -165,53 +165,53 @@ module qshell_correction_router #(
         semantic_error_code = '0;
         semantic_observed = '0;
         semantic_expected = '0;
-        if (first_record_class != QSHELL_V2_CLASS_CORRECTION) begin
-            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_RECORD_CLASS;
+        if (first_record_class != QSHELL_CLASS_CORRECTION) begin
+            semantic_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
             semantic_observed = {24'd0, first_record_class};
-            semantic_expected = {24'd0, QSHELL_V2_CLASS_CORRECTION};
+            semantic_expected = {24'd0, QSHELL_CLASS_CORRECTION};
         end else if (!correction_ownership.route_found) begin
-            semantic_error_code = QSHELL_V2_ERROR_UNKNOWN_CAPABILITY;
+            semantic_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
             semantic_observed = first_route_capability_id;
         end else if (!correction_ownership.owner_found) begin
-            semantic_error_code = QSHELL_V2_ERROR_STALE_CORRECTION;
+            semantic_error_code = QSHELL_ERROR_STALE_CORRECTION;
             semantic_observed = first_round_id;
             semantic_expected = first_route_version;
         end else if (first_route_version != correction_ownership.route_version) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_VERSION_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_VERSION_MISMATCH;
             semantic_observed = first_route_version;
             semantic_expected = correction_ownership.route_version;
         end else if (correction_ownership.correction_closed) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_DUPLICATE;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_DUPLICATE;
             semantic_observed = first_record_sequence;
             semantic_expected = correction_ownership.expected_sequence;
         end else if (first_context_id != correction_ownership.context_id) begin
-            semantic_error_code = QSHELL_V2_ERROR_CONTEXT_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
             semantic_observed = first_context_id;
             semantic_expected = correction_ownership.context_id;
         end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             semantic_observed = first_source_endpoint_id;
             semantic_expected = physical_producer_endpoint_id;
         end else if (first_source_endpoint_id !=
                      correction_ownership.producer_endpoint_id) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_PRODUCER_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             semantic_observed = first_source_endpoint_id;
             semantic_expected = correction_ownership.producer_endpoint_id;
         end else if (correction_ownership.service_generation != service_generation) begin
-            semantic_error_code = QSHELL_V2_ERROR_SERVICE_UNAVAILABLE;
+            semantic_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = service_generation;
             semantic_expected = correction_ownership.service_generation;
         end else if (first_destination_endpoint_id !=
                      correction_ownership.destination_endpoint_id) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_DESTINATION_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
             semantic_observed = first_destination_endpoint_id;
             semantic_expected = correction_ownership.destination_endpoint_id;
         end else if (first_schema_id != correction_ownership.correction_schema_id) begin
-            semantic_error_code = QSHELL_V2_ERROR_CORRECTION_SCHEMA_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_CORRECTION_SCHEMA_MISMATCH;
             semantic_observed = first_schema_id;
             semantic_expected = correction_ownership.correction_schema_id;
         end else if (first_record_sequence != correction_ownership.expected_sequence) begin
-            semantic_error_code = QSHELL_V2_ERROR_SEQUENCE_MISMATCH;
+            semantic_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
             semantic_observed = first_record_sequence;
             semantic_expected = correction_ownership.expected_sequence;
         end
@@ -222,7 +222,7 @@ module qshell_correction_router #(
         correction_ownership.accept_route_slot = correction_ownership.route_slot;
         correction_ownership.accept_owner_slot = correction_ownership.owner_slot;
         correction_ownership.accept_end_of_round =
-            (first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0;
+            (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
     end
 
     always_comb begin
@@ -262,7 +262,7 @@ module qshell_correction_router #(
                                           first_route_capability_id, 0, 0,
                                           s_tlast);
                         end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
+                            reject_record(QSHELL_ERROR_INVALID_LENGTH,
                                           first_route_capability_id,
                                           first_payload_bytes,
                                           MAX_PAYLOAD_BYTES, s_tlast);
@@ -283,19 +283,19 @@ module qshell_correction_router #(
 
                     ST_CAPTURE: begin
                         if (valid_bytes <= 0) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
-                                          beat_data[0][QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            reject_record(QSHELL_ERROR_INVALID_KEEP,
+                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           valid_bytes, remaining_payload,
                                           s_tlast);
                         end else if (remaining_payload <= 64) begin
                             if (valid_bytes != remaining_payload) begin
-                                reject_record(QSHELL_V2_ERROR_INVALID_LENGTH,
-                                              beat_data[0][QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                reject_record(QSHELL_ERROR_INVALID_LENGTH,
+                                              beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                               valid_bytes, remaining_payload,
                                               s_tlast);
                             end else if (!s_tlast) begin
-                                reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
-                                              beat_data[0][QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
+                                              beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                               0, 1, 1'b0);
                             end else begin
                                 beat_data[capture_index] <= s_tdata;
@@ -308,12 +308,12 @@ module qshell_correction_router #(
                                 state <= ST_VALIDATE;
                             end
                         end else if (valid_bytes != 64) begin
-                            reject_record(QSHELL_V2_ERROR_INVALID_KEEP,
-                                          beat_data[0][QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            reject_record(QSHELL_ERROR_INVALID_KEEP,
+                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           valid_bytes, 64, s_tlast);
                         end else if (s_tlast) begin
-                            reject_record(QSHELL_V2_ERROR_UNEXPECTED_LAST,
-                                          beat_data[0][QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
+                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           1, 0, 1'b1);
                         end else begin
                             beat_data[capture_index] <= s_tdata;

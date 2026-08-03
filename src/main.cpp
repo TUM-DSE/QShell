@@ -1,13 +1,16 @@
+#include "qshell/abi.hpp"
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
 
 #include <boost/program_options.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -32,21 +35,82 @@ void write_file(const std::string &path,
             static_cast<std::streamsize>(bytes.size()));
 }
 
+std::vector<std::uint8_t>
+flatten_beats(const std::vector<qshell::abi::axis_beat> &beats) {
+  std::vector<std::uint8_t> bytes;
+  for (const auto &beat : beats) {
+    std::size_t valid_bytes = 0;
+    while (valid_bytes < qshell::abi::beat_bytes &&
+           (beat.keep & (std::uint64_t{1} << valid_bytes)) != 0) {
+      ++valid_bytes;
+    }
+    bytes.insert(bytes.end(), beat.data.begin(),
+                 beat.data.begin() + static_cast<std::ptrdiff_t>(valid_bytes));
+  }
+  return bytes;
+}
+
+std::uint32_t read_u32_le(const std::vector<std::uint8_t> &bytes,
+                          std::size_t offset) {
+  if (offset + 4 > bytes.size()) {
+    throw std::runtime_error("received QShell record is truncated");
+  }
+  std::uint32_t value = 0;
+  for (std::size_t index = 0; index < 4; ++index) {
+    value |= static_cast<std::uint32_t>(bytes[offset + index]) << (index * 8);
+  }
+  return value;
+}
+
+std::vector<qshell::abi::axis_beat>
+frame_received_bytes(const std::vector<std::uint8_t> &window) {
+  if (window.size() < qshell::abi::header_bytes) {
+    throw std::runtime_error("received QShell record has no complete header");
+  }
+  const auto payload_bytes =
+      read_u32_le(window, qshell::abi::offset::payload_bytes);
+  const auto total_bytes = qshell::abi::header_bytes + payload_bytes;
+  if (total_bytes > window.size()) {
+    throw std::runtime_error(
+        "receive window is smaller than the QShell record");
+  }
+
+  std::vector<qshell::abi::axis_beat> beats;
+  for (std::size_t offset = 0; offset < total_bytes;
+       offset += qshell::abi::beat_bytes) {
+    const auto count = std::min(qshell::abi::beat_bytes, total_bytes - offset);
+    qshell::abi::axis_beat beat;
+    std::copy_n(window.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                beat.data.begin());
+    beat.keep = count == qshell::abi::beat_bytes
+                    ? std::numeric_limits<std::uint64_t>::max()
+                    : (std::uint64_t{1} << count) - 1;
+    beat.last = offset + count == total_bytes;
+    beats.push_back(beat);
+  }
+  return beats;
+}
+
 int raw_roundtrip(int argc, char **argv) {
   namespace po = boost::program_options;
 
   std::string payload_hex;
   std::string payload_file;
   std::string output_file;
+  std::uint32_t record_class =
+      static_cast<std::uint32_t>(qshell::abi::record_class::syndrome);
+  std::uint32_t flags = 0;
   std::uint32_t context_id = 0;
   std::uint32_t round_id = 0;
   std::uint32_t schema_id = 0;
-  std::uint32_t route_id = 0;
-  std::uint32_t flags = 0;
-  std::uint32_t rx_window = qshell::coyote_stream_beat_bytes;
+  std::uint32_t source_endpoint_id = 0;
+  std::uint32_t destination_endpoint_id = 0;
+  std::uint32_t capability_id = 0;
+  std::uint32_t route_version = 0;
+  std::uint32_t record_sequence = 0;
+  std::uint32_t rx_window = qshell::abi::beat_bytes;
   std::uint32_t timeout_ms = 1000;
   std::int32_t vfpga = 0;
-  bool no_trim = false;
   bool verbose = false;
 
   po::options_description opts("qshell raw-roundtrip options");
@@ -56,85 +120,98 @@ int raw_roundtrip(int argc, char **argv) {
       "payload-file", po::value<std::string>(&payload_file),
       "opaque service payload from a binary file")(
       "output-file", po::value<std::string>(&output_file),
-      "write raw received QShell record bytes")(
+      "write the exact received QShell record bytes")(
+      "record-class",
+      po::value<std::uint32_t>(&record_class)->default_value(record_class),
+      "record class number")("flags",
+                             po::value<std::uint32_t>(&flags)->default_value(0),
+                             "record flags")(
       "context", po::value<std::uint32_t>(&context_id)->default_value(0),
-      "QShell context id")(
-      "round", po::value<std::uint32_t>(&round_id)->default_value(0),
-      "QShell round id")("schema",
-                         po::value<std::uint32_t>(&schema_id)->default_value(0),
-                         "QShell schema id")(
-      "route", po::value<std::uint32_t>(&route_id)->default_value(0),
-      "QShell route id")("flags",
-                         po::value<std::uint32_t>(&flags)->default_value(0),
-                         "QShell flags byte")(
-      "rx-window",
-      po::value<std::uint32_t>(&rx_window)
-          ->default_value(qshell::coyote_stream_beat_bytes),
-      "receive window in bytes")(
+      "context id")("round",
+                    po::value<std::uint32_t>(&round_id)->default_value(0),
+                    "round id")(
+      "schema", po::value<std::uint32_t>(&schema_id)->default_value(0),
+      "schema id")(
+      "source", po::value<std::uint32_t>(&source_endpoint_id)->default_value(0),
+      "source endpoint id")(
+      "destination",
+      po::value<std::uint32_t>(&destination_endpoint_id)->default_value(0),
+      "destination endpoint id")(
+      "capability", po::value<std::uint32_t>(&capability_id)->default_value(0),
+      "route capability id")(
+      "route-version",
+      po::value<std::uint32_t>(&route_version)->default_value(0),
+      "route version")(
+      "sequence", po::value<std::uint32_t>(&record_sequence)->default_value(0),
+      "record sequence")("rx-window",
+                         po::value<std::uint32_t>(&rx_window)
+                             ->default_value(qshell::abi::beat_bytes),
+                         "receive window in bytes")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(1000),
       "transfer timeout in milliseconds")(
       "vfpga", po::value<std::int32_t>(&vfpga)->default_value(0),
-      "Coyote vFPGA id")(
-      "no-trim", po::bool_switch(&no_trim),
-      "do not trim trailing zero padding from decoded payload")(
-      "verbose,v", po::bool_switch(&verbose), "print TX/RX records");
+      "Coyote vFPGA id")("verbose,v", po::bool_switch(&verbose),
+                         "print TX/RX records");
 
   po::variables_map vm;
   po::store(po::parse_command_line(argc, argv, opts), vm);
-  po::notify(vm);
-
   if (vm.count("help")) {
     std::cout << opts << '\n';
     return 0;
   }
+  po::notify(vm);
 
   if (payload_hex.empty() == payload_file.empty()) {
     throw std::runtime_error(
         "provide exactly one of --payload-hex or --payload-file");
   }
-  if (context_id > 0xffffu || schema_id > 0xffffu || route_id > 0xffffu ||
-      flags > 0xffu) {
-    throw std::runtime_error("context/schema/route must fit in 16 bits and "
-                             "flags must fit in 8 bits");
+  if (record_class > std::numeric_limits<std::uint8_t>::max() ||
+      flags > std::numeric_limits<std::uint16_t>::max()) {
+    throw std::runtime_error("record class or flags exceed their wire width");
   }
 
-  qshell::record tx_record;
-  tx_record.header.context_id = static_cast<std::uint16_t>(context_id);
+  qshell::abi::record tx_record;
+  tx_record.header.type = static_cast<qshell::abi::record_class>(record_class);
+  tx_record.header.flags = static_cast<std::uint16_t>(flags);
+  tx_record.header.context_id = context_id;
   tx_record.header.round_id = round_id;
-  tx_record.header.schema_id = static_cast<std::uint16_t>(schema_id);
-  tx_record.header.flags = static_cast<std::uint8_t>(flags);
-  tx_record.header.route_id = static_cast<std::uint16_t>(route_id);
+  tx_record.header.schema_id = schema_id;
+  tx_record.header.source_endpoint_id = source_endpoint_id;
+  tx_record.header.destination_endpoint_id = destination_endpoint_id;
+  tx_record.header.route_capability_id = capability_id;
+  tx_record.header.route_version = route_version;
+  tx_record.header.record_sequence = record_sequence;
   tx_record.payload = payload_hex.empty()
                           ? read_file(payload_file)
                           : qshell::parse_hex_bytes(payload_hex);
 
-  const auto tx_bytes = qshell::encode_record(tx_record);
-  if (tx_bytes.size() > qshell::coyote_stream_beat_bytes) {
-    throw std::runtime_error("raw-roundtrip currently supports one 64-byte "
-                             "QShell beat; max payload is 52 bytes");
-  }
-
+  const auto tx_bytes = flatten_beats(qshell::abi::encode_record(tx_record));
   if (verbose) {
     std::cout << "TX record bytes: " << tx_bytes.size() << '\n';
     std::cout << "TX: " << qshell::to_hex_string(tx_bytes) << '\n';
   }
 
   qshell::coyote_transport transport(vfpga);
-  const auto rx_bytes = transport.roundtrip(
+  const auto rx_window_bytes = transport.roundtrip(
       tx_bytes, rx_window, std::chrono::milliseconds(timeout_ms));
-  const auto rx_record = qshell::decode_record(rx_bytes, !no_trim);
+  const auto rx_record =
+      qshell::abi::decode_record(frame_received_bytes(rx_window_bytes));
+  const auto rx_bytes = flatten_beats(qshell::abi::encode_record(rx_record));
 
   if (!output_file.empty()) {
     write_file(output_file, rx_bytes);
   }
 
-  std::cout << "context=" << rx_record.header.context_id
+  std::cout << "class=" << static_cast<unsigned>(rx_record.header.type)
+            << " context=" << rx_record.header.context_id
             << " round=" << rx_record.header.round_id
             << " schema=" << rx_record.header.schema_id
-            << " route=" << rx_record.header.route_id
-            << " abi=" << static_cast<unsigned>(rx_record.header.abi_version)
-            << " flags=0x" << std::hex
-            << static_cast<unsigned>(rx_record.header.flags) << std::dec
+            << " source=" << rx_record.header.source_endpoint_id
+            << " destination=" << rx_record.header.destination_endpoint_id
+            << " capability=" << rx_record.header.route_capability_id
+            << " route_version=" << rx_record.header.route_version
+            << " sequence=" << rx_record.header.record_sequence << " flags=0x"
+            << std::hex << rx_record.header.flags << std::dec
             << " payload_bytes=" << rx_record.payload.size() << '\n';
   std::cout << "payload: " << qshell::to_hex_string(rx_record.payload) << '\n';
 
@@ -147,7 +224,7 @@ int raw_roundtrip(int argc, char **argv) {
 
 int route_install(int argc, char **argv) {
   namespace po = boost::program_options;
-  qshell::abi_v2::install_route_body route;
+  qshell::abi::install_route_body route;
   std::uint32_t device = 0;
   std::uint32_t timeout_ms = 100;
 
@@ -208,7 +285,7 @@ int route_install(int argc, char **argv) {
 
 int route_stage(int argc, char **argv) {
   namespace po = boost::program_options;
-  qshell::abi_v2::stage_route_body route;
+  qshell::abi::stage_route_body route;
   std::uint32_t device = 0;
   std::uint32_t timeout_ms = 100;
 
@@ -312,7 +389,7 @@ void print_top_level_help() {
   std::cout
       << "QShell host CLI\n\n"
       << "Commands:\n"
-      << "  raw-roundtrip   send one opaque QShell record through Coyote\n"
+      << "  raw-roundtrip   send one current-ABI QShell record through Coyote\n"
       << "  route-install   atomically install one typed resident route\n"
       << "  route-stage     stage a decoder owner for round-boundary commit\n"
       << "  route-read      read one committed resident route\n"

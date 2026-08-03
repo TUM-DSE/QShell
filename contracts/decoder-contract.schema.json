@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://qshell.dev/schema/decoder-contract-v1.json",
+  "$id": "https://qshell.dev/schema/decoder-contract.json",
   "title": "QShell decoder service contract",
   "type": "object",
   "additionalProperties": false,

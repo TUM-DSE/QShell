@@ -7,36 +7,6 @@
 #include <stdexcept>
 
 namespace qshell {
-namespace {
-
-void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
-  out.push_back(static_cast<std::uint8_t>(value & 0xffu));
-  out.push_back(static_cast<std::uint8_t>((value >> 8u) & 0xffu));
-}
-
-void append_u32_le(std::vector<std::uint8_t> &out, std::uint32_t value) {
-  out.push_back(static_cast<std::uint8_t>(value & 0xffu));
-  out.push_back(static_cast<std::uint8_t>((value >> 8u) & 0xffu));
-  out.push_back(static_cast<std::uint8_t>((value >> 16u) & 0xffu));
-  out.push_back(static_cast<std::uint8_t>((value >> 24u) & 0xffu));
-}
-
-std::uint16_t read_u16_le(const std::vector<std::uint8_t> &bytes,
-                          std::size_t off) {
-  return static_cast<std::uint16_t>(bytes.at(off)) |
-         static_cast<std::uint16_t>(
-             static_cast<std::uint16_t>(bytes.at(off + 1)) << 8u);
-}
-
-std::uint32_t read_u32_le(const std::vector<std::uint8_t> &bytes,
-                          std::size_t off) {
-  return static_cast<std::uint32_t>(bytes.at(off)) |
-         (static_cast<std::uint32_t>(bytes.at(off + 1)) << 8u) |
-         (static_cast<std::uint32_t>(bytes.at(off + 2)) << 16u) |
-         (static_cast<std::uint32_t>(bytes.at(off + 3)) << 24u);
-}
-
-} // namespace
 
 bool compatible(const decoder_manifest &manifest,
                 const decoder_request &request) {
@@ -54,45 +24,6 @@ std::string describe(const decoder_manifest &manifest) {
     out << " on " << manifest.fpga_target;
   }
   return out.str();
-}
-
-std::vector<std::uint8_t> encode_record(const record &rec) {
-  std::vector<std::uint8_t> out;
-  out.reserve(record_header_bytes + rec.payload.size());
-  append_u16_le(out, rec.header.context_id);
-  append_u32_le(out, rec.header.round_id);
-  append_u16_le(out, rec.header.schema_id);
-  out.push_back(rec.header.flags);
-  append_u16_le(out, rec.header.route_id);
-  out.push_back(rec.header.abi_version);
-  out.insert(out.end(), rec.payload.begin(), rec.payload.end());
-  return out;
-}
-
-record decode_record(const std::vector<std::uint8_t> &bytes,
-                     bool trim_payload_zero_padding) {
-  if (bytes.size() < record_header_bytes) {
-    throw std::runtime_error("QShell record too short");
-  }
-
-  record rec;
-  rec.header.context_id = read_u16_le(bytes, 0);
-  rec.header.round_id = read_u32_le(bytes, 2);
-  rec.header.schema_id = read_u16_le(bytes, 6);
-  rec.header.flags = bytes.at(8);
-  rec.header.route_id = read_u16_le(bytes, 9);
-  rec.header.abi_version = bytes.at(11);
-  rec.payload.assign(bytes.begin() +
-                         static_cast<std::ptrdiff_t>(record_header_bytes),
-                     bytes.end());
-
-  if (trim_payload_zero_padding) {
-    while (!rec.payload.empty() && rec.payload.back() == 0) {
-      rec.payload.pop_back();
-    }
-  }
-
-  return rec;
 }
 
 std::vector<std::uint8_t> parse_hex_bytes(const std::string &hex) {

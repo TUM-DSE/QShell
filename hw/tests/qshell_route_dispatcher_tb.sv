@@ -154,20 +154,20 @@ module tb;
         logic [511:0] value;
         begin
             value = '0;
-            value[QSHELL_V2_MAGIC_LSB +: 32] = QSHELL_V2_MAGIC;
-            value[QSHELL_V2_ABI_VERSION_LSB +: 8] = QSHELL_V2_ABI_VERSION[7:0];
-            value[QSHELL_V2_RECORD_CLASS_LSB +: 8] = QSHELL_V2_CLASS_SYNDROME;
-            value[QSHELL_V2_FLAGS_LSB +: 16] = flags_value;
-            value[QSHELL_V2_HEADER_BYTES_LSB +: 16] = QSHELL_V2_HEADER_BYTES[15:0];
-            value[QSHELL_V2_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
-            value[QSHELL_V2_CONTEXT_ID_LSB +: 32] = context_value;
-            value[QSHELL_V2_ROUND_ID_LSB +: 32] = round;
-            value[QSHELL_V2_SCHEMA_ID_LSB +: 32] = schema;
-            value[QSHELL_V2_SOURCE_ENDPOINT_ID_LSB +: 32] = source;
-            value[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = destination;
-            value[QSHELL_V2_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
-            value[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = version;
-            value[QSHELL_V2_RECORD_SEQUENCE_LSB +: 32] = sequence_value;
+            value[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            value[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            value[QSHELL_FLAGS_LSB +: 16] = flags_value;
+            value[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            value[QSHELL_PAYLOAD_BYTES_LSB +: 32] = payload_bytes;
+            value[QSHELL_CONTEXT_ID_LSB +: 32] = context_value;
+            value[QSHELL_ROUND_ID_LSB +: 32] = round;
+            value[QSHELL_SCHEMA_ID_LSB +: 32] = schema;
+            value[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = source;
+            value[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = destination;
+            value[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = capability;
+            value[QSHELL_ROUTE_VERSION_LSB +: 32] = version;
+            value[QSHELL_RECORD_SEQUENCE_LSB +: 32] = sequence_value;
             for (int lane = 48; lane < 64; lane++)
                 value[lane * 8 +: 8] = lane[7:0];
             make_first_beat = value;
@@ -234,8 +234,8 @@ module tb;
             cfg_source_endpoint_id = source;
             cfg_decoder_endpoint_id = decoder;
             cfg_correction_endpoint_id = 32'h50;
-            cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
-            cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+            cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
+            cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
             cfg_initial_round_id = initial_round;
             cfg_initial_route_version = initial_version;
             cfg_output_window_rounds = 2;
@@ -323,7 +323,7 @@ module tb;
     );
         begin
             first = make_first_beat(capability, context_value, source, destination,
-                                    QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                    QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
                                     round, version, sequence_value, flags_value, 4);
             first[48 * 8 +: 32] = 32'h4433_2211;
             send_beat(first, keep_for_bytes(52), 1'b1);
@@ -372,8 +372,8 @@ module tb;
         cfg_source_endpoint_id = 32'h22;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
-        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
+        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 9;
         transact_config(CFG_INSTALL, 16'd6);
@@ -387,8 +387,8 @@ module tb;
         cfg_source_endpoint_id = 32'h20;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
-        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
+        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 1;
         transact_config(CFG_INSTALL, 16'd6);
@@ -396,7 +396,7 @@ module tb;
         // A full installed queue rejects before consuming route sequence state.
         route_occupancy[0] = 32'd8;
         send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 0, 0, first);
-        expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
+        expect_error(QSHELL_ERROR_QUEUE_OVERFLOW, 32'h100);
         if (telemetry_route_capability_id[0] != 32'h100 ||
             telemetry_route_overflow_attempts[0] != 1)
             $fatal(1, "route overflow telemetry mismatch");
@@ -405,19 +405,19 @@ module tb;
         @(posedge aclk);
         release dut.telemetry_route_overflow_attempts[0];
         send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 0, 0, first);
-        expect_error(QSHELL_V2_ERROR_QUEUE_OVERFLOW, 32'h100);
+        expect_error(QSHELL_ERROR_QUEUE_OVERFLOW, 32'h100);
         if (telemetry_route_overflow_attempts[0] != 64'hffff_ffff_ffff_ffff)
             $fatal(1, "route overflow telemetry did not saturate");
         route_occupancy[0] = 32'd0;
 
         // The installed timing-model beat bound is enforced before capture.
         first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
-                                QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
                                 5, 0, 0, 0, 80);
         continuation = 512'h8877_6655_4433_2211;
         service_scheduler_max_record_beats = 32'd1;
         send_beat(first, '1, 1'b0);
-        expect_error(QSHELL_V2_ERROR_INVALID_LENGTH, 32'h100);
+        expect_error(QSHELL_ERROR_INVALID_LENGTH, 32'h100);
         send_beat(continuation, '1, 1'b1);
         service_scheduler_max_record_beats = 32'd4;
 
@@ -430,14 +430,14 @@ module tb;
         end
         send_beat(continuation, '1, 1'b1);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd7;
         receive_beat(expected_first, '1, 1'b0, 3);
         receive_beat(continuation, '1, 1'b1, 1);
 
         // Rejected records do not consume the expected sequence number.
         send_single_record(32'h100, 32'h10, 32'h99, 0, 5, 0, 1, 0, first);
-        expect_error(QSHELL_V2_ERROR_SOURCE_MISMATCH, 32'h100);
+        expect_error(QSHELL_ERROR_SOURCE_MISMATCH, 32'h100);
         if (m_tvalid)
             $fatal(1, "unauthorized record reached the decoder");
 
@@ -451,10 +451,10 @@ module tb;
         cfg_decoder_endpoint_id = 32'h30;
         transact_config(CFG_STAGE, 16'd0);
         send_single_record(32'h100, 32'h10, 32'h20, 0, 5, 0, 1,
-                           QSHELL_V2_FLAG_END_OF_ROUND, first);
+                           QSHELL_FLAG_END_OF_ROUND, first);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd7;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
 
         clear_config_fields();
@@ -468,49 +468,49 @@ module tb;
 
         send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 0, 0, first);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd8;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd8;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 2);
 
         // Malformed continuations are discarded as a unit and recovery starts
         // only after the malformed record's final beat.
         first = make_first_beat(32'h200, 32'h11, 32'h21, 0,
-                                QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1,
+                                QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
                                 0, 0, 0, 0, 80);
         send_beat(first, '1, 1'b0);
         send_beat(continuation, 64'hffff_ffff_ffff_fffd, 1'b1);
-        expect_error(QSHELL_V2_ERROR_INVALID_KEEP, 32'h200);
+        expect_error(QSHELL_ERROR_INVALID_KEEP, 32'h200);
         if (m_tvalid)
             $fatal(1, "malformed record reached the decoder");
 
         send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 0, 0, 0, first);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd2;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd2;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
 
         send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 9, 1, 0, first);
-        expect_error(QSHELL_V2_ERROR_INGRESS_ROUTE_VERSION_NONZERO, 32'h200);
+        expect_error(QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO, 32'h200);
 
         // An open round cannot be removed.
         clear_config_fields();
         cfg_capability_id = 32'h200;
         transact_config(CFG_REMOVE, 16'd6);
         send_single_record(32'h200, 32'h11, 32'h21, 0, 0, 0, 1,
-                           QSHELL_V2_FLAG_END_OF_ROUND, first);
+                           QSHELL_FLAG_END_OF_ROUND, first);
         expected_first = first;
-        expected_first[QSHELL_V2_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
-        expected_first[QSHELL_V2_ROUTE_VERSION_LSB +: 32] = 32'd2;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd2;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
         clear_config_fields();
         cfg_capability_id = 32'h200;
         transact_config(CFG_REMOVE, 16'd0);
         send_single_record(32'h200, 32'h11, 32'h21, 0, 1, 0, 0, 0, first);
-        expect_error(QSHELL_V2_ERROR_ROUTE_DISABLED, 32'h200);
+        expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h200);
 
         quiesced = 1'b1;
         send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 1, 0, first);
-        expect_error(QSHELL_V2_ERROR_ROUTE_DISABLED, 32'h100);
+        expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
         quiesced = 1'b0;
 
         clear_config_fields();
@@ -534,8 +534,8 @@ module tb;
         cfg_source_endpoint_id = 32'h25;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_V2_SCHEMA_HELIOS_PHENOM_SYNDROME_V1;
-        cfg_correction_schema_id = QSHELL_V2_SCHEMA_HELIOS_SPARSE_CORRECTION_V1;
+        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
+        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 8;
         transact_config(CFG_INSTALL, 16'd6);

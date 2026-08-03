@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace qshell::abi_v2 {
+namespace qshell::abi {
 
 struct record_header {
   record_class type = record_class::syndrome;
@@ -158,4 +158,4 @@ struct error_payload {
 std::vector<std::uint8_t> encode_error_payload(const error_payload &value);
 error_payload decode_error_payload(const std::vector<std::uint8_t> &payload);
 
-} // namespace qshell::abi_v2
+} // namespace qshell::abi

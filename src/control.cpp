@@ -13,7 +13,7 @@ namespace {
 template <typename T>
 T read_le(const std::vector<std::uint8_t> &bytes, std::size_t offset) {
   if (offset + sizeof(T) > bytes.size()) {
-    throw abi_v2::codec_error("QShell control response is truncated");
+    throw abi::codec_error("QShell control response is truncated");
   }
   T value = 0;
   for (std::size_t index = 0; index < sizeof(T); ++index) {
@@ -40,15 +40,15 @@ std::uint64_t bytes_to_word(const std::vector<std::uint8_t> &bytes,
 
 std::vector<std::uint8_t>
 response_body(const std::vector<std::uint8_t> &payload,
-              abi_v2::control_opcode expected_opcode,
+              abi::control_opcode expected_opcode,
               std::uint32_t expected_request_id) {
-  const auto header = abi_v2::decode_control_header(payload);
+  const auto header = abi::decode_control_header(payload);
   if (header.opcode != expected_opcode ||
-      header.flags != abi_v2::control_flag_response ||
+      header.flags != abi::control_flag_response ||
       header.request_id != expected_request_id || header.body_version != 1) {
-    throw abi_v2::codec_error("QShell control response provenance mismatch");
+    throw abi::codec_error("QShell control response provenance mismatch");
   }
-  return {payload.begin() + abi_v2::control_header_bytes, payload.end()};
+  return {payload.begin() + abi::control_header_bytes, payload.end()};
 }
 
 } // namespace
@@ -105,10 +105,10 @@ control_client::control_client(control_io &io,
 }
 
 std::vector<std::uint8_t>
-control_client::execute(abi_v2::control_opcode opcode,
+control_client::execute(abi::control_opcode opcode,
                         const std::vector<std::uint8_t> &body) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (body.size() + abi_v2::control_header_bytes > control_command_bytes) {
+  if (body.size() + abi::control_header_bytes > control_command_bytes) {
     throw std::invalid_argument("QShell control command exceeds mailbox size");
   }
 
@@ -123,12 +123,12 @@ control_client::execute(abi_v2::control_opcode opcode,
   if (next_request_id_ == 0) {
     next_request_id_ = 1;
   }
-  abi_v2::control_header header;
+  abi::control_header header;
   header.opcode = opcode;
   header.request_id = request_id;
   header.body_version = 1;
   header.body_bytes = static_cast<std::uint16_t>(body.size());
-  const auto command = abi_v2::encode_control_payload(header, body);
+  const auto command = abi::encode_control_payload(header, body);
 
   std::vector<control_transfer> writes;
   writes.reserve(9);
@@ -164,9 +164,9 @@ control_client::execute(abi_v2::control_opcode opcode,
   const auto observed_request_id =
       static_cast<std::uint32_t>(info[0].value >> 32);
   if (observed_request_id != request_id ||
-      response_size < abi_v2::control_header_bytes ||
+      response_size < abi::control_header_bytes ||
       response_size > control_response_bytes) {
-    throw abi_v2::codec_error("QShell control response info is invalid");
+    throw abi::codec_error("QShell control response info is invalid");
   }
 
   std::vector<control_transfer> reads;
@@ -201,104 +201,101 @@ control_client::execute(abi_v2::control_opcode opcode,
   return body_result;
 }
 
-abi_v2::install_route_body
-control_client::install_route(const abi_v2::install_route_body &route) {
-  return abi_v2::decode_install_route_body(
-      execute(abi_v2::control_opcode::install_route,
-              abi_v2::encode_install_route_body(route)));
+abi::install_route_body
+control_client::install_route(const abi::install_route_body &route) {
+  return abi::decode_install_route_body(
+      execute(abi::control_opcode::install_route,
+              abi::encode_install_route_body(route)));
 }
 
-abi_v2::stage_route_body
-control_client::stage_route(const abi_v2::stage_route_body &route) {
-  return abi_v2::decode_stage_route_body(
-      execute(abi_v2::control_opcode::stage_route,
-              abi_v2::encode_stage_route_body(route)));
+abi::stage_route_body
+control_client::stage_route(const abi::stage_route_body &route) {
+  return abi::decode_stage_route_body(execute(
+      abi::control_opcode::stage_route, abi::encode_stage_route_body(route)));
 }
 
-abi_v2::install_route_body
+abi::install_route_body
 control_client::read_route(std::uint32_t capability_id) {
   std::vector<std::uint8_t> body;
   append_u32(body, capability_id);
-  return abi_v2::decode_install_route_body(
-      execute(abi_v2::control_opcode::read_route, body));
+  return abi::decode_install_route_body(
+      execute(abi::control_opcode::read_route, body));
 }
 
 void control_client::remove_route(std::uint32_t capability_id) {
-  abi_v2::remove_route_body body{capability_id};
-  (void)execute(abi_v2::control_opcode::remove_route,
-                abi_v2::encode_remove_route_body(body));
+  abi::remove_route_body body{capability_id};
+  (void)execute(abi::control_opcode::remove_route,
+                abi::encode_remove_route_body(body));
 }
 
-abi_v2::set_service_state_body
-control_client::set_service_state(const abi_v2::set_service_state_body &state) {
-  return abi_v2::decode_set_service_state_body(
-      execute(abi_v2::control_opcode::set_service_state,
-              abi_v2::encode_set_service_state_body(state)));
+abi::set_service_state_body
+control_client::set_service_state(const abi::set_service_state_body &state) {
+  return abi::decode_set_service_state_body(
+      execute(abi::control_opcode::set_service_state,
+              abi::encode_set_service_state_body(state)));
 }
 
-abi_v2::set_service_state_body
+abi::set_service_state_body
 control_client::read_service_state(std::uint32_t endpoint_id) {
   std::vector<std::uint8_t> body;
   append_u32(body, endpoint_id);
-  return abi_v2::decode_set_service_state_body(
-      execute(abi_v2::control_opcode::read_service_state, body));
+  return abi::decode_set_service_state_body(
+      execute(abi::control_opcode::read_service_state, body));
 }
 
-abi_v2::service_scheduler_policy_body
-control_client::configure_service_scheduler(
-    const abi_v2::service_scheduler_policy_body &policy) {
-  return abi_v2::decode_service_scheduler_policy_body(
-      execute(abi_v2::control_opcode::configure_service_scheduler,
-              abi_v2::encode_service_scheduler_policy_body(policy)));
+abi::service_scheduler_policy_body control_client::configure_service_scheduler(
+    const abi::service_scheduler_policy_body &policy) {
+  return abi::decode_service_scheduler_policy_body(
+      execute(abi::control_opcode::configure_service_scheduler,
+              abi::encode_service_scheduler_policy_body(policy)));
 }
 
-abi_v2::service_scheduler_policy_body
+abi::service_scheduler_policy_body
 control_client::read_service_scheduler(std::uint32_t endpoint_id) {
   std::vector<std::uint8_t> body;
   append_u32(body, endpoint_id);
-  return abi_v2::decode_service_scheduler_policy_body(
-      execute(abi_v2::control_opcode::read_service_scheduler, body));
+  return abi::decode_service_scheduler_policy_body(
+      execute(abi::control_opcode::read_service_scheduler, body));
 }
 
 counter_snapshot control_client::snapshot_counters() {
-  const auto body = execute(abi_v2::control_opcode::snapshot_counters, {});
-  if (body.size() != abi_v2::counter_snapshot_v1_bytes) {
-    throw abi_v2::codec_error("QShell counter snapshot has the wrong size");
+  const auto body = execute(abi::control_opcode::snapshot_counters, {});
+  if (body.size() != abi::counter_snapshot_bytes) {
+    throw abi::codec_error("QShell counter snapshot has the wrong size");
   }
   return {
-      read_le<std::uint32_t>(
-          body, abi_v2::counter_snapshot_v1_offset::snapshot_generation),
-      read_le<std::uint32_t>(
-          body, abi_v2::counter_snapshot_v1_offset::reset_generation),
-      read_le<std::uint64_t>(
-          body, abi_v2::counter_snapshot_v1_offset::accepted_commands),
-      read_le<std::uint64_t>(
-          body, abi_v2::counter_snapshot_v1_offset::rejected_commands),
-      read_le<std::uint64_t>(
-          body, abi_v2::counter_snapshot_v1_offset::readback_commands),
+      read_le<std::uint32_t>(body,
+                             abi::counter_snapshot_offset::snapshot_generation),
+      read_le<std::uint32_t>(body,
+                             abi::counter_snapshot_offset::reset_generation),
+      read_le<std::uint64_t>(body,
+                             abi::counter_snapshot_offset::accepted_commands),
+      read_le<std::uint64_t>(body,
+                             abi::counter_snapshot_offset::rejected_commands),
+      read_le<std::uint64_t>(body,
+                             abi::counter_snapshot_offset::readback_commands),
   };
 }
 
 datapath_snapshot control_client::snapshot_datapath() {
-  const auto body = execute(abi_v2::control_opcode::snapshot_datapath, {});
-  if (body.size() != abi_v2::datapath_snapshot_v1_bytes) {
-    throw abi_v2::codec_error("QShell datapath snapshot has the wrong size");
+  const auto body = execute(abi::control_opcode::snapshot_datapath, {});
+  if (body.size() != abi::datapath_snapshot_bytes) {
+    throw abi::codec_error("QShell datapath snapshot has the wrong size");
   }
   return {
       read_le<std::uint32_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::snapshot_generation),
-      read_le<std::uint32_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::reset_generation),
+          body, abi::datapath_snapshot_offset::snapshot_generation),
+      read_le<std::uint32_t>(body,
+                             abi::datapath_snapshot_offset::reset_generation),
+      read_le<std::uint64_t>(body, abi::datapath_snapshot_offset::shell_cycles),
       read_le<std::uint64_t>(body,
-                             abi_v2::datapath_snapshot_v1_offset::shell_cycles),
+                             abi::datapath_snapshot_offset::ingress_accepted),
+      read_le<std::uint64_t>(body,
+                             abi::datapath_snapshot_offset::ingress_rejected),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::ingress_accepted),
+          body, abi::datapath_snapshot_offset::corrections_accepted),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::ingress_rejected),
-      read_le<std::uint64_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::corrections_accepted),
-      read_le<std::uint64_t>(
-          body, abi_v2::datapath_snapshot_v1_offset::corrections_rejected),
+          body, abi::datapath_snapshot_offset::corrections_rejected),
   };
 }
 
@@ -308,68 +305,65 @@ control_client::read_datapath_route(std::uint32_t snapshot_generation,
   std::vector<std::uint8_t> request;
   append_u32(request, snapshot_generation);
   append_u32(request, route_slot);
-  const auto body =
-      execute(abi_v2::control_opcode::read_datapath_route, request);
-  if (body.size() != abi_v2::datapath_route_snapshot_v1_bytes) {
-    throw abi_v2::codec_error(
-        "QShell datapath route snapshot has the wrong size");
+  const auto body = execute(abi::control_opcode::read_datapath_route, request);
+  if (body.size() != abi::datapath_route_snapshot_bytes) {
+    throw abi::codec_error("QShell datapath route snapshot has the wrong size");
   }
   return {
       read_le<std::uint32_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::snapshot_generation),
+          body, abi::datapath_route_snapshot_offset::snapshot_generation),
       route_slot,
       read_le<std::uint32_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::route_capability_id),
+          body, abi::datapath_route_snapshot_offset::route_capability_id),
       read_le<std::uint32_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::current_occupancy),
+          body, abi::datapath_route_snapshot_offset::current_occupancy),
       read_le<std::uint32_t>(
-          body,
-          abi_v2::datapath_route_snapshot_v1_offset::high_water_occupancy),
+          body, abi::datapath_route_snapshot_offset::high_water_occupancy),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::enqueued_records),
+          body, abi::datapath_route_snapshot_offset::enqueued_records),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::dequeued_records),
+          body, abi::datapath_route_snapshot_offset::dequeued_records),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::overflow_attempts),
+          body, abi::datapath_route_snapshot_offset::overflow_attempts),
       read_le<std::uint64_t>(
-          body, abi_v2::datapath_route_snapshot_v1_offset::backpressure_cycles),
+          body, abi::datapath_route_snapshot_offset::backpressure_cycles),
   };
 }
 
 control_status control_client::status() {
-  const auto body = execute(abi_v2::control_opcode::get_control_status, {});
-  if (body.size() != abi_v2::control_status_v1_bytes) {
-    throw abi_v2::codec_error("QShell control status has the wrong size");
+  const auto body = execute(abi::control_opcode::get_control_status, {});
+  if (body.size() != abi::control_status_bytes) {
+    throw abi::codec_error("QShell control status has the wrong size");
   }
   return {
-      read_le<std::uint32_t>(
-          body, abi_v2::control_status_v1_offset::reset_generation),
-      body[abi_v2::control_status_v1_offset::route_valid] != 0,
-      body[abi_v2::control_status_v1_offset::service_state_valid] != 0,
-      body[abi_v2::control_status_v1_offset::quiesced] != 0,
-      body[abi_v2::control_status_v1_offset::faulted] != 0,
-      read_le<std::uint32_t>(
-          body, abi_v2::control_status_v1_offset::snapshot_generation),
+      read_le<std::uint32_t>(body,
+                             abi::control_status_offset::reset_generation),
+      body[abi::control_status_offset::route_valid] != 0,
+      body[abi::control_status_offset::service_state_valid] != 0,
+      body[abi::control_status_offset::quiesced] != 0,
+      body[abi::control_status_offset::faulted] != 0,
+      read_le<std::uint32_t>(body,
+                             abi::control_status_offset::snapshot_generation),
   };
 }
 
 bool control_client::set_quiesced(bool value) {
-  std::vector<std::uint8_t> body(abi_v2::set_quiesce_v1_bytes, 0);
-  body[abi_v2::set_quiesce_v1_offset::quiesced] = value ? 1 : 0;
-  const auto response = execute(abi_v2::control_opcode::set_quiesce, body);
-  if (response.size() != abi_v2::set_quiesce_v1_bytes) {
-    throw abi_v2::codec_error("QShell quiesce response has the wrong size");
+  std::vector<std::uint8_t> body(abi::set_quiesce_bytes, 0);
+  body[abi::set_quiesce_offset::quiesced] = value ? 1 : 0;
+  const auto response = execute(abi::control_opcode::set_quiesce, body);
+  if (response.size() != abi::set_quiesce_bytes) {
+    throw abi::codec_error("QShell quiesce response has the wrong size");
   }
-  return response[abi_v2::set_quiesce_v1_offset::quiesced] != 0;
+  return response[abi::set_quiesce_offset::quiesced] != 0;
 }
 
 std::uint32_t control_client::reset_epoch() {
-  const auto body = execute(abi_v2::control_opcode::reset_epoch, {});
-  if (body.size() != abi_v2::reset_epoch_response_v1_bytes) {
-    throw abi_v2::codec_error("QShell reset response has the wrong size");
+  const auto body = execute(abi::control_opcode::reset_epoch, {});
+  if (body.size() != abi::reset_epoch_response_bytes) {
+    throw abi::codec_error("QShell reset response has the wrong size");
   }
   return read_le<std::uint32_t>(
-      body, abi_v2::reset_epoch_response_v1_offset::reset_generation);
+      body, abi::reset_epoch_response_offset::reset_generation);
 }
 
 } // namespace qshell

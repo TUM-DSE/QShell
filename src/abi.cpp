@@ -4,7 +4,7 @@
 #include <limits>
 #include <string>
 
-namespace qshell::abi_v2 {
+namespace qshell::abi {
 namespace {
 
 template <typename T>
@@ -33,7 +33,7 @@ std::size_t valid_bytes(std::uint64_t keep) {
     keep >>= 1u;
   }
   if (keep != 0) {
-    throw codec_error("QShell ABI 2 tkeep is not a contiguous low-lane mask");
+    throw codec_error("QShell ABI tkeep is not a contiguous low-lane mask");
   }
   return count;
 }
@@ -58,7 +58,7 @@ bool valid_class(record_class value) {
 
 void validate_flags(record_class type, std::uint16_t flags) {
   if ((flags & ~known_flags) != 0) {
-    throw codec_error("QShell ABI 2 record has reserved flag bits set");
+    throw codec_error("QShell ABI record has reserved flag bits set");
   }
   const std::uint16_t allowed =
       type == record_class::control ? flag_control_response
@@ -66,7 +66,7 @@ void validate_flags(record_class type, std::uint16_t flags) {
           ? flag_end_of_round
           : 0;
   if ((flags & ~allowed) != 0) {
-    throw codec_error("QShell ABI 2 flags are invalid for the record class");
+    throw codec_error("QShell ABI flags are invalid for the record class");
   }
 }
 
@@ -92,12 +92,12 @@ void append_u64(std::vector<std::uint8_t> &out, std::uint64_t value) {
 std::vector<axis_beat> encode_record(const record &value,
                                      std::size_t max_payload_bytes) {
   if (!valid_class(value.header.type)) {
-    throw codec_error("QShell ABI 2 record class is unknown");
+    throw codec_error("QShell ABI record class is unknown");
   }
   validate_flags(value.header.type, value.header.flags);
   if (value.payload.size() > max_payload_bytes ||
       value.payload.size() > std::numeric_limits<std::uint32_t>::max()) {
-    throw codec_error("QShell ABI 2 payload exceeds the configured maximum");
+    throw codec_error("QShell ABI payload exceeds the configured maximum");
   }
 
   axis_beat first;
@@ -153,37 +153,37 @@ std::vector<axis_beat> encode_record(const record &value,
 record decode_record(const std::vector<axis_beat> &beats,
                      std::size_t max_payload_bytes) {
   if (beats.empty()) {
-    throw codec_error("QShell ABI 2 record has no first beat");
+    throw codec_error("QShell ABI record has no first beat");
   }
   const axis_beat &first = beats.front();
   const std::size_t first_valid = valid_bytes(first.keep);
   if (first_valid < header_bytes) {
     throw codec_error(
-        "QShell ABI 2 first beat does not contain the complete header");
+        "QShell ABI first beat does not contain the complete header");
   }
   if (read_le<std::uint32_t>(first.data.data(), offset::magic) != magic) {
-    throw codec_error("QShell ABI 2 magic mismatch");
+    throw codec_error("QShell ABI magic mismatch");
   }
   if (first.data[offset::abi_version] != version) {
-    throw codec_error("QShell ABI 2 version mismatch");
+    throw codec_error("QShell ABI version mismatch");
   }
   const auto type = static_cast<record_class>(first.data[offset::record_class]);
   if (!valid_class(type)) {
-    throw codec_error("QShell ABI 2 record class is unknown");
+    throw codec_error("QShell ABI record class is unknown");
   }
   const auto flags = read_le<std::uint16_t>(first.data.data(), offset::flags);
   validate_flags(type, flags);
   if (read_le<std::uint16_t>(first.data.data(), offset::header_bytes) !=
       header_bytes) {
-    throw codec_error("QShell ABI 2 header size mismatch");
+    throw codec_error("QShell ABI header size mismatch");
   }
   if (read_le<std::uint16_t>(first.data.data(), offset::reserved) != 0) {
-    throw codec_error("QShell ABI 2 reserved header field is nonzero");
+    throw codec_error("QShell ABI reserved header field is nonzero");
   }
   const std::size_t payload_bytes =
       read_le<std::uint32_t>(first.data.data(), offset::payload_bytes);
   if (payload_bytes > max_payload_bytes) {
-    throw codec_error("QShell ABI 2 payload exceeds the configured maximum");
+    throw codec_error("QShell ABI payload exceeds the configured maximum");
   }
 
   const std::size_t expected_beats =
@@ -194,7 +194,7 @@ record decode_record(const std::vector<axis_beat> &beats,
                  beat_bytes);
   if (beats.size() != expected_beats) {
     throw codec_error(
-        "QShell ABI 2 continuation beat count does not match payload length");
+        "QShell ABI continuation beat count does not match payload length");
   }
 
   record result;
@@ -219,7 +219,7 @@ record decode_record(const std::vector<axis_beat> &beats,
   if (first_valid != header_bytes + expected_first_payload ||
       first.last != (remaining == expected_first_payload)) {
     throw codec_error(
-        "QShell ABI 2 first-beat keep/last disagrees with payload length");
+        "QShell ABI first-beat keep/last disagrees with payload length");
   }
   result.payload.insert(result.payload.end(), first.data.begin() + header_bytes,
                         first.data.begin() +
@@ -232,7 +232,7 @@ record decode_record(const std::vector<axis_beat> &beats,
     const std::size_t expected = std::min(remaining, beat_bytes);
     if (count != expected || beat.last != (remaining == expected)) {
       throw codec_error(
-          "QShell ABI 2 continuation keep/last disagrees with payload length");
+          "QShell ABI continuation keep/last disagrees with payload length");
     }
     result.payload.insert(result.payload.end(), beat.data.begin(),
                           beat.data.begin() +
@@ -240,7 +240,7 @@ record decode_record(const std::vector<axis_beat> &beats,
     remaining -= count;
   }
   if (remaining != 0 || result.payload.size() != payload_bytes) {
-    throw codec_error("QShell ABI 2 payload assembly failed");
+    throw codec_error("QShell ABI payload assembly failed");
   }
   return result;
 }
@@ -287,7 +287,7 @@ control_header decode_control_header(const std::vector<std::uint8_t> &payload) {
 std::vector<std::uint8_t>
 encode_install_route_body(const install_route_body &value) {
   std::vector<std::uint8_t> result;
-  result.reserve(install_route_v1_bytes);
+  result.reserve(install_route_bytes);
   append_u32(result, value.capability_id);
   append_u32(result, value.context_id);
   append_u32(result, value.source_endpoint_id);
@@ -304,38 +304,37 @@ encode_install_route_body(const install_route_body &value) {
 
 install_route_body
 decode_install_route_body(const std::vector<std::uint8_t> &body) {
-  if (body.size() != install_route_v1_bytes) {
+  if (body.size() != install_route_bytes) {
     throw codec_error("QShell install-route body has the wrong size");
   }
   return {
+      read_le<std::uint32_t>(body.data(), install_route_offset::capability_id),
+      read_le<std::uint32_t>(body.data(), install_route_offset::context_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::capability_id),
-      read_le<std::uint32_t>(body.data(), install_route_v1_offset::context_id),
+                             install_route_offset::source_endpoint_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::source_endpoint_id),
+                             install_route_offset::decoder_endpoint_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::decoder_endpoint_id),
+                             install_route_offset::correction_endpoint_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::correction_endpoint_id),
+                             install_route_offset::syndrome_schema_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::syndrome_schema_id),
+                             install_route_offset::correction_schema_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::correction_schema_id),
+                             install_route_offset::initial_round_id),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::initial_round_id),
+                             install_route_offset::initial_route_version),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::initial_route_version),
+                             install_route_offset::output_window_rounds),
       read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::output_window_rounds),
-      read_le<std::uint32_t>(body.data(),
-                             install_route_v1_offset::queue_limit_records),
+                             install_route_offset::queue_limit_records),
   };
 }
 
 std::vector<std::uint8_t>
 encode_stage_route_body(const stage_route_body &value) {
   std::vector<std::uint8_t> result;
-  result.reserve(stage_route_v1_bytes);
+  result.reserve(stage_route_bytes);
   append_u32(result, value.capability_id);
   append_u32(result, value.decoder_endpoint_id);
   return result;
@@ -343,37 +342,37 @@ encode_stage_route_body(const stage_route_body &value) {
 
 stage_route_body
 decode_stage_route_body(const std::vector<std::uint8_t> &body) {
-  if (body.size() != stage_route_v1_bytes) {
+  if (body.size() != stage_route_bytes) {
     throw codec_error("QShell stage-route body has the wrong size");
   }
   return {
-      read_le<std::uint32_t>(body.data(), stage_route_v1_offset::capability_id),
+      read_le<std::uint32_t>(body.data(), stage_route_offset::capability_id),
       read_le<std::uint32_t>(body.data(),
-                             stage_route_v1_offset::decoder_endpoint_id),
+                             stage_route_offset::decoder_endpoint_id),
   };
 }
 
 std::vector<std::uint8_t>
 encode_remove_route_body(const remove_route_body &value) {
   std::vector<std::uint8_t> result;
-  result.reserve(remove_route_v1_bytes);
+  result.reserve(remove_route_bytes);
   append_u32(result, value.capability_id);
   return result;
 }
 
 remove_route_body
 decode_remove_route_body(const std::vector<std::uint8_t> &body) {
-  if (body.size() != remove_route_v1_bytes) {
+  if (body.size() != remove_route_bytes) {
     throw codec_error("QShell remove-route body has the wrong size");
   }
-  return {read_le<std::uint32_t>(body.data(),
-                                 remove_route_v1_offset::capability_id)};
+  return {
+      read_le<std::uint32_t>(body.data(), remove_route_offset::capability_id)};
 }
 
 std::vector<std::uint8_t>
 encode_set_service_state_body(const set_service_state_body &value) {
   std::vector<std::uint8_t> result;
-  result.reserve(set_service_state_v1_bytes);
+  result.reserve(set_service_state_bytes);
   append_u32(result, value.endpoint_id);
   result.push_back(value.available ? 1 : 0);
   result.push_back(value.quarantined ? 1 : 0);
@@ -383,25 +382,25 @@ encode_set_service_state_body(const set_service_state_body &value) {
 
 set_service_state_body
 decode_set_service_state_body(const std::vector<std::uint8_t> &body) {
-  if (body.size() != set_service_state_v1_bytes ||
-      body[set_service_state_v1_offset::available] > 1 ||
-      body[set_service_state_v1_offset::quarantined] > 1 ||
-      read_le<std::uint16_t>(body.data(),
-                             set_service_state_v1_offset::reserved) != 0) {
+  if (body.size() != set_service_state_bytes ||
+      body[set_service_state_offset::available] > 1 ||
+      body[set_service_state_offset::quarantined] > 1 ||
+      read_le<std::uint16_t>(body.data(), set_service_state_offset::reserved) !=
+          0) {
     throw codec_error("QShell set-service-state body is malformed");
   }
   return {
       read_le<std::uint32_t>(body.data(),
-                             set_service_state_v1_offset::endpoint_id),
-      body[set_service_state_v1_offset::available] != 0,
-      body[set_service_state_v1_offset::quarantined] != 0,
+                             set_service_state_offset::endpoint_id),
+      body[set_service_state_offset::available] != 0,
+      body[set_service_state_offset::quarantined] != 0,
   };
 }
 
 std::vector<std::uint8_t> encode_service_scheduler_policy_body(
     const service_scheduler_policy_body &value) {
   std::vector<std::uint8_t> result;
-  result.reserve(service_scheduler_policy_v1_bytes);
+  result.reserve(service_scheduler_policy_bytes);
   append_u32(result, value.endpoint_id);
   result.push_back(static_cast<std::uint8_t>(value.mode));
   result.insert(result.end(), 3, 0);
@@ -414,46 +413,45 @@ std::vector<std::uint8_t> encode_service_scheduler_policy_body(
 
 service_scheduler_policy_body
 decode_service_scheduler_policy_body(const std::vector<std::uint8_t> &body) {
-  const auto mode = body.size() == service_scheduler_policy_v1_bytes
-                        ? body[service_scheduler_policy_v1_offset::mode]
+  const auto mode = body.size() == service_scheduler_policy_bytes
+                        ? body[service_scheduler_policy_offset::mode]
                         : 0xff;
   const auto max_streams =
-      body.size() == service_scheduler_policy_v1_bytes
-          ? read_le<std::uint32_t>(
-                body.data(), service_scheduler_policy_v1_offset::max_streams)
+      body.size() == service_scheduler_policy_bytes
+          ? read_le<std::uint32_t>(body.data(),
+                                   service_scheduler_policy_offset::max_streams)
           : 0;
-  if (body.size() != service_scheduler_policy_v1_bytes ||
+  if (body.size() != service_scheduler_policy_bytes ||
       mode > static_cast<std::uint8_t>(scheduler_mode::bounded) ||
-      body[service_scheduler_policy_v1_offset::reserved] != 0 ||
-      body[service_scheduler_policy_v1_offset::reserved + 1] != 0 ||
-      body[service_scheduler_policy_v1_offset::reserved + 2] != 0 ||
+      body[service_scheduler_policy_offset::reserved] != 0 ||
+      body[service_scheduler_policy_offset::reserved + 1] != 0 ||
+      body[service_scheduler_policy_offset::reserved + 2] != 0 ||
       max_streams == 0 ||
       read_le<std::uint32_t>(
           body.data(),
-          service_scheduler_policy_v1_offset::max_records_per_stream) == 0 ||
+          service_scheduler_policy_offset::max_records_per_stream) == 0 ||
       read_le<std::uint32_t>(
-          body.data(), service_scheduler_policy_v1_offset::max_record_beats) ==
+          body.data(), service_scheduler_policy_offset::max_record_beats) ==
           0 ||
       read_le<std::uint32_t>(
           body.data(),
-          service_scheduler_policy_v1_offset::service_interval_cycles) == 0 ||
+          service_scheduler_policy_offset::service_interval_cycles) == 0 ||
       (mode == static_cast<std::uint8_t>(scheduler_mode::exclusive) &&
        max_streams != 1)) {
     throw codec_error("QShell service-scheduler policy body is malformed");
   }
   return {
       read_le<std::uint32_t>(body.data(),
-                             service_scheduler_policy_v1_offset::endpoint_id),
+                             service_scheduler_policy_offset::endpoint_id),
       static_cast<scheduler_mode>(mode),
       max_streams,
       read_le<std::uint32_t>(
-          body.data(),
-          service_scheduler_policy_v1_offset::max_records_per_stream),
+          body.data(), service_scheduler_policy_offset::max_records_per_stream),
+      read_le<std::uint32_t>(body.data(),
+                             service_scheduler_policy_offset::max_record_beats),
       read_le<std::uint32_t>(
-          body.data(), service_scheduler_policy_v1_offset::max_record_beats),
-      read_le<std::uint32_t>(
           body.data(),
-          service_scheduler_policy_v1_offset::service_interval_cycles),
+          service_scheduler_policy_offset::service_interval_cycles),
   };
 }
 
@@ -483,4 +481,4 @@ error_payload decode_error_payload(const std::vector<std::uint8_t> &payload) {
   };
 }
 
-} // namespace qshell::abi_v2
+} // namespace qshell::abi

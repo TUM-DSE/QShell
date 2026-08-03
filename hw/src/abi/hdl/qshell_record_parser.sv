@@ -120,13 +120,13 @@ always_ff @(posedge aclk) begin
 
             if (state == ST_DISCARD) begin
                 event_error <= 1'b1;
-                event_error_code <= QSHELL_V2_ERROR_MALFORMED_RECORD;
+                event_error_code <= QSHELL_ERROR_MALFORMED_RECORD;
                 event_record_end <= s_tlast;
                 if (s_tlast) begin
                     state <= ST_FIRST;
                 end
             end else if (valid_bytes < 0) begin
-                fail_beat(QSHELL_V2_ERROR_INVALID_KEEP);
+                fail_beat(QSHELL_ERROR_INVALID_KEEP);
             end else if (state == ST_FIRST) begin
                 event_payload_bytes <= first_payload_bytes;
                 event_record_class <= first_record_class;
@@ -141,12 +141,12 @@ always_ff @(posedge aclk) begin
                 end
             end else begin
                 if (valid_bytes == 0) begin
-                    fail_beat(QSHELL_V2_ERROR_INVALID_KEEP);
+                    fail_beat(QSHELL_ERROR_INVALID_KEEP);
                 end else if (remaining_payload <= 64) begin
                     if (valid_bytes != remaining_payload) begin
-                        fail_beat(QSHELL_V2_ERROR_INVALID_LENGTH);
+                        fail_beat(QSHELL_ERROR_INVALID_LENGTH);
                     end else if (!s_tlast) begin
-                        fail_beat(QSHELL_V2_ERROR_UNEXPECTED_LAST);
+                        fail_beat(QSHELL_ERROR_UNEXPECTED_LAST);
                     end else begin
                         remaining_payload <= '0;
                         event_record_end <= 1'b1;
@@ -154,9 +154,9 @@ always_ff @(posedge aclk) begin
                     end
                 end else begin
                     if (valid_bytes != 64) begin
-                        fail_beat(QSHELL_V2_ERROR_INVALID_KEEP);
+                        fail_beat(QSHELL_ERROR_INVALID_KEEP);
                     end else if (s_tlast) begin
-                        fail_beat(QSHELL_V2_ERROR_UNEXPECTED_LAST);
+                        fail_beat(QSHELL_ERROR_UNEXPECTED_LAST);
                     end else begin
                         remaining_payload <= remaining_payload - 64;
                     end

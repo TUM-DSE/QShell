@@ -11,8 +11,8 @@
 
 namespace {
 
-using qshell::abi_v2::axis_beat;
-using qshell::abi_v2::record;
+using qshell::abi::axis_beat;
+using qshell::abi::record;
 using qshell::model::queue_policy;
 using qshell::model::reference_model;
 using qshell::model::route_install;
@@ -153,7 +153,7 @@ public:
   void send_and_compare(const record &input,
                         const qshell::model::dispatch_result &expected,
                         std::uint32_t &random_state) {
-    const auto encoded = qshell::abi_v2::encode_record(input);
+    const auto encoded = qshell::abi::encode_record(input);
     if (encoded.size() != 1) {
       throw std::runtime_error("model test generated a multi-beat record");
     }
@@ -179,7 +179,7 @@ public:
 
     axis_beat expected_beat;
     if (expected.accepted) {
-      expected_beat = qshell::abi_v2::encode_record(expected.forwarded).front();
+      expected_beat = qshell::abi::encode_record(expected.forwarded).front();
     }
 
     for (int timeout = 0; timeout < 200; ++timeout) {
@@ -231,8 +231,8 @@ route_install make_route(std::uint32_t capability, std::uint32_t context,
       source,
       0x30,
       0x50,
-      qshell::abi_v2::schema_helios_phenom_syndrome_v1,
-      qshell::abi_v2::schema_helios_sparse_correction_v1,
+      qshell::abi::schema_helios_phenom_syndrome,
+      qshell::abi::schema_helios_sparse_correction,
       round,
       version,
       2,
@@ -243,8 +243,8 @@ route_install make_route(std::uint32_t capability, std::uint32_t context,
 record make_record(const route_install &route, std::uint32_t round,
                    std::uint32_t sequence, bool end_of_round) {
   record value;
-  value.header.type = qshell::abi_v2::record_class::syndrome;
-  value.header.flags = end_of_round ? qshell::abi_v2::flag_end_of_round : 0;
+  value.header.type = qshell::abi::record_class::syndrome;
+  value.header.flags = end_of_round ? qshell::abi::flag_end_of_round : 0;
   value.header.context_id = route.context_id;
   value.header.round_id = round;
   value.header.schema_id = route.syndrome_schema_id;
@@ -331,7 +331,7 @@ int main(int argc, char **argv) {
         input.header.route_capability_id = 0xdead;
         break;
       case 9:
-        input.header.type = qshell::abi_v2::record_class::correction;
+        input.header.type = qshell::abi::record_class::correction;
         break;
       case 10:
         sim.top.service_available = 0;

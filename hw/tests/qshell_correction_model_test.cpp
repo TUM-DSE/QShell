@@ -11,8 +11,8 @@
 
 namespace {
 
-using qshell::abi_v2::axis_beat;
-using qshell::abi_v2::record;
+using qshell::abi::axis_beat;
+using qshell::abi::record;
 using qshell::model::dispatch_result;
 using qshell::model::reference_model;
 using qshell::model::route_install;
@@ -156,9 +156,9 @@ public:
     if (!expected.accepted) {
       throw std::runtime_error("model rejected generated syndrome");
     }
-    const auto input_beat = qshell::abi_v2::encode_record(input).front();
+    const auto input_beat = qshell::abi::encode_record(input).front();
     const auto expected_beat =
-        qshell::abi_v2::encode_record(expected.forwarded).front();
+        qshell::abi::encode_record(expected.forwarded).front();
     drive_beat(top.syndrome_s_data, input_beat);
     top.syndrome_s_keep = input_beat.keep;
     top.syndrome_s_last = input_beat.last;
@@ -199,7 +199,7 @@ public:
 
   void send_correction(const record &input, const dispatch_result &expected,
                        std::uint32_t &random_state) {
-    const auto input_beat = qshell::abi_v2::encode_record(input).front();
+    const auto input_beat = qshell::abi::encode_record(input).front();
     drive_beat(top.correction_s_data, input_beat);
     top.correction_s_keep = input_beat.keep;
     top.correction_s_last = input_beat.last;
@@ -261,8 +261,8 @@ route_install make_route() {
       0x20,
       0x30,
       0x50,
-      qshell::abi_v2::schema_helios_phenom_syndrome_v1,
-      qshell::abi_v2::schema_helios_sparse_correction_v1,
+      qshell::abi::schema_helios_phenom_syndrome,
+      qshell::abi::schema_helios_sparse_correction,
       5,
       7,
       2,
@@ -272,11 +272,11 @@ route_install make_route() {
 
 record make_syndrome(std::uint32_t round) {
   record value;
-  value.header.type = qshell::abi_v2::record_class::syndrome;
-  value.header.flags = qshell::abi_v2::flag_end_of_round;
+  value.header.type = qshell::abi::record_class::syndrome;
+  value.header.flags = qshell::abi::flag_end_of_round;
   value.header.context_id = 0x10;
   value.header.round_id = round;
-  value.header.schema_id = qshell::abi_v2::schema_helios_phenom_syndrome_v1;
+  value.header.schema_id = qshell::abi::schema_helios_phenom_syndrome;
   value.header.source_endpoint_id = 0x20;
   value.header.route_capability_id = 0x100;
   value.header.record_sequence = 0;
@@ -287,11 +287,11 @@ record make_syndrome(std::uint32_t round) {
 record make_correction(std::uint32_t round, const correction_state &state,
                        bool end_of_round) {
   record value;
-  value.header.type = qshell::abi_v2::record_class::correction;
-  value.header.flags = end_of_round ? qshell::abi_v2::flag_end_of_round : 0;
+  value.header.type = qshell::abi::record_class::correction;
+  value.header.flags = end_of_round ? qshell::abi::flag_end_of_round : 0;
   value.header.context_id = 0x10;
   value.header.round_id = round;
-  value.header.schema_id = qshell::abi_v2::schema_helios_sparse_correction_v1;
+  value.header.schema_id = qshell::abi::schema_helios_sparse_correction;
   value.header.source_endpoint_id = 0x30;
   value.header.destination_endpoint_id = 0x50;
   value.header.route_capability_id = 0x100;
@@ -381,7 +381,7 @@ int main(int argc, char **argv) {
         ++input.header.record_sequence;
         break;
       case 7:
-        input.header.type = qshell::abi_v2::record_class::syndrome;
+        input.header.type = qshell::abi::record_class::syndrome;
         break;
       case 8:
         input.header.route_capability_id = 0xdead;
@@ -393,7 +393,7 @@ int main(int argc, char **argv) {
       if (expected.accepted) {
         auto &owner = owners.at(target_round);
         ++owner.sequence;
-        if ((input.header.flags & qshell::abi_v2::flag_end_of_round) != 0) {
+        if ((input.header.flags & qshell::abi::flag_end_of_round) != 0) {
           owner.closed = true;
         }
       }

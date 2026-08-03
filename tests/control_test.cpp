@@ -49,10 +49,9 @@ public:
 private:
   std::array<std::uint8_t, qshell::control_command_bytes> command_{};
   std::array<std::uint8_t, qshell::control_response_bytes> response_{};
-  std::optional<qshell::abi_v2::install_route_body> route_;
-  std::optional<qshell::abi_v2::set_service_state_body> service_state_;
-  std::optional<qshell::abi_v2::service_scheduler_policy_body>
-      scheduler_policy_;
+  std::optional<qshell::abi::install_route_body> route_;
+  std::optional<qshell::abi::set_service_state_body> service_state_;
+  std::optional<qshell::abi::service_scheduler_policy_body> scheduler_policy_;
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
   std::uint32_t snapshot_generation_ = 0;
@@ -162,16 +161,16 @@ private:
     throw std::runtime_error("mock write to unmapped register");
   }
 
-  void respond(qshell::abi_v2::control_opcode opcode, std::uint32_t request_id,
+  void respond(qshell::abi::control_opcode opcode, std::uint32_t request_id,
                qshell::control_result result,
                const std::vector<std::uint8_t> &body) {
-    qshell::abi_v2::control_header header;
+    qshell::abi::control_header header;
     header.opcode = opcode;
-    header.flags = qshell::abi_v2::control_flag_response;
+    header.flags = qshell::abi::control_flag_response;
     header.request_id = request_id;
     header.body_version = 1;
     header.body_bytes = static_cast<std::uint16_t>(body.size());
-    const auto payload = qshell::abi_v2::encode_control_payload(header, body);
+    const auto payload = qshell::abi::encode_control_payload(header, body);
     response_.fill(0);
     std::copy(payload.begin(), payload.end(), response_.begin());
     response_result_ = static_cast<std::uint16_t>(result);
@@ -188,32 +187,32 @@ private:
   void execute(std::size_t command_bytes) {
     std::vector<std::uint8_t> payload(command_.begin(),
                                       command_.begin() + command_bytes);
-    const auto header = qshell::abi_v2::decode_control_header(payload);
+    const auto header = qshell::abi::decode_control_header(payload);
     std::vector<std::uint8_t> body(
-        payload.begin() + qshell::abi_v2::control_header_bytes, payload.end());
-    using opcode = qshell::abi_v2::control_opcode;
+        payload.begin() + qshell::abi::control_header_bytes, payload.end());
+    using opcode = qshell::abi::control_opcode;
     switch (header.opcode) {
     case opcode::install_route: {
       if (route_) {
         respond(header.opcode, header.request_id,
                 qshell::control_result::conflict, {});
       } else {
-        route_ = qshell::abi_v2::decode_install_route_body(body);
+        route_ = qshell::abi::decode_install_route_body(body);
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_install_route_body(*route_));
+                qshell::abi::encode_install_route_body(*route_));
       }
       break;
     }
     case opcode::stage_route: {
-      const auto staged = qshell::abi_v2::decode_stage_route_body(body);
+      const auto staged = qshell::abi::decode_stage_route_body(body);
       if (!route_ || route_->capability_id != staged.capability_id) {
         respond(header.opcode, header.request_id,
                 qshell::control_result::not_found, {});
       } else {
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_stage_route_body(staged));
+                qshell::abi::encode_stage_route_body(staged));
       }
       break;
     }
@@ -226,13 +225,13 @@ private:
         ++readbacks_;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_install_route_body(*route_));
+                qshell::abi::encode_install_route_body(*route_));
       }
       break;
     }
     case opcode::remove_route: {
       const auto key =
-          qshell::abi_v2::decode_remove_route_body(body).capability_id;
+          qshell::abi::decode_remove_route_body(body).capability_id;
       if (!route_ || route_->capability_id != key) {
         respond(header.opcode, header.request_id,
                 qshell::control_result::not_found, {});
@@ -244,8 +243,7 @@ private:
       break;
     }
     case opcode::set_service_state: {
-      const auto requested =
-          qshell::abi_v2::decode_set_service_state_body(body);
+      const auto requested = qshell::abi::decode_set_service_state_body(body);
       if (service_state_ &&
           service_state_->endpoint_id != requested.endpoint_id) {
         respond(header.opcode, header.request_id,
@@ -254,7 +252,7 @@ private:
         service_state_ = requested;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_set_service_state_body(*service_state_));
+                qshell::abi::encode_set_service_state_body(*service_state_));
       }
       break;
     }
@@ -267,13 +265,13 @@ private:
         ++readbacks_;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_set_service_state_body(*service_state_));
+                qshell::abi::encode_set_service_state_body(*service_state_));
       }
       break;
     }
     case opcode::configure_service_scheduler: {
       const auto requested =
-          qshell::abi_v2::decode_service_scheduler_policy_body(body);
+          qshell::abi::decode_service_scheduler_policy_body(body);
       if (!service_state_ ||
           service_state_->endpoint_id != requested.endpoint_id) {
         respond(header.opcode, header.request_id,
@@ -282,7 +280,7 @@ private:
         scheduler_policy_ = requested;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_service_scheduler_policy_body(
+                qshell::abi::encode_service_scheduler_policy_body(
                     *scheduler_policy_));
       }
       break;
@@ -296,7 +294,7 @@ private:
         ++readbacks_;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
-                qshell::abi_v2::encode_service_scheduler_policy_body(
+                qshell::abi::encode_service_scheduler_policy_body(
                     *scheduler_policy_));
       }
       break;
@@ -337,12 +335,12 @@ private:
       break;
     }
     case opcode::read_datapath_route: {
-      const auto generation = read_u32(
-          body, qshell::abi_v2::datapath_route_snapshot_request_v1_offset::
-                    snapshot_generation);
+      const auto generation =
+          read_u32(body, qshell::abi::datapath_route_snapshot_request_offset::
+                             snapshot_generation);
       const auto route_slot = read_u32(
-          body, qshell::abi_v2::datapath_route_snapshot_request_v1_offset::
-                    route_slot);
+          body,
+          qshell::abi::datapath_route_snapshot_request_offset::route_slot);
       if (generation == 0 || generation != datapath_snapshot_generation_) {
         respond(header.opcode, header.request_id,
                 qshell::control_result::conflict, {});
@@ -433,7 +431,7 @@ int main() {
   mock_control_io io;
   qshell::control_client client(io);
 
-  qshell::abi_v2::install_route_body route;
+  qshell::abi::install_route_body route;
   route.capability_id = 0xcafe;
   route.context_id = 0x10;
   route.source_endpoint_id = 0x20;
@@ -447,24 +445,24 @@ int main() {
   route.queue_limit_records = 16;
 
   assert(client.install_route(route).capability_id == route.capability_id);
-  const qshell::abi_v2::stage_route_body staged{route.capability_id,
-                                                route.decoder_endpoint_id};
+  const qshell::abi::stage_route_body staged{route.capability_id,
+                                             route.decoder_endpoint_id};
   assert(client.stage_route(staged).decoder_endpoint_id ==
          route.decoder_endpoint_id);
   assert(client.read_route(route.capability_id).decoder_endpoint_id ==
          route.decoder_endpoint_id);
 
-  qshell::abi_v2::set_service_state_body service{0x30, true, false};
+  qshell::abi::set_service_state_body service{0x30, true, false};
   const auto committed_service = client.set_service_state(service);
   assert(committed_service.available);
   const auto read_service = client.read_service_state(service.endpoint_id);
   assert(read_service.endpoint_id == service.endpoint_id);
-  const qshell::abi_v2::service_scheduler_policy_body policy{
-      0x30, qshell::abi_v2::scheduler_mode::bounded, 2, 3, 65, 100};
+  const qshell::abi::service_scheduler_policy_body policy{
+      0x30, qshell::abi::scheduler_mode::bounded, 2, 3, 65, 100};
   const auto configured_policy = client.configure_service_scheduler(policy);
   assert(configured_policy.max_streams == 2);
   const auto read_policy = client.read_service_scheduler(policy.endpoint_id);
-  assert(read_policy.mode == qshell::abi_v2::scheduler_mode::bounded);
+  assert(read_policy.mode == qshell::abi::scheduler_mode::bounded);
   assert(read_policy.max_records_per_stream == 3);
   assert(read_policy.max_record_beats == 65);
   assert(read_policy.service_interval_cycles == 100);

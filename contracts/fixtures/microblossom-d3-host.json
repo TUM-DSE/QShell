@@ -9,11 +9,11 @@
   "resources": {"luts": 0, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
   "auxiliary": {"kind": "hard_cpu", "exclusive": true, "runtime": "x86-host-baseline", "time_sharing_model": "exclusive"},
   "syndrome_interface": {
-    "schema_id": 131073, "schema_name": "microblossom-command-v1", "record_classes": ["syndrome"],
+    "schema_id": 131073, "schema_name": "microblossom-command", "record_classes": ["syndrome"],
     "max_payload_bytes": 64, "requires_end_of_round": true
   },
   "correction_interface": {
-    "schema_id": 131074, "schema_name": "microblossom-response-v1", "record_classes": ["correction"],
+    "schema_id": 131074, "schema_name": "microblossom-response", "record_classes": ["correction"],
     "max_payload_bytes": 64, "requires_end_of_round": true
   },
   "context_model": {"kind": "single", "max_contexts": 1, "reset_between_tenants": true},

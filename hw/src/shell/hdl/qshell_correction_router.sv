@@ -9,6 +9,7 @@ module qshell_correction_router #(
 ) (
     input  logic              aclk,
     input  logic              aresetn,
+    input  logic              flush,
 
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
@@ -106,6 +107,12 @@ module qshell_correction_router #(
         .record_sequence(first_record_sequence)
     );
 
+    function automatic logic [63:0] saturating_increment(
+        input logic [63:0] value
+    );
+        saturating_increment = &value ? value : value + 1'b1;
+    endfunction
+
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
         logic found_zero;
@@ -141,7 +148,7 @@ module qshell_correction_router #(
             error_capability_id <= capability;
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
-            corrections_rejected <= corrections_rejected + 1'b1;
+            corrections_rejected <= saturating_increment(corrections_rejected);
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -228,7 +235,7 @@ module qshell_correction_router #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (!aresetn || flush) begin
             state <= ST_IDLE;
             capture_index <= '0;
             record_beats <= '0;
@@ -334,7 +341,7 @@ module qshell_correction_router #(
                                   semantic_expected, 1'b1);
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
-                    corrections_accepted <= corrections_accepted + 1'b1;
+                    corrections_accepted <= saturating_increment(corrections_accepted);
                     output_index <= '0;
                     state <= ST_OUTPUT;
                 end

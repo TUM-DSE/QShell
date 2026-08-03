@@ -59,6 +59,10 @@ module tb;
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .datapath_ingress_accepted(64'd0),
+        .datapath_ingress_rejected(64'd0),
+        .datapath_corrections_accepted(64'd0),
+        .datapath_corrections_rejected(64'd0),
         .aclk(aclk),
         .aresetn(aresetn)
     );

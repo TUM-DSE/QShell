@@ -93,6 +93,16 @@ struct counter_snapshot {
   std::uint64_t readback_commands = 0;
 };
 
+struct datapath_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t reset_generation = 0;
+  std::uint64_t shell_cycles = 0;
+  std::uint64_t ingress_accepted = 0;
+  std::uint64_t ingress_rejected = 0;
+  std::uint64_t corrections_accepted = 0;
+  std::uint64_t corrections_rejected = 0;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -113,6 +123,7 @@ public:
   read_service_scheduler(std::uint32_t endpoint_id);
 
   counter_snapshot snapshot_counters();
+  datapath_snapshot snapshot_datapath();
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

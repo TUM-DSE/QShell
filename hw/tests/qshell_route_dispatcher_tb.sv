@@ -506,9 +506,9 @@ module tb;
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);
 
-        if (ingress_accepted != 64'd5 || ingress_rejected != 64'd7 ||
-            route_commits != 64'd1)
-            $fatal(1, "counter mismatch: accepted=%0d rejected=%0d commits=%0d",
+        if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
+            route_commits != 64'd0)
+            $fatal(1, "epoch reset counter mismatch: accepted=%0d rejected=%0d commits=%0d",
                    ingress_accepted, ingress_rejected, route_commits);
 
         // Explicit exclusive policy admits exactly one route.

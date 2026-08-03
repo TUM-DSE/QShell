@@ -29,6 +29,7 @@ enum class control_opcode : std::uint16_t {
   snapshot_counters = 32,
   get_control_status = 33,
   set_quiesce = 34,
+  snapshot_datapath = 35,
   reset_epoch = 255,
 };
 
@@ -200,6 +201,17 @@ inline constexpr std::size_t accepted_commands = 8;
 inline constexpr std::size_t rejected_commands = 16;
 inline constexpr std::size_t readback_commands = 24;
 } // namespace counter_snapshot_v1_offset
+
+inline constexpr std::size_t datapath_snapshot_v1_bytes = 48;
+namespace datapath_snapshot_v1_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t reset_generation = 4;
+inline constexpr std::size_t shell_cycles = 8;
+inline constexpr std::size_t ingress_accepted = 16;
+inline constexpr std::size_t ingress_rejected = 24;
+inline constexpr std::size_t corrections_accepted = 32;
+inline constexpr std::size_t corrections_rejected = 40;
+} // namespace datapath_snapshot_v1_offset
 
 inline constexpr std::size_t reset_epoch_response_v1_bytes = 4;
 namespace reset_epoch_response_v1_offset {

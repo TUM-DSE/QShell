@@ -347,6 +347,8 @@ module tb;
         logic [511:0] shared_b0;
         logic [511:0] shared_a1;
         logic [511:0] quiesced_record;
+        logic [511:0] snapshot_response;
+        logic [511:0] snapshot_traffic;
 
         control.araddr = '0;
         control.arprot = '0;
@@ -575,6 +577,46 @@ module tb;
             $fatal(1, "route promotion was not visible through readback");
         acknowledge(32'h1d, 2'b00);
 
+        // One edge captures a coherent global datapath bank. The response
+        // remains immutable while admitted traffic advances the live counters.
+        initialize_command(16'd35, 32'h25, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 0 || value[31:16] != 64)
+            $fatal(1, "datapath snapshot response info mismatch");
+        read_response();
+        snapshot_response = response;
+        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] == 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] != 6 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] != 0)
+            $fatal(1, "coherent datapath snapshot mismatch");
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd1,
+                              16'd0, 32'd3, snapshot_traffic);
+        receive_scheduled_record(snapshot_traffic);
+        read_response();
+        if (response !== snapshot_response)
+            $fatal(1, "datapath snapshot changed with live traffic");
+        acknowledge(32'h25, 2'b00);
+
+        force dut.inst_control_target.shell_cycles = 64'hffff_ffff_ffff_fffe;
+        @(posedge aclk);
+        release dut.inst_control_target.shell_cycles;
+        repeat (2) @(posedge aclk);
+        initialize_command(16'd35, 32'h28, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read_response();
+        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 2 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] !=
+                64'hffff_ffff_ffff_ffff)
+            $fatal(1, "shell-cycle telemetry did not saturate");
+        acknowledge(32'h28, 2'b00);
+
         // An invalid typed replacement fails closed and preserves the live route.
         initialize_command(16'd1, 32'h13, QSHELL_V2_INSTALL_ROUTE_V1_BYTES);
         command[128 + QSHELL_V2_INSTALL_ROUTE_V1_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
@@ -649,7 +691,7 @@ module tb;
 
         // Quiesce blocks an occupied scheduler without releasing its record;
         // epoch reset below must flush the retained occupancy.
-        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd1,
+        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd2,
                               16'd0, 32'd3, quiesced_record);
         for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
             if (timeout > 32)
@@ -700,6 +742,16 @@ module tb;
         if (!value[5] || !value[6] || !value[3])
             $fatal(1, "control errors changed live state");
 
+        force dut.inst_control_target.datapath_snapshot_generation = 32'hffff_ffff;
+        initialize_command(16'd35, 32'h27, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd6)
+            $fatal(1, "snapshot generation exhaustion did not fail closed");
+        acknowledge(32'h27, 2'b00);
+        release dut.inst_control_target.datapath_snapshot_generation;
+
         // Software reset clears volatile live and staged state and advances
         // the epoch exposed in both the response and direct status register.
         initialize_command(16'd255, 32'h1b, 16'd0);
@@ -718,6 +770,20 @@ module tb;
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)
             $fatal(1, "reset did not clear staged command state");
+
+        initialize_command(16'd35, 32'h26, 16'd0);
+        stage_command(command);
+        submit_command(16);
+        read_response();
+        if (response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] != 1 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] != 0 ||
+            response[128 + QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] != 0)
+            $fatal(1, "epoch reset did not clear datapath telemetry");
+        acknowledge(32'h26, 2'b00);
+
         fork
             exercise_ingress_stream();
             exercise_egress_stream();

@@ -23,6 +23,10 @@ module qshell_control_target #(
     output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles,
     output logic quiesced,
     output logic [31:0] reset_generation,
+    input logic [63:0] datapath_ingress_accepted,
+    input logic [63:0] datapath_ingress_rejected,
+    input logic [63:0] datapath_corrections_accepted,
+    input logic [63:0] datapath_corrections_rejected,
     input logic aclk,
     input logic aresetn
 );
@@ -90,6 +94,13 @@ module qshell_control_target #(
     logic [63:0] accepted_commands;
     logic [63:0] rejected_commands;
     logic [63:0] readback_commands;
+    logic [63:0] shell_cycles;
+    logic [31:0] datapath_snapshot_generation;
+    logic [63:0] snapshot_shell_cycles;
+    logic [63:0] snapshot_ingress_accepted;
+    logic [63:0] snapshot_ingress_rejected;
+    logic [63:0] snapshot_corrections_accepted;
+    logic [63:0] snapshot_corrections_rejected;
 
     logic aw_held;
     logic w_held;
@@ -240,6 +251,13 @@ module qshell_control_target #(
                             service_init_count[slot] <= '0;
                         end
                         quiesced <= 1'b0;
+                        shell_cycles <= '0;
+                        datapath_snapshot_generation <= '0;
+                        snapshot_shell_cycles <= '0;
+                        snapshot_ingress_accepted <= '0;
+                        snapshot_ingress_rejected <= '0;
+                        snapshot_corrections_accepted <= '0;
+                        snapshot_corrections_rejected <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -546,6 +564,42 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd35: begin // snapshot_datapath
+                        if (body_bytes != 16'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                        end else if (datapath_snapshot_generation == 32'hffff_ffff) begin
+                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else begin
+                            next_snapshot_generation =
+                                datapath_snapshot_generation + 1'b1;
+                            datapath_snapshot_generation <= next_snapshot_generation;
+                            snapshot_shell_cycles <= shell_cycles;
+                            snapshot_ingress_accepted <= datapath_ingress_accepted;
+                            snapshot_ingress_rejected <= datapath_ingress_rejected;
+                            snapshot_corrections_accepted <=
+                                datapath_corrections_accepted;
+                            snapshot_corrections_rejected <=
+                                datapath_corrections_rejected;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_SNAPSHOT_GENERATION_LSB +: 32] =
+                                next_snapshot_generation;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_RESET_GENERATION_LSB +: 32] =
+                                reset_generation;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_SHELL_CYCLES_LSB +: 64] =
+                                shell_cycles;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_ACCEPTED_LSB +: 64] =
+                                datapath_ingress_accepted;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_INGRESS_REJECTED_LSB +: 64] =
+                                datapath_ingress_rejected;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_ACCEPTED_LSB +: 64] =
+                                datapath_corrections_accepted;
+                            response_body[QSHELL_V2_DATAPATH_SNAPSHOT_V1_CORRECTIONS_REJECTED_LSB +: 64] =
+                                datapath_corrections_rejected;
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_V2_DATAPATH_SNAPSHOT_V1_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -661,6 +715,13 @@ module qshell_control_target #(
             accepted_commands <= '0;
             rejected_commands <= '0;
             readback_commands <= '0;
+            shell_cycles <= '0;
+            datapath_snapshot_generation <= '0;
+            snapshot_shell_cycles <= '0;
+            snapshot_ingress_accepted <= '0;
+            snapshot_ingress_rejected <= '0;
+            snapshot_corrections_accepted <= '0;
+            snapshot_corrections_rejected <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;
@@ -673,6 +734,9 @@ module qshell_control_target #(
             rresp <= 2'b00;
             rdata <= '0;
         end else begin
+            if (shell_cycles != 64'hffff_ffff_ffff_ffff)
+                shell_cycles <= shell_cycles + 1'b1;
+
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 slot_decoupled_d[slot] <= slot_decoupled[slot];
                 if (service_state_valid[slot]) begin

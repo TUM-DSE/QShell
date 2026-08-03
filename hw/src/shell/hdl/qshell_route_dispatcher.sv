@@ -179,6 +179,12 @@ module qshell_route_dispatcher #(
         .record_sequence(first_record_sequence)
     );
 
+    function automatic logic [63:0] saturating_increment(
+        input logic [63:0] value
+    );
+        saturating_increment = &value ? value : value + 1'b1;
+    endfunction
+
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
         logic found_zero;
@@ -214,7 +220,7 @@ module qshell_route_dispatcher #(
             error_capability_id <= capability;
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
-            ingress_rejected <= ingress_rejected + 1'b1;
+            ingress_rejected <= saturating_increment(ingress_rejected);
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -258,7 +264,7 @@ module qshell_route_dispatcher #(
 
     task automatic accept_complete_record(input logic [ROUTE_INDEX_W-1:0] index);
         begin
-            ingress_accepted <= ingress_accepted + 1'b1;
+            ingress_accepted <= saturating_increment(ingress_accepted);
             if (captured_end_of_round) begin
                 retain_round_ownership(index);
                 route_expected_sequence[index] <= '0;
@@ -271,7 +277,7 @@ module qshell_route_dispatcher #(
                         route_pending_service_generation[index];
                     route_pending_valid[index] <= 1'b0;
                     route_pending_endpoint[index] <= '0;
-                    route_commits <= route_commits + 1'b1;
+                    route_commits <= saturating_increment(route_commits);
                 end
             end else begin
                 route_expected_sequence[index] <=
@@ -758,6 +764,9 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_RESET: begin
+                        ingress_accepted <= '0;
+                        ingress_rejected <= '0;
+                        route_commits <= '0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
                             route_valid[index] <= 1'b0;
                             route_enabled[index] <= 1'b0;
@@ -815,7 +824,7 @@ module qshell_route_dispatcher #(
                                 record_beats <= 1;
                                 output_index <= '0;
                                 state <= ST_OUTPUT;
-                                ingress_accepted <= ingress_accepted + 1'b1;
+                                ingress_accepted <= saturating_increment(ingress_accepted);
                                 if ((first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0) begin
                                     retain_round_ownership(lookup_index);
                                     route_expected_sequence[lookup_index] <= '0;
@@ -830,7 +839,7 @@ module qshell_route_dispatcher #(
                                         route_service_generation[lookup_index] <=
                                             route_pending_service_generation[lookup_index];
                                         route_pending_valid[lookup_index] <= 1'b0;
-                                        route_commits <= route_commits + 1'b1;
+                                        route_commits <= saturating_increment(route_commits);
                                     end
                                 end else begin
                                     route_expected_sequence[lookup_index] <=

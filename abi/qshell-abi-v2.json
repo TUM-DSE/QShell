@@ -53,6 +53,7 @@
     "snapshot_counters": 32,
     "get_control_status": 33,
     "set_quiesce": 34,
+    "snapshot_datapath": 35,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -202,6 +203,18 @@
         {"name": "accepted_commands", "offset": 8, "bytes": 8, "kind": "u64"},
         {"name": "rejected_commands", "offset": 16, "bytes": 8, "kind": "u64"},
         {"name": "readback_commands", "offset": 24, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "datapath_snapshot_v1": {
+      "bytes": 48,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "reset_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "shell_cycles", "offset": 8, "bytes": 8, "kind": "u64"},
+        {"name": "ingress_accepted", "offset": 16, "bytes": 8, "kind": "u64"},
+        {"name": "ingress_rejected", "offset": 24, "bytes": 8, "kind": "u64"},
+        {"name": "corrections_accepted", "offset": 32, "bytes": 8, "kind": "u64"},
+        {"name": "corrections_rejected", "offset": 40, "bytes": 8, "kind": "u64"}
       ]
     },
     "reset_epoch_response_v1": {

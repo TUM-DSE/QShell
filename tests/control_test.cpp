@@ -56,6 +56,12 @@ private:
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
   std::uint32_t snapshot_generation_ = 0;
+  std::uint32_t datapath_snapshot_generation_ = 0;
+  std::uint64_t shell_cycles_ = 123;
+  std::uint64_t ingress_accepted_ = 11;
+  std::uint64_t ingress_rejected_ = 3;
+  std::uint64_t corrections_accepted_ = 7;
+  std::uint64_t corrections_rejected_ = 2;
   std::uint64_t accepted_ = 0;
   std::uint64_t rejected_ = 0;
   std::uint64_t readbacks_ = 0;
@@ -295,6 +301,21 @@ private:
               result);
       break;
     }
+    case opcode::snapshot_datapath: {
+      ++datapath_snapshot_generation_;
+      ++readbacks_;
+      std::vector<std::uint8_t> result;
+      append_u32(result, datapath_snapshot_generation_);
+      append_u32(result, reset_generation_);
+      append_u64(result, shell_cycles_);
+      append_u64(result, ingress_accepted_);
+      append_u64(result, ingress_rejected_);
+      append_u64(result, corrections_accepted_);
+      append_u64(result, corrections_rejected_);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -319,6 +340,12 @@ private:
       service_state_.reset();
       scheduler_policy_.reset();
       quiesced_ = false;
+      datapath_snapshot_generation_ = 0;
+      shell_cycles_ = 0;
+      ingress_accepted_ = 0;
+      ingress_rejected_ = 0;
+      corrections_accepted_ = 0;
+      corrections_rejected_ = 0;
       ++reset_generation_;
       std::vector<std::uint8_t> result;
       append_u32(result, reset_generation_);
@@ -382,6 +409,14 @@ int main() {
   assert(snapshot.snapshot_generation == 1);
   assert(snapshot.accepted_commands >= 6);
   assert(snapshot.readback_commands >= 3);
+  const auto datapath = client.snapshot_datapath();
+  assert(datapath.snapshot_generation == 1);
+  assert(datapath.reset_generation == 0);
+  assert(datapath.shell_cycles == 123);
+  assert(datapath.ingress_accepted == 11);
+  assert(datapath.ingress_rejected == 3);
+  assert(datapath.corrections_accepted == 7);
+  assert(datapath.corrections_rejected == 2);
 
   bool not_found = false;
   try {

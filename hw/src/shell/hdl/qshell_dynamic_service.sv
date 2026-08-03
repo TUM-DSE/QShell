@@ -148,6 +148,10 @@ module qshell_dynamic_service (
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .datapath_ingress_accepted(ingress_accepted),
+        .datapath_ingress_rejected(ingress_rejected),
+        .datapath_corrections_accepted(corrections_accepted),
+        .datapath_corrections_rejected(corrections_rejected),
         .aclk(aclk),
         .aresetn(aresetn)
     );
@@ -290,6 +294,7 @@ module qshell_dynamic_service (
     ) inst_correction_validator (
         .aclk(aclk),
         .aresetn(aresetn),
+        .flush(scheduler_flush),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .service_generation(correction_input_generation),

@@ -69,6 +69,7 @@ module tb;
     logic m_tvalid;
     logic m_tready;
     logic [31:0] m_service_slot;
+    logic [31:0] m_service_generation;
     logic [31:0] m_route_slot;
 
     logic error_valid;

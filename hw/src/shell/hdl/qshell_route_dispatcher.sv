@@ -44,6 +44,7 @@ module qshell_route_dispatcher #(
     output logic         m_tvalid,
     input  logic         m_tready,
     output logic [31:0]  m_service_slot,
+    output logic [31:0]  m_service_generation,
     output logic [31:0]  m_route_slot,
 
     output logic         error_valid,
@@ -123,6 +124,7 @@ module qshell_route_dispatcher #(
     logic [31:0] remaining_payload;
     logic [ROUTE_INDEX_W-1:0] captured_route_index;
     logic [31:0] captured_service_slot;
+    logic [31:0] captured_service_generation;
     logic captured_end_of_round;
 
     logic first_valid;
@@ -450,6 +452,7 @@ module qshell_route_dispatcher #(
         m_tkeep = beat_keep[output_index];
         m_tlast = beat_last[output_index];
         m_service_slot = captured_service_slot;
+        m_service_generation = captured_service_generation;
         m_route_slot = 32'(captured_route_index);
     end
 
@@ -462,6 +465,7 @@ module qshell_route_dispatcher #(
             remaining_payload <= '0;
             captured_route_index <= '0;
             captured_service_slot <= '0;
+            captured_service_generation <= '0;
             captured_end_of_round <= 1'b0;
             route_config.response_valid <= 1'b0;
             route_config.result <= '0;
@@ -786,6 +790,7 @@ module qshell_route_dispatcher #(
                             beat_last[0] <= s_tlast;
                             captured_route_index <= lookup_index;
                             captured_service_slot <= active_service_slot;
+                            captured_service_generation <= active_service_generation;
                             captured_end_of_round <=
                                 (first_flags & QSHELL_V2_FLAG_END_OF_ROUND) != 0;
                             capture_index <= 1;

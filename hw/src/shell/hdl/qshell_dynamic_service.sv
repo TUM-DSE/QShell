@@ -40,10 +40,18 @@ module qshell_dynamic_service (
     logic dispatcher_m_valid;
     logic dispatcher_m_ready;
     logic [31:0] dispatcher_service_slot;
+    logic [31:0] dispatcher_service_generation;
     logic [31:0] dispatcher_route_slot;
     logic [3:0][31:0] scheduler_route_occupancy;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
+    logic [N_REGIONS-1:0][511:0] scheduler_m_data;
+    logic [N_REGIONS-1:0][63:0] scheduler_m_keep;
+    logic [N_REGIONS-1:0] scheduler_m_last;
+    logic [N_REGIONS-1:0] scheduler_m_valid;
+    logic [N_REGIONS-1:0] scheduler_m_ready;
+    logic [31:0] scheduler_reset_generation;
+    logic scheduler_flush;
     logic dispatcher_error_valid;
     logic [15:0] dispatcher_error_code;
     logic [31:0] dispatcher_error_capability;
@@ -183,6 +191,7 @@ module qshell_dynamic_service (
         .m_tvalid(dispatcher_m_valid),
         .m_tready(dispatcher_m_ready),
         .m_service_slot(dispatcher_service_slot),
+        .m_service_generation(dispatcher_service_generation),
         .m_route_slot(dispatcher_route_slot),
         .error_valid(dispatcher_error_valid),
         .error_ready(1'b1),
@@ -195,11 +204,51 @@ module qshell_dynamic_service (
         .route_commits(route_commits)
     );
 
+    assign scheduler_flush = reset_generation != scheduler_reset_generation;
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            scheduler_reset_generation <= '0;
+        else
+            scheduler_reset_generation <= reset_generation;
+    end
+
+    qshell_record_scheduler #(
+        .DATA_W(AXI_DATA_BITS),
+        .KEEP_W(AXI_DATA_BITS / 8),
+        .ROUTE_SLOTS(4),
+        .SERVICE_SLOTS(N_REGIONS),
+        .QUEUE_DEPTH(8),
+        .MAX_RECORD_BEATS(65)
+    ) inst_record_scheduler (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .route_enabled(scheduler_route_enabled),
+        .route_queue_limit(scheduler_route_queue_limit),
+        .service_shared(service_scheduler_configured & service_scheduler_shared),
+        .service_available(service_available & {N_REGIONS{!quiesced}}),
+        .service_generation(service_generation),
+        .route_occupancy(scheduler_route_occupancy),
+        .s_route_slot(dispatcher_route_slot),
+        .s_service_slot(dispatcher_service_slot),
+        .s_service_generation(dispatcher_service_generation),
+        .s_tdata(dispatcher_m_data),
+        .s_tkeep(dispatcher_m_keep),
+        .s_tlast(dispatcher_m_last),
+        .s_tvalid(dispatcher_m_valid),
+        .s_tready(dispatcher_m_ready),
+        .m_tdata(scheduler_m_data),
+        .m_tkeep(scheduler_m_keep),
+        .m_tlast(scheduler_m_last),
+        .m_tvalid(scheduler_m_valid),
+        .m_tready(scheduler_m_ready)
+    );
+
     always_comb begin : ingress_slot_steering
-        dispatcher_m_ready = 1'b0;
-        scheduler_route_occupancy = '0;
         for (int slot = 0; slot < N_REGIONS; slot++) begin
             host_in_s_ready[slot] = 1'b0;
+            scheduler_m_ready[slot] = 1'b0;
             host_in_m_data[slot] = '0;
             host_in_m_keep[slot] = '0;
             host_in_m_last[slot] = 1'b0;
@@ -209,13 +258,11 @@ module qshell_dynamic_service (
         if (correction_ownership.validation_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
-                if (dispatcher_service_slot == slot) begin
-                    host_in_m_data[slot] = dispatcher_m_data;
-                    host_in_m_keep[slot] = dispatcher_m_keep;
-                    host_in_m_last[slot] = dispatcher_m_last;
-                    host_in_m_valid[slot] = dispatcher_m_valid;
-                    dispatcher_m_ready = host_in_m_ready[slot];
-                end
+                host_in_m_data[slot] = scheduler_m_data[slot];
+                host_in_m_keep[slot] = scheduler_m_keep[slot];
+                host_in_m_last[slot] = scheduler_m_last[slot];
+                host_in_m_valid[slot] = scheduler_m_valid[slot];
+                scheduler_m_ready[slot] = host_in_m_ready[slot];
             end
         end else begin
             host_in_s_ready[0] = host_in_m_ready[0];

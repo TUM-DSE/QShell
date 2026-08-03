@@ -121,6 +121,7 @@ module qshell_correction_model_top (
         .m_tvalid(syndrome_m_valid),
         .m_tready(syndrome_m_ready),
         .m_service_slot(),
+        .m_service_generation(),
         .m_route_slot(),
         .error_valid(syndrome_error_valid),
         .error_ready(syndrome_error_ready),

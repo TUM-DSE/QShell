@@ -111,6 +111,7 @@ module qshell_route_dispatcher_model_top (
         .m_tvalid(m_tvalid),
         .m_tready(m_tready),
         .m_service_slot(),
+        .m_service_generation(),
         .m_route_slot(),
         .error_valid(error_valid),
         .error_ready(error_ready),

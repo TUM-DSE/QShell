@@ -12,9 +12,11 @@ module tb;
     logic [ROUTE_SLOTS-1:0][31:0] route_queue_limit;
     logic [SERVICE_SLOTS-1:0] service_shared;
     logic [SERVICE_SLOTS-1:0] service_available;
+    logic [SERVICE_SLOTS-1:0][31:0] service_generation;
     logic [ROUTE_SLOTS-1:0][31:0] route_occupancy;
     logic [31:0] s_route_slot;
     logic [31:0] s_service_slot;
+    logic [31:0] s_service_generation;
     logic [511:0] s_tdata;
     logic [63:0] s_tkeep;
     logic s_tlast;
@@ -34,13 +36,16 @@ module tb;
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
+        .flush(1'b0),
         .route_enabled(route_enabled),
         .route_queue_limit(route_queue_limit),
         .service_shared(service_shared),
         .service_available(service_available),
+        .service_generation(service_generation),
         .route_occupancy(route_occupancy),
         .s_route_slot(s_route_slot),
         .s_service_slot(s_service_slot),
+        .s_service_generation(s_service_generation),
         .s_tdata(s_tdata),
         .s_tkeep(s_tkeep),
         .s_tlast(s_tlast),
@@ -135,7 +140,9 @@ module tb;
         route_queue_limit[1] = 2;
         service_shared = '1;
         service_available = '1;
+        service_generation = {SERVICE_SLOTS{32'd1}};
         s_route_slot = '0;
+        s_service_generation = 32'd1;
         s_service_slot = '0;
         s_tdata = '0;
         s_tkeep = '0;
@@ -196,6 +203,16 @@ module tb;
         join
         if (route_occupancy[1] != 0)
             $fatal(1, "exclusive bypass consumed queue capacity");
+
+        // A service-generation change discards queued work instead of
+        // releasing it to the replacement service.
+        service_shared[1] = 1'b1;
+        send_record(1, 1, 32'hf0, 2);
+        service_generation[1] = 32'd2;
+        repeat (3) @(posedge aclk);
+        if (route_occupancy[1] != 0 || m_tvalid[1])
+            $fatal(1, "stale service-generation record was not discarded");
+        s_service_generation = 32'd1;
 
         // Disabled routes and zero installed limits fail closed.
         route_enabled[0] = 1'b0;

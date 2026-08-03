@@ -93,6 +93,7 @@ module tb;
         .m_tvalid(syndrome_m_valid),
         .m_tready(syndrome_m_ready),
         .m_service_slot(),
+        .m_service_generation(),
         .m_route_slot(),
         .error_valid(syndrome_error_valid),
         .error_ready(1'b1),

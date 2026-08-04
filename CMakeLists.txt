@@ -37,6 +37,7 @@ add_library(qshell_host STATIC
   src/host_os.cpp
   src/decoder_catalog.cpp
   src/registry.cpp
+  src/admission_executor.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -90,4 +91,8 @@ if(BUILD_TESTING)
   add_executable(qshell-registry-test tests/registry_test.cpp)
   target_link_libraries(qshell-registry-test PRIVATE qshell_host)
   add_test(NAME qshell-registry-test COMMAND qshell-registry-test)
+
+  add_executable(qshell-admission-executor-test tests/admission_executor_test.cpp)
+  target_link_libraries(qshell-admission-executor-test PRIVATE qshell_host)
+  add_test(NAME qshell-admission-executor-test COMMAND qshell-admission-executor-test)
 endif()

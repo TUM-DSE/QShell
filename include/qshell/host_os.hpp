@@ -41,6 +41,7 @@ enum class rejection_reason {
   stream_capacity_exceeded,
   queue_capacity_exceeded,
   queue_model_invalid,
+  frame_capacity_exceeded,
   timing_bound_missing,
   timing_overflow,
   deadline_not_met,
@@ -133,6 +134,8 @@ struct endpoint_state {
   std::uint64_t transport_bound_ns = 0;
   std::vector<std::uint32_t> syndrome_schema_ids;
   std::vector<std::uint32_t> correction_schema_ids;
+  bool requires_resident_frame = false;
+  std::uint16_t maximum_frame_qubits = 0;
 };
 
 struct shell_state {
@@ -209,6 +212,7 @@ struct decoder_request {
   std::uint32_t queue_limit_records = 1;
   std::uint32_t initial_round_id = 0;
   std::uint32_t initial_route_version = 1;
+  std::uint16_t resident_frame_qubits = 0;
   bool allow_time_sharing = false;
   fallback_request fallback;
 };

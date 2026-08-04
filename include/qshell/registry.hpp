@@ -97,6 +97,9 @@ public:
 
   admission_reservation reserve(const decoder_request &request);
   void cancel(const reservation_handle &reservation);
+  void abandon(const reservation_handle &reservation);
+  void require_recovery();
+  bool recovery_required() const;
   capability_handle
   commit(const reservation_handle &reservation,
          const std::string &primary_service_id,
@@ -137,6 +140,7 @@ private:
   std::uint64_t sequence_ = 0;
   std::optional<pending_admission> pending_;
   std::vector<route_entry> routes_;
+  bool recovery_required_ = false;
 };
 
 } // namespace qshell::os

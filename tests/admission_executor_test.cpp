@@ -1,0 +1,384 @@
+#include "qshell/admission_executor.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace qshell::os;
+
+decoder_contract artifact(std::string identity, std::string decoder_class,
+                          std::string quality, std::uint32_t output_window) {
+  decoder_contract value;
+  value.artifact_id = std::move(identity);
+  value.shell_compatibility_id = "shell";
+  value.service_name = "fixture";
+  value.service_family = "fixture";
+  value.quality_class = std::move(quality);
+  value.code_family = "surface";
+  value.problem_sizes = {3};
+  value.decoder_class = std::move(decoder_class);
+  value.targets = {"u280"};
+  value.slot_classes = {"small"};
+  value.resources = {10, 10, 0, 0, 0};
+  value.syndrome = {0x10001, "syndrome", 64, true};
+  value.correction = {0x30001, "frame", 88, true};
+  value.contexts = {context_kind::single, 1, true};
+  value.queue = {queue_kind::exclusive, 1, 1, "none", {}};
+  value.timing = {true, 250000000, 100, 50000000, output_window, "worst_case"};
+  return value;
+}
+
+fleet_snapshot fleet() {
+  fleet_snapshot value;
+  value.shell = {"fpga-0", "u280", "shell", true, 250000000, 3, 5, 4, 8, 65};
+  value.endpoints = {
+      {10, true, false, true, 20, {0x10001}, {}},
+      {11, false, true, true, 10, {}, {0x30001}, true, 256},
+  };
+  value.artifacts = {
+      artifact("primary-artifact", "mwpm", "exact", 1),
+      artifact("fallback-artifact", "union-find", "bounded", 3),
+  };
+  slot_state primary;
+  primary.slot_id = "slot-a";
+  primary.fpga_id = "fpga-0";
+  primary.slot_class = "small";
+  primary.service_endpoint_id = 100;
+  primary.capacity = {100, 100, 10, 10, 10};
+  auto fallback = primary;
+  fallback.slot_id = "slot-b";
+  fallback.service_endpoint_id = 101;
+  value.slots = {primary, fallback};
+  return value;
+}
+
+decoder_request request() {
+  decoder_request value;
+  value.context_id = 0x44;
+  value.code_family = "surface";
+  value.problem_size = 3;
+  value.decoder_class = "mwpm";
+  value.quality_classes = {"exact"};
+  value.syndrome_schema_id = 0x10001;
+  value.correction_schema_id = 0x30001;
+  value.maximum_syndrome_payload_bytes = 64;
+  value.maximum_correction_payload_bytes = 48;
+  value.source_endpoint_id = 10;
+  value.correction_endpoint_id = 11;
+  value.deadline_ns = 1000;
+  value.queue_limit_records = 1;
+  value.initial_round_id = 9;
+  value.initial_route_version = 3;
+  value.resident_frame_qubits = 130;
+  value.fallback.required = true;
+  value.fallback.decoder_classes = {"union-find"};
+  value.fallback.quality_classes = {"bounded"};
+  return value;
+}
+
+class fake_driver final : public qshell_driver {
+public:
+  std::string fail_forward;
+  std::string fail_rollback;
+  bool return_unhealthy_service = false;
+  std::vector<std::string> operations;
+  std::set<std::string> images;
+  std::map<std::string, loaded_service_state> services;
+  std::set<std::pair<std::string, std::uint32_t>> contexts;
+  std::optional<resident_frame_binding> frame;
+  std::optional<qshell::abi::install_route_body> route;
+  std::optional<std::uint32_t> fallback_endpoint;
+
+  void load_image(const service_plan &plan) override {
+    forward("load_image:" + plan.slot_id);
+    images.insert(plan.slot_id);
+  }
+
+  loaded_service_state start_service(const service_plan &plan) override {
+    forward("start_service:" + plan.slot_id);
+    loaded_service_state service;
+    service.service_id = "service-" + plan.slot_id;
+    service.artifact_id = plan.artifact_id;
+    service.slot_id = plan.slot_id;
+    service.endpoint_id = plan.endpoint_id;
+    service.generation = plan.endpoint_id;
+    service.health = return_unhealthy_service ? service_health::unavailable
+                                              : service_health::healthy;
+    service.scheduler = plan.scheduler;
+    services.emplace(service.service_id, service);
+    return service;
+  }
+
+  void configure_scheduler(const loaded_service_state &service,
+                           const scheduler_policy_state &) override {
+    forward("configure_scheduler:" + service.slot_id);
+  }
+
+  void stop_service(const loaded_service_state &service) override {
+    rollback("stop_service:" + service.slot_id);
+    services.erase(service.service_id);
+  }
+
+  void unload_image(const service_plan &plan) override {
+    rollback("unload_image:" + plan.slot_id);
+    images.erase(plan.slot_id);
+  }
+
+  resident_frame_binding initialize_frame(std::uint32_t context_id,
+                                          std::uint16_t qubit_count) override {
+    forward("initialize_frame");
+    frame = resident_frame_binding{context_id, 7, qubit_count};
+    return *frame;
+  }
+
+  void release_frame(const resident_frame_binding &) override {
+    rollback("release_frame");
+    frame.reset();
+  }
+
+  void initialize_context(
+      const loaded_service_state &service, const decoder_request &request,
+      const std::optional<resident_frame_binding> &binding) override {
+    forward("initialize_context:" + service.slot_id);
+    if (!binding.has_value() || binding->frame_generation != 7) {
+      throw std::runtime_error("missing frame binding");
+    }
+    contexts.emplace(service.service_id, request.context_id);
+  }
+
+  void release_context(const loaded_service_state &service,
+                       std::uint32_t context_id) override {
+    rollback("release_context:" + service.slot_id);
+    contexts.erase({service.service_id, context_id});
+  }
+
+  void install_route(const qshell::abi::install_route_body &value) override {
+    forward("install_route");
+    route = value;
+  }
+
+  void remove_route(std::uint32_t) override {
+    rollback("remove_route");
+    route.reset();
+  }
+
+  void install_fallback(std::uint32_t,
+                        std::uint32_t decoder_endpoint_id) override {
+    forward("install_fallback");
+    fallback_endpoint = decoder_endpoint_id;
+  }
+
+  void remove_fallback(std::uint32_t) override {
+    rollback("remove_fallback");
+    fallback_endpoint.reset();
+  }
+
+  bool clean() const {
+    return images.empty() && services.empty() && contexts.empty() &&
+           !frame.has_value() && !route.has_value() &&
+           !fallback_endpoint.has_value();
+  }
+
+private:
+  void forward(const std::string &operation) {
+    operations.push_back(operation);
+    if (operation == fail_forward) {
+      throw std::runtime_error("injected " + operation);
+    }
+  }
+
+  void rollback(const std::string &operation) {
+    operations.push_back(operation);
+    if (operation == fail_rollback) {
+      throw std::runtime_error("injected rollback " + operation);
+    }
+  }
+};
+
+void assert_registry_clean(host_registry &registry) {
+  const auto state = registry.snapshot();
+  assert(state.services.empty());
+  assert(
+      std::all_of(state.slots.begin(), state.slots.end(), [](const auto &slot) {
+        return !slot.loaded_service_id.has_value();
+      }));
+  assert(!registry.recovery_required());
+  const auto retry = registry.reserve(request());
+  registry.cancel(retry.handle);
+}
+
+} // namespace
+
+int main() {
+  const std::vector<std::string> forward_operations = {
+      "load_image:slot-a",          "start_service:slot-a",
+      "configure_scheduler:slot-a", "load_image:slot-b",
+      "start_service:slot-b",       "configure_scheduler:slot-b",
+      "initialize_frame",           "initialize_context:slot-a",
+      "initialize_context:slot-b",  "install_route",
+      "install_fallback",
+  };
+
+  for (const auto &failure : forward_operations) {
+    host_registry registry(fleet(), 0x1000);
+    fake_driver driver;
+    driver.fail_forward = failure;
+    bool rejected = false;
+    try {
+      admission_executor(registry, driver).admit(request());
+    } catch (const transaction_error &error) {
+      rejected = true;
+      assert(error.rollback_failures().empty());
+      assert(!error.recovery_required());
+    }
+    assert(rejected);
+    assert(driver.clean());
+    assert_registry_clean(registry);
+  }
+
+  {
+    host_registry registry(fleet(), 0x2000);
+    fake_driver driver;
+    const auto handle = admission_executor(registry, driver).admit(request());
+    const auto view = registry.lookup(handle);
+    assert(view.hardware_capability_id == 1);
+    assert(view.plan.route_output_window_rounds == 3);
+    assert(view.primary_service_id == "service-slot-a");
+    assert(view.fallback_service_id ==
+           std::optional<std::string>("service-slot-b"));
+    assert(driver.route.has_value());
+    assert(driver.route->capability_id == 1);
+    assert(driver.route->context_id == 0x44);
+    assert(driver.route->decoder_endpoint_id == 100);
+    assert(driver.route->initial_round_id == 9);
+    assert(driver.route->initial_route_version == 3);
+    assert(driver.route->output_window_rounds == 3);
+    assert(driver.fallback_endpoint == std::optional<std::uint32_t>(101));
+    assert(driver.frame->qubit_count == 130);
+    assert(driver.contexts.size() == 2);
+  }
+
+  {
+    auto infrastructure = fleet();
+    auto reuse_request = request();
+    reuse_request.fallback.required = false;
+    const auto planned =
+        admission_planner().plan(infrastructure, reuse_request);
+    assert(planned.accepted());
+    loaded_service_state resident;
+    resident.service_id = "resident-primary";
+    resident.artifact_id = planned.plan->primary.artifact_id;
+    resident.slot_id = planned.plan->primary.slot_id;
+    resident.endpoint_id = planned.plan->primary.endpoint_id;
+    resident.generation = 9;
+    resident.health = service_health::healthy;
+    resident.scheduler = planned.plan->primary.scheduler;
+    infrastructure.slots[0].loaded_service_id = resident.service_id;
+    infrastructure.services = {resident};
+    host_registry registry(infrastructure, 0x2800);
+    fake_driver driver;
+    driver.images.insert("slot-a");
+    driver.services.emplace(resident.service_id, resident);
+    const auto handle =
+        admission_executor(registry, driver).admit(reuse_request);
+    assert(registry.lookup(handle).primary_service_id == "resident-primary");
+    assert(std::none_of(driver.operations.begin(), driver.operations.end(),
+                        [](const auto &operation) {
+                          return operation.rfind("load_image", 0) == 0 ||
+                                 operation.rfind("start_service", 0) == 0 ||
+                                 operation.rfind("configure_scheduler", 0) == 0;
+                        }));
+  }
+
+  {
+    host_registry registry(fleet(), 0x3000);
+    fake_driver driver;
+    driver.return_unhealthy_service = true;
+    bool rejected = false;
+    try {
+      admission_executor(registry, driver).admit(request());
+    } catch (const transaction_error &error) {
+      rejected = true;
+      assert(error.rollback_failures().empty());
+      assert(!error.recovery_required());
+    }
+    assert(rejected);
+    assert(driver.clean());
+    assert_registry_clean(registry);
+  }
+
+  {
+    host_registry registry(fleet(), 0x4000);
+    fake_driver driver;
+    driver.fail_forward = "install_fallback";
+    driver.fail_rollback = "remove_route";
+    bool rejected = false;
+    try {
+      admission_executor(registry, driver).admit(request());
+    } catch (const transaction_error &error) {
+      rejected = true;
+      assert(error.rollback_failures().size() == 1);
+      assert(error.recovery_required());
+    }
+    assert(rejected);
+    assert(registry.recovery_required());
+    assert(driver.route.has_value());
+    bool blocked = false;
+    try {
+      registry.reserve(request());
+    } catch (const registry_error &error) {
+      blocked = true;
+      assert(error.result() == registry_result::invalid_state);
+    }
+    assert(blocked);
+  }
+
+  {
+    host_registry registry(fleet(), 0x5000);
+    fake_driver driver;
+    driver.fail_forward = "install_route";
+    driver.fail_rollback = "stop_service:slot-b";
+    bool rejected = false;
+    try {
+      admission_executor(registry, driver).admit(request());
+    } catch (const transaction_error &error) {
+      rejected = true;
+      assert(error.recovery_required());
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    const auto quarantined = std::find_if(
+        state.services.begin(), state.services.end(), [](const auto &service) {
+          return service.service_id == "service-slot-b";
+        });
+    assert(quarantined != state.services.end());
+    assert(quarantined->health == service_health::quarantined);
+    assert(driver.images.count("slot-b") == 1);
+  }
+
+  {
+    auto invalid_request = request();
+    invalid_request.resident_frame_qubits = 257;
+    host_registry registry(fleet(), 0x6000);
+    fake_driver driver;
+    bool rejected = false;
+    try {
+      admission_executor(registry, driver).admit(invalid_request);
+    } catch (const admission_error &error) {
+      rejected = true;
+      assert(error.failure().reason ==
+             rejection_reason::frame_capacity_exceeded);
+    }
+    assert(rejected);
+  }
+
+  return 0;
+}

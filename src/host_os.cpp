@@ -711,6 +711,8 @@ const char *to_string(rejection_reason reason) noexcept {
     return "queue_capacity_exceeded";
   case rejection_reason::queue_model_invalid:
     return "queue_model_invalid";
+  case rejection_reason::frame_capacity_exceeded:
+    return "frame_capacity_exceeded";
   case rejection_reason::timing_bound_missing:
     return "timing_bound_missing";
   case rejection_reason::timing_overflow:
@@ -757,6 +759,14 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
              !contains(source->syndrome_schema_ids, request.syndrome_schema_id)
                  ? std::to_string(source->endpoint_id)
                  : std::to_string(correction->endpoint_id)}};
+  }
+  if (correction->requires_resident_frame &&
+      (request.resident_frame_qubits == 0 ||
+       request.resident_frame_qubits > correction->maximum_frame_qubits)) {
+    return {std::nullopt,
+            {rejection_reason::frame_capacity_exceeded,
+             std::to_string(correction->endpoint_id),
+             request.resident_frame_qubits, correction->maximum_frame_qubits}};
   }
 
   std::set<std::uint32_t> installed_capabilities;

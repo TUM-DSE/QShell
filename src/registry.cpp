@@ -292,6 +292,10 @@ admission_reservation host_registry::reserve(const decoder_request &request) {
     throw registry_error(registry_result::busy,
                          "another admission is already reserved");
   }
+  if (recovery_required_) {
+    throw registry_error(registry_result::invalid_state,
+                         "registry requires operator recovery");
+  }
   const auto planned = admission_planner().plan(state_, request);
   if (!planned.accepted()) {
     throw admission_error(planned.failure);
@@ -337,6 +341,23 @@ void host_registry::cancel(const reservation_handle &reservation) {
   std::lock_guard<std::mutex> lock(mutex_);
   validate_reservation(reservation);
   pending_.reset();
+}
+
+void host_registry::abandon(const reservation_handle &reservation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  validate_reservation(reservation);
+  recovery_required_ = true;
+  pending_.reset();
+}
+
+void host_registry::require_recovery() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  recovery_required_ = true;
+}
+
+bool host_registry::recovery_required() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return recovery_required_;
 }
 
 void host_registry::validate_service_for_plan(

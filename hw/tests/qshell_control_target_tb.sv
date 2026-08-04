@@ -614,6 +614,23 @@ module tb;
             $fatal(1, "route promotion was not visible through readback");
         acknowledge(32'h1d, 2'b00);
 
+        initialize_command(16'd51, 32'h43, QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = 32'hcafe;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        read_response();
+        if (response[128 + QSHELL_ROUTE_BINDING_ACTIVE_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
+            response[128 + QSHELL_ROUTE_BINDING_ACTIVE_ROUTE_VERSION_LSB +: 32] != 32'd8 ||
+            response[128 + QSHELL_ROUTE_BINDING_ACTIVE_SERVICE_GENERATION_LSB +: 32] != 32'd3 ||
+            response[128 + QSHELL_ROUTE_BINDING_PENDING_VALID_LSB +: 8] != 0 ||
+            response[128 + QSHELL_ROUTE_BINDING_FALLBACK_VALID_LSB +: 8] != 0 ||
+            response[128 + QSHELL_ROUTE_BINDING_LAST_COMMIT_REASON_LSB +: 8] !=
+                QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND ||
+            response[128 + QSHELL_ROUTE_BINDING_LAST_COMMIT_ROUTE_VERSION_LSB +: 32] != 32'd8 ||
+            response[128 + QSHELL_ROUTE_BINDING_LAST_COMMIT_ENDPOINT_ID_LSB +: 32] != 32'h30)
+            $fatal(1, "route binding readback mismatch");
+        acknowledge(32'h43, 2'b00);
+
         // One edge captures a coherent global datapath bank. The response
         // remains immutable while admitted traffic advances the live counters.
         force dut.route_health_event_valid[0] = 1'b1;

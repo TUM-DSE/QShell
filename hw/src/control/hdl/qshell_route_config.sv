@@ -33,6 +33,15 @@ interface qshell_route_config;
     logic [31:0] read_queue_limit_records;
     logic read_pending_valid;
     logic [31:0] read_pending_endpoint_id;
+    logic [31:0] read_pending_service_generation;
+    logic [7:0] read_pending_reason;
+    logic read_fallback_valid;
+    logic [31:0] read_fallback_endpoint_id;
+    logic [31:0] read_fallback_service_generation;
+    logic [7:0] read_last_commit_reason;
+    logic [31:0] read_last_commit_route_version;
+    logic [31:0] read_last_commit_endpoint_id;
+    logic [31:0] read_active_service_generation;
     logic read_threshold_enabled;
     logic [63:0] read_maximum_round_trip_cycles;
 
@@ -72,6 +81,15 @@ interface qshell_route_config;
         input read_queue_limit_records,
         input read_pending_valid,
         input read_pending_endpoint_id,
+        input read_pending_service_generation,
+        input read_pending_reason,
+        input read_fallback_valid,
+        input read_fallback_endpoint_id,
+        input read_fallback_service_generation,
+        input read_last_commit_reason,
+        input read_last_commit_route_version,
+        input read_last_commit_endpoint_id,
+        input read_active_service_generation,
         input read_threshold_enabled,
         input read_maximum_round_trip_cycles,
         input table_nonempty,
@@ -111,6 +129,15 @@ interface qshell_route_config;
         output read_queue_limit_records,
         output read_pending_valid,
         output read_pending_endpoint_id,
+        output read_pending_service_generation,
+        output read_pending_reason,
+        output read_fallback_valid,
+        output read_fallback_endpoint_id,
+        output read_fallback_service_generation,
+        output read_last_commit_reason,
+        output read_last_commit_route_version,
+        output read_last_commit_endpoint_id,
+        output read_active_service_generation,
         output read_threshold_enabled,
         output read_maximum_round_trip_cycles,
         output table_nonempty,

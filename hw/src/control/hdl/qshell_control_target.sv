@@ -103,6 +103,11 @@ module qshell_control_target #(
     localparam logic [3:0] ROUTE_CONFIGURE_THRESHOLD = 4'd5;
     localparam logic [3:0] ROUTE_READ_THRESHOLD = 4'd6;
     localparam logic [3:0] ROUTE_CLEAR_HEALTH_EVENT = 4'd7;
+    localparam logic [3:0] ROUTE_INSTALL_FALLBACK = 4'd8;
+    localparam logic [3:0] ROUTE_REMOVE_FALLBACK = 4'd9;
+    localparam logic [3:0] ROUTE_TRIGGER_FALLBACK = 4'd10;
+    localparam logic [3:0] ROUTE_CANCEL_CHANGE = 4'd11;
+    localparam logic [3:0] ROUTE_READ_BINDING = 4'd12;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -363,6 +368,48 @@ module qshell_control_target #(
                     ROUTE_CLEAR_HEALTH_EVENT: begin
                         response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES;
                         response_body[0 +: 32] = command_buffer[128 +: 32];
+                    end
+                    ROUTE_INSTALL_FALLBACK: begin
+                        response_body_bytes = QSHELL_ROUTE_FALLBACK_BYTES;
+                        response_body[0 +: 64] = command_buffer[128 +: 64];
+                    end
+                    ROUTE_REMOVE_FALLBACK,
+                    ROUTE_TRIGGER_FALLBACK,
+                    ROUTE_CANCEL_CHANGE: begin
+                        response_body_bytes = QSHELL_ROUTE_CHANGE_KEY_BYTES;
+                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                    end
+                    ROUTE_READ_BINDING: begin
+                        response_body_bytes = QSHELL_ROUTE_BINDING_BYTES;
+                        response_body[QSHELL_ROUTE_BINDING_CAPABILITY_ID_LSB +: 32] =
+                            command_buffer[128 +: 32];
+                        response_body[QSHELL_ROUTE_BINDING_ACTIVE_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_decoder_endpoint_id;
+                        response_body[QSHELL_ROUTE_BINDING_ACTIVE_ROUTE_VERSION_LSB +: 32] =
+                            route_config.read_active_route_version;
+                        response_body[QSHELL_ROUTE_BINDING_ACTIVE_SERVICE_GENERATION_LSB +: 32] =
+                            route_config.read_active_service_generation;
+                        response_body[QSHELL_ROUTE_BINDING_PENDING_VALID_LSB +: 8] =
+                            {7'd0, route_config.read_pending_valid};
+                        response_body[QSHELL_ROUTE_BINDING_PENDING_REASON_LSB +: 8] =
+                            route_config.read_pending_reason;
+                        response_body[QSHELL_ROUTE_BINDING_PENDING_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_pending_endpoint_id;
+                        response_body[QSHELL_ROUTE_BINDING_PENDING_SERVICE_GENERATION_LSB +: 32] =
+                            route_config.read_pending_service_generation;
+                        response_body[QSHELL_ROUTE_BINDING_FALLBACK_VALID_LSB +: 8] =
+                            {7'd0, route_config.read_fallback_valid};
+                        response_body[QSHELL_ROUTE_BINDING_LAST_COMMIT_REASON_LSB +: 8] =
+                            route_config.read_last_commit_reason;
+                        response_body[QSHELL_ROUTE_BINDING_FALLBACK_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_fallback_endpoint_id;
+                        response_body[QSHELL_ROUTE_BINDING_FALLBACK_SERVICE_GENERATION_LSB +: 32] =
+                            route_config.read_fallback_service_generation;
+                        response_body[QSHELL_ROUTE_BINDING_LAST_COMMIT_ROUTE_VERSION_LSB +: 32] =
+                            route_config.read_last_commit_route_version;
+                        response_body[QSHELL_ROUTE_BINDING_LAST_COMMIT_ENDPOINT_ID_LSB +: 32] =
+                            route_config.read_last_commit_endpoint_id;
+                        count_readback = 1'b1;
                     end
                     ROUTE_RESET: begin
                         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
@@ -1341,6 +1388,69 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd47: begin // install_route_fallback
+                        if (body_bytes != QSHELL_ROUTE_FALLBACK_BYTES ||
+                            command_buffer[
+                                128 + QSHELL_ROUTE_FALLBACK_CAPABILITY_ID_LSB +: 32] == 0 ||
+                            command_buffer[
+                                128 + QSHELL_ROUTE_FALLBACK_DECODER_ENDPOINT_ID_LSB +: 32] == 0) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_INSTALL_FALLBACK;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd48: begin // remove_route_fallback
+                        if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_REMOVE_FALLBACK;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd49: begin // trigger_route_fallback
+                        if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_TRIGGER_FALLBACK;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd50: begin // cancel_route_change
+                        if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_CANCEL_CHANGE;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd51: begin // read_route_binding
+                        if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_READ_BINDING;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -1370,6 +1480,9 @@ module qshell_control_target #(
         if (route_operation == ROUTE_STAGE)
             route_config.decoder_endpoint_id =
                 command_buffer[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
+        if (route_operation == ROUTE_INSTALL_FALLBACK)
+            route_config.decoder_endpoint_id = command_buffer[
+                128 + QSHELL_ROUTE_FALLBACK_DECODER_ENDPOINT_ID_LSB +: 32];
         route_config.correction_endpoint_id =
             command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32];
         route_config.syndrome_schema_id =

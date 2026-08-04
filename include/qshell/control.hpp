@@ -169,6 +169,23 @@ struct datapath_service_latency_snapshot {
   latency_summary round_trip;
 };
 
+struct route_binding {
+  std::uint32_t capability_id = 0;
+  std::uint32_t active_endpoint_id = 0;
+  std::uint32_t active_route_version = 0;
+  std::uint32_t active_service_generation = 0;
+  bool pending_valid = false;
+  abi::route_change_reason pending_reason = abi::route_change_reason::none;
+  std::uint32_t pending_endpoint_id = 0;
+  std::uint32_t pending_service_generation = 0;
+  bool fallback_valid = false;
+  std::uint32_t fallback_endpoint_id = 0;
+  std::uint32_t fallback_service_generation = 0;
+  abi::route_change_reason last_commit_reason = abi::route_change_reason::none;
+  std::uint32_t last_commit_route_version = 0;
+  std::uint32_t last_commit_endpoint_id = 0;
+};
+
 struct route_health_event {
   std::uint32_t snapshot_generation = 0;
   std::uint32_t route_slot = 0;
@@ -207,6 +224,12 @@ public:
   abi::stage_route_body stage_route(const abi::stage_route_body &route);
   abi::install_route_body read_route(std::uint32_t capability_id);
   void remove_route(std::uint32_t capability_id);
+  void install_route_fallback(std::uint32_t capability_id,
+                              std::uint32_t decoder_endpoint_id);
+  void remove_route_fallback(std::uint32_t capability_id);
+  void trigger_route_fallback(std::uint32_t capability_id);
+  void cancel_route_change(std::uint32_t capability_id);
+  route_binding read_route_binding(std::uint32_t capability_id);
 
   abi::set_service_state_body
   set_service_state(const abi::set_service_state_body &state);

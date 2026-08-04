@@ -152,6 +152,24 @@ module tb;
                request_id, 16'd0);
     endtask
 
+    task automatic install_fallback(input logic [31:0] capability,
+                                    input logic [31:0] endpoint,
+                                    input logic [31:0] request_id);
+        initialize_command(16'd47, request_id, QSHELL_ROUTE_FALLBACK_BYTES);
+        command[128 + QSHELL_ROUTE_FALLBACK_CAPABILITY_ID_LSB +: 32] =
+            capability;
+        command[128 + QSHELL_ROUTE_FALLBACK_DECODER_ENDPOINT_ID_LSB +: 32] =
+            endpoint;
+        submit(16 + QSHELL_ROUTE_FALLBACK_BYTES, request_id, 16'd0);
+    endtask
+
+    task automatic trigger_fallback(input logic [31:0] capability,
+                                    input logic [31:0] request_id);
+        initialize_command(16'd49, request_id, QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = capability;
+        submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
+    endtask
+
     task automatic remove_route(input logic [31:0] capability,
                                 input logic [31:0] request_id);
         initialize_command(16'd3, request_id,
@@ -247,14 +265,19 @@ module tb;
     endtask
 
     task automatic send_correction(input int physical_slot,
+                                   input logic [31:0] capability,
+                                   input logic [31:0] context_id,
+                                   input logic [31:0] producer_endpoint,
+                                   input logic [31:0] destination_endpoint,
                                    input logic [31:0] round_id,
+                                   input logic [31:0] route_version,
                                    input logic expect_accept);
         logic [511:0] record_data;
         logic [63:0] rejected_before;
         begin
             record_data = record_header(QSHELL_CLASS_CORRECTION,
-                32'hcafe, 32'h10, 32'h40, 32'h50,
-                32'h10002, round_id, 32'd7);
+                capability, context_id, producer_endpoint,
+                destination_endpoint, 32'h10002, round_id, route_version);
             rejected_before = dut.corrections_rejected;
             @(negedge aclk);
             if (physical_slot == 0) begin
@@ -330,10 +353,12 @@ module tb;
                       32'h40, 32'h50, 32'd0, 32'h12);
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
-        send_correction(1, 32'd0, 1'b1);
+        send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,
+                        32'd0, 32'd7, 1'b1);
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd1, 1, 1'b1);
-        send_correction(0, 32'd1, 1'b0);
+        send_correction(0, 32'hcafe, 32'h10, 32'h40, 32'h50,
+                        32'd1, 32'd7, 1'b0);
 
         slot_decoupled[1] = 1'b1;
         @(posedge aclk);
@@ -341,7 +366,8 @@ module tb;
         if (dut.service_available[1] || dut.service_generation[1] != 2 ||
             !dut.service_available[0])
             $fatal(1, "slot decouple isolation mismatch");
-        send_correction(1, 32'd1, 1'b0);
+        send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,
+                        32'd1, 32'd7, 1'b0);
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b0);
 
         set_service_state(32'h40, 1'b0, 1'b0, 32'h13);
@@ -363,7 +389,8 @@ module tb;
         install_route(32'hcafe, 32'h10, 32'h20,
                       32'h40, 32'h50, 32'd2, 32'h16);
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b1);
-        send_correction(1, 32'd2, 1'b1);
+        send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,
+                        32'd2, 32'd7, 1'b1);
 
         set_service_state(32'h40, 1'b0, 1'b1, 32'h17);
         if (dut.service_lifecycle[1] != 3'd5 ||
@@ -371,9 +398,26 @@ module tb;
             $fatal(1, "faulty slot remained available");
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd3, 1, 1'b0);
 
+        remove_route(32'hcafe, 32'h18);
+        set_service_state(32'h40, 1'b1, 1'b0, 32'h19);
+        while (!dut.service_available[1]) @(posedge aclk);
         install_route(32'hbeef, 32'h11, 32'h21,
-                      32'h30, 32'h51, 32'd0, 32'h18);
+                      32'h30, 32'h51, 32'd0, 32'h1a);
         send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd0, 0, 1'b1);
+        install_fallback(32'hbeef, 32'h40, 32'h1b);
+        if (!dut.inst_route_dispatcher.route_fallback_valid[1] ||
+            dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h30)
+            $fatal(1, "fallback installation changed the active owner");
+        trigger_fallback(32'hbeef, 32'h1c);
+        if (dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h40 ||
+            dut.inst_route_dispatcher.route_active_version[1] != 32'd8 ||
+            dut.inst_route_dispatcher.route_fallback_valid[1] ||
+            dut.inst_route_dispatcher.route_last_commit_reason[1] !=
+                QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK)
+            $fatal(1, "idle fallback did not commit atomically");
+        send_correction(0, 32'hbeef, 32'h11, 32'h30, 32'h51,
+                        32'd0, 32'd7, 1'b1);
+        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd1, 1, 1'b1);
 
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");

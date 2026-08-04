@@ -282,7 +282,7 @@ module tb;
     endtask
 
     task automatic transact_config(
-        input logic [2:0] operation,
+        input logic [3:0] operation,
         input logic [15:0] expected_result
     );
         begin

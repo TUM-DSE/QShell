@@ -6,7 +6,7 @@ module qshell_correction_model_top (
 
     input  logic         cfg_valid,
     output logic         cfg_ready,
-    input  logic [2:0]   cfg_op,
+    input  logic [3:0]   cfg_op,
     input  logic [31:0]  cfg_capability_id,
     input  logic [31:0]  cfg_context_id,
     input  logic [31:0]  cfg_source_endpoint_id,

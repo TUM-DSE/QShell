@@ -228,6 +228,112 @@ void control_client::remove_route(std::uint32_t capability_id) {
                 abi::encode_remove_route_body(body));
 }
 
+void control_client::install_route_fallback(std::uint32_t capability_id,
+                                            std::uint32_t decoder_endpoint_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  append_u32(request, decoder_endpoint_id);
+  const auto body =
+      execute(abi::control_opcode::install_route_fallback, request);
+  if (body != request) {
+    throw abi::codec_error("QShell fallback installation response mismatch");
+  }
+}
+
+void control_client::remove_route_fallback(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body =
+      execute(abi::control_opcode::remove_route_fallback, request);
+  if (body != request) {
+    throw abi::codec_error("QShell fallback removal response mismatch");
+  }
+}
+
+void control_client::trigger_route_fallback(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body =
+      execute(abi::control_opcode::trigger_route_fallback, request);
+  if (body != request) {
+    throw abi::codec_error("QShell fallback trigger response mismatch");
+  }
+}
+
+void control_client::cancel_route_change(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body = execute(abi::control_opcode::cancel_route_change, request);
+  if (body != request) {
+    throw abi::codec_error(
+        "QShell route-change cancellation response mismatch");
+  }
+}
+
+route_binding control_client::read_route_binding(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body = execute(abi::control_opcode::read_route_binding, request);
+  if (body.size() != abi::route_binding_bytes ||
+      body[abi::route_binding_offset::pending_valid] > 1 ||
+      body[abi::route_binding_offset::fallback_valid] > 1 ||
+      read_le<std::uint16_t>(
+          body, abi::route_binding_offset::pending_reserved) != 0 ||
+      read_le<std::uint16_t>(
+          body, abi::route_binding_offset::fallback_reserved) != 0) {
+    throw abi::codec_error("QShell route-binding response is malformed");
+  }
+  route_binding result;
+  result.capability_id =
+      read_le<std::uint32_t>(body, abi::route_binding_offset::capability_id);
+  result.active_endpoint_id = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::active_endpoint_id);
+  result.active_route_version = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::active_route_version);
+  result.active_service_generation = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::active_service_generation);
+  result.pending_valid = body[abi::route_binding_offset::pending_valid] != 0;
+  result.pending_reason = static_cast<abi::route_change_reason>(
+      body[abi::route_binding_offset::pending_reason]);
+  result.pending_endpoint_id = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::pending_endpoint_id);
+  result.pending_service_generation = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::pending_service_generation);
+  result.fallback_valid = body[abi::route_binding_offset::fallback_valid] != 0;
+  result.last_commit_reason = static_cast<abi::route_change_reason>(
+      body[abi::route_binding_offset::last_commit_reason]);
+  result.fallback_endpoint_id = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::fallback_endpoint_id);
+  result.fallback_service_generation = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::fallback_service_generation);
+  result.last_commit_route_version = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::last_commit_route_version);
+  result.last_commit_endpoint_id = read_le<std::uint32_t>(
+      body, abi::route_binding_offset::last_commit_endpoint_id);
+  const auto pending_reason = static_cast<std::uint8_t>(result.pending_reason);
+  const auto commit_reason =
+      static_cast<std::uint8_t>(result.last_commit_reason);
+  if (result.capability_id != capability_id || result.active_endpoint_id == 0 ||
+      result.active_route_version == 0 ||
+      result.active_service_generation == 0 || pending_reason > 6 ||
+      commit_reason > 6 ||
+      (result.pending_valid !=
+       (result.pending_reason != abi::route_change_reason::none)) ||
+      (result.pending_valid != (result.pending_endpoint_id != 0)) ||
+      (result.pending_valid != (result.pending_service_generation != 0)) ||
+      (result.fallback_valid != (result.fallback_endpoint_id != 0)) ||
+      (result.fallback_valid != (result.fallback_service_generation != 0)) ||
+      ((result.last_commit_reason == abi::route_change_reason::none) !=
+       (result.last_commit_route_version == 0 &&
+        result.last_commit_endpoint_id == 0)) ||
+      (result.last_commit_reason != abi::route_change_reason::none &&
+       (result.last_commit_route_version == 0 ||
+        result.last_commit_endpoint_id == 0))) {
+    throw abi::codec_error("QShell route-binding response is not canonical");
+  }
+  return result;
+}
+
 abi::set_service_state_body
 control_client::set_service_state(const abi::set_service_state_body &state) {
   return abi::decode_set_service_state_body(

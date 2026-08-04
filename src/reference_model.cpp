@@ -454,10 +454,13 @@ dispatch_result reference_model::accept_syndrome(const abi::record &input) {
   }
 
   const auto service_it = services_.find(route.active_endpoint_id);
-  if (service_it == services_.end() || !service_it->second.available ||
-      service_it->second.generation != route.active_service_generation) {
+  if (service_it == services_.end() || !service_it->second.available) {
     return reject_syndrome(abi::error_code::service_unavailable,
-                           route.active_endpoint_id,
+                           route.active_endpoint_id, 0);
+  }
+  if (service_it->second.generation != route.active_service_generation) {
+    return reject_syndrome(abi::error_code::service_unavailable,
+                           service_it->second.generation,
                            route.active_service_generation);
   }
   if (service_it->second.quarantined) {

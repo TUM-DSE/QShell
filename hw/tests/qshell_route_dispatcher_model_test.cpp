@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 namespace {
@@ -193,8 +194,14 @@ public:
             top.error_capability_id != input.header.route_capability_id ||
             top.error_observed != expected.error.observed ||
             top.error_expected != expected.error.expected) {
-          throw std::runtime_error(
-              "dispatcher error disagrees with reference model");
+          std::ostringstream message;
+          message << "dispatcher error disagrees with reference model: actual="
+                  << top.error_code << "/" << top.error_observed << "/"
+                  << top.error_expected << " expected="
+                  << static_cast<std::uint16_t>(expected.error.code) << "/"
+                  << expected.error.observed << "/" << expected.error.expected
+                  << " accepted=" << expected.accepted;
+          throw std::runtime_error(message.str());
         }
         top.error_ready = 1;
         cycle();

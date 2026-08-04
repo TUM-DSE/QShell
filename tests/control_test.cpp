@@ -73,6 +73,16 @@ private:
   std::optional<qshell::abi::set_service_state_body> service_state_;
   std::optional<qshell::abi::service_scheduler_policy_body> scheduler_policy_;
   std::optional<qshell::abi::route_health_threshold_body> health_threshold_;
+  std::optional<std::uint32_t> pending_endpoint_;
+  std::uint32_t pending_generation_ = 0;
+  qshell::abi::route_change_reason pending_reason_ =
+      qshell::abi::route_change_reason::none;
+  std::optional<std::uint32_t> fallback_endpoint_;
+  std::uint32_t fallback_generation_ = 0;
+  qshell::abi::route_change_reason last_commit_reason_ =
+      qshell::abi::route_change_reason::none;
+  std::uint32_t last_commit_version_ = 0;
+  std::uint32_t last_commit_endpoint_ = 0;
   bool health_event_valid_ = false;
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
@@ -259,6 +269,9 @@ private:
         respond(header.opcode, header.request_id,
                 qshell::control_result::not_found, {});
       } else {
+        pending_endpoint_ = staged.decoder_endpoint_id;
+        pending_generation_ = service_generation_;
+        pending_reason_ = qshell::abi::route_change_reason::planned_rebind;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
                 qshell::abi::encode_stage_route_body(staged));
@@ -286,8 +299,101 @@ private:
                 qshell::control_result::not_found, {});
       } else {
         route_.reset();
+        pending_endpoint_.reset();
+        fallback_endpoint_.reset();
         respond(header.opcode, header.request_id,
                 qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::install_route_fallback: {
+      const auto capability = read_u32(body, 0);
+      const auto endpoint = read_u32(body, 4);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        fallback_endpoint_ = endpoint;
+        fallback_generation_ = service_generation_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::remove_route_fallback: {
+      const auto capability = read_u32(body, 0);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        fallback_endpoint_.reset();
+        fallback_generation_ = 0;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::trigger_route_fallback: {
+      const auto capability = read_u32(body, 0);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (!fallback_endpoint_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        route_->decoder_endpoint_id = *fallback_endpoint_;
+        ++route_->initial_route_version;
+        last_commit_reason_ =
+            qshell::abi::route_change_reason::explicit_fallback;
+        last_commit_version_ = route_->initial_route_version;
+        last_commit_endpoint_ = route_->decoder_endpoint_id;
+        fallback_endpoint_.reset();
+        fallback_generation_ = 0;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::cancel_route_change: {
+      const auto capability = read_u32(body, 0);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        pending_endpoint_.reset();
+        pending_generation_ = 0;
+        pending_reason_ = qshell::abi::route_change_reason::none;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::read_route_binding: {
+      const auto capability = read_u32(body, 0);
+      if (!route_ || route_->capability_id != capability) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, capability);
+        append_u32(result, route_->decoder_endpoint_id);
+        append_u32(result, route_->initial_route_version);
+        append_u32(result, service_generation_);
+        result.push_back(pending_endpoint_ ? 1 : 0);
+        result.push_back(static_cast<std::uint8_t>(pending_reason_));
+        append_u16(result, 0);
+        append_u32(result, pending_endpoint_.value_or(0));
+        append_u32(result, pending_generation_);
+        result.push_back(fallback_endpoint_ ? 1 : 0);
+        result.push_back(static_cast<std::uint8_t>(last_commit_reason_));
+        append_u16(result, 0);
+        append_u32(result, fallback_endpoint_.value_or(0));
+        append_u32(result, fallback_generation_);
+        append_u32(result, last_commit_version_);
+        append_u32(result, last_commit_endpoint_);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
       }
       break;
     }
@@ -739,6 +845,14 @@ private:
       service_state_.reset();
       scheduler_policy_.reset();
       health_threshold_.reset();
+      pending_endpoint_.reset();
+      pending_generation_ = 0;
+      pending_reason_ = qshell::abi::route_change_reason::none;
+      fallback_endpoint_.reset();
+      fallback_generation_ = 0;
+      last_commit_reason_ = qshell::abi::route_change_reason::none;
+      last_commit_version_ = 0;
+      last_commit_endpoint_ = 0;
       health_event_valid_ = false;
       quiesced_ = false;
       datapath_snapshot_generation_ = 0;
@@ -828,6 +942,27 @@ int main() {
   assert(staged_route.decoder_endpoint_id == route.decoder_endpoint_id);
   const auto read_route = client.read_route(route.capability_id);
   assert(read_route.decoder_endpoint_id == route.decoder_endpoint_id);
+  auto binding = client.read_route_binding(route.capability_id);
+  require(binding.pending_valid &&
+              binding.pending_reason ==
+                  qshell::abi::route_change_reason::planned_rebind,
+          "planned route binding was not reported");
+  client.cancel_route_change(route.capability_id);
+  client.install_route_fallback(route.capability_id, 0x31);
+  binding = client.read_route_binding(route.capability_id);
+  require(!binding.pending_valid && binding.fallback_valid &&
+              binding.fallback_endpoint_id == 0x31 &&
+              binding.fallback_service_generation == 1,
+          "installed fallback binding mismatch");
+  client.trigger_route_fallback(route.capability_id);
+  binding = client.read_route_binding(route.capability_id);
+  require(binding.active_endpoint_id == 0x31 &&
+              binding.active_route_version == 8 && !binding.fallback_valid &&
+              binding.last_commit_reason ==
+                  qshell::abi::route_change_reason::explicit_fallback &&
+              binding.last_commit_route_version == 8 &&
+              binding.last_commit_endpoint_id == 0x31,
+          "fallback commit binding mismatch");
 
   qshell::abi::set_service_state_body service{0x30, true, false};
   const auto committed_service = client.set_service_state(service);

@@ -30,6 +30,11 @@ module qshell_correction_router #(
     output logic              m_tlast,
     output logic              m_tvalid,
     input  logic              m_tready,
+    output logic [31:0]       m_return_route_slot,
+    output logic [63:0]       m_input_complete_cycle,
+    input  logic              return_presented_valid,
+    input  logic [31:0]       return_presented_route_slot,
+    input  logic [63:0]       return_presented_input_cycle,
 
     output logic              error_valid,
     input  logic              error_ready,
@@ -77,7 +82,6 @@ module qshell_correction_router #(
     logic [BEAT_INDEX_W-1:0] output_index;
     logic [31:0] remaining_payload;
     logic [63:0] correction_input_complete_cycle;
-    logic return_latency_pending;
     logic [31:0] return_latency_route;
 
     logic [511:0] parser_data;
@@ -316,6 +320,8 @@ module qshell_correction_router #(
         m_tdata = beat_data[output_index];
         m_tkeep = beat_keep[output_index];
         m_tlast = beat_last[output_index];
+        m_return_route_slot = return_latency_route;
+        m_input_complete_cycle = correction_input_complete_cycle;
     end
 
     always_ff @(posedge aclk) begin
@@ -326,7 +332,6 @@ module qshell_correction_router #(
             output_index <= '0;
             remaining_payload <= '0;
             correction_input_complete_cycle <= '0;
-            return_latency_pending <= 1'b0;
             return_latency_route <= '0;
             error_valid <= 1'b0;
             error_code <= '0;
@@ -345,16 +350,13 @@ module qshell_correction_router #(
             service_round_trip_latency_maximum <= '0;
             service_round_trip_latency_total <= '0;
         end else begin
-            if (return_latency_pending && m_tvalid) begin
-                return_latency_pending <= 1'b0;
-                if (return_latency_route < ROUTE_SLOTS &&
-                    telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                    correction_input_complete_cycle !=
-                        64'hffff_ffff_ffff_ffff)
-                    record_route_return_latency(
-                        return_latency_route,
-                        telemetry_cycle - correction_input_complete_cycle);
-            end
+            if (return_presented_valid &&
+                return_presented_route_slot < ROUTE_SLOTS &&
+                telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff)
+                record_route_return_latency(
+                    return_presented_route_slot,
+                    telemetry_cycle - return_presented_input_cycle);
 
             if (error_valid && error_ready)
                 error_valid <= 1'b0;
@@ -451,7 +453,6 @@ module qshell_correction_router #(
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);
-                    return_latency_pending <= 1'b1;
                     return_latency_route <= correction_ownership.route_slot;
                     if (correction_ownership.accept_end_of_round &&
                         correction_ownership.service_slot < SERVICE_SLOTS &&

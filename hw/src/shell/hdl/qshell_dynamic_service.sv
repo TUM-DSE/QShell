@@ -118,6 +118,11 @@ module qshell_dynamic_service (
     logic correction_m_last;
     logic correction_m_valid;
     logic correction_m_ready;
+    logic [31:0] correction_return_route_slot;
+    logic [63:0] correction_input_complete_cycle;
+    logic frame_return_presented_valid;
+    logic [31:0] frame_return_presented_route_slot;
+    logic [63:0] frame_return_presented_input_cycle;
     logic [511:0] frame_m_data;
     logic [63:0] frame_m_keep;
     logic frame_m_last;
@@ -450,6 +455,11 @@ module qshell_dynamic_service (
         .m_tlast(correction_m_last),
         .m_tvalid(correction_m_valid),
         .m_tready(correction_m_ready),
+        .m_return_route_slot(correction_return_route_slot),
+        .m_input_complete_cycle(correction_input_complete_cycle),
+        .return_presented_valid(frame_return_presented_valid),
+        .return_presented_route_slot(frame_return_presented_route_slot),
+        .return_presented_input_cycle(frame_return_presented_input_cycle),
         .error_valid(correction_error_valid),
         .error_ready(1'b1),
         .error_code(correction_error_code),
@@ -491,6 +501,11 @@ module qshell_dynamic_service (
         .m_tlast(frame_m_last),
         .m_tvalid(frame_m_valid),
         .m_tready(m_axis_host_out[0].tready),
+        .s_return_route_slot(correction_return_route_slot),
+        .s_input_complete_cycle(correction_input_complete_cycle),
+        .return_presented_valid(frame_return_presented_valid),
+        .return_presented_route_slot(frame_return_presented_route_slot),
+        .return_presented_input_cycle(frame_return_presented_input_cycle),
         .error_valid(frame_error_valid),
         .error_ready(1'b1),
         .error_code(frame_error_code),

@@ -54,6 +54,15 @@ module tb;
     logic [63:0] correction_m_keep;
     logic correction_m_last;
     logic correction_m_valid;
+    logic [31:0] correction_return_route_slot;
+    logic [63:0] correction_input_complete_cycle;
+    logic correction_m_valid_d;
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            correction_m_valid_d <= 1'b0;
+        else
+            correction_m_valid_d <= correction_m_valid;
+    end
     logic correction_m_ready;
     logic correction_error_valid;
     logic correction_error_ready;
@@ -196,6 +205,11 @@ module tb;
         .m_tlast(correction_m_last),
         .m_tvalid(correction_m_valid),
         .m_tready(correction_m_ready),
+        .m_return_route_slot(correction_return_route_slot),
+        .m_input_complete_cycle(correction_input_complete_cycle),
+        .return_presented_valid(correction_m_valid && !correction_m_valid_d),
+        .return_presented_route_slot(correction_return_route_slot),
+        .return_presented_input_cycle(correction_input_complete_cycle),
         .error_valid(correction_error_valid),
         .error_ready(correction_error_ready),
         .error_code(correction_error_code),

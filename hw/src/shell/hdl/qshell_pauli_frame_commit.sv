@@ -20,6 +20,11 @@ module qshell_pauli_frame_commit #(
     output logic m_tlast,
     output logic m_tvalid,
     input logic m_tready,
+    input logic [31:0] s_return_route_slot,
+    input logic [63:0] s_input_complete_cycle,
+    output logic return_presented_valid,
+    output logic [31:0] return_presented_route_slot,
+    output logic [63:0] return_presented_input_cycle,
 
     output logic error_valid,
     input logic error_ready,
@@ -44,6 +49,9 @@ module qshell_pauli_frame_commit #(
     logic [BEAT_W-1:0] capture_index;
     logic [BEAT_W-1:0] output_index;
     logic [31:0] record_context_id;
+    logic [31:0] record_return_route_slot;
+    logic [63:0] record_input_complete_cycle;
+    logic return_presentation_recorded;
     logic [31:0] expected_payload_bytes;
     logic [1151:0] payload_data;
 
@@ -134,6 +142,19 @@ module qshell_pauli_frame_commit #(
         m_tkeep = '0;
         m_tlast = 1'b0;
         m_tvalid = 1'b0;
+        return_presented_valid = 1'b0;
+        return_presented_route_slot = record_return_route_slot;
+        return_presented_input_cycle = record_input_complete_cycle;
+        if (state == ST_IDLE && s_tvalid &&
+            s_tdata[QSHELL_SCHEMA_ID_LSB +: 32] != QSHELL_SCHEMA_PAULI_FRAME_XOR &&
+            !return_presentation_recorded) begin
+            return_presented_valid = 1'b1;
+            return_presented_route_slot = s_return_route_slot;
+            return_presented_input_cycle = s_input_complete_cycle;
+        end else if (state == ST_OUTPUT && output_index == 0 &&
+                     !return_presentation_recorded) begin
+            return_presented_valid = 1'b1;
+        end
         case (state)
             ST_IDLE: begin
                 if (s_tdata[QSHELL_SCHEMA_ID_LSB +: 32] ==
@@ -171,6 +192,9 @@ module qshell_pauli_frame_commit #(
             capture_index <= '0;
             output_index <= '0;
             record_context_id <= '0;
+            record_return_route_slot <= '0;
+            record_input_complete_cycle <= '0;
+            return_presentation_recorded <= 1'b0;
             expected_payload_bytes <= '0;
             payload_data <= '0;
             error_valid <= 1'b0;
@@ -180,14 +204,19 @@ module qshell_pauli_frame_commit #(
         end else if (flush) begin
             state <= ST_IDLE;
             error_valid <= 1'b0;
+            return_presentation_recorded <= 1'b0;
             adapter_rejected_records <= '0;
         end else begin
+            if (return_presented_valid)
+                return_presentation_recorded <= 1'b1;
             case (state)
                 ST_IDLE: begin
                     if (s_tvalid && s_tready) begin
                         if (s_tdata[QSHELL_SCHEMA_ID_LSB +: 32] !=
                             QSHELL_SCHEMA_PAULI_FRAME_XOR) begin
-                            if (!s_tlast)
+                            if (s_tlast)
+                                return_presentation_recorded <= 1'b0;
+                            else
                                 state <= ST_BYPASS;
                         end else begin
                             beat_data[0] <= s_tdata;
@@ -195,6 +224,9 @@ module qshell_pauli_frame_commit #(
                             beat_last[0] <= s_tlast;
                             record_context_id <=
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
+                            record_return_route_slot <= s_return_route_slot;
+                            record_input_complete_cycle <= s_input_complete_cycle;
+                            return_presentation_recorded <= 1'b0;
                             error_context_id <=
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
                             expected_payload_bytes <=
@@ -211,8 +243,10 @@ module qshell_pauli_frame_commit #(
                     end
                 end
                 ST_BYPASS: begin
-                    if (s_tvalid && s_tready && s_tlast)
+                    if (s_tvalid && s_tready && s_tlast) begin
+                        return_presentation_recorded <= 1'b0;
                         state <= ST_IDLE;
+                    end
                 end
                 ST_CAPTURE: begin
                     if (s_tvalid && s_tready) begin
@@ -270,6 +304,7 @@ module qshell_pauli_frame_commit #(
                 ST_OUTPUT: begin
                     if (m_tvalid && m_tready) begin
                         if (beat_last[output_index]) begin
+                            return_presentation_recorded <= 1'b0;
                             state <= ST_IDLE;
                         end else begin
                             output_index <= output_index + 1'b1;

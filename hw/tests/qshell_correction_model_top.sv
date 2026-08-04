@@ -74,12 +74,18 @@ module qshell_correction_model_top (
     logic [31:0] round_trip_event_route_version;
     logic [31:0] round_trip_event_service_generation;
     logic [63:0] round_trip_event_latency;
+    logic [31:0] correction_return_route_slot;
+    logic [63:0] correction_input_complete_cycle;
+    logic correction_m_valid_d;
 
     always_ff @(posedge aclk) begin
-        if (!aresetn)
+        if (!aresetn) begin
             telemetry_cycle <= '0;
-        else
+            correction_m_valid_d <= 1'b0;
+        end else begin
             telemetry_cycle <= telemetry_cycle + 1'b1;
+            correction_m_valid_d <= correction_m_valid;
+        end
     end
 
     assign route_config.valid = cfg_valid;
@@ -194,6 +200,11 @@ module qshell_correction_model_top (
         .m_tlast(correction_m_last),
         .m_tvalid(correction_m_valid),
         .m_tready(correction_m_ready),
+        .m_return_route_slot(correction_return_route_slot),
+        .m_input_complete_cycle(correction_input_complete_cycle),
+        .return_presented_valid(correction_m_valid && !correction_m_valid_d),
+        .return_presented_route_slot(correction_return_route_slot),
+        .return_presented_input_cycle(correction_input_complete_cycle),
         .error_valid(correction_error_valid),
         .error_ready(correction_error_ready),
         .error_code(correction_error_code),

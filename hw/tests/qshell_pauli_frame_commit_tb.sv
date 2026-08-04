@@ -20,6 +20,12 @@ module tb;
     logic [63:0] s_tkeep, m_tkeep;
     logic s_tlast, s_tvalid, s_tready;
     logic m_tlast, m_tvalid, m_tready;
+    logic [31:0] s_return_route_slot = 3;
+    logic [63:0] s_input_complete_cycle = 100;
+    logic return_presented_valid;
+    logic [31:0] return_presented_route_slot;
+    logic [63:0] return_presented_input_cycle;
+    logic [31:0] return_event_count = 0;
     logic error_valid;
     logic error_ready = 1;
     logic [15:0] error_code;
@@ -45,6 +51,15 @@ module tb;
     assign mgmt_read_z = frame_config.read_z;
 
     qshell_pauli_frame_commit dut (.*);
+
+    always_ff @(posedge aclk) begin
+        if (return_presented_valid) begin
+            return_event_count <= return_event_count + 1'b1;
+            if (return_presented_route_slot != 3 ||
+                return_presented_input_cycle != 100)
+                $fatal(1, "return presentation provenance mismatch");
+        end
+    end
 
     task automatic manage(input logic [2:0] op, input logic [31:0] ctx,
                           input logic [31:0] generation,
@@ -122,8 +137,8 @@ module tb;
         @(posedge aclk);
         @(negedge aclk); m_tready = 0;
         manage(2, 32'h44, 1, 0, 0, 0);
-        if (mgmt_read_x != 5 || mgmt_read_z != 10)
-            $fatal(1, "committed frame mismatch");
+        if (mgmt_read_x != 5 || mgmt_read_z != 10 || return_event_count != 1)
+            $fatal(1, "committed frame or return event mismatch");
         manage(2, 32'h44, 1, 0, 2, 0);
         if (mgmt_read_x != 2 || mgmt_read_z != 1)
             $fatal(1, "committed final word mismatch");

@@ -753,6 +753,7 @@
                 root = ./.;
                 fileset = lib.fileset.unions [
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/tests/qshell_pauli_frame_commit_tb.sv
@@ -762,6 +763,7 @@
             ''
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/tests/qshell_pauli_frame_commit_tb.sv"
@@ -782,6 +784,7 @@
                 fileset = lib.fileset.unions [
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_service_lifecycle_tb.sv
@@ -795,6 +798,7 @@
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
                 "$src/hw/tests/qshell_service_lifecycle_tb.sv"
               ./obj_dir/Vtb
@@ -815,11 +819,14 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                  ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_slot_test_pkg.sv
                   ./hw/tests/qshell_slot_routing_tb.sv
@@ -833,12 +840,15 @@
                 "$src/hw/tests/qshell_slot_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_slot_routing_tb.sv"
               ./obj_dir/Vtb
@@ -859,12 +869,15 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                  ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
@@ -878,6 +891,7 @@
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
@@ -885,6 +899,8 @@
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb

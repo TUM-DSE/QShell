@@ -391,6 +391,67 @@ module tb;
             value[47:32] != 16'd64)
             $fatal(1, "control version/dimensions mismatch");
 
+        // Exercise the typed resident-frame lifecycle before routes can retain
+        // correction authority.
+        initialize_command(16'd53, 32'h1, QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+        command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] = 32'h44;
+        command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] = 16'd130;
+        stage_command(command);
+        submit_command(16 + QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+        read_response();
+        if (response[128 + QSHELL_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] != 32'h44 ||
+            response[128 + QSHELL_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] != 130 ||
+            response[128 + QSHELL_FRAME_CONTEXT_PHYSICAL_SLOT_LSB +: 16] != 0 ||
+            response[128 + QSHELL_FRAME_CONTEXT_FRAME_GENERATION_LSB +: 32] != 1)
+            $fatal(1, "frame initialization response mismatch");
+        acknowledge(32'h1, 2'b00);
+
+        initialize_command(16'd54, 32'h2, QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        command[128 +: 32] = 32'h44;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        read_response();
+        if (response[128 + QSHELL_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] != 130 ||
+            response[128 + QSHELL_FRAME_CONTEXT_FRAME_GENERATION_LSB +: 32] != 1)
+            $fatal(1, "frame context readback mismatch");
+        acknowledge(32'h2, 2'b00);
+
+        initialize_command(16'd55, 32'h3, QSHELL_FRAME_WORD_REQUEST_BYTES);
+        command[128 + QSHELL_FRAME_WORD_REQUEST_CONTEXT_ID_LSB +: 32] = 32'h44;
+        command[128 + QSHELL_FRAME_WORD_REQUEST_FRAME_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16] = 2;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_WORD_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_FRAME_WORD_WORD_INDEX_LSB +: 16] != 2 ||
+            response[128 + QSHELL_FRAME_WORD_X_VALUE_LSB +: 64] != 0 ||
+            response[128 + QSHELL_FRAME_WORD_Z_VALUE_LSB +: 64] != 0)
+            $fatal(1, "initial frame word was not scrubbed");
+        acknowledge(32'h3, 2'b00);
+
+        initialize_command(16'd56, 32'h4, QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        command[128 +: 32] = 32'h44;
+        command[160 +: 32] = 1;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        acknowledge(32'h4, 2'b00);
+
+        initialize_command(16'd57, 32'h5, QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        command[128 +: 32] = 32'h44;
+        command[160 +: 32] = 1;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        acknowledge(32'h5, 2'b00);
+
+        initialize_command(16'd54, 32'h6, QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        command[128 +: 32] = 32'h44;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 5)
+            $fatal(1, "released frame context remained readable");
+        acknowledge(32'h6, 2'b00);
+
         // Interrupted staging must not change live state.
         write64(64'h100, 64'hdead_beef, 8'h0f, 1'b1, 2'b00);
         read64(64'h010, 2'b00, value);

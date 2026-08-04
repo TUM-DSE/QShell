@@ -13,6 +13,7 @@ module qshell_dynamic_service (
     input logic aresetn
 );
     qshell_route_config route_config();
+    qshell_frame_config frame_config();
     qshell_correction_ownership correction_ownership();
 
     logic [N_REGIONS-1:0] service_state_valid;
@@ -116,6 +117,17 @@ module qshell_dynamic_service (
     logic [63:0] correction_m_keep;
     logic correction_m_last;
     logic correction_m_valid;
+    logic correction_m_ready;
+    logic [511:0] frame_m_data;
+    logic [63:0] frame_m_keep;
+    logic frame_m_last;
+    logic frame_m_valid;
+    logic frame_error_valid;
+    logic [15:0] frame_error_code;
+    logic [31:0] frame_error_context;
+    logic [63:0] frame_committed_records;
+    logic [63:0] frame_rejected_records;
+    logic frame_idle;
     logic correction_input_valid;
     logic [511:0] correction_input_data;
     logic [63:0] correction_input_keep;
@@ -177,6 +189,7 @@ module qshell_dynamic_service (
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(route_config),
+        .frame_config(frame_config),
         .slot_decoupled(s_slot_decoupled),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
@@ -436,7 +449,7 @@ module qshell_dynamic_service (
         .m_tkeep(correction_m_keep),
         .m_tlast(correction_m_last),
         .m_tvalid(correction_m_valid),
-        .m_tready(m_axis_host_out[0].tready),
+        .m_tready(correction_m_ready),
         .error_valid(correction_error_valid),
         .error_ready(1'b1),
         .error_code(correction_error_code),
@@ -460,6 +473,31 @@ module qshell_dynamic_service (
         .round_trip_event_service_generation(
             round_trip_event_service_generation),
         .round_trip_event_latency(round_trip_event_latency)
+    );
+
+    qshell_pauli_frame_commit inst_pauli_frame_commit (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .frame_config(frame_config),
+        .release_permitted(!route_config.table_nonempty && frame_idle),
+        .s_tdata(correction_m_data),
+        .s_tkeep(correction_m_keep),
+        .s_tlast(correction_m_last),
+        .s_tvalid(correction_m_valid),
+        .s_tready(correction_m_ready),
+        .m_tdata(frame_m_data),
+        .m_tkeep(frame_m_keep),
+        .m_tlast(frame_m_last),
+        .m_tvalid(frame_m_valid),
+        .m_tready(m_axis_host_out[0].tready),
+        .error_valid(frame_error_valid),
+        .error_ready(1'b1),
+        .error_code(frame_error_code),
+        .error_context_id(frame_error_context),
+        .committed_records(frame_committed_records),
+        .rejected_records(frame_rejected_records),
+        .idle(frame_idle)
     );
 
     always_comb begin : correction_slot_arbitration
@@ -501,10 +539,10 @@ module qshell_dynamic_service (
         end
 
         if (correction_ownership.validation_active) begin
-            host_out_m_data[0] = correction_m_data;
-            host_out_m_keep[0] = correction_m_keep;
-            host_out_m_last[0] = correction_m_last;
-            host_out_m_valid[0] = correction_m_valid;
+            host_out_m_data[0] = frame_m_data;
+            host_out_m_keep[0] = frame_m_keep;
+            host_out_m_last[0] = frame_m_last;
+            host_out_m_valid[0] = frame_m_valid;
         end else begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = host_out_s_data[0];

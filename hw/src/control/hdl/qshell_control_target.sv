@@ -9,6 +9,7 @@ module qshell_control_target #(
 ) (
     AXI4L.s s_axi_ctrl,
     qshell_route_config.requester route_config,
+    qshell_frame_config.requester frame_config,
     input logic [SERVICE_SLOTS-1:0] slot_decoupled,
     output logic [SERVICE_SLOTS-1:0] service_state_valid,
     output logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id,
@@ -95,6 +96,8 @@ module qshell_control_target #(
     localparam logic [2:0] STATE_DONE = 3'd2;
     localparam logic [2:0] STATE_ROUTE_REQUEST = 3'd3;
     localparam logic [2:0] STATE_ROUTE_RESPONSE = 3'd4;
+    localparam logic [2:0] STATE_FRAME_REQUEST = 3'd5;
+    localparam logic [2:0] STATE_FRAME_RESPONSE = 3'd6;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -135,6 +138,7 @@ module qshell_control_target #(
     logic [31:0] response_request_id;
 
     logic [3:0] route_operation;
+    logic [2:0] frame_operation;
     logic [SERVICE_SLOTS-1:0] service_desired_available;
     logic [SERVICE_SLOTS-1:0] service_desired_quarantined;
     logic [SERVICE_SLOTS-1:0] slot_decoupled_d;
@@ -504,6 +508,67 @@ module qshell_control_target #(
 
             finish_response(opcode, request_id, route_config.result,
                             response_body_bytes, response_body, count_readback);
+        end
+    endtask
+
+    task automatic finish_frame_response;
+        logic [15:0] opcode;
+        logic [31:0] request_id;
+        logic [15:0] result;
+        logic [15:0] body_size;
+        logic [383:0] body;
+        logic count_readback;
+        begin
+            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            body = '0;
+            body_size = '0;
+            count_readback = 1'b0;
+            case (frame_config.result)
+                3'd0: result = RESULT_SUCCESS;
+                3'd2: result = RESULT_NOT_FOUND;
+                3'd3, 3'd5: result = RESULT_CONFLICT;
+                default: result = RESULT_INVALID_BODY;
+            endcase
+            if (result == RESULT_SUCCESS) begin
+                case (frame_operation)
+                    3'd0, 3'd1: begin
+                        body_size = 16'(QSHELL_FRAME_CONTEXT_BYTES);
+                        body[QSHELL_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] =
+                            command_buffer[128 +: 32];
+                        body[QSHELL_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] =
+                            frame_config.read_qubit_count;
+                        body[QSHELL_FRAME_CONTEXT_PHYSICAL_SLOT_LSB +: 16] =
+                            frame_config.physical_slot;
+                        body[QSHELL_FRAME_CONTEXT_FRAME_GENERATION_LSB +: 32] =
+                            frame_config.read_generation;
+                        count_readback = frame_operation == 3'd1;
+                    end
+                    3'd2: begin
+                        body_size = 16'(QSHELL_FRAME_WORD_BYTES);
+                        body[QSHELL_FRAME_WORD_CONTEXT_ID_LSB +: 32] =
+                            command_buffer[128 +: 32];
+                        body[QSHELL_FRAME_WORD_FRAME_GENERATION_LSB +: 32] =
+                            command_buffer[160 +: 32];
+                        body[QSHELL_FRAME_WORD_PHYSICAL_SLOT_LSB +: 16] =
+                            frame_config.physical_slot;
+                        body[QSHELL_FRAME_WORD_WORD_INDEX_LSB +: 16] =
+                            command_buffer[192 +: 16];
+                        body[QSHELL_FRAME_WORD_X_VALUE_LSB +: 64] =
+                            frame_config.read_x;
+                        body[QSHELL_FRAME_WORD_Z_VALUE_LSB +: 64] =
+                            frame_config.read_z;
+                        count_readback = 1'b1;
+                    end
+                    3'd3, 3'd4: begin
+                        body_size = 16'(QSHELL_FRAME_CONTEXT_KEY_BYTES);
+                        body[0 +: 64] = command_buffer[128 +: 64];
+                    end
+                    default: begin end
+                endcase
+            end
+            finish_response(opcode, request_id, result, body_size, body,
+                            count_readback);
         end
     endtask
 
@@ -1498,6 +1563,58 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd53: begin // initialize_frame_context
+                        if (body_bytes != 16'(QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES) ||
+                            command_buffer[128 +
+                                QSHELL_INITIALIZE_FRAME_CONTEXT_RESERVED_LSB +: 16] != 0 ||
+                            command_buffer[128 +
+                                QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] == 0 ||
+                            command_buffer[128 +
+                                QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] == 0 ||
+                            command_buffer[128 +
+                                QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] > 16'd256) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            frame_operation <= 3'd0;
+                            state <= STATE_FRAME_REQUEST;
+                        end
+                    end
+                    16'd54: begin // read_frame_context
+                        if (body_bytes != 16'(QSHELL_FRAME_CONTEXT_ID_KEY_BYTES) ||
+                            command_buffer[128 +: 32] == 0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            frame_operation <= 3'd1;
+                            state <= STATE_FRAME_REQUEST;
+                        end
+                    end
+                    16'd55: begin // read_frame_word
+                        if (body_bytes != 16'(QSHELL_FRAME_WORD_REQUEST_BYTES) ||
+                            command_buffer[128 +: 32] == 0 ||
+                            command_buffer[160 +: 32] == 0 ||
+                            command_buffer[128 +
+                                QSHELL_FRAME_WORD_REQUEST_RESERVED_LSB +: 16] != 0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            frame_operation <= 3'd2;
+                            state <= STATE_FRAME_REQUEST;
+                        end
+                    end
+                    16'd56, 16'd57: begin // clear/release_frame_context
+                        if (body_bytes != 16'(QSHELL_FRAME_CONTEXT_KEY_BYTES) ||
+                            command_buffer[128 +: 32] == 0 ||
+                            command_buffer[160 +: 32] == 0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            frame_operation <= opcode == 16'd56 ? 3'd3 : 3'd4;
+                            state <= STATE_FRAME_REQUEST;
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -1549,6 +1666,16 @@ module qshell_control_target #(
         route_config.maximum_round_trip_cycles = command_buffer[
             128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
+
+        frame_config.valid = state == STATE_FRAME_REQUEST;
+        frame_config.op = frame_operation;
+        frame_config.context_id = command_buffer[128 +: 32];
+        frame_config.frame_generation = command_buffer[160 +: 32];
+        frame_config.qubit_count = command_buffer[
+            128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16];
+        frame_config.word_index = command_buffer[
+            128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16];
+        frame_config.response_ready = state == STATE_FRAME_RESPONSE;
 
         service_lifecycle_change_pending = '0;
         service_generation_change_pending = '0;
@@ -1626,6 +1753,7 @@ module qshell_control_target #(
             response_result <= '0;
             response_request_id <= '0;
             route_operation <= ROUTE_INSTALL;
+            frame_operation <= '0;
             service_state_valid <= '0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
@@ -1788,6 +1916,10 @@ module qshell_control_target #(
                 state <= STATE_ROUTE_RESPONSE;
             if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
                 finish_route_response();
+            if (state == STATE_FRAME_REQUEST && frame_config.ready)
+                state <= STATE_FRAME_RESPONSE;
+            if (state == STATE_FRAME_RESPONSE && frame_config.response_valid)
+                finish_frame_response();
 
             if (aw_accept) begin
                 aw_held <= 1'b1;

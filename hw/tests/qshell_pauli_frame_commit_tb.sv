@@ -26,6 +26,23 @@ module tb;
     logic [31:0] error_context_id;
     logic [63:0] committed_records, rejected_records;
     logic idle;
+    qshell_frame_config frame_config();
+
+    assign frame_config.valid = mgmt_valid;
+    assign mgmt_ready = frame_config.ready;
+    assign frame_config.op = mgmt_op;
+    assign frame_config.context_id = mgmt_context_id;
+    assign frame_config.frame_generation = mgmt_frame_generation;
+    assign frame_config.qubit_count = mgmt_qubit_count;
+    assign frame_config.word_index = mgmt_word_index;
+    assign mgmt_response_valid = frame_config.response_valid;
+    assign frame_config.response_ready = mgmt_response_ready;
+    assign mgmt_result = frame_config.result;
+    assign mgmt_physical_slot = frame_config.physical_slot;
+    assign mgmt_read_qubit_count = frame_config.read_qubit_count;
+    assign mgmt_read_generation = frame_config.read_generation;
+    assign mgmt_read_x = frame_config.read_x;
+    assign mgmt_read_z = frame_config.read_z;
 
     qshell_pauli_frame_commit dut (.*);
 

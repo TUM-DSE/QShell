@@ -18,6 +18,16 @@ module tb;
 
     AXI4L control(aclk, aresetn);
     qshell_route_config route_config();
+    qshell_frame_config frame_config();
+
+    assign frame_config.ready = 1'b0;
+    assign frame_config.response_valid = 1'b0;
+    assign frame_config.result = '0;
+    assign frame_config.physical_slot = '0;
+    assign frame_config.read_qubit_count = '0;
+    assign frame_config.read_generation = '0;
+    assign frame_config.read_x = '0;
+    assign frame_config.read_z = '0;
 
     logic [1:0] slot_decoupled;
     logic [1:0] service_state_valid;
@@ -45,6 +55,7 @@ module tb;
     ) dut (
         .s_axi_ctrl(control),
         .route_config(route_config),
+        .frame_config(frame_config),
         .slot_decoupled(slot_decoupled),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),

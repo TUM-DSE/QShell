@@ -33,6 +33,7 @@ add_library(qshell_host STATIC
   src/control.cpp
   src/reference_model.cpp
   src/pauli_frame.cpp
+  src/host_os.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -72,4 +73,8 @@ if(BUILD_TESTING)
   add_executable(qshell-pauli-frame-test tests/pauli_frame_test.cpp)
   target_link_libraries(qshell-pauli-frame-test PRIVATE qshell_host)
   add_test(NAME qshell-pauli-frame-test COMMAND qshell-pauli-frame-test)
+
+  add_executable(qshell-host-os-test tests/host_os_test.cpp)
+  target_link_libraries(qshell-host-os-test PRIVATE qshell_host)
+  add_test(NAME qshell-host-os-test COMMAND qshell-host-os-test)
 endif()

@@ -291,39 +291,67 @@ module tb;
         input logic [31:0] round_id,
         input logic [31:0] route_version
     );
-        logic [511:0] record_data;
+        logic [511:0] first;
+        logic [511:0] continuation;
+        logic [383:0] payload;
         begin
-            record_data = '0;
-            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
-            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
-            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_CORRECTION;
-            record_data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
-            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
-            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
-            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
-            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10002;
-            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
-            record_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
-            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
-            record_data[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
+            payload = '0;
+            payload[0 +: 32] = 2; // resident slot generation after reuse
+            payload[32 +: 16] = 2;
+            payload[64 +: 32] = 0;
+            payload[96 +: 64] = 64'h5;
+            payload[160 +: 64] = 64'ha;
+            payload[224 +: 32] = 2;
+            payload[256 +: 64] = 64'h2;
+            payload[320 +: 64] = 64'h1;
+            first = '0;
+            first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_CORRECTION;
+            first[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 48;
+            first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            first[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            first[QSHELL_SCHEMA_ID_LSB +: 32] = QSHELL_SCHEMA_PAULI_FRAME_XOR;
+            first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+            first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            first[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
+            first[384 +: 128] = payload[0 +: 128];
+            continuation = '0;
+            continuation[0 +: 256] = payload[128 +: 256];
 
             @(negedge aclk);
-            axis_host_out_user[0].tdata = record_data;
-            axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
-            axis_host_out_user[0].tlast = 1'b1;
+            axis_host_out_user[0].tdata = first;
+            axis_host_out_user[0].tkeep = '1;
+            axis_host_out_user[0].tlast = 1'b0;
             axis_host_out_user[0].tvalid = 1'b1;
             do @(posedge aclk); while (!axis_host_out_user[0].tready);
             @(negedge aclk);
+            axis_host_out_user[0].tdata = continuation;
+            axis_host_out_user[0].tkeep = 64'h0000_0000_ffff_ffff;
+            axis_host_out_user[0].tlast = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
             axis_host_out_user[0].tvalid = 1'b0;
+
             while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
             repeat (2) begin
                 @(posedge aclk);
                 if (!axis_host_out_shell[0].tvalid ||
-                    axis_host_out_shell[0].tdata !== record_data)
-                    $fatal(1, "validated correction changed under backpressure");
+                    axis_host_out_shell[0].tdata !== first)
+                    $fatal(1, "applied correction changed under backpressure");
             end
             @(negedge aclk);
             axis_host_out_shell[0].tready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            if (!axis_host_out_shell[0].tvalid ||
+                axis_host_out_shell[0].tdata !== continuation ||
+                axis_host_out_shell[0].tkeep != 64'h0000_0000_ffff_ffff ||
+                !axis_host_out_shell[0].tlast)
+                $fatal(1, "applied correction continuation mismatch");
             @(posedge aclk);
             @(negedge aclk);
             axis_host_out_shell[0].tready = 1'b0;
@@ -452,6 +480,16 @@ module tb;
             $fatal(1, "released frame context remained readable");
         acknowledge(32'h6, 2'b00);
 
+        initialize_command(16'd53, 32'h7, QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+        command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] = 130;
+        stage_command(command);
+        submit_command(16 + QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+        read_response();
+        if (response[128 + QSHELL_FRAME_CONTEXT_FRAME_GENERATION_LSB +: 32] != 2)
+            $fatal(1, "reused frame generation did not advance");
+        acknowledge(32'h7, 2'b00);
+
         // Interrupted staging must not change live state.
         write64(64'h100, 64'hdead_beef, 8'h0f, 1'b1, 2'b00);
         read64(64'h010, 2'b00, value);
@@ -515,7 +553,8 @@ module tb;
         command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
         command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
         command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
-        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = 32'h10002;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] =
+            QSHELL_SCHEMA_PAULI_FRAME_XOR;
         command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = 32'h5;
         command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'h7;
         command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'h8;
@@ -550,6 +589,16 @@ module tb;
         if (!value[2])
             $fatal(1, "mismatched acknowledgement released response");
         acknowledge(32'h11, 2'b00);
+
+        initialize_command(16'd57, 32'h60, QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        command[128 +: 32] = 32'h10;
+        command[160 +: 32] = 2;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_KEY_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 6)
+            $fatal(1, "active route did not protect resident frame release");
+        acknowledge(32'h60, 2'b00);
 
         initialize_command(16'd41, 32'h39, QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES);
         command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] =
@@ -664,6 +713,18 @@ module tb;
         send_routed_record(32'd5, 32'd4, QSHELL_FLAG_END_OF_ROUND,
                            32'h30, 32'd7);
         send_valid_correction(32'd5, 32'd7);
+        initialize_command(16'd55, 32'h62, QSHELL_FRAME_WORD_REQUEST_BYTES);
+        command[128 + QSHELL_FRAME_WORD_REQUEST_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_FRAME_WORD_REQUEST_FRAME_GENERATION_LSB +: 32] = 2;
+        command[128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16] = 0;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_WORD_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_FRAME_WORD_X_VALUE_LSB +: 64] != 5 ||
+            response[128 + QSHELL_FRAME_WORD_Z_VALUE_LSB +: 64] != 10)
+            $fatal(1, "routed correction did not commit resident frame");
+        acknowledge(32'h62, 2'b00);
+
         initialize_command(16'd4, 32'h1d, QSHELL_READ_ROUTE_BYTES);
         command[128 +: 32] = 32'hcafe;
         stage_command(command);
@@ -1296,6 +1357,15 @@ module tb;
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)
             $fatal(1, "reset did not clear staged command state");
+
+        initialize_command(16'd54, 32'h61, QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        command[128 +: 32] = 32'h10;
+        stage_command(command);
+        submit_command(16 + QSHELL_FRAME_CONTEXT_ID_KEY_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 5)
+            $fatal(1, "epoch reset did not scrub frame binding");
+        acknowledge(32'h61, 2'b00);
 
         initialize_command(16'd35, 32'h26, 16'd0);
         stage_command(command);

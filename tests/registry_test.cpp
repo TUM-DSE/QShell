@@ -1,0 +1,256 @@
+#include "qshell/registry.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace {
+
+using namespace qshell::os;
+
+decoder_contract artifact(std::string identity, std::string decoder_class,
+                          std::string quality) {
+  decoder_contract value;
+  value.artifact_id = std::move(identity);
+  value.shell_compatibility_id = "shell";
+  value.service_name = "fixture";
+  value.service_family = "fixture";
+  value.quality_class = std::move(quality);
+  value.code_family = "surface";
+  value.problem_sizes = {3};
+  value.decoder_class = std::move(decoder_class);
+  value.targets = {"u280"};
+  value.slot_classes = {"small"};
+  value.resources = {10, 10, 0, 0, 0};
+  value.syndrome = {0x10001, "syndrome", 64, true};
+  value.correction = {0x30001, "correction", 64, true};
+  value.contexts = {context_kind::single, 1, true};
+  value.queue = {queue_kind::exclusive, 1, 1, "none", {}};
+  value.timing = {true, 250000000, 100, 50000000, 0, "worst_case"};
+  return value;
+}
+
+fleet_snapshot fleet(bool include_fallback = false) {
+  fleet_snapshot value;
+  value.shell = {"fpga-0", "u280", "shell", true, 250000000, 3, 5, 4, 8, 65};
+  value.endpoints = {
+      {10, true, false, true, 20, {0x10001}, {}},
+      {11, false, true, true, 10, {}, {0x30001}},
+  };
+  value.artifacts = {artifact("primary-artifact", "mwpm", "exact")};
+  if (include_fallback) {
+    value.artifacts.push_back(
+        artifact("fallback-artifact", "union-find", "bounded"));
+  }
+  slot_state primary_slot;
+  primary_slot.slot_id = "slot-a";
+  primary_slot.fpga_id = "fpga-0";
+  primary_slot.slot_class = "small";
+  primary_slot.service_endpoint_id = 100;
+  primary_slot.capacity = {100, 100, 10, 10, 10};
+  value.slots.push_back(primary_slot);
+  if (include_fallback) {
+    auto fallback_slot = primary_slot;
+    fallback_slot.slot_id = "slot-b";
+    fallback_slot.service_endpoint_id = 101;
+    value.slots.push_back(fallback_slot);
+  }
+  return value;
+}
+
+decoder_request request(bool require_fallback = false) {
+  decoder_request value;
+  value.context_id = 0x44;
+  value.code_family = "surface";
+  value.problem_size = 3;
+  value.decoder_class = "mwpm";
+  value.quality_classes = {"exact"};
+  value.syndrome_schema_id = 0x10001;
+  value.correction_schema_id = 0x30001;
+  value.maximum_syndrome_payload_bytes = 64;
+  value.maximum_correction_payload_bytes = 64;
+  value.source_endpoint_id = 10;
+  value.correction_endpoint_id = 11;
+  value.deadline_ns = 1000;
+  value.queue_limit_records = 1;
+  value.fallback.required = require_fallback;
+  if (require_fallback) {
+    value.fallback.decoder_classes = {"union-find"};
+    value.fallback.quality_classes = {"bounded"};
+  }
+  return value;
+}
+
+loaded_service_state loaded(const service_plan &plan, std::string service_id,
+                            std::uint32_t generation) {
+  loaded_service_state service;
+  service.service_id = std::move(service_id);
+  service.artifact_id = plan.artifact_id;
+  service.slot_id = plan.slot_id;
+  service.endpoint_id = plan.endpoint_id;
+  service.generation = generation;
+  service.health = service_health::healthy;
+  service.scheduler = plan.scheduler;
+  return service;
+}
+
+template <typename Function>
+void expect_registry_error(Function function, registry_result expected) {
+  bool rejected = false;
+  try {
+    function();
+  } catch (const registry_error &error) {
+    rejected = true;
+    assert(error.result() == expected);
+  }
+  assert(rejected);
+}
+
+} // namespace
+
+int main() {
+  {
+    host_registry registry(fleet(), 0x1234);
+    const auto reservation = registry.reserve(request());
+    assert(reservation.hardware_capability_id == 1);
+    assert(reservation.plan.primary.kind == candidate_kind::cached_placement);
+    expect_registry_error([&] { registry.reserve(request()); },
+                          registry_result::busy);
+
+    auto service = loaded(reservation.plan.primary, "service-primary", 7);
+    registry.register_loaded_service(service);
+    expect_registry_error(
+        [&] {
+          auto unrelated = service;
+          unrelated.service_id = "unrelated";
+          unrelated.endpoint_id = 101;
+          unrelated.slot_id = "other";
+          registry.register_loaded_service(unrelated);
+        },
+        registry_result::conflict);
+
+    const auto handle =
+        registry.commit(reservation.handle, "service-primary", std::nullopt);
+    const auto view = registry.lookup(handle);
+    assert(view.hardware_capability_id == 1);
+    assert(view.context_id == 0x44);
+    assert(view.request.source_endpoint_id == 10);
+    assert(view.request.correction_endpoint_id == 11);
+    assert(view.request.syndrome_schema_id == 0x10001);
+    assert(view.request.correction_schema_id == 0x30001);
+    assert(view.request.deadline_ns == 1000);
+    assert(view.request.initial_round_id == 0);
+    assert(view.request.initial_route_version == 1);
+    assert(view.plan.route_output_window_rounds == 0);
+    assert(view.primary_service_id == "service-primary");
+    assert(!view.fallback_service_id.has_value());
+    assert(view.plan.primary.service_generation == 7);
+
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].admitted_routes.size() == 1);
+    assert(state.services[0].admitted_routes[0].hardware_capability_id == 1);
+    expect_registry_error(
+        [&] { registry.remove_loaded_service("service-primary", 7); },
+        registry_result::conflict);
+    expect_registry_error(
+        [&] {
+          registry.update_service_state("service-primary", 7,
+                                        service_health::healthy, 8);
+        },
+        registry_result::conflict);
+
+    host_registry foreign_registry(fleet(), 0x5678);
+    expect_registry_error([&] { foreign_registry.lookup(handle); },
+                          registry_result::not_found);
+
+    registry.release(handle);
+    expect_registry_error([&] { registry.lookup(handle); },
+                          registry_result::not_found);
+    registry.update_service_state("service-primary", 7, service_health::healthy,
+                                  8);
+    expect_registry_error(
+        [&] { registry.remove_loaded_service("service-primary", 7); },
+        registry_result::stale_generation);
+    registry.remove_loaded_service("service-primary", 8);
+    assert(!registry.snapshot().slots[0].loaded_service_id.has_value());
+
+    const auto reused = registry.reserve(request());
+    assert(reused.hardware_capability_id == 1);
+    registry.cancel(reused.handle);
+    expect_registry_error([&] { registry.cancel(reused.handle); },
+                          registry_result::not_found);
+  }
+
+  {
+    host_registry registry(fleet(true), 0x9abc);
+    const auto reservation = registry.reserve(request(true));
+    assert(reservation.plan.fallback.has_value());
+    assert(reservation.plan.primary.slot_id !=
+           reservation.plan.fallback->slot_id);
+    registry.register_loaded_service(
+        loaded(reservation.plan.primary, "service-primary", 3));
+    registry.register_loaded_service(
+        loaded(*reservation.plan.fallback, "service-fallback", 5));
+    const auto handle = registry.commit(reservation.handle, "service-primary",
+                                        "service-fallback");
+    const auto view = registry.lookup(handle);
+    assert(view.fallback_service_id ==
+           std::optional<std::string>("service-fallback"));
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 2);
+    const auto primary = std::find_if(
+        state.services.begin(), state.services.end(), [](const auto &service) {
+          return service.service_id == "service-primary";
+        });
+    const auto fallback = std::find_if(
+        state.services.begin(), state.services.end(), [](const auto &service) {
+          return service.service_id == "service-fallback";
+        });
+    assert(primary != state.services.end() && fallback != state.services.end());
+    assert(primary->admitted_routes.size() == 1);
+    assert(fallback->fallback_reservations.size() == 1);
+    registry.release(handle);
+    const auto released = registry.snapshot();
+    const auto released_primary =
+        std::find_if(released.services.begin(), released.services.end(),
+                     [](const auto &service) {
+                       return service.service_id == "service-primary";
+                     });
+    const auto released_fallback =
+        std::find_if(released.services.begin(), released.services.end(),
+                     [](const auto &service) {
+                       return service.service_id == "service-fallback";
+                     });
+    assert(released_primary->admitted_routes.empty());
+    assert(released_fallback->fallback_reservations.empty());
+  }
+
+  {
+    host_registry registry(fleet(), 0x1111);
+    auto invalid_request = request();
+    invalid_request.correction_schema_id = 0xdead;
+    bool rejected = false;
+    try {
+      registry.reserve(invalid_request);
+    } catch (const admission_error &error) {
+      rejected = true;
+      assert(error.failure().reason ==
+             rejection_reason::endpoint_schema_mismatch);
+    }
+    assert(rejected);
+  }
+
+  {
+    auto invalid = fleet();
+    invalid.slots.push_back(invalid.slots.front());
+    expect_registry_error([&] { host_registry registry(invalid, 0x2222); },
+                          registry_result::invalid_state);
+    expect_registry_error([&] { host_registry registry(fleet(), 0); },
+                          registry_result::invalid_state);
+  }
+
+  return 0;
+}

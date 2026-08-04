@@ -207,6 +207,8 @@ struct decoder_request {
   std::uint32_t correction_endpoint_id = 0;
   std::uint64_t deadline_ns = 0;
   std::uint32_t queue_limit_records = 1;
+  std::uint32_t initial_round_id = 0;
+  std::uint32_t initial_route_version = 1;
   bool allow_time_sharing = false;
   fallback_request fallback;
 };
@@ -236,6 +238,7 @@ struct service_plan {
   std::string slot_id;
   std::uint32_t endpoint_id = 0;
   std::uint32_t service_generation = 0;
+  std::uint32_t output_window_rounds = 0;
   scheduler_policy_state scheduler;
   timing_composition timing;
 };
@@ -243,6 +246,7 @@ struct service_plan {
 struct admission_plan {
   service_plan primary;
   std::optional<service_plan> fallback;
+  std::uint32_t route_output_window_rounds = 0;
 };
 
 struct admission_failure {

@@ -466,16 +466,19 @@
               "$root/include/qshell/decoder_catalog.hpp" \
               "$root/include/qshell/host_os.hpp" \
               "$root/include/qshell/reference_model.hpp" \
+              "$root/include/qshell/registry.hpp" \
               "$root/src/abi.cpp" \
               "$root/src/control.cpp" \
               "$root/src/decoder_catalog.cpp" \
               "$root/src/host_os.cpp" \
               "$root/src/reference_model.cpp" \
+              "$root/src/registry.cpp" \
               "$root/tests/abi_test.cpp" \
               "$root/tests/control_test.cpp" \
               "$root/tests/decoder_catalog_test.cpp" \
               "$root/tests/host_os_test.cpp" \
-              "$root/tests/reference_model_test.cpp"
+              "$root/tests/reference_model_test.cpp" \
+              "$root/tests/registry_test.cpp"
           '';
         };
 
@@ -929,16 +932,19 @@
                   ./include/qshell/control.hpp
                   ./include/qshell/decoder_catalog.hpp
                   ./include/qshell/host_os.hpp
+                  ./include/qshell/registry.hpp
                   ./src/abi.cpp
                   ./src/control.cpp
                   ./src/decoder_catalog.cpp
                   ./src/host_os.cpp
                   ./src/reference_model.cpp
+                  ./src/registry.cpp
                   ./tests/abi_test.cpp
                   ./tests/control_test.cpp
                   ./tests/decoder_catalog_test.cpp
                   ./tests/host_os_test.cpp
                   ./tests/reference_model_test.cpp
+                  ./tests/registry_test.cpp
                 ];
               };
             }

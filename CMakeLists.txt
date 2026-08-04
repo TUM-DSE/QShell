@@ -36,6 +36,7 @@ add_library(qshell_host STATIC
   src/pauli_frame.cpp
   src/host_os.cpp
   src/decoder_catalog.cpp
+  src/registry.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -85,4 +86,8 @@ if(BUILD_TESTING)
     QSHELL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(qshell-decoder-catalog-test PRIVATE qshell_host)
   add_test(NAME qshell-decoder-catalog-test COMMAND qshell-decoder-catalog-test)
+
+  add_executable(qshell-registry-test tests/registry_test.cpp)
+  target_link_libraries(qshell-registry-test PRIVATE qshell_host)
+  add_test(NAME qshell-registry-test COMMAND qshell-registry-test)
 endif()

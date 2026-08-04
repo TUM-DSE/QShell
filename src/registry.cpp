@@ -1,0 +1,506 @@
+#include "qshell/registry.hpp"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+namespace qshell::os {
+namespace {
+
+bool scheduler_equal(const scheduler_policy_state &left,
+                     const scheduler_policy_state &right) {
+  return left.kind == right.kind &&
+         left.maximum_streams == right.maximum_streams &&
+         left.maximum_records_per_stream == right.maximum_records_per_stream &&
+         left.maximum_record_beats == right.maximum_record_beats &&
+         left.service_interval_cycles == right.service_interval_cycles;
+}
+
+bool service_plan_matches(const loaded_service_state &service,
+                          const service_plan &plan) {
+  return service.artifact_id == plan.artifact_id &&
+         service.slot_id == plan.slot_id &&
+         service.endpoint_id == plan.endpoint_id;
+}
+
+} // namespace
+
+admission_error::admission_error(admission_failure failure)
+    : std::runtime_error(
+          "admission rejected: " + std::string(to_string(failure.reason)) +
+          (failure.subject.empty() ? "" : ": " + failure.subject)),
+      failure_(std::move(failure)) {}
+
+registry_error::registry_error(registry_result result,
+                               const std::string &message)
+    : std::runtime_error(message), result_(result) {}
+
+host_registry::host_registry(fleet_snapshot initial_state,
+                             std::uint64_t registry_secret)
+    : state_(std::move(initial_state)), secret_(registry_secret),
+      registry_tag_(make_nonce(registry_secret, 0, 0)) {
+  validate_initial_state();
+}
+
+std::uint64_t host_registry::make_nonce(std::uint64_t secret,
+                                        std::uint64_t sequence,
+                                        std::uint32_t hardware_capability_id) {
+  std::uint64_t value =
+      secret ^ (sequence + 0x9e3779b97f4a7c15ull) ^ hardware_capability_id;
+  value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ull;
+  value = (value ^ (value >> 27)) * 0x94d049bb133111ebull;
+  value ^= value >> 31;
+  return value == 0 ? 1 : value;
+}
+
+void host_registry::validate_initial_state() const {
+  if (secret_ == 0 || state_.shell.fpga_id.empty() ||
+      state_.shell.maximum_route_capabilities == 0) {
+    throw registry_error(registry_result::invalid_state,
+                         "registry shell state or secret is invalid");
+  }
+
+  std::set<std::uint32_t> endpoint_ids;
+  for (const auto &endpoint : state_.endpoints) {
+    if (endpoint.endpoint_id == 0 ||
+        !endpoint_ids.insert(endpoint.endpoint_id).second) {
+      throw registry_error(registry_result::invalid_state,
+                           "endpoint identity is zero or duplicated");
+    }
+  }
+
+  std::set<std::string> artifact_ids;
+  for (const auto &artifact : state_.artifacts) {
+    if (artifact.artifact_id.empty() ||
+        !artifact_ids.insert(artifact.artifact_id).second) {
+      throw registry_error(registry_result::invalid_state,
+                           "artifact identity is empty or duplicated");
+    }
+  }
+
+  std::set<std::string> slot_ids;
+  std::set<std::uint32_t> slot_endpoints;
+  for (const auto &slot : state_.slots) {
+    if (slot.slot_id.empty() || slot.fpga_id != state_.shell.fpga_id ||
+        slot.service_endpoint_id == 0 ||
+        !slot_ids.insert(slot.slot_id).second ||
+        !slot_endpoints.insert(slot.service_endpoint_id).second) {
+      throw registry_error(registry_result::invalid_state,
+                           "slot identity or topology is invalid");
+    }
+  }
+
+  std::set<std::string> service_ids;
+  std::set<std::uint32_t> service_endpoints;
+  for (const auto &service : state_.services) {
+    if (service.service_id.empty() || service.generation == 0 ||
+        !service_ids.insert(service.service_id).second ||
+        !service_endpoints.insert(service.endpoint_id).second ||
+        !service.admitted_routes.empty() ||
+        !service.fallback_reservations.empty()) {
+      throw registry_error(
+          registry_result::invalid_state,
+          "loaded service identity or initial routes are invalid");
+    }
+    if (artifact_ids.count(service.artifact_id) == 0) {
+      throw registry_error(registry_result::invalid_state,
+                           "loaded service artifact is absent");
+    }
+    const auto slot = std::find_if(
+        state_.slots.begin(), state_.slots.end(), [&](const auto &candidate) {
+          return candidate.slot_id == service.slot_id;
+        });
+    if (slot == state_.slots.end() ||
+        slot->service_endpoint_id != service.endpoint_id ||
+        !slot->loaded_service_id.has_value() ||
+        *slot->loaded_service_id != service.service_id) {
+      throw registry_error(registry_result::invalid_state,
+                           "loaded service does not match its slot");
+    }
+  }
+
+  for (const auto &slot : state_.slots) {
+    if (slot.loaded_service_id.has_value() &&
+        service_ids.count(*slot.loaded_service_id) == 0) {
+      throw registry_error(registry_result::invalid_state,
+                           "slot references an absent loaded service");
+    }
+  }
+}
+
+fleet_snapshot host_registry::snapshot() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return state_;
+}
+
+loaded_service_state &
+host_registry::find_service(const std::string &service_id) {
+  const auto found = std::find_if(
+      state_.services.begin(), state_.services.end(),
+      [&](const auto &service) { return service.service_id == service_id; });
+  if (found == state_.services.end()) {
+    throw registry_error(registry_result::not_found,
+                         "loaded service was not found: " + service_id);
+  }
+  return *found;
+}
+
+const loaded_service_state &
+host_registry::find_service(const std::string &service_id) const {
+  const auto found = std::find_if(
+      state_.services.begin(), state_.services.end(),
+      [&](const auto &service) { return service.service_id == service_id; });
+  if (found == state_.services.end()) {
+    throw registry_error(registry_result::not_found,
+                         "loaded service was not found: " + service_id);
+  }
+  return *found;
+}
+
+const slot_state &host_registry::find_slot(const std::string &slot_id) const {
+  const auto found =
+      std::find_if(state_.slots.begin(), state_.slots.end(),
+                   [&](const auto &slot) { return slot.slot_id == slot_id; });
+  if (found == state_.slots.end()) {
+    throw registry_error(registry_result::not_found,
+                         "slot was not found: " + slot_id);
+  }
+  return *found;
+}
+
+void host_registry::register_loaded_service(loaded_service_state service) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (service.service_id.empty() || service.generation == 0 ||
+      service.endpoint_id == 0 || !service.admitted_routes.empty() ||
+      !service.fallback_reservations.empty()) {
+    throw registry_error(registry_result::invalid_state,
+                         "loaded service registration is invalid");
+  }
+  if (std::any_of(state_.services.begin(), state_.services.end(),
+                  [&](const auto &current) {
+                    return current.service_id == service.service_id ||
+                           current.endpoint_id == service.endpoint_id;
+                  })) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service identity is already in use");
+  }
+  if (std::none_of(state_.artifacts.begin(), state_.artifacts.end(),
+                   [&](const auto &artifact) {
+                     return artifact.artifact_id == service.artifact_id;
+                   })) {
+    throw registry_error(registry_result::not_found,
+                         "loaded service artifact is not registered");
+  }
+  auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
+                           [&](const auto &candidate) {
+                             return candidate.slot_id == service.slot_id;
+                           });
+  if (slot == state_.slots.end() || !slot->available ||
+      slot->loaded_service_id.has_value() ||
+      slot->service_endpoint_id != service.endpoint_id) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service slot is unavailable or incompatible");
+  }
+  if (pending_.has_value()) {
+    const auto matches_primary =
+        service_plan_matches(service, pending_->plan.primary);
+    const auto matches_fallback =
+        pending_->plan.fallback.has_value() &&
+        service_plan_matches(service, *pending_->plan.fallback);
+    if (!matches_primary && !matches_fallback) {
+      throw registry_error(registry_result::busy,
+                           "an unrelated service cannot load during admission");
+    }
+  }
+  state_.services.reserve(state_.services.size() + 1);
+  slot->loaded_service_id = service.service_id;
+  state_.services.push_back(std::move(service));
+  std::sort(state_.services.begin(), state_.services.end(),
+            [](const auto &left, const auto &right) {
+              return left.service_id < right.service_id;
+            });
+}
+
+void host_registry::update_service_state(const std::string &service_id,
+                                         std::uint32_t expected_generation,
+                                         service_health health,
+                                         std::uint32_t new_generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "service state cannot change during admission");
+  }
+  auto &service = find_service(service_id);
+  if (service.generation != expected_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "loaded service generation is stale");
+  }
+  if (new_generation == 0 || new_generation < service.generation) {
+    throw registry_error(registry_result::invalid_state,
+                         "new loaded service generation is invalid");
+  }
+  if (new_generation != service.generation &&
+      (!service.admitted_routes.empty() ||
+       !service.fallback_reservations.empty())) {
+    throw registry_error(registry_result::conflict,
+                         "generation cannot change while routes are published");
+  }
+  service.health = health;
+  service.generation = new_generation;
+}
+
+void host_registry::remove_loaded_service(const std::string &service_id,
+                                          std::uint32_t expected_generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "service cannot unload during admission");
+  }
+  auto service = std::find_if(state_.services.begin(), state_.services.end(),
+                              [&](const auto &candidate) {
+                                return candidate.service_id == service_id;
+                              });
+  if (service == state_.services.end()) {
+    throw registry_error(registry_result::not_found,
+                         "loaded service was not found: " + service_id);
+  }
+  if (service->generation != expected_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "loaded service generation is stale");
+  }
+  if (!service->admitted_routes.empty() ||
+      !service->fallback_reservations.empty()) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service still has route ownership");
+  }
+  auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
+                           [&](const auto &candidate) {
+                             return candidate.slot_id == service->slot_id;
+                           });
+  if (slot == state_.slots.end() || !slot->loaded_service_id.has_value() ||
+      *slot->loaded_service_id != service_id) {
+    throw registry_error(registry_result::invalid_state,
+                         "loaded service slot ownership is inconsistent");
+  }
+  slot->loaded_service_id.reset();
+  state_.services.erase(service);
+}
+
+admission_reservation host_registry::reserve(const decoder_request &request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "another admission is already reserved");
+  }
+  const auto planned = admission_planner().plan(state_, request);
+  if (!planned.accepted()) {
+    throw admission_error(planned.failure);
+  }
+
+  std::set<std::uint32_t> occupied;
+  for (const auto &route : routes_) {
+    occupied.insert(route.view.hardware_capability_id);
+  }
+  std::uint32_t hardware_capability_id = 0;
+  for (std::uint32_t candidate = 1;
+       candidate <= state_.shell.maximum_route_capabilities; ++candidate) {
+    if (occupied.count(candidate) == 0) {
+      hardware_capability_id = candidate;
+      break;
+    }
+  }
+  if (hardware_capability_id == 0) {
+    throw registry_error(registry_result::capacity_exhausted,
+                         "hardware route-capability table is full");
+  }
+
+  ++sequence_;
+  reservation_handle handle;
+  handle.registry_tag_ = registry_tag_;
+  handle.nonce_ = make_nonce(secret_, sequence_, hardware_capability_id);
+  pending_ =
+      pending_admission{handle, hardware_capability_id, request, *planned.plan};
+  return {handle, hardware_capability_id, *planned.plan};
+}
+
+void host_registry::validate_reservation(
+    const reservation_handle &reservation) const {
+  if (!pending_.has_value() || reservation.registry_tag_ != registry_tag_ ||
+      reservation.nonce_ == 0 ||
+      reservation.nonce_ != pending_->handle.nonce_) {
+    throw registry_error(registry_result::not_found,
+                         "admission reservation is absent or stale");
+  }
+}
+
+void host_registry::cancel(const reservation_handle &reservation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  validate_reservation(reservation);
+  pending_.reset();
+}
+
+void host_registry::validate_service_for_plan(
+    const loaded_service_state &service, const service_plan &plan) const {
+  if (!service_plan_matches(service, plan) || service.generation == 0 ||
+      service.health != service_health::healthy ||
+      !scheduler_equal(service.scheduler, plan.scheduler) ||
+      (!plan.service_id.empty() && service.service_id != plan.service_id) ||
+      (plan.service_generation != 0 &&
+       service.generation != plan.service_generation)) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service does not match the admitted plan");
+  }
+  const auto &slot = find_slot(service.slot_id);
+  if (!slot.loaded_service_id.has_value() ||
+      *slot.loaded_service_id != service.service_id) {
+    throw registry_error(registry_result::invalid_state,
+                         "loaded service is not published by its slot");
+  }
+}
+
+capability_handle
+host_registry::commit(const reservation_handle &reservation,
+                      const std::string &primary_service_id,
+                      const std::optional<std::string> &fallback_service_id) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  validate_reservation(reservation);
+  auto &primary = find_service(primary_service_id);
+  validate_service_for_plan(primary, pending_->plan.primary);
+
+  loaded_service_state *fallback = nullptr;
+  if (pending_->plan.fallback.has_value()) {
+    if (!fallback_service_id.has_value() ||
+        *fallback_service_id == primary_service_id) {
+      throw registry_error(
+          registry_result::conflict,
+          "admitted fallback service is absent or not distinct");
+    }
+    fallback = &find_service(*fallback_service_id);
+    validate_service_for_plan(*fallback, *pending_->plan.fallback);
+  } else if (fallback_service_id.has_value()) {
+    throw registry_error(registry_result::conflict,
+                         "unplanned fallback service was supplied");
+  }
+
+  const admitted_route_state route_state{
+      pending_->hardware_capability_id,
+      pending_->request.source_endpoint_id,
+      pending_->request.correction_endpoint_id,
+      pending_->request.deadline_ns,
+      pending_->request.queue_limit_records,
+  };
+
+  ++sequence_;
+  capability_handle handle;
+  handle.registry_tag_ = registry_tag_;
+  handle.hardware_capability_id_ = pending_->hardware_capability_id;
+  handle.nonce_ =
+      make_nonce(secret_, sequence_, pending_->hardware_capability_id);
+
+  auto published_plan = pending_->plan;
+  published_plan.primary.service_id = primary.service_id;
+  published_plan.primary.service_generation = primary.generation;
+  if (fallback != nullptr) {
+    published_plan.fallback->service_id = fallback->service_id;
+    published_plan.fallback->service_generation = fallback->generation;
+  }
+  route_capability_view view{
+      pending_->hardware_capability_id,
+      pending_->request.context_id,
+      pending_->request,
+      primary.service_id,
+      fallback == nullptr ? std::nullopt
+                          : std::optional<std::string>(fallback->service_id),
+      std::move(published_plan),
+  };
+  route_entry published{handle, std::move(view)};
+
+  primary.admitted_routes.reserve(primary.admitted_routes.size() + 1);
+  if (fallback != nullptr) {
+    fallback->fallback_reservations.reserve(
+        fallback->fallback_reservations.size() + 1);
+  }
+  routes_.reserve(routes_.size() + 1);
+  primary.admitted_routes.push_back(route_state);
+  if (fallback != nullptr) {
+    fallback->fallback_reservations.push_back(route_state);
+  }
+  routes_.push_back(std::move(published));
+  std::sort(routes_.begin(), routes_.end(),
+            [](const auto &left, const auto &right) {
+              return left.view.hardware_capability_id <
+                     right.view.hardware_capability_id;
+            });
+  pending_.reset();
+  return handle;
+}
+
+const host_registry::route_entry &
+host_registry::find_route(const capability_handle &handle) const {
+  if (handle.registry_tag_ != registry_tag_ || handle.nonce_ == 0 ||
+      handle.hardware_capability_id_ == 0) {
+    throw registry_error(registry_result::not_found,
+                         "route capability handle is foreign or invalid");
+  }
+  const auto found =
+      std::find_if(routes_.begin(), routes_.end(),
+                   [&](const auto &route) { return route.handle == handle; });
+  if (found == routes_.end()) {
+    throw registry_error(registry_result::not_found,
+                         "route capability handle is absent or stale");
+  }
+  return *found;
+}
+
+host_registry::route_entry &
+host_registry::find_route(const capability_handle &handle) {
+  return const_cast<route_entry &>(std::as_const(*this).find_route(handle));
+}
+
+route_capability_view
+host_registry::lookup(const capability_handle &handle) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return find_route(handle).view;
+}
+
+void host_registry::release(const capability_handle &handle) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "route cannot release during admission");
+  }
+  const auto &entry = find_route(handle);
+  const auto hardware_capability_id = entry.view.hardware_capability_id;
+  const auto primary_service_id = entry.view.primary_service_id;
+  const auto fallback_service_id = entry.view.fallback_service_id;
+
+  auto &primary = find_service(primary_service_id);
+  loaded_service_state *fallback = nullptr;
+  if (fallback_service_id.has_value()) {
+    fallback = &find_service(*fallback_service_id);
+  }
+  primary.admitted_routes.erase(
+      std::remove_if(
+          primary.admitted_routes.begin(), primary.admitted_routes.end(),
+          [&](const auto &route) {
+            return route.hardware_capability_id == hardware_capability_id;
+          }),
+      primary.admitted_routes.end());
+  if (fallback != nullptr) {
+    fallback->fallback_reservations.erase(
+        std::remove_if(fallback->fallback_reservations.begin(),
+                       fallback->fallback_reservations.end(),
+                       [&](const auto &route) {
+                         return route.hardware_capability_id ==
+                                hardware_capability_id;
+                       }),
+        fallback->fallback_reservations.end());
+  }
+
+  routes_.erase(
+      std::remove_if(routes_.begin(), routes_.end(),
+                     [&](const auto &route) { return route.handle == handle; }),
+      routes_.end());
+}
+
+} // namespace qshell::os

@@ -434,6 +434,7 @@ bool evaluate_loaded(const fleet_snapshot &fleet,
   candidate.plan.slot_id = service.slot_id;
   candidate.plan.endpoint_id = service.endpoint_id;
   candidate.plan.service_generation = service.generation;
+  candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
   candidate.plan.scheduler = service.scheduler;
   candidate.stable_key = service.service_id;
   if (artifact.auxiliary.exclusive) {
@@ -520,6 +521,7 @@ bool evaluate_placement(const fleet_snapshot &fleet,
   candidate.plan.artifact_id = artifact.artifact_id;
   candidate.plan.slot_id = slot.slot_id;
   candidate.plan.endpoint_id = slot.service_endpoint_id;
+  candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
   candidate.plan.scheduler = scheduler;
   candidate.minimum_slack_ns = candidate.plan.timing.slack_ns;
   candidate.stable_key = artifact.artifact_id + "/" + slot.slot_id;
@@ -646,6 +648,7 @@ bool valid_request(const decoder_request &request) {
          request.source_endpoint_id != 0 &&
          request.correction_endpoint_id != 0 && request.deadline_ns != 0 &&
          request.queue_limit_records != 0 &&
+         request.initial_route_version != 0 &&
          (!request.fallback.required ||
           !request.fallback.decoder_classes.empty());
 }
@@ -782,7 +785,8 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
   }
 
   for (const auto &primary : primary_candidates) {
-    admission_plan accepted{primary.plan, std::nullopt};
+    admission_plan accepted{primary.plan, std::nullopt,
+                            primary.plan.output_window_rounds};
     if (!request.fallback.required) {
       return {accepted, {}};
     }
@@ -795,6 +799,9 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
                            primary.exclusive_auxiliary, fallback_failures);
     if (!fallback_candidates.empty()) {
       accepted.fallback = fallback_candidates.front().plan;
+      accepted.route_output_window_rounds =
+          std::max(accepted.route_output_window_rounds,
+                   accepted.fallback->output_window_rounds);
       return {accepted, {}};
     }
     primary_failures.record(fallback_failures.failure.reason,

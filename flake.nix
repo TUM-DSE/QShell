@@ -717,6 +717,30 @@
               touch "$out"
             '';
 
+        pauliFrameStoreSystemVerilogCheck =
+          pkgs.runCommand "qshell-pauli-frame-store-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                  ./hw/tests/qshell_pauli_frame_store_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/tests/qshell_pauli_frame_store_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         serviceLifecycleSystemVerilogCheck =
           pkgs.runCommand "qshell-service-lifecycle-systemverilog-check"
             {
@@ -993,6 +1017,7 @@
           qshell-correction-validator = correctionSystemVerilogCheck;
           qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
           qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
+          qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
           qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
           qshell-slot-routing = slotRoutingSystemVerilogCheck;
         }

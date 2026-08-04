@@ -1,0 +1,130 @@
+`timescale 1ns / 1ps
+
+module tb;
+    logic aclk = 0;
+    logic aresetn = 0;
+    logic flush = 0;
+    always #5 aclk = ~aclk;
+
+    logic mgmt_valid, mgmt_ready;
+    logic [2:0] mgmt_op, mgmt_result;
+    logic [31:0] mgmt_context_id, mgmt_frame_generation;
+    logic [15:0] mgmt_qubit_count, mgmt_word_index;
+    logic release_permitted = 1;
+    logic mgmt_response_valid;
+    logic mgmt_response_ready = 1;
+    logic [15:0] mgmt_physical_slot, mgmt_read_qubit_count;
+    logic [31:0] mgmt_read_generation;
+    logic [63:0] mgmt_read_x, mgmt_read_z;
+    logic [511:0] s_tdata, m_tdata;
+    logic [63:0] s_tkeep, m_tkeep;
+    logic s_tlast, s_tvalid, s_tready;
+    logic m_tlast, m_tvalid, m_tready;
+    logic error_valid;
+    logic error_ready = 1;
+    logic [15:0] error_code;
+    logic [31:0] error_context_id;
+    logic [63:0] committed_records, rejected_records;
+    logic idle;
+
+    qshell_pauli_frame_commit dut (.*);
+
+    task automatic manage(input logic [2:0] op, input logic [31:0] ctx,
+                          input logic [31:0] generation,
+                          input logic [15:0] qubits,
+                          input logic [15:0] word,
+                          input logic [2:0] expected);
+        @(negedge aclk);
+        mgmt_op = op; mgmt_context_id = ctx;
+        mgmt_frame_generation = generation; mgmt_qubit_count = qubits;
+        mgmt_word_index = word; mgmt_valid = 1;
+        do @(posedge aclk); while (!mgmt_ready);
+        @(negedge aclk); mgmt_valid = 0;
+        if (!mgmt_response_valid || mgmt_result != expected)
+            $fatal(1, "management mismatch");
+        @(posedge aclk);
+    endtask
+
+    task automatic send_beat(input logic [511:0] data,
+                             input logic [63:0] keep, input logic last);
+        @(negedge aclk);
+        s_tdata = data; s_tkeep = keep; s_tlast = last; s_tvalid = 1;
+        do @(posedge aclk); while (!s_tready);
+        @(negedge aclk); s_tvalid = 0;
+    endtask
+
+    task automatic send_update(input logic [31:0] generation,
+                               input logic malformed_reserved);
+        logic [1151:0] payload;
+        logic [511:0] first;
+        begin
+            payload = '0;
+            payload[0 +: 32] = generation;
+            payload[32 +: 16] = 2;
+            payload[48 +: 16] = malformed_reserved ? 1 : 0;
+            payload[64 +: 32] = 0;
+            payload[96 +: 64] = 64'h5;
+            payload[160 +: 64] = 64'ha;
+            payload[224 +: 32] = 2;
+            payload[256 +: 64] = 64'h2;
+            payload[320 +: 64] = 64'h1;
+            first = '0;
+            first[96 +: 32] = 48;
+            first[128 +: 32] = 32'h44;
+            first[192 +: 32] = 32'h00030001;
+            first[384 +: 128] = payload[0 +: 128];
+            send_beat(first, 64'hffffffffffffffff, 0);
+            send_beat(payload[128 +: 512], 64'h00000000ffffffff, 1);
+        end
+    endtask
+
+    initial begin
+        #5000;
+        $fatal(1, "timeout state=%0d store_result=%0d error=%0d", dut.state,
+               dut.store_update_result, error_valid);
+    end
+
+    initial begin
+        mgmt_valid = 0; mgmt_op = 0; mgmt_context_id = 0;
+        mgmt_frame_generation = 0; mgmt_qubit_count = 0; mgmt_word_index = 0;
+        s_tdata = 0; s_tkeep = 0; s_tlast = 0; s_tvalid = 0; m_tready = 0;
+        repeat (3) @(posedge aclk); aresetn = 1;
+
+        manage(0, 32'h44, 0, 130, 0, 0);
+        send_update(1, 0);
+        wait (m_tvalid);
+        repeat (3) begin
+            logic [511:0] held;
+            held = m_tdata;
+            @(posedge aclk);
+            if (!m_tvalid || m_tdata != held)
+                $fatal(1, "applied record changed under backpressure");
+        end
+        m_tready = 1;
+        wait (m_tvalid && m_tlast);
+        @(posedge aclk);
+        @(negedge aclk); m_tready = 0;
+        manage(2, 32'h44, 1, 0, 0, 0);
+        if (mgmt_read_x != 5 || mgmt_read_z != 10)
+            $fatal(1, "committed frame mismatch");
+        manage(2, 32'h44, 1, 0, 2, 0);
+        if (mgmt_read_x != 2 || mgmt_read_z != 1)
+            $fatal(1, "committed final word mismatch");
+
+        send_update(1, 1);
+        wait (error_valid);
+        @(posedge aclk);
+        manage(2, 32'h44, 1, 0, 0, 0);
+        if (mgmt_read_x != 5 || committed_records != 1 || rejected_records != 1)
+            $fatal(1, "malformed record changed state or counters");
+
+        // An unsupported schema remains a transparent validated-record path.
+        s_tdata = '0; s_tdata[192 +: 32] = 32'h00010002;
+        m_tready = 1;
+        send_beat(s_tdata, 64'hffffffffffffffff, 1);
+        @(negedge aclk); m_tready = 0;
+
+        $display("QSHELL_PAULI_FRAME_COMMIT_PASS");
+        $finish;
+    end
+endmodule

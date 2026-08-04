@@ -1,0 +1,301 @@
+`timescale 1ns / 1ps
+
+module qshell_pauli_frame_commit #(
+    parameter int MAX_RECORD_BEATS = 3
+) (
+    input logic aclk,
+    input logic aresetn,
+    input logic flush,
+
+    input logic mgmt_valid,
+    output logic mgmt_ready,
+    input logic [2:0] mgmt_op,
+    input logic [31:0] mgmt_context_id,
+    input logic [31:0] mgmt_frame_generation,
+    input logic [15:0] mgmt_qubit_count,
+    input logic [15:0] mgmt_word_index,
+    input logic release_permitted,
+    output logic mgmt_response_valid,
+    input logic mgmt_response_ready,
+    output logic [2:0] mgmt_result,
+    output logic [15:0] mgmt_physical_slot,
+    output logic [15:0] mgmt_read_qubit_count,
+    output logic [31:0] mgmt_read_generation,
+    output logic [63:0] mgmt_read_x,
+    output logic [63:0] mgmt_read_z,
+
+    input logic [511:0] s_tdata,
+    input logic [63:0] s_tkeep,
+    input logic s_tlast,
+    input logic s_tvalid,
+    output logic s_tready,
+    output logic [511:0] m_tdata,
+    output logic [63:0] m_tkeep,
+    output logic m_tlast,
+    output logic m_tvalid,
+    input logic m_tready,
+
+    output logic error_valid,
+    input logic error_ready,
+    output logic [15:0] error_code,
+    output logic [31:0] error_context_id,
+    output logic [63:0] committed_records,
+    output logic [63:0] rejected_records,
+    output logic idle
+);
+    `include "qshell_abi_generated.svh"
+
+    localparam int BEAT_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
+    typedef enum logic [2:0] {
+        ST_IDLE, ST_BYPASS, ST_CAPTURE, ST_VALIDATE,
+        ST_UPDATE, ST_WAIT, ST_OUTPUT, ST_ERROR
+    } state_t;
+    state_t state;
+
+    logic [511:0] beat_data[MAX_RECORD_BEATS];
+    logic [63:0] beat_keep[MAX_RECORD_BEATS];
+    logic beat_last[MAX_RECORD_BEATS];
+    logic [BEAT_W-1:0] capture_index;
+    logic [BEAT_W-1:0] output_index;
+    logic [31:0] record_context_id;
+    logic [31:0] expected_payload_bytes;
+    logic [1151:0] payload_data;
+
+    logic store_update_valid;
+    logic store_update_ready;
+    logic store_update_response_valid;
+    logic [2:0] store_update_result;
+    logic [15:0] store_update_slot;
+    logic [2:0] parsed_entry_count;
+    logic [127:0] parsed_word_indices;
+    logic [255:0] parsed_x_masks;
+    logic [255:0] parsed_z_masks;
+    logic payload_valid;
+    logic store_idle;
+    logic [63:0] store_committed_records;
+    logic [63:0] store_rejected_records;
+    logic [63:0] adapter_rejected_records;
+
+    function automatic logic [63:0] saturating_add(
+        input logic [63:0] left,
+        input logic [63:0] right
+    );
+        saturating_add = right > (~left) ? 64'hffffffffffffffff : left + right;
+    endfunction
+
+    always_comb begin : parse_payload
+        logic [15:0] count;
+        count = payload_data[32 +: 16];
+        parsed_entry_count = count[2:0];
+        parsed_word_indices = '0;
+        parsed_x_masks = '0;
+        parsed_z_masks = '0;
+        payload_valid = expected_payload_bytes >= 28 &&
+                        expected_payload_bytes <= 88 &&
+                        count >= 1 && count <= 4 &&
+                        expected_payload_bytes == 8 + 20 * count &&
+                        payload_data[48 +: 16] == 0;
+        for (int entry = 0; entry < 4; entry++) begin
+            if (entry < count) begin
+                parsed_word_indices[entry*32 +: 32] =
+                    payload_data[(8 + entry*20)*8 +: 32];
+                parsed_x_masks[entry*64 +: 64] =
+                    payload_data[(12 + entry*20)*8 +: 64];
+                parsed_z_masks[entry*64 +: 64] =
+                    payload_data[(20 + entry*20)*8 +: 64];
+            end
+        end
+    end
+
+    qshell_pauli_frame_store inst_store (
+        .aclk(aclk), .aresetn(aresetn), .flush(flush),
+        .mgmt_valid(mgmt_valid), .mgmt_ready(mgmt_ready), .mgmt_op(mgmt_op),
+        .mgmt_context_id(mgmt_context_id),
+        .mgmt_frame_generation(mgmt_frame_generation),
+        .mgmt_qubit_count(mgmt_qubit_count), .mgmt_word_index(mgmt_word_index),
+        .release_permitted(release_permitted),
+        .mgmt_response_valid(mgmt_response_valid),
+        .mgmt_response_ready(mgmt_response_ready), .mgmt_result(mgmt_result),
+        .mgmt_physical_slot(mgmt_physical_slot),
+        .mgmt_read_qubit_count(mgmt_read_qubit_count),
+        .mgmt_read_generation(mgmt_read_generation),
+        .mgmt_read_x(mgmt_read_x), .mgmt_read_z(mgmt_read_z),
+        .update_valid(store_update_valid), .update_ready(store_update_ready),
+        .update_context_id(record_context_id),
+        .update_frame_generation(payload_data[0 +: 32]),
+        .update_entry_count(parsed_entry_count),
+        .update_word_indices(parsed_word_indices), .update_x_masks(parsed_x_masks),
+        .update_z_masks(parsed_z_masks),
+        .update_response_valid(store_update_response_valid),
+        .update_response_ready(state == ST_WAIT),
+        .update_result(store_update_result),
+        .update_physical_slot(store_update_slot),
+        .committed_records(store_committed_records),
+        .rejected_records(store_rejected_records), .idle(store_idle)
+    );
+
+    assign store_update_valid = state == ST_UPDATE;
+    assign committed_records = store_committed_records;
+    assign rejected_records = saturating_add(store_rejected_records,
+                                             adapter_rejected_records);
+    assign idle = state == ST_IDLE && store_idle && !error_valid;
+
+    always_comb begin
+        s_tready = 1'b0;
+        m_tdata = '0;
+        m_tkeep = '0;
+        m_tlast = 1'b0;
+        m_tvalid = 1'b0;
+        case (state)
+            ST_IDLE: begin
+                if (s_tdata[QSHELL_SCHEMA_ID_LSB +: 32] ==
+                    QSHELL_SCHEMA_PAULI_FRAME_XOR)
+                    s_tready = store_idle;
+                else begin
+                    s_tready = m_tready;
+                    m_tdata = s_tdata;
+                    m_tkeep = s_tkeep;
+                    m_tlast = s_tlast;
+                    m_tvalid = s_tvalid;
+                end
+            end
+            ST_BYPASS: begin
+                s_tready = m_tready;
+                m_tdata = s_tdata;
+                m_tkeep = s_tkeep;
+                m_tlast = s_tlast;
+                m_tvalid = s_tvalid;
+            end
+            ST_CAPTURE: s_tready = 1'b1;
+            ST_OUTPUT: begin
+                m_tdata = beat_data[output_index];
+                m_tkeep = beat_keep[output_index];
+                m_tlast = beat_last[output_index];
+                m_tvalid = 1'b1;
+            end
+            default: begin end
+        endcase
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            state <= ST_IDLE;
+            capture_index <= '0;
+            output_index <= '0;
+            record_context_id <= '0;
+            expected_payload_bytes <= '0;
+            payload_data <= '0;
+            error_valid <= 1'b0;
+            error_code <= '0;
+            error_context_id <= '0;
+            adapter_rejected_records <= '0;
+        end else if (flush) begin
+            state <= ST_IDLE;
+            error_valid <= 1'b0;
+            adapter_rejected_records <= '0;
+        end else begin
+            case (state)
+                ST_IDLE: begin
+                    if (s_tvalid && s_tready) begin
+                        if (s_tdata[QSHELL_SCHEMA_ID_LSB +: 32] !=
+                            QSHELL_SCHEMA_PAULI_FRAME_XOR) begin
+                            if (!s_tlast)
+                                state <= ST_BYPASS;
+                        end else begin
+                            beat_data[0] <= s_tdata;
+                            beat_keep[0] <= s_tkeep;
+                            beat_last[0] <= s_tlast;
+                            record_context_id <=
+                                s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
+                            error_context_id <=
+                                s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
+                            expected_payload_bytes <=
+                                s_tdata[QSHELL_PAYLOAD_BYTES_LSB +: 32];
+                            payload_data <= '0;
+                            payload_data[0 +: 128] <= s_tdata[384 +: 128];
+                            if (s_tlast) begin
+                                state <= ST_VALIDATE;
+                            end else begin
+                                capture_index <= 1;
+                                state <= ST_CAPTURE;
+                            end
+                        end
+                    end
+                end
+                ST_BYPASS: begin
+                    if (s_tvalid && s_tready && s_tlast)
+                        state <= ST_IDLE;
+                end
+                ST_CAPTURE: begin
+                    if (s_tvalid && s_tready) begin
+                        beat_data[capture_index] <= s_tdata;
+                        beat_keep[capture_index] <= s_tkeep;
+                        beat_last[capture_index] <= s_tlast;
+                        payload_data[128 + (32'(capture_index)-1)*512 +: 512] <= s_tdata;
+                        if (s_tlast) begin
+                            state <= ST_VALIDATE;
+                        end else if (32'(capture_index) == MAX_RECORD_BEATS-1) begin
+                            error_valid <= 1'b1;
+                            error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                            adapter_rejected_records <=
+                                &adapter_rejected_records ? adapter_rejected_records :
+                                adapter_rejected_records + 1'b1;
+                            state <= ST_ERROR;
+                        end else begin
+                            capture_index <= capture_index + 1'b1;
+                        end
+                    end
+                end
+                ST_VALIDATE: begin
+                    if (payload_valid) begin
+                        state <= ST_UPDATE;
+                    end else begin
+                        error_valid <= 1'b1;
+                        error_code <= QSHELL_ERROR_MALFORMED_RECORD;
+                        adapter_rejected_records <=
+                            &adapter_rejected_records ? adapter_rejected_records :
+                            adapter_rejected_records + 1'b1;
+                        state <= ST_ERROR;
+                    end
+                end
+                ST_UPDATE: begin
+                    if (store_update_valid && store_update_ready)
+                        state <= ST_WAIT;
+                end
+                ST_WAIT: begin
+                    if (store_update_response_valid) begin
+                        if (store_update_result == 0) begin
+                            output_index <= '0;
+                            state <= ST_OUTPUT;
+                        end else begin
+                            error_valid <= 1'b1;
+                            case (store_update_result)
+                                3'd2: error_code <= QSHELL_ERROR_CONTEXT_MISMATCH;
+                                3'd3: error_code <= QSHELL_ERROR_STALE_CORRECTION;
+                                3'd4: error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                                default: error_code <= QSHELL_ERROR_MALFORMED_RECORD;
+                            endcase
+                            state <= ST_ERROR;
+                        end
+                    end
+                end
+                ST_OUTPUT: begin
+                    if (m_tvalid && m_tready) begin
+                        if (beat_last[output_index]) begin
+                            state <= ST_IDLE;
+                        end else begin
+                            output_index <= output_index + 1'b1;
+                        end
+                    end
+                end
+                ST_ERROR: begin
+                    if (error_valid && error_ready) begin
+                        error_valid <= 1'b0;
+                        state <= ST_IDLE;
+                    end
+                end
+                default: state <= ST_IDLE;
+            endcase
+        end
+    end
+endmodule

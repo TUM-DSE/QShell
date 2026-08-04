@@ -122,6 +122,12 @@ int main() {
   static_assert(route_binding_offset::pending_reason == 17);
   static_assert(route_binding_offset::fallback_endpoint_id == 32);
   static_assert(route_binding_offset::last_commit_route_version == 40);
+  static_assert(route_change_reason_count == 7);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_datapath_route_change_reason) == 52);
+  static_assert(datapath_route_change_reason_request_bytes == 8);
+  static_assert(datapath_route_change_reason_bytes == 16);
+  static_assert(datapath_route_change_reason_offset::commits == 8);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

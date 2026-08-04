@@ -80,7 +80,8 @@ module qshell_route_dispatcher #(
     output logic [63:0]  route_installs,
     output logic [63:0]  route_commits,
     output logic [63:0]  route_removals,
-    output logic [63:0]  threshold_crossings
+    output logic [63:0]  threshold_crossings,
+    output logic [6:0][63:0] route_change_reason_commits
 );
     `include "qshell_abi_generated.svh"
 
@@ -351,6 +352,10 @@ module qshell_route_dispatcher #(
             route_pending_service_generation[index] <= '0;
             route_pending_reason[index] <= QSHELL_ROUTE_CHANGE_REASON_NONE;
             route_commits <= saturating_increment(route_commits);
+            if (reason > QSHELL_ROUTE_CHANGE_REASON_NONE &&
+                int'(reason) < QSHELL_ROUTE_CHANGE_REASON_COUNT)
+                route_change_reason_commits[reason] <=
+                    saturating_increment(route_change_reason_commits[reason]);
         end
     endtask
 
@@ -702,6 +707,7 @@ module qshell_route_dispatcher #(
             route_commits <= '0;
             route_removals <= '0;
             threshold_crossings <= '0;
+            route_change_reason_commits <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 telemetry_route_overflow_attempts[index] <= '0;
                 telemetry_dispatch_latency_samples[index] <= '0;
@@ -1344,6 +1350,7 @@ module qshell_route_dispatcher #(
                         route_commits <= '0;
                         route_removals <= '0;
                         threshold_crossings <= '0;
+                        route_change_reason_commits <= '0;
                         dispatch_latency_pending <= 1'b0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
                             telemetry_route_overflow_attempts[index] <= '0;

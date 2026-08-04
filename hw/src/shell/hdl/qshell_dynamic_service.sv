@@ -102,6 +102,7 @@ module qshell_dynamic_service (
     logic [63:0] route_commits;
     logic [63:0] route_removals;
     logic [63:0] threshold_crossings;
+    logic [6:0][63:0] route_change_reason_commits;
     logic correction_error_valid;
     logic [15:0] correction_error_code;
     logic [31:0] correction_error_capability;
@@ -202,6 +203,7 @@ module qshell_dynamic_service (
         .datapath_route_commits(route_commits),
         .datapath_route_removals(route_removals),
         .datapath_threshold_crossings(threshold_crossings),
+        .datapath_route_change_reason_commits(route_change_reason_commits),
         .datapath_route_capability_id(telemetry_route_capability_id),
         .datapath_route_occupancy(scheduler_route_occupancy),
         .datapath_route_high_water_occupancy(scheduler_route_high_water_occupancy),
@@ -316,7 +318,8 @@ module qshell_dynamic_service (
         .route_installs(route_installs),
         .route_commits(route_commits),
         .route_removals(route_removals),
-        .threshold_crossings(threshold_crossings)
+        .threshold_crossings(threshold_crossings),
+        .route_change_reason_commits(route_change_reason_commits)
     );
 
     assign scheduler_flush = reset_generation != scheduler_reset_generation;

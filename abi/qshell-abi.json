@@ -70,6 +70,7 @@
     "trigger_route_fallback": 49,
     "cancel_route_change": 50,
     "read_route_binding": 51,
+    "read_datapath_route_change_reason": 52,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -458,6 +459,23 @@
         {"name": "fallback_service_generation", "offset": 36, "bytes": 4, "kind": "u32"},
         {"name": "last_commit_route_version", "offset": 40, "bytes": 4, "kind": "u32"},
         {"name": "last_commit_endpoint_id", "offset": 44, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "datapath_route_change_reason_request": {
+      "bytes": 8,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "reason", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 5, "bytes": 3, "kind": "reserved"}
+      ]
+    },
+    "datapath_route_change_reason": {
+      "bytes": 16,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "reason", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 5, "bytes": 3, "kind": "reserved"},
+        {"name": "commits", "offset": 8, "bytes": 8, "kind": "u64"}
       ]
     },
     "reset_epoch_response": {

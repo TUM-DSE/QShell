@@ -168,7 +168,8 @@ module qshell_correction_model_top (
         .route_installs(),
         .route_commits(route_commits),
         .route_removals(),
-        .threshold_crossings()
+        .threshold_crossings(),
+        .route_change_reason_commits()
     );
 
     qshell_correction_router #(

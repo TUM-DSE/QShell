@@ -35,6 +35,7 @@ module qshell_control_target #(
     input logic [63:0] datapath_route_commits,
     input logic [63:0] datapath_route_removals,
     input logic [63:0] datapath_threshold_crossings,
+    input logic [6:0][63:0] datapath_route_change_reason_commits,
     input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_capability_id,
     input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_occupancy,
     input logic [ROUTE_SLOTS-1:0][31:0] datapath_route_high_water_occupancy,
@@ -210,6 +211,7 @@ module qshell_control_target #(
     logic [63:0] snapshot_route_removals;
     logic [63:0] snapshot_quiesce_changes;
     logic [63:0] snapshot_threshold_crossings;
+    logic [6:0][63:0] snapshot_route_change_reason_commits;
 
     logic aw_held;
     logic w_held;
@@ -489,6 +491,7 @@ module qshell_control_target #(
                         snapshot_route_removals <= '0;
                         snapshot_quiesce_changes <= '0;
                         snapshot_threshold_crossings <= '0;
+                        snapshot_route_change_reason_commits <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -519,6 +522,7 @@ module qshell_control_target #(
         logic [7:0] latency_metric;
         logic [7:0] telemetry_path;
         logic [15:0] rejection_code;
+        logic [7:0] route_change_reason;
         begin
             opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
             request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
@@ -532,6 +536,7 @@ module qshell_control_target #(
             latency_metric = '0;
             telemetry_path = '0;
             rejection_code = '0;
+            route_change_reason = '0;
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 if (service_state_valid[slot] &&
                     service_endpoint_id[slot] == command_buffer[128 +: 32])
@@ -912,6 +917,8 @@ module qshell_control_target #(
                             snapshot_quiesce_changes <= quiesce_changes;
                             snapshot_threshold_crossings <=
                                 datapath_threshold_crossings;
+                            snapshot_route_change_reason_commits <=
+                                datapath_route_change_reason_commits;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
                                 next_snapshot_generation;
                             response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
@@ -1451,6 +1458,46 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd52: begin // read_datapath_route_change_reason
+                        route_change_reason = command_buffer[
+                            128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 8];
+                        if (body_bytes !=
+                                QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_BYTES ||
+                            command_buffer[
+                                128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_RESERVED_LSB +: 24] != 0 ||
+                            route_change_reason ==
+                                QSHELL_ROUTE_CHANGE_REASON_NONE ||
+                            int'(route_change_reason) >=
+                                QSHELL_ROUTE_CHANGE_REASON_COUNT) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_INVALID_BODY, 16'd0,
+                                            '0, 1'b0);
+                        end else if (command_buffer[
+                                         128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
+                                     command_buffer[
+                                         128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
+                                         datapath_snapshot_generation) begin
+                            finish_response(opcode, request_id,
+                                            RESULT_CONFLICT, 16'd0,
+                                            '0, 1'b1);
+                        end else begin
+                            response_body[
+                                QSHELL_DATAPATH_ROUTE_CHANGE_REASON_SNAPSHOT_GENERATION_LSB +: 32] =
+                                datapath_snapshot_generation;
+                            response_body[
+                                QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REASON_LSB +: 8] =
+                                route_change_reason;
+                            response_body[
+                                QSHELL_DATAPATH_ROUTE_CHANGE_REASON_COMMITS_LSB +: 64] =
+                                snapshot_route_change_reason_commits[
+                                    route_change_reason];
+                            finish_response(
+                                opcode, request_id, RESULT_SUCCESS,
+                                QSHELL_DATAPATH_ROUTE_CHANGE_REASON_BYTES,
+                                response_body, 1'b1);
+                        end
+                    end
+
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -1660,6 +1707,7 @@ module qshell_control_target #(
             snapshot_route_removals <= '0;
             snapshot_quiesce_changes <= '0;
             snapshot_threshold_crossings <= '0;
+            snapshot_route_change_reason_commits <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;

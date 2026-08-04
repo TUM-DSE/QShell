@@ -18,6 +18,8 @@ module qshell_route_dispatcher_model_top (
     input  logic [31:0]  cfg_initial_route_version,
     input  logic [31:0]  cfg_output_window_rounds,
     input  logic [31:0]  cfg_queue_limit_records,
+    input  logic         cfg_threshold_enabled,
+    input  logic [63:0]  cfg_maximum_round_trip_cycles,
     output logic         cfg_response_valid,
     input  logic         cfg_response_ready,
     output logic [15:0]  cfg_result,
@@ -26,6 +28,20 @@ module qshell_route_dispatcher_model_top (
     input  logic         service_available,
     input  logic         service_quarantined,
     input  logic [31:0]  service_generation,
+    input  logic [31:0]  fallback_service_endpoint_id,
+    input  logic         fallback_service_available,
+    input  logic         fallback_service_quarantined,
+    input  logic [31:0]  fallback_service_generation,
+    input  logic         health_event_valid,
+    input  logic [31:0]  health_event_route_version,
+    input  logic [31:0]  health_event_service_generation,
+    input  logic [63:0]  health_event_latency,
+    output logic [31:0]  cfg_read_active_endpoint,
+    output logic [31:0]  cfg_read_active_version,
+    output logic         cfg_read_pending_valid,
+    output logic [7:0]   cfg_read_pending_reason,
+    output logic         cfg_read_fallback_valid,
+    output logic [7:0]   cfg_read_last_commit_reason,
     input  logic         quiesced,
 
     input  logic [511:0] s_tdata,
@@ -52,6 +68,19 @@ module qshell_route_dispatcher_model_top (
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
     logic [63:0] telemetry_cycle;
+    logic [1:0][31:0] service_endpoints;
+    logic [1:0] service_availability;
+    logic [1:0] service_quarantine;
+    logic [1:0][31:0] service_generations;
+
+    assign service_endpoints = {
+        fallback_service_endpoint_id, service_endpoint_id};
+    assign service_availability = {
+        fallback_service_available, service_available};
+    assign service_quarantine = {
+        fallback_service_quarantined, service_quarantined};
+    assign service_generations = {
+        fallback_service_generation, service_generation};
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -74,9 +103,18 @@ module qshell_route_dispatcher_model_top (
     assign route_config.initial_route_version = cfg_initial_route_version;
     assign route_config.output_window_rounds = cfg_output_window_rounds;
     assign route_config.queue_limit_records = cfg_queue_limit_records;
+    assign route_config.threshold_enabled = cfg_threshold_enabled;
+    assign route_config.maximum_round_trip_cycles =
+        cfg_maximum_round_trip_cycles;
     assign cfg_response_valid = route_config.response_valid;
     assign route_config.response_ready = cfg_response_ready;
     assign cfg_result = route_config.result;
+    assign cfg_read_active_endpoint = route_config.read_decoder_endpoint_id;
+    assign cfg_read_active_version = route_config.read_active_route_version;
+    assign cfg_read_pending_valid = route_config.read_pending_valid;
+    assign cfg_read_pending_reason = route_config.read_pending_reason;
+    assign cfg_read_fallback_valid = route_config.read_fallback_valid;
+    assign cfg_read_last_commit_reason = route_config.read_last_commit_reason;
     assign correction_ownership.query_valid = 1'b0;
     assign correction_ownership.query_capability_id = '0;
     assign correction_ownership.query_round_id = '0;
@@ -88,22 +126,23 @@ module qshell_route_dispatcher_model_top (
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
-        .MAX_RECORD_BEATS(4)
+        .MAX_RECORD_BEATS(4),
+        .SERVICE_SLOTS(2)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
         .route_config(route_config),
         .correction_ownership(correction_ownership),
-        .service_state_valid(1'b1),
-        .service_endpoint_id(service_endpoint_id),
-        .service_available(service_available),
-        .service_quarantined(service_quarantined),
-        .service_generation(service_generation),
-        .service_scheduler_configured(1'b1),
-        .service_scheduler_shared(1'b1),
-        .service_scheduler_max_streams(32'd4),
-        .service_scheduler_max_records(32'd8),
-        .service_scheduler_max_record_beats(32'd4),
+        .service_state_valid(2'b11),
+        .service_endpoint_id(service_endpoints),
+        .service_available(service_availability),
+        .service_quarantined(service_quarantine),
+        .service_generation(service_generations),
+        .service_scheduler_configured(2'b11),
+        .service_scheduler_shared(2'b11),
+        .service_scheduler_max_streams({32'd4, 32'd4}),
+        .service_scheduler_max_records({32'd8, 32'd8}),
+        .service_scheduler_max_record_beats({32'd4, 32'd4}),
         .route_occupancy('0),
         .scheduler_route_enabled(),
         .scheduler_route_queue_limit(),
@@ -114,11 +153,12 @@ module qshell_route_dispatcher_model_top (
         .telemetry_dispatch_latency_minimum(),
         .telemetry_dispatch_latency_maximum(),
         .telemetry_dispatch_latency_total(),
-        .round_trip_event_valid(1'b0),
-        .round_trip_event_route_slot('0),
-        .round_trip_event_route_version('0),
-        .round_trip_event_service_generation('0),
-        .round_trip_event_latency('0),
+        .round_trip_event_valid(health_event_valid),
+        .round_trip_event_route_slot(32'd0),
+        .round_trip_event_route_version(health_event_route_version),
+        .round_trip_event_service_generation(
+            health_event_service_generation),
+        .round_trip_event_latency(health_event_latency),
         .route_health_event_valid(),
         .route_health_event_route_version(),
         .route_health_event_service_generation(),
@@ -152,6 +192,7 @@ module qshell_route_dispatcher_model_top (
         .route_installs(),
         .route_commits(route_commits),
         .route_removals(),
-        .threshold_crossings()
+        .threshold_crossings(),
+        .route_change_reason_commits()
     );
 endmodule

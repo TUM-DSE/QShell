@@ -774,6 +774,20 @@ module tb;
             $fatal(1, "frozen route/control event snapshot mismatch");
         acknowledge(32'h42, 2'b00);
 
+        initialize_command(
+            16'd52, 32'h44,
+            QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 8] =
+            QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND;
+        stage_command(command);
+        submit_command(
+            16 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_COMMITS_LSB +: 64] != 1)
+            $fatal(1, "frozen route-change reason count mismatch");
+        acknowledge(32'h44, 2'b00);
+
         initialize_command(16'd36, 32'h29,
                            QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
         command[128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 32'd1;
@@ -1207,6 +1221,7 @@ module tb;
             dut.correction_rejection_reasons != '0 ||
             dut.route_installs != 0 || dut.route_commits != 0 ||
             dut.route_removals != 0 || dut.threshold_crossings != 0 ||
+            dut.route_change_reason_commits != '0 ||
             dut.inst_control_target.snapshot_route_health_event_valid != '0 ||
             dut.inst_control_target.snapshot_ingress_rejection_reasons != '0 ||
             dut.inst_control_target.snapshot_correction_rejection_reasons != '0 ||
@@ -1214,7 +1229,8 @@ module tb;
             dut.inst_control_target.snapshot_route_commits != 0 ||
             dut.inst_control_target.snapshot_route_removals != 0 ||
             dut.inst_control_target.snapshot_quiesce_changes != 0 ||
-            dut.inst_control_target.snapshot_threshold_crossings != 0)
+            dut.inst_control_target.snapshot_threshold_crossings != 0 ||
+            dut.inst_control_target.snapshot_route_change_reason_commits != '0)
             $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)

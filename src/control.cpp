@@ -799,6 +799,42 @@ datapath_control_event_snapshot control_client::read_datapath_control_events(
   };
 }
 
+datapath_route_change_reason_snapshot
+control_client::read_datapath_route_change_reason(
+    std::uint32_t snapshot_generation, abi::route_change_reason reason) {
+  const auto reason_value = static_cast<std::uint8_t>(reason);
+  if (reason == abi::route_change_reason::none ||
+      reason_value >= abi::route_change_reason_count) {
+    throw std::invalid_argument("invalid QShell route-change reason");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  request.push_back(reason_value);
+  request.insert(request.end(), 3, 0);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_route_change_reason, request);
+  if (body.size() != abi::datapath_route_change_reason_bytes ||
+      body[abi::datapath_route_change_reason_offset::reserved] != 0 ||
+      body[abi::datapath_route_change_reason_offset::reserved + 1] != 0 ||
+      body[abi::datapath_route_change_reason_offset::reserved + 2] != 0) {
+    throw abi::codec_error("QShell route-change reason snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_route_change_reason_offset::snapshot_generation);
+  const auto observed_reason =
+      body[abi::datapath_route_change_reason_offset::reason];
+  if (observed_generation != snapshot_generation ||
+      observed_reason != reason_value) {
+    throw abi::codec_error("QShell route-change reason snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      reason,
+      read_le<std::uint64_t>(body,
+                             abi::datapath_route_change_reason_offset::commits),
+  };
+}
+
 control_status control_client::status() {
   const auto body = execute(abi::control_opcode::get_control_status, {});
   if (body.size() != abi::control_status_bytes) {

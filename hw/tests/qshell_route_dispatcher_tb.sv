@@ -111,6 +111,7 @@ module tb;
     logic [63:0] route_commits;
     logic [63:0] route_removals;
     logic [63:0] threshold_crossings;
+    logic [6:0][63:0] route_change_reason_commits;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -585,6 +586,12 @@ module tb;
             reason_sum += ingress_rejection_reasons[code];
         if (reason_sum != ingress_rejected)
             $fatal(1, "ingress reason sum did not match rejected total");
+        reason_sum = 0;
+        for (int reason = 1;
+             reason < QSHELL_ROUTE_CHANGE_REASON_COUNT; reason++)
+            reason_sum += route_change_reason_commits[reason];
+        if (reason_sum != route_commits)
+            $fatal(1, "route-change reason sum did not match commit total");
         if (ingress_rejection_reasons[QSHELL_ERROR_ROUTE_DISABLED] == 0 ||
             ingress_rejection_reasons[
                 QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO] == 0)
@@ -622,6 +629,7 @@ module tb;
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
             route_commits != 64'd0 || route_installs != 64'd0 ||
             route_removals != 64'd0 || threshold_crossings != 64'd0 ||
+            route_change_reason_commits != '0 ||
             ingress_rejection_reasons != '0 ||
             telemetry_route_overflow_attempts != '0 ||
             telemetry_dispatch_latency_samples != '0 ||

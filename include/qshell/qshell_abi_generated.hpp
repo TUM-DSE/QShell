@@ -46,6 +46,7 @@ enum class control_opcode : std::uint16_t {
   trigger_route_fallback = 49,
   cancel_route_change = 50,
   read_route_binding = 51,
+  read_datapath_route_change_reason = 52,
   reset_epoch = 255,
 };
 
@@ -114,6 +115,7 @@ enum class error_code : std::uint16_t {
 };
 
 inline constexpr std::size_t error_code_count = 66;
+inline constexpr std::size_t route_change_reason_count = 7;
 
 inline constexpr std::uint16_t flag_end_of_round = 0x0001u;
 inline constexpr std::uint16_t flag_control_response = 0x0002u;
@@ -441,6 +443,21 @@ inline constexpr std::size_t fallback_service_generation = 36;
 inline constexpr std::size_t last_commit_route_version = 40;
 inline constexpr std::size_t last_commit_endpoint_id = 44;
 } // namespace route_binding_offset
+
+inline constexpr std::size_t datapath_route_change_reason_request_bytes = 8;
+namespace datapath_route_change_reason_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t reason = 4;
+inline constexpr std::size_t reserved = 5;
+} // namespace datapath_route_change_reason_request_offset
+
+inline constexpr std::size_t datapath_route_change_reason_bytes = 16;
+namespace datapath_route_change_reason_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t reason = 4;
+inline constexpr std::size_t reserved = 5;
+inline constexpr std::size_t commits = 8;
+} // namespace datapath_route_change_reason_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

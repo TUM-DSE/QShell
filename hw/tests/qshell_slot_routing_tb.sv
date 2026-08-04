@@ -291,6 +291,67 @@ module tb;
                              expect_accept);
     endtask
 
+    task automatic send_multibeat_eor_with_latency_trigger(
+        input int route_slot
+    );
+        logic [511:0] first;
+        int output_beats;
+        begin
+            first = record_header(QSHELL_CLASS_SYNDROME,
+                32'hd00d, 32'h13, 32'h23, 0,
+                32'h10001, 32'd0, 0);
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd17;
+            first[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 32'd1;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = first;
+            axis_host_in_shell[0].tkeep = 64'hffff_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b0;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+
+            force dut.inst_route_dispatcher.route_health_event_valid[
+                route_slot] = 1'b1;
+            force dut.inst_route_dispatcher.route_health_event_route_version[
+                route_slot] = 32'd7;
+            force dut.inst_route_dispatcher.route_health_event_service_generation[
+                route_slot] = dut.service_generation[0];
+
+            axis_host_in_user[0].tready = 1'b1;
+            axis_host_in_shell[0].tdata = 512'h5a;
+            axis_host_in_shell[0].tkeep = 64'h1;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            output_beats = 0;
+            while (output_beats != 2) begin
+                @(posedge aclk);
+                if (axis_host_in_user[0].tvalid &&
+                    axis_host_in_user[0].tready) begin
+                    if (output_beats == 0 &&
+                        (axis_host_in_user[0].tdata[
+                             QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                             32'h30 ||
+                         axis_host_in_user[0].tdata[
+                             QSHELL_ROUTE_VERSION_LSB +: 32] != 32'd7))
+                        $fatal(1, "multi-beat EOR changed owner prematurely");
+                    output_beats++;
+                end
+            end
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b0;
+            release dut.inst_route_dispatcher.route_health_event_valid[
+                route_slot];
+            release dut.inst_route_dispatcher.route_health_event_route_version[
+                route_slot];
+            release dut.inst_route_dispatcher.route_health_event_service_generation[
+                route_slot];
+        end
+    endtask
+
     task automatic send_correction(input int physical_slot,
                                    input logic [31:0] capability,
                                    input logic [31:0] context_id,
@@ -441,7 +502,17 @@ module tb;
         while (!dut.service_available[1]) @(posedge aclk);
         trigger_fallback(32'hbeef, 32'h28, 16'd6);
         install_fallback(32'hbeef, 32'h40, 32'h29);
+        force dut.inst_route_dispatcher.route_change_reason_commits[
+            QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK] =
+            64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.inst_route_dispatcher.route_change_reason_commits[
+            QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK];
         trigger_fallback(32'hbeef, 32'h1c, 16'd0);
+        if (dut.route_change_reason_commits[
+                QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK] !=
+                64'hffff_ffff_ffff_ffff)
+            $fatal(1, "route-change reason count did not saturate");
         if (dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h40 ||
             dut.inst_route_dispatcher.route_active_version[1] != 32'd8 ||
             dut.inst_route_dispatcher.route_fallback_valid[1] ||
@@ -500,22 +571,15 @@ module tb;
             @(posedge aclk);
             #1;
         end
-        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b1;
-        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
-            32'd7;
-        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
-            dut.service_generation[0];
-        while (!dut.inst_route_dispatcher.route_pending_valid[3])
-            @(posedge aclk);
-        send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
-                             32'd1, 1'b1, 0, 1'b1);
-        release dut.inst_route_dispatcher.route_health_event_valid[3];
-        release dut.inst_route_dispatcher.route_health_event_route_version[3];
-        release dut.inst_route_dispatcher.route_health_event_service_generation[3];
+        send_multibeat_eor_with_latency_trigger(3);
         if (dut.inst_route_dispatcher.route_active_version[3] != 32'd8 ||
             dut.inst_route_dispatcher.route_last_commit_reason[3] !=
-                QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD)
-            $fatal(1, "latency event did not trigger fallback");
+                QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD ||
+            dut.route_change_reason_commits[
+                QSHELL_ROUTE_CHANGE_REASON_SERVICE_UNAVAILABLE] != 1 ||
+            dut.route_change_reason_commits[
+                QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD] != 1)
+            $fatal(1, "automatic route-change reason accounting mismatch");
 
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");

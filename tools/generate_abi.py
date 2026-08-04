@@ -134,6 +134,10 @@ def generate_cpp_abi(spec):
         "inline constexpr std::size_t error_code_count = "
         f"{max(spec['error_codes'].values()) + 1};"
     )
+    lines.append(
+        "inline constexpr std::size_t route_change_reason_count = "
+        f"{max(spec['route_change_reasons'].values()) + 1};"
+    )
     lines.append("")
     for name, value in spec["flags"].items():
         lines.append(f"inline constexpr std::uint16_t flag_{name} = 0x{value:04x}u;")
@@ -218,6 +222,10 @@ def generate_sv_abi(spec):
     lines.append(
         "localparam int QSHELL_ERROR_CODE_COUNT = "
         f"{max(spec['error_codes'].values()) + 1};"
+    )
+    lines.append(
+        "localparam int QSHELL_ROUTE_CHANGE_REASON_COUNT = "
+        f"{max(spec['route_change_reasons'].values()) + 1};"
     )
     lines.append("")
     for layout_name, layout in spec["payload_layouts"].items():

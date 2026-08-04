@@ -21,6 +21,10 @@ using qshell::model::service_state;
 
 constexpr std::uint8_t cfg_install = 0;
 constexpr std::uint8_t cfg_stage = 1;
+constexpr std::uint8_t cfg_configure_threshold = 5;
+constexpr std::uint8_t cfg_install_fallback = 8;
+constexpr std::uint8_t cfg_trigger_fallback = 10;
+constexpr std::uint8_t cfg_read_binding = 12;
 
 class simulation {
 public:
@@ -53,6 +57,14 @@ public:
     top.service_available = 1;
     top.service_quarantined = 0;
     top.service_generation = 1;
+    top.fallback_service_endpoint_id = 0x31;
+    top.fallback_service_available = 1;
+    top.fallback_service_quarantined = 0;
+    top.fallback_service_generation = 1;
+    top.health_event_valid = 0;
+    top.health_event_route_version = 0;
+    top.health_event_service_generation = 0;
+    top.health_event_latency = 0;
     top.quiesced = 0;
     clear_config();
     for (int index = 0; index < 4; ++index) {
@@ -75,6 +87,8 @@ public:
     top.cfg_initial_route_version = 0;
     top.cfg_output_window_rounds = 0;
     top.cfg_queue_limit_records = 0;
+    top.cfg_threshold_enabled = 0;
+    top.cfg_maximum_round_trip_cycles = 0;
   }
 
   void configure_route(std::uint8_t operation, const route_install &route,
@@ -116,6 +130,30 @@ public:
     cycle();
     top.cfg_response_ready = 0;
     evaluate_low();
+  }
+
+  void configure_threshold(std::uint32_t capability) {
+    clear_config();
+    top.cfg_op = cfg_configure_threshold;
+    top.cfg_capability_id = capability;
+    top.cfg_threshold_enabled = 1;
+    top.cfg_maximum_round_trip_cycles = 1;
+    top.cfg_valid = 1;
+    evaluate_low();
+    while (!top.cfg_ready) {
+      cycle();
+    }
+    cycle();
+    top.cfg_valid = 0;
+    while (!top.cfg_response_valid) {
+      cycle();
+    }
+    if (top.cfg_result != 0) {
+      throw std::runtime_error("threshold configuration failed");
+    }
+    top.cfg_response_ready = 1;
+    cycle();
+    top.cfg_response_ready = 0;
   }
 
   void stage_route(std::uint32_t capability, std::uint32_t decoder) {
@@ -264,6 +302,99 @@ record make_record(const route_install &route, std::uint32_t round,
   return value;
 }
 
+void run_fallback_trials(simulation &sim, std::uint32_t &random_state) {
+  for (std::uint32_t trial = 0; trial < 64; ++trial) {
+    sim.reset();
+    reference_model model;
+    const service_state primary{0x30, 8, true, false, queue_policy::bounded,
+                                2,    4, 4};
+    const service_state fallback{0x31, 8, true, false, queue_policy::bounded,
+                                 2,    4, 4};
+    if (!model.add_service(primary) || !model.add_service(fallback)) {
+      throw std::runtime_error("failed to configure fallback services");
+    }
+    auto route =
+        make_route(0x300 + trial, 0x40 + trial, 0x80 + trial, trial * 4, 7);
+    if (!model.install_route(route)) {
+      throw std::runtime_error("failed to install fallback trial route");
+    }
+    sim.configure_route(cfg_install, route);
+    if (!model.install_fallback(route.capability_id, 0x31)) {
+      throw std::runtime_error("failed to install model fallback");
+    }
+    auto fallback_request = route;
+    fallback_request.decoder_endpoint_id = 0x31;
+    sim.configure_route(cfg_install_fallback, fallback_request);
+
+    const bool use_health_event = (random_state & 1u) != 0;
+    random_state = random_state * 1664525u + 1013904223u;
+    if (use_health_event) {
+      sim.configure_threshold(route.capability_id);
+    }
+    const std::uint32_t records = 1 + (random_state % 4u);
+    random_state = random_state * 1664525u + 1013904223u;
+    const std::uint32_t trigger_position = random_state % (records + 1);
+    random_state = random_state * 1664525u + 1013904223u;
+
+    auto trigger = [&] {
+      if (use_health_event) {
+        if (!model.report_latency_violation(route.capability_id)) {
+          throw std::runtime_error("model latency trigger failed");
+        }
+        sim.top.health_event_route_version = 7;
+        sim.top.health_event_service_generation = 1;
+        sim.top.health_event_latency = 2;
+        sim.top.health_event_valid = 1;
+        sim.cycle();
+        sim.cycle();
+        sim.top.health_event_valid = 0;
+      } else {
+        if (!model.trigger_fallback(route.capability_id)) {
+          throw std::runtime_error("model explicit trigger failed");
+        }
+        sim.configure_route(cfg_trigger_fallback, route);
+      }
+    };
+
+    for (std::uint32_t sequence = 0; sequence < records; ++sequence) {
+      if (trigger_position == sequence) {
+        trigger();
+      }
+      const auto input = make_record(route, route.initial_round_id, sequence,
+                                     sequence + 1 == records);
+      const auto expected = model.accept_syndrome(input);
+      sim.send_and_compare(input, expected, random_state);
+      if (!expected.accepted) {
+        throw std::runtime_error("fallback trial record was rejected");
+      }
+      if (!model
+               .schedule_next(expected.forwarded.header.destination_endpoint_id)
+               .has_value()) {
+        throw std::runtime_error("fallback trial record was not queued");
+      }
+    }
+    if (trigger_position == records) {
+      trigger();
+    }
+
+    sim.configure_route(cfg_read_binding, route);
+    const auto expected_reason =
+        use_health_event ? qshell::abi::route_change_reason::latency_threshold
+                         : qshell::abi::route_change_reason::explicit_fallback;
+    if (sim.top.cfg_read_active_endpoint !=
+            model.active_endpoint(route.capability_id).value_or(0) ||
+        sim.top.cfg_read_active_version !=
+            model.active_version(route.capability_id).value_or(0) ||
+        sim.top.cfg_read_pending_valid || sim.top.cfg_read_fallback_valid ||
+        sim.top.cfg_read_last_commit_reason !=
+            static_cast<std::uint8_t>(expected_reason) ||
+        sim.top.route_commits != model.statistics().route_commits) {
+      throw std::runtime_error(
+          "randomized fallback binding disagrees with reference model");
+    }
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -271,6 +402,8 @@ int main(int argc, char **argv) {
 
   try {
     simulation sim;
+    std::uint32_t random_state = 0x51e7c0deu;
+    run_fallback_trials(sim, random_state);
     sim.reset();
 
     reference_model model;
@@ -298,7 +431,6 @@ int main(int argc, char **argv) {
 
     std::array<std::uint32_t, 2> rounds{5, 9};
     std::array<std::uint32_t, 2> sequences{0, 0};
-    std::uint32_t random_state = 0x51e7c0deu;
     std::uint64_t accepted = 0;
     std::uint64_t rejected = 0;
 

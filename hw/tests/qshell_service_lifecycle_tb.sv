@@ -71,6 +71,7 @@ module tb;
         .datapath_route_commits(64'd0),
         .datapath_route_removals(64'd0),
         .datapath_threshold_crossings(64'd0),
+        .datapath_route_change_reason_commits('0),
         .datapath_route_capability_id('0),
         .datapath_route_occupancy('0),
         .datapath_route_high_water_occupancy('0),

@@ -821,6 +821,31 @@ private:
       }
       break;
     }
+    case opcode::read_datapath_route_change_reason: {
+      const auto generation = read_u32(
+          body, qshell::abi::datapath_route_change_reason_request_offset::
+                    snapshot_generation);
+      const auto reason = body
+          [qshell::abi::datapath_route_change_reason_request_offset::reason];
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        result.push_back(reason);
+        result.insert(result.end(), 3, 0);
+        append_u64(
+            result,
+            reason == static_cast<std::uint8_t>(
+                          qshell::abi::route_change_reason::explicit_fallback)
+                ? 1
+                : 0);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -1082,6 +1107,11 @@ int main() {
               control_events.quiesce_changes == 0 &&
               control_events.threshold_crossings == 4,
           "control-event snapshot decode mismatch");
+  const auto fallback_commits = client.read_datapath_route_change_reason(
+      datapath.snapshot_generation,
+      qshell::abi::route_change_reason::explicit_fallback);
+  require(fallback_commits.commits == 1,
+          "route-change reason snapshot decode mismatch");
   const auto health_event = client.read_route_health_event(
       datapath.snapshot_generation, 0, route.capability_id);
   require(health_event.valid && health_event.route_slot == 0 &&

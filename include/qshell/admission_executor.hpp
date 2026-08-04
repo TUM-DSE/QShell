@@ -11,20 +11,17 @@
 
 namespace qshell::os {
 
-struct resident_frame_binding {
-  std::uint32_t context_id = 0;
-  std::uint32_t frame_generation = 0;
-  std::uint16_t qubit_count = 0;
-};
-
 class qshell_driver {
 public:
   virtual ~qshell_driver() = default;
 
   virtual void load_image(const service_plan &plan) = 0;
+  virtual loaded_service_state
+  verify_loaded_service(const service_plan &plan) = 0;
   virtual loaded_service_state start_service(const service_plan &plan) = 0;
-  virtual void configure_scheduler(const loaded_service_state &service,
-                                   const scheduler_policy_state &scheduler) = 0;
+  virtual loaded_service_state
+  configure_scheduler(const loaded_service_state &service,
+                      const scheduler_policy_state &scheduler) = 0;
   virtual void stop_service(const loaded_service_state &service) = 0;
   virtual void unload_image(const service_plan &plan) = 0;
 
@@ -71,6 +68,7 @@ public:
       : registry_(registry), driver_(driver) {}
 
   capability_handle admit(const decoder_request &request);
+  void release(const capability_handle &handle);
 
 private:
   host_registry &registry_;

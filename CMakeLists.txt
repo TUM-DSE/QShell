@@ -38,6 +38,7 @@ add_library(qshell_host STATIC
   src/decoder_catalog.cpp
   src/registry.cpp
   src/admission_executor.cpp
+  src/control_plane_driver.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -95,4 +96,22 @@ if(BUILD_TESTING)
   add_executable(qshell-admission-executor-test tests/admission_executor_test.cpp)
   target_link_libraries(qshell-admission-executor-test PRIVATE qshell_host)
   add_test(NAME qshell-admission-executor-test COMMAND qshell-admission-executor-test)
+
+  add_executable(qshell-control-plane-driver-test tests/control_plane_driver_test.cpp)
+  target_link_libraries(qshell-control-plane-driver-test PRIVATE qshell_host)
+  add_test(NAME qshell-control-plane-driver-test COMMAND qshell-control-plane-driver-test)
+
+  foreach(test_target IN ITEMS
+      qshell-host-test
+      qshell-abi-test
+      qshell-control-test
+      qshell-reference-model-test
+      qshell-pauli-frame-test
+      qshell-host-os-test
+      qshell-decoder-catalog-test
+      qshell-registry-test
+      qshell-admission-executor-test
+      qshell-control-plane-driver-test)
+    target_compile_options(${test_target} PRIVATE -UNDEBUG)
+  endforeach()
 endif()

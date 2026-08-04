@@ -49,12 +49,14 @@ fleet_snapshot fleet() {
   };
   slot_state primary;
   primary.slot_id = "slot-a";
+  primary.physical_slot = 0;
   primary.fpga_id = "fpga-0";
   primary.slot_class = "small";
   primary.service_endpoint_id = 100;
   primary.capacity = {100, 100, 10, 10, 10};
   auto fallback = primary;
   fallback.slot_id = "slot-b";
+  fallback.physical_slot = 1;
   fallback.service_endpoint_id = 101;
   value.slots = {primary, fallback};
   return value;
@@ -102,12 +104,23 @@ public:
     images.insert(plan.slot_id);
   }
 
+  loaded_service_state
+  verify_loaded_service(const service_plan &plan) override {
+    forward("verify_loaded_service:" + plan.slot_id);
+    const auto service = services.find(plan.service_id);
+    if (service == services.end()) {
+      throw std::runtime_error("loaded service is absent");
+    }
+    return service->second;
+  }
+
   loaded_service_state start_service(const service_plan &plan) override {
     forward("start_service:" + plan.slot_id);
     loaded_service_state service;
     service.service_id = "service-" + plan.slot_id;
     service.artifact_id = plan.artifact_id;
     service.slot_id = plan.slot_id;
+    service.physical_slot = plan.physical_slot;
     service.endpoint_id = plan.endpoint_id;
     service.generation = plan.endpoint_id;
     service.health = return_unhealthy_service ? service_health::unavailable
@@ -117,9 +130,11 @@ public:
     return service;
   }
 
-  void configure_scheduler(const loaded_service_state &service,
-                           const scheduler_policy_state &) override {
+  loaded_service_state
+  configure_scheduler(const loaded_service_state &service,
+                      const scheduler_policy_state &) override {
     forward("configure_scheduler:" + service.slot_id);
+    return service;
   }
 
   void stop_service(const loaded_service_state &service) override {
@@ -247,7 +262,8 @@ int main() {
   {
     host_registry registry(fleet(), 0x2000);
     fake_driver driver;
-    const auto handle = admission_executor(registry, driver).admit(request());
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(request());
     const auto view = registry.lookup(handle);
     assert(view.hardware_capability_id == 1);
     assert(view.plan.route_output_window_rounds == 3);
@@ -264,6 +280,48 @@ int main() {
     assert(driver.fallback_endpoint == std::optional<std::uint32_t>(101));
     assert(driver.frame->qubit_count == 130);
     assert(driver.contexts.size() == 2);
+    assert(view.resident_frame.has_value() &&
+           view.resident_frame->frame_generation == 7);
+    executor.release(handle);
+    assert(!driver.route.has_value());
+    assert(!driver.fallback_endpoint.has_value());
+    assert(!driver.frame.has_value());
+    assert(driver.contexts.empty());
+    bool stale = false;
+    try {
+      (void)registry.lookup(handle);
+    } catch (const registry_error &) {
+      stale = true;
+    }
+    assert(stale);
+  }
+
+  {
+    const std::vector<std::string> release_failures = {
+        "remove_fallback", "remove_route", "release_context:slot-b",
+        "release_context:slot-a", "release_frame"};
+    for (const auto &failure : release_failures) {
+      host_registry registry(fleet(), 0x2400);
+      fake_driver driver;
+      admission_executor executor(registry, driver);
+      const auto handle = executor.admit(request());
+      driver.fail_rollback = failure;
+      bool rejected = false;
+      try {
+        executor.release(handle);
+      } catch (const transaction_error &error) {
+        rejected = true;
+        assert(error.recovery_required());
+        assert(!error.rollback_failures().empty());
+      }
+      assert(rejected);
+      assert(registry.recovery_required());
+      const auto state = registry.snapshot();
+      assert(std::all_of(state.services.begin(), state.services.end(),
+                         [](const auto &service) {
+                           return service.health == service_health::quarantined;
+                         }));
+    }
   }
 
   {
@@ -277,6 +335,7 @@ int main() {
     resident.service_id = "resident-primary";
     resident.artifact_id = planned.plan->primary.artifact_id;
     resident.slot_id = planned.plan->primary.slot_id;
+    resident.physical_slot = planned.plan->primary.physical_slot;
     resident.endpoint_id = planned.plan->primary.endpoint_id;
     resident.generation = 9;
     resident.health = service_health::healthy;

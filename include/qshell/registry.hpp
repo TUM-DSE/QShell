@@ -78,6 +78,7 @@ struct route_capability_view {
   decoder_request request;
   std::string primary_service_id;
   std::optional<std::string> fallback_service_id;
+  std::optional<resident_frame_binding> resident_frame;
   admission_plan plan;
 };
 
@@ -103,7 +104,8 @@ public:
   capability_handle
   commit(const reservation_handle &reservation,
          const std::string &primary_service_id,
-         const std::optional<std::string> &fallback_service_id);
+         const std::optional<std::string> &fallback_service_id,
+         std::optional<resident_frame_binding> resident_frame = std::nullopt);
 
   route_capability_view lookup(const capability_handle &handle) const;
   void release(const capability_handle &handle);

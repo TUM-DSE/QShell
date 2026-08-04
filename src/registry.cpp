@@ -20,6 +20,7 @@ bool service_plan_matches(const loaded_service_state &service,
                           const service_plan &plan) {
   return service.artifact_id == plan.artifact_id &&
          service.slot_id == plan.slot_id &&
+         service.physical_slot == plan.physical_slot &&
          service.endpoint_id == plan.endpoint_id;
 }
 
@@ -79,11 +80,13 @@ void host_registry::validate_initial_state() const {
   }
 
   std::set<std::string> slot_ids;
+  std::set<std::uint16_t> physical_slots;
   std::set<std::uint32_t> slot_endpoints;
   for (const auto &slot : state_.slots) {
     if (slot.slot_id.empty() || slot.fpga_id != state_.shell.fpga_id ||
         slot.service_endpoint_id == 0 ||
         !slot_ids.insert(slot.slot_id).second ||
+        !physical_slots.insert(slot.physical_slot).second ||
         !slot_endpoints.insert(slot.service_endpoint_id).second) {
       throw registry_error(registry_result::invalid_state,
                            "slot identity or topology is invalid");
@@ -111,6 +114,7 @@ void host_registry::validate_initial_state() const {
           return candidate.slot_id == service.slot_id;
         });
     if (slot == state_.slots.end() ||
+        slot->physical_slot != service.physical_slot ||
         slot->service_endpoint_id != service.endpoint_id ||
         !slot->loaded_service_id.has_value() ||
         *slot->loaded_service_id != service.service_id) {
@@ -196,6 +200,7 @@ void host_registry::register_loaded_service(loaded_service_state service) {
                              return candidate.slot_id == service.slot_id;
                            });
   if (slot == state_.slots.end() || !slot->available ||
+      slot->physical_slot != service.physical_slot ||
       slot->loaded_service_id.has_value() ||
       slot->service_endpoint_id != service.endpoint_id) {
     throw registry_error(registry_result::conflict,
@@ -372,7 +377,8 @@ void host_registry::validate_service_for_plan(
                          "loaded service does not match the admitted plan");
   }
   const auto &slot = find_slot(service.slot_id);
-  if (!slot.loaded_service_id.has_value() ||
+  if (slot.physical_slot != service.physical_slot ||
+      !slot.loaded_service_id.has_value() ||
       *slot.loaded_service_id != service.service_id) {
     throw registry_error(registry_result::invalid_state,
                          "loaded service is not published by its slot");
@@ -382,7 +388,8 @@ void host_registry::validate_service_for_plan(
 capability_handle
 host_registry::commit(const reservation_handle &reservation,
                       const std::string &primary_service_id,
-                      const std::optional<std::string> &fallback_service_id) {
+                      const std::optional<std::string> &fallback_service_id,
+                      std::optional<resident_frame_binding> resident_frame) {
   std::lock_guard<std::mutex> lock(mutex_);
   validate_reservation(reservation);
   auto &primary = find_service(primary_service_id);
@@ -432,6 +439,7 @@ host_registry::commit(const reservation_handle &reservation,
       primary.service_id,
       fallback == nullptr ? std::nullopt
                           : std::optional<std::string>(fallback->service_id),
+      std::move(resident_frame),
       std::move(published_plan),
   };
   route_entry published{handle, std::move(view)};

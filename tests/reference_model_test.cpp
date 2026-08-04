@@ -13,6 +13,7 @@ using qshell::abi::flag_end_of_round;
 using qshell::abi::record;
 using qshell::abi::record_class;
 using qshell::abi::route_change_reason;
+using qshell::model::failure;
 using qshell::model::queue_delay_cycles;
 using qshell::model::queue_policy;
 using qshell::model::reference_model;
@@ -64,10 +65,11 @@ record correction(std::uint32_t round, std::uint32_t version,
 
 route_install base_route(std::uint32_t initial_round = 10,
                          std::uint32_t initial_version = 7,
-                         std::uint32_t window = 1) {
-  return {0x1234,  7,       0x11,          0x101,           0x21,
-          0x10001, 0x10002, initial_round, initial_version, window,
-          8};
+                         std::uint32_t window = 1,
+                         std::uint32_t queue_limit = 8) {
+  return {0x1234,     7,       0x11,          0x101,           0x21,
+          0x10001,    0x10002, initial_round, initial_version, window,
+          queue_limit};
 }
 
 reference_model make_model(std::size_t queue_limit = 8,
@@ -77,8 +79,15 @@ reference_model make_model(std::size_t queue_limit = 8,
   reference_model model;
   assert(model.add_service(service_state{0x101, queue_limit, true, false}));
   assert(model.add_service(service_state{0x102, queue_limit, true, false}));
-  assert(
-      model.install_route(base_route(initial_round, initial_version, window)));
+  failure error;
+  if (!model.install_route(base_route(initial_round, initial_version, window,
+                                      static_cast<std::uint32_t>(queue_limit)),
+                           &error)) {
+    throw std::runtime_error("failed to install base route: code=" +
+                             std::to_string(static_cast<unsigned>(error.code)) +
+                             " observed=" + std::to_string(error.observed) +
+                             " expected=" + std::to_string(error.expected));
+  }
   return model;
 }
 
@@ -351,7 +360,7 @@ int main() {
     assert(model.add_service(service_state{0x101, 4, true, false}));
     assert(!model.install_route(route_install{}));
     assert(model.install_route(
-        base_route(10, std::numeric_limits<std::uint32_t>::max())));
+        base_route(10, std::numeric_limits<std::uint32_t>::max(), 1, 4)));
     assert(!model.stage_route(0x1234, 0x101));
     assert(model.accept_syndrome(syndrome(10, 0)).accepted);
     assert(!model.remove_route(0x1234));

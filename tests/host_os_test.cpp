@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -40,6 +41,7 @@ decoder_contract make_artifact(std::string id = "artifact-primary",
 slot_state make_slot(std::string id, std::uint32_t endpoint) {
   slot_state slot;
   slot.slot_id = std::move(id);
+  slot.physical_slot = static_cast<std::uint16_t>(endpoint - 100);
   slot.fpga_id = "fpga-0";
   slot.slot_class = "small";
   slot.service_endpoint_id = endpoint;
@@ -117,6 +119,60 @@ void expect_failure(const admission_result &result, rejection_reason reason) {
   assert(!result.accepted());
   assert(result.failure.reason == reason);
   assert(std::string(to_string(reason)) != "unknown");
+}
+
+std::vector<std::string> replay_admission_trace() {
+  admission_planner planner;
+  auto fleet = make_fleet();
+  std::vector<std::string> trace;
+  const auto record = [&](const admission_result &result,
+                          std::uint64_t deadline_ns) {
+    assert(result.accepted());
+    assert(result.plan->primary.timing.total_ns < deadline_ns);
+    trace.push_back(
+        std::to_string(static_cast<int>(result.plan->primary.kind)) + ":" +
+        result.plan->primary.slot_id + ":" +
+        std::to_string(result.plan->primary.timing.queue_ns));
+    if (result.plan->fallback.has_value()) {
+      assert(result.plan->fallback->timing.total_ns < deadline_ns);
+      trace.push_back("fallback:" + result.plan->fallback->slot_id);
+    }
+  };
+
+  auto request = make_request();
+  record(planner.plan(fleet, request), request.deadline_ns);
+
+  load_primary(fleet, queue_kind::bounded, false);
+  record(planner.plan(fleet, request), request.deadline_ns);
+
+  fleet.services[0].admitted_routes.push_back({1, 10, 11, 1000, 2});
+  request.context_id = 0x43;
+  request.allow_time_sharing = true;
+  request.deadline_ns = 300;
+  const auto shared = planner.plan(fleet, request);
+  assert(shared.accepted());
+  assert(shared.plan->primary.kind == candidate_kind::loaded_shared);
+  assert(shared.plan->primary.timing.queue_ns == 68);
+  record(shared, request.deadline_ns);
+
+  fleet.services[0].health = service_health::faulted;
+  request.context_id = 0x44;
+  request.deadline_ns = 1000;
+  const auto recovered = planner.plan(fleet, request);
+  assert(recovered.accepted());
+  assert(recovered.plan->primary.kind == candidate_kind::cached_placement);
+  assert(recovered.plan->primary.slot_id == "slot-b");
+  record(recovered, request.deadline_ns);
+
+  fleet = make_fleet();
+  fleet.artifacts.push_back(
+      make_artifact("artifact-fallback", "union-find", "bounded"));
+  request = make_request();
+  request.fallback.required = true;
+  request.fallback.decoder_classes = {"union-find"};
+  request.fallback.quality_classes = {"bounded"};
+  record(planner.plan(fleet, request), request.deadline_ns);
+  return trace;
 }
 
 } // namespace
@@ -377,6 +433,11 @@ int main() {
     expect_failure(planner.plan(fleet, request),
                    rejection_reason::auxiliary_unavailable);
   }
+
+  const auto first_replay = replay_admission_trace();
+  const auto second_replay = replay_admission_trace();
+  assert(first_replay == second_replay);
+  assert(first_replay.size() == 6);
 
   return 0;
 }

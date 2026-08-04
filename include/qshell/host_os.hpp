@@ -153,6 +153,7 @@ struct shell_state {
 
 struct slot_state {
   std::string slot_id;
+  std::uint16_t physical_slot = 0;
   std::string fpga_id;
   std::string slot_class;
   std::uint32_t service_endpoint_id = 0;
@@ -182,6 +183,7 @@ struct loaded_service_state {
   std::string service_id;
   std::string artifact_id;
   std::string slot_id;
+  std::uint16_t physical_slot = 0;
   std::uint32_t endpoint_id = 0;
   std::uint32_t generation = 0;
   service_health health = service_health::unavailable;
@@ -240,11 +242,18 @@ struct service_plan {
   std::string artifact_id;
   std::string service_id;
   std::string slot_id;
+  std::uint16_t physical_slot = 0;
   std::uint32_t endpoint_id = 0;
   std::uint32_t service_generation = 0;
   std::uint32_t output_window_rounds = 0;
   scheduler_policy_state scheduler;
   timing_composition timing;
+};
+
+struct resident_frame_binding {
+  std::uint32_t context_id = 0;
+  std::uint32_t frame_generation = 0;
+  std::uint16_t qubit_count = 0;
 };
 
 struct admission_plan {

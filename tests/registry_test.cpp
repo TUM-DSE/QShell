@@ -46,6 +46,7 @@ fleet_snapshot fleet(bool include_fallback = false) {
   }
   slot_state primary_slot;
   primary_slot.slot_id = "slot-a";
+  primary_slot.physical_slot = 0;
   primary_slot.fpga_id = "fpga-0";
   primary_slot.slot_class = "small";
   primary_slot.service_endpoint_id = 100;
@@ -54,6 +55,7 @@ fleet_snapshot fleet(bool include_fallback = false) {
   if (include_fallback) {
     auto fallback_slot = primary_slot;
     fallback_slot.slot_id = "slot-b";
+    fallback_slot.physical_slot = 1;
     fallback_slot.service_endpoint_id = 101;
     value.slots.push_back(fallback_slot);
   }
@@ -89,6 +91,7 @@ loaded_service_state loaded(const service_plan &plan, std::string service_id,
   service.service_id = std::move(service_id);
   service.artifact_id = plan.artifact_id;
   service.slot_id = plan.slot_id;
+  service.physical_slot = plan.physical_slot;
   service.endpoint_id = plan.endpoint_id;
   service.generation = generation;
   service.health = service_health::healthy;

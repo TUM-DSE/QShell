@@ -1,0 +1,313 @@
+#include "qshell/control_plane_driver.hpp"
+
+#include <limits>
+#include <stdexcept>
+
+namespace qshell::os {
+namespace {
+
+bool route_equal(const abi::install_route_body &left,
+                 const abi::install_route_body &right) {
+  return left.capability_id == right.capability_id &&
+         left.context_id == right.context_id &&
+         left.source_endpoint_id == right.source_endpoint_id &&
+         left.decoder_endpoint_id == right.decoder_endpoint_id &&
+         left.correction_endpoint_id == right.correction_endpoint_id &&
+         left.syndrome_schema_id == right.syndrome_schema_id &&
+         left.correction_schema_id == right.correction_schema_id &&
+         left.initial_round_id == right.initial_round_id &&
+         left.initial_route_version == right.initial_route_version &&
+         left.output_window_rounds == right.output_window_rounds &&
+         left.queue_limit_records == right.queue_limit_records;
+}
+
+service_health binding_health(const service_binding &binding) {
+  if (binding.quarantined || binding.lifecycle == 5) {
+    return service_health::faulted;
+  }
+  if (binding.decoupled || !binding.available || binding.lifecycle != 3) {
+    return service_health::unavailable;
+  }
+  return service_health::healthy;
+}
+
+void validate_binding(const service_binding &binding,
+                      const service_plan &plan) {
+  if (binding.endpoint_id != plan.endpoint_id ||
+      binding.physical_slot != plan.physical_slot ||
+      binding.service_generation == 0) {
+    throw registry_error(registry_result::invalid_state,
+                         "resident service binding identity mismatch");
+  }
+}
+
+} // namespace
+
+abi::set_service_state_body control_client_resident_control::set_service_state(
+    const abi::set_service_state_body &state) {
+  return client_.set_service_state(state);
+}
+
+service_binding control_client_resident_control::read_service_binding(
+    std::uint32_t endpoint_id) {
+  return client_.read_service_binding(endpoint_id);
+}
+
+abi::service_scheduler_policy_body
+control_client_resident_control::configure_service_scheduler(
+    const abi::service_scheduler_policy_body &policy) {
+  return client_.configure_service_scheduler(policy);
+}
+
+resident_frame_context
+control_client_resident_control::initialize_frame_context(
+    std::uint32_t context_id, std::uint16_t qubit_count) {
+  return client_.initialize_frame_context(context_id, qubit_count);
+}
+
+void control_client_resident_control::release_frame_context(
+    std::uint32_t context_id, std::uint32_t frame_generation) {
+  client_.release_frame_context(context_id, frame_generation);
+}
+
+abi::install_route_body control_client_resident_control::install_route(
+    const abi::install_route_body &route) {
+  return client_.install_route(route);
+}
+
+void control_client_resident_control::remove_route(
+    std::uint32_t capability_id) {
+  client_.remove_route(capability_id);
+}
+
+void control_client_resident_control::install_route_fallback(
+    std::uint32_t capability_id, std::uint32_t endpoint_id) {
+  client_.install_route_fallback(capability_id, endpoint_id);
+}
+
+void control_client_resident_control::remove_route_fallback(
+    std::uint32_t capability_id) {
+  client_.remove_route_fallback(capability_id);
+}
+
+route_binding control_client_resident_control::read_route_binding(
+    std::uint32_t capability_id) {
+  return client_.read_route_binding(capability_id);
+}
+
+void control_plane_driver::load_image(const service_plan &plan) {
+  images_.load(plan);
+}
+
+loaded_service_state
+control_plane_driver::verify_loaded_service(const service_plan &plan) {
+  const auto binding = control_.read_service_binding(plan.endpoint_id);
+  validate_binding(binding, plan);
+  if (binding.service_generation != plan.service_generation ||
+      binding_health(binding) != service_health::healthy ||
+      !binding.scheduler_configured) {
+    throw registry_error(registry_result::stale_generation,
+                         "loaded service binding changed after planning");
+  }
+  loaded_service_state service;
+  service.service_id = plan.service_id;
+  service.artifact_id = plan.artifact_id;
+  service.slot_id = plan.slot_id;
+  service.physical_slot = plan.physical_slot;
+  service.endpoint_id = plan.endpoint_id;
+  service.generation = binding.service_generation;
+  service.health = service_health::healthy;
+  service.scheduler = plan.scheduler;
+  return service;
+}
+
+loaded_service_state
+control_plane_driver::start_service(const service_plan &plan) {
+  const auto identity = images_.identify(plan);
+  if (identity.service_id.empty() || identity.artifact_id != plan.artifact_id ||
+      identity.slot_id != plan.slot_id ||
+      identity.endpoint_id != plan.endpoint_id) {
+    throw registry_error(registry_result::invalid_state,
+                         "loaded image identity does not match the plan");
+  }
+
+  const abi::set_service_state_body unavailable{plan.endpoint_id, false, false};
+  const auto committed = control_.set_service_state(unavailable);
+  if (committed.endpoint_id != plan.endpoint_id || committed.available ||
+      committed.quarantined) {
+    throw registry_error(registry_result::invalid_state,
+                         "unavailable service state readback mismatch");
+  }
+  const auto binding = control_.read_service_binding(plan.endpoint_id);
+  validate_binding(binding, plan);
+  if (binding.available || binding.quarantined || binding.decoupled) {
+    throw registry_error(registry_result::invalid_state,
+                         "new service did not bind unavailable and coupled");
+  }
+
+  loaded_service_state service;
+  service.service_id = identity.service_id;
+  service.artifact_id = identity.artifact_id;
+  service.slot_id = identity.slot_id;
+  service.physical_slot = binding.physical_slot;
+  service.endpoint_id = identity.endpoint_id;
+  service.generation = binding.service_generation;
+  service.health = binding_health(binding);
+  service.scheduler = plan.scheduler;
+  return service;
+}
+
+loaded_service_state control_plane_driver::configure_scheduler(
+    const loaded_service_state &service,
+    const scheduler_policy_state &scheduler) {
+  if (scheduler.service_interval_cycles == 0 ||
+      scheduler.service_interval_cycles >
+          std::numeric_limits<std::uint32_t>::max()) {
+    throw registry_error(registry_result::invalid_state,
+                         "scheduler interval does not fit the control ABI");
+  }
+  const abi::service_scheduler_policy_body policy{
+      service.endpoint_id,
+      scheduler.kind == queue_kind::bounded ? abi::scheduler_mode::bounded
+                                            : abi::scheduler_mode::exclusive,
+      scheduler.maximum_streams,
+      scheduler.maximum_records_per_stream,
+      scheduler.maximum_record_beats,
+      static_cast<std::uint32_t>(scheduler.service_interval_cycles),
+  };
+  const auto configured = control_.configure_service_scheduler(policy);
+  if (configured.endpoint_id != policy.endpoint_id ||
+      configured.mode != policy.mode ||
+      configured.max_streams != policy.max_streams ||
+      configured.max_records_per_stream != policy.max_records_per_stream ||
+      configured.max_record_beats != policy.max_record_beats ||
+      configured.service_interval_cycles != policy.service_interval_cycles) {
+    throw registry_error(registry_result::invalid_state,
+                         "scheduler policy readback mismatch");
+  }
+
+  const abi::set_service_state_body available{service.endpoint_id, true, false};
+  const auto committed = control_.set_service_state(available);
+  if (!committed.available || committed.quarantined ||
+      committed.endpoint_id != service.endpoint_id) {
+    throw registry_error(registry_result::invalid_state,
+                         "available service state readback mismatch");
+  }
+  const auto binding = wait_for_healthy(service.endpoint_id);
+  if (binding.physical_slot != service.physical_slot ||
+      !binding.scheduler_configured) {
+    throw registry_error(registry_result::invalid_state,
+                         "healthy service lacks scheduler configuration");
+  }
+
+  auto result = service;
+  result.generation = binding.service_generation;
+  result.health = service_health::healthy;
+  result.scheduler = scheduler;
+  return result;
+}
+
+service_binding
+control_plane_driver::wait_for_healthy(std::uint32_t endpoint_id) {
+  for (std::size_t poll = 0; poll < lifecycle_poll_limit_; ++poll) {
+    const auto binding = control_.read_service_binding(endpoint_id);
+    if (binding.endpoint_id != endpoint_id || binding.service_generation == 0) {
+      throw registry_error(registry_result::invalid_state,
+                           "service lifecycle identity changed while polling");
+    }
+    if (binding.quarantined || binding.decoupled || binding.lifecycle == 5) {
+      throw registry_error(registry_result::invalid_state,
+                           "service faulted while becoming healthy");
+    }
+    if (binding.available && binding.lifecycle == 3) {
+      return binding;
+    }
+  }
+  throw registry_error(registry_result::invalid_state,
+                       "service did not become healthy within the poll bound");
+}
+
+void control_plane_driver::stop_service(const loaded_service_state &service) {
+  const abi::set_service_state_body unavailable{service.endpoint_id, false,
+                                                false};
+  const auto committed = control_.set_service_state(unavailable);
+  const auto binding = control_.read_service_binding(service.endpoint_id);
+  if (committed.endpoint_id != service.endpoint_id || committed.available ||
+      committed.quarantined || binding.endpoint_id != service.endpoint_id ||
+      binding.available) {
+    throw registry_error(registry_result::invalid_state,
+                         "service stop readback mismatch");
+  }
+  images_.stop(service);
+}
+
+void control_plane_driver::unload_image(const service_plan &plan) {
+  images_.unload(plan);
+}
+
+resident_frame_binding
+control_plane_driver::initialize_frame(std::uint32_t context_id,
+                                       std::uint16_t qubit_count) {
+  const auto frame = control_.initialize_frame_context(context_id, qubit_count);
+  return {frame.context_id, frame.frame_generation, frame.qubit_count};
+}
+
+void control_plane_driver::release_frame(const resident_frame_binding &frame) {
+  control_.release_frame_context(frame.context_id, frame.frame_generation);
+}
+
+void control_plane_driver::initialize_context(
+    const loaded_service_state &service, const decoder_request &request,
+    const std::optional<resident_frame_binding> &frame) {
+  contexts_.initialize(service, request, frame);
+}
+
+void control_plane_driver::release_context(const loaded_service_state &service,
+                                           std::uint32_t context_id) {
+  contexts_.release(service, context_id);
+}
+
+void control_plane_driver::install_route(const abi::install_route_body &route) {
+  const auto installed = control_.install_route(route);
+  if (!route_equal(installed, route)) {
+    throw registry_error(registry_result::invalid_state,
+                         "installed route readback mismatch");
+  }
+  const auto binding = control_.read_route_binding(route.capability_id);
+  if (binding.capability_id != route.capability_id ||
+      binding.active_endpoint_id != route.decoder_endpoint_id ||
+      binding.active_route_version != route.initial_route_version ||
+      binding.active_service_generation == 0) {
+    throw registry_error(registry_result::invalid_state,
+                         "installed route binding mismatch");
+  }
+}
+
+void control_plane_driver::remove_route(std::uint32_t hardware_capability_id) {
+  control_.remove_route(hardware_capability_id);
+}
+
+void control_plane_driver::install_fallback(
+    std::uint32_t hardware_capability_id, std::uint32_t decoder_endpoint_id) {
+  control_.install_route_fallback(hardware_capability_id, decoder_endpoint_id);
+  const auto binding = control_.read_route_binding(hardware_capability_id);
+  if (!binding.fallback_valid ||
+      binding.fallback_endpoint_id != decoder_endpoint_id ||
+      binding.fallback_service_generation == 0) {
+    throw registry_error(registry_result::invalid_state,
+                         "installed fallback binding mismatch");
+  }
+}
+
+void control_plane_driver::remove_fallback(
+    std::uint32_t hardware_capability_id) {
+  control_.remove_route_fallback(hardware_capability_id);
+  const auto binding = control_.read_route_binding(hardware_capability_id);
+  if (binding.fallback_valid || binding.fallback_endpoint_id != 0 ||
+      binding.fallback_service_generation != 0) {
+    throw registry_error(registry_result::invalid_state,
+                         "removed fallback remains visible");
+  }
+}
+
+} // namespace qshell::os

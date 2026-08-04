@@ -45,18 +45,6 @@ struct materialized_service {
   bool hardware_removed = false;
 };
 
-const loaded_service_state &find_service(const fleet_snapshot &snapshot,
-                                         const std::string &service_id) {
-  const auto found = std::find_if(
-      snapshot.services.begin(), snapshot.services.end(),
-      [&](const auto &service) { return service.service_id == service_id; });
-  if (found == snapshot.services.end()) {
-    throw registry_error(registry_result::not_found,
-                         "planned loaded service is absent: " + service_id);
-  }
-  return *found;
-}
-
 const endpoint_state &find_endpoint(const fleet_snapshot &snapshot,
                                     std::uint32_t endpoint_id) {
   const auto found =
@@ -95,15 +83,15 @@ capability_handle admission_executor::admit(const decoder_request &request) {
 
   const auto materialize = [&](materialized_service &service) {
     if (service.plan.kind != candidate_kind::cached_placement) {
-      service.state =
-          find_service(registry_.snapshot(), service.plan.service_id);
+      service.state = driver_.verify_loaded_service(service.plan);
       return;
     }
     driver_.load_image(service.plan);
     service.image_loaded = true;
     service.state = driver_.start_service(service.plan);
     service.started = true;
-    driver_.configure_scheduler(*service.state, service.plan.scheduler);
+    service.state =
+        driver_.configure_scheduler(*service.state, service.plan.scheduler);
     registry_.register_loaded_service(*service.state);
     service.registered = true;
   };
@@ -160,7 +148,8 @@ capability_handle admission_executor::admit(const decoder_request &request) {
         reservation.handle, primary.state->service_id,
         reservation.plan.fallback.has_value()
             ? std::optional<std::string>(fallback.state->service_id)
-            : std::nullopt);
+            : std::nullopt,
+        frame);
   } catch (...) {
     const auto primary_failure = exception_message();
     std::vector<std::string> rollback_failures;
@@ -257,6 +246,74 @@ capability_handle admission_executor::admit(const decoder_request &request) {
     }
     throw transaction_error(primary_failure, std::move(rollback_failures),
                             registry_.recovery_required());
+  }
+}
+
+void admission_executor::release(const capability_handle &handle) {
+  const auto view = registry_.lookup(handle);
+  const auto snapshot = registry_.snapshot();
+  const auto find_snapshot_service = [&](const std::string &service_id) {
+    const auto found = std::find_if(
+        snapshot.services.begin(), snapshot.services.end(),
+        [&](const auto &service) { return service.service_id == service_id; });
+    if (found == snapshot.services.end()) {
+      throw registry_error(registry_result::not_found,
+                           "capability service is absent from the registry");
+    }
+    return *found;
+  };
+  const auto primary = find_snapshot_service(view.primary_service_id);
+  std::optional<loaded_service_state> fallback;
+  if (view.fallback_service_id.has_value()) {
+    fallback = find_snapshot_service(*view.fallback_service_id);
+  }
+
+  std::vector<std::string> failures;
+  const auto cleanup = [&](const std::string &operation, auto action) {
+    try {
+      action();
+    } catch (...) {
+      failures.push_back(operation + ": " + exception_message());
+    }
+  };
+
+  if (fallback.has_value()) {
+    cleanup("remove fallback",
+            [&] { driver_.remove_fallback(view.hardware_capability_id); });
+  }
+  cleanup("remove route",
+          [&] { driver_.remove_route(view.hardware_capability_id); });
+  if (fallback.has_value()) {
+    cleanup("release fallback context", [&] {
+      driver_.release_context(*fallback, view.request.context_id);
+    });
+  }
+  cleanup("release primary context",
+          [&] { driver_.release_context(primary, view.request.context_id); });
+  if (view.resident_frame.has_value()) {
+    cleanup("release resident frame",
+            [&] { driver_.release_frame(*view.resident_frame); });
+  }
+
+  if (failures.empty()) {
+    cleanup("release registry capability", [&] { registry_.release(handle); });
+  }
+  if (!failures.empty()) {
+    const auto quarantine = [&](const loaded_service_state &service,
+                                const std::string &name) {
+      cleanup("quarantine " + name, [&] {
+        registry_.update_service_state(service.service_id, service.generation,
+                                       service_health::quarantined,
+                                       service.generation);
+      });
+    };
+    if (fallback.has_value()) {
+      quarantine(*fallback, "fallback service");
+    }
+    quarantine(primary, "primary service");
+    registry_.require_recovery();
+    throw transaction_error("capability release cleanup failed",
+                            std::move(failures), true);
   }
 }
 

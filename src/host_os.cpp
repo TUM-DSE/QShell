@@ -432,6 +432,7 @@ bool evaluate_loaded(const fleet_snapshot &fleet,
   candidate.plan.artifact_id = artifact.artifact_id;
   candidate.plan.service_id = service.service_id;
   candidate.plan.slot_id = service.slot_id;
+  candidate.plan.physical_slot = slot->physical_slot;
   candidate.plan.endpoint_id = service.endpoint_id;
   candidate.plan.service_generation = service.generation;
   candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
@@ -520,6 +521,7 @@ bool evaluate_placement(const fleet_snapshot &fleet,
   candidate.plan.kind = candidate_kind::cached_placement;
   candidate.plan.artifact_id = artifact.artifact_id;
   candidate.plan.slot_id = slot.slot_id;
+  candidate.plan.physical_slot = slot.physical_slot;
   candidate.plan.endpoint_id = slot.service_endpoint_id;
   candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
   candidate.plan.scheduler = scheduler;

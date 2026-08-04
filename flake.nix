@@ -464,6 +464,7 @@
               "$root/include/qshell/abi.hpp" \
               "$root/include/qshell/admission_executor.hpp" \
               "$root/include/qshell/control.hpp" \
+              "$root/include/qshell/control_plane_driver.hpp" \
               "$root/include/qshell/decoder_catalog.hpp" \
               "$root/include/qshell/host_os.hpp" \
               "$root/include/qshell/reference_model.hpp" \
@@ -471,6 +472,7 @@
               "$root/src/abi.cpp" \
               "$root/src/admission_executor.cpp" \
               "$root/src/control.cpp" \
+              "$root/src/control_plane_driver.cpp" \
               "$root/src/decoder_catalog.cpp" \
               "$root/src/host_os.cpp" \
               "$root/src/reference_model.cpp" \
@@ -478,6 +480,7 @@
               "$root/tests/abi_test.cpp" \
               "$root/tests/admission_executor_test.cpp" \
               "$root/tests/control_test.cpp" \
+              "$root/tests/control_plane_driver_test.cpp" \
               "$root/tests/decoder_catalog_test.cpp" \
               "$root/tests/host_os_test.cpp" \
               "$root/tests/reference_model_test.cpp" \
@@ -934,12 +937,14 @@
                   ./include/qshell/admission_executor.hpp
                   ./include/qshell/reference_model.hpp
                   ./include/qshell/control.hpp
+                  ./include/qshell/control_plane_driver.hpp
                   ./include/qshell/decoder_catalog.hpp
                   ./include/qshell/host_os.hpp
                   ./include/qshell/registry.hpp
                   ./src/abi.cpp
                   ./src/admission_executor.cpp
                   ./src/control.cpp
+                  ./src/control_plane_driver.cpp
                   ./src/decoder_catalog.cpp
                   ./src/host_os.cpp
                   ./src/reference_model.cpp
@@ -947,6 +952,7 @@
                   ./tests/abi_test.cpp
                   ./tests/admission_executor_test.cpp
                   ./tests/control_test.cpp
+                  ./tests/control_plane_driver_test.cpp
                   ./tests/decoder_catalog_test.cpp
                   ./tests/host_os_test.cpp
                   ./tests/reference_model_test.cpp

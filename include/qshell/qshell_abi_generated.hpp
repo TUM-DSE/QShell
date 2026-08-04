@@ -52,6 +52,7 @@ enum class control_opcode : std::uint16_t {
   read_frame_word = 55,
   clear_frame_context = 56,
   release_frame_context = 57,
+  read_service_binding = 58,
   reset_epoch = 255,
 };
 
@@ -222,6 +223,24 @@ inline constexpr std::size_t read_service_scheduler_bytes = 4;
 namespace read_service_scheduler_offset {
 inline constexpr std::size_t endpoint_id = 0;
 } // namespace read_service_scheduler_offset
+
+inline constexpr std::size_t read_service_binding_bytes = 4;
+namespace read_service_binding_offset {
+inline constexpr std::size_t endpoint_id = 0;
+} // namespace read_service_binding_offset
+
+inline constexpr std::size_t service_binding_bytes = 16;
+namespace service_binding_offset {
+inline constexpr std::size_t endpoint_id = 0;
+inline constexpr std::size_t service_generation = 4;
+inline constexpr std::size_t physical_slot = 8;
+inline constexpr std::size_t lifecycle = 10;
+inline constexpr std::size_t available = 11;
+inline constexpr std::size_t quarantined = 12;
+inline constexpr std::size_t scheduler_configured = 13;
+inline constexpr std::size_t decoupled = 14;
+inline constexpr std::size_t reserved = 15;
+} // namespace service_binding_offset
 
 inline constexpr std::size_t set_quiesce_bytes = 8;
 namespace set_quiesce_offset {

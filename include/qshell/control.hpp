@@ -211,6 +211,17 @@ struct datapath_route_change_reason_snapshot {
   std::uint64_t commits = 0;
 };
 
+struct service_binding {
+  std::uint32_t endpoint_id = 0;
+  std::uint32_t service_generation = 0;
+  std::uint16_t physical_slot = 0;
+  std::uint8_t lifecycle = 0;
+  bool available = false;
+  bool quarantined = false;
+  bool scheduler_configured = false;
+  bool decoupled = false;
+};
+
 struct resident_frame_context {
   std::uint32_t context_id = 0;
   std::uint16_t qubit_count = 0;
@@ -260,6 +271,7 @@ public:
   configure_service_scheduler(const abi::service_scheduler_policy_body &policy);
   abi::service_scheduler_policy_body
   read_service_scheduler(std::uint32_t endpoint_id);
+  service_binding read_service_binding(std::uint32_t endpoint_id);
 
   counter_snapshot snapshot_counters();
   datapath_snapshot snapshot_datapath();

@@ -77,6 +77,7 @@
     "read_frame_word": 55,
     "clear_frame_context": 56,
     "release_frame_context": 57,
+    "read_service_binding": 58,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -215,6 +216,26 @@
       "bytes": 4,
       "fields": [
         {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "read_service_binding": {
+      "bytes": 4,
+      "fields": [
+        {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "service_binding": {
+      "bytes": 16,
+      "fields": [
+        {"name": "endpoint_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "service_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "physical_slot", "offset": 8, "bytes": 2, "kind": "u16"},
+        {"name": "lifecycle", "offset": 10, "bytes": 1, "kind": "u8"},
+        {"name": "available", "offset": 11, "bytes": 1, "kind": "u8"},
+        {"name": "quarantined", "offset": 12, "bytes": 1, "kind": "u8"},
+        {"name": "scheduler_configured", "offset": 13, "bytes": 1, "kind": "u8"},
+        {"name": "decoupled", "offset": 14, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 15, "bytes": 1, "kind": "reserved"}
       ]
     },
     "set_quiesce": {

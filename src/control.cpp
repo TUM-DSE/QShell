@@ -369,6 +369,38 @@ control_client::read_service_scheduler(std::uint32_t endpoint_id) {
       execute(abi::control_opcode::read_service_scheduler, body));
 }
 
+service_binding
+control_client::read_service_binding(std::uint32_t endpoint_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, endpoint_id);
+  const auto body = execute(abi::control_opcode::read_service_binding, request);
+  if (body.size() != abi::service_binding_bytes) {
+    throw abi::codec_error("QShell service binding has the wrong size");
+  }
+  service_binding result{
+      read_le<std::uint32_t>(body, abi::service_binding_offset::endpoint_id),
+      read_le<std::uint32_t>(body,
+                             abi::service_binding_offset::service_generation),
+      read_le<std::uint16_t>(body, abi::service_binding_offset::physical_slot),
+      body.at(abi::service_binding_offset::lifecycle),
+      body.at(abi::service_binding_offset::available) != 0,
+      body.at(abi::service_binding_offset::quarantined) != 0,
+      body.at(abi::service_binding_offset::scheduler_configured) != 0,
+      body.at(abi::service_binding_offset::decoupled) != 0,
+  };
+  if (result.endpoint_id != endpoint_id || result.service_generation == 0 ||
+      result.lifecycle > 5 ||
+      body.at(abi::service_binding_offset::available) > 1 ||
+      body.at(abi::service_binding_offset::quarantined) > 1 ||
+      body.at(abi::service_binding_offset::scheduler_configured) > 1 ||
+      body.at(abi::service_binding_offset::decoupled) > 1 ||
+      body.at(abi::service_binding_offset::reserved) != 0 ||
+      (result.available && result.quarantined)) {
+    throw abi::codec_error("QShell service binding is not canonical");
+  }
+  return result;
+}
+
 counter_snapshot control_client::snapshot_counters() {
   const auto body = execute(abi::control_opcode::snapshot_counters, {});
   if (body.size() != abi::counter_snapshot_bytes) {

@@ -830,6 +830,38 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd58: begin // read_service_binding
+                        key = command_buffer[128 +: 32];
+                        if (body_bytes != QSHELL_READ_SERVICE_BINDING_BYTES ||
+                            key == 32'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else if (service_index == -1) begin
+                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
+                                            16'd0, '0, 1'b1);
+                        end else begin
+                            response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
+                                service_endpoint_id[service_index];
+                            response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
+                                service_generation[service_index];
+                            response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
+                                16'(service_index);
+                            response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
+                                service_lifecycle[service_index];
+                            response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
+                                {7'd0, service_desired_available[service_index]};
+                            response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
+                                {7'd0, service_desired_quarantined[service_index]};
+                            response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
+                                {7'd0, service_scheduler_configured[service_index]};
+                            response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
+                                {7'd0, slot_decoupled[service_index]};
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_SERVICE_BINDING_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+
                     16'd32: begin // snapshot_counters
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);

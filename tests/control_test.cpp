@@ -55,6 +55,8 @@ public:
   bool stall_response = false;
   bool malformed_latency_reserved = false;
   bool mismatch_latency_key = false;
+  bool malformed_service_binding = false;
+  bool mismatch_service_binding = false;
 
   void transact(std::vector<qshell::control_transfer> &transfers) override {
     for (auto &transfer : transfers) {
@@ -455,6 +457,28 @@ private:
                 qshell::control_result::success,
                 qshell::abi::encode_service_scheduler_policy_body(
                     *scheduler_policy_));
+      }
+      break;
+    }
+    case opcode::read_service_binding: {
+      const auto endpoint = read_u32(body, 0);
+      if (!service_state_ || service_state_->endpoint_id != endpoint) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, mismatch_service_binding ? endpoint + 1 : endpoint);
+        append_u32(result, service_generation_);
+        append_u16(result, 0);
+        result.push_back(service_lifecycle_);
+        result.push_back(service_state_->available ? 1 : 0);
+        result.push_back(service_state_->quarantined ? 1 : 0);
+        result.push_back(scheduler_policy_.has_value() ? 1 : 0);
+        result.push_back(0);
+        result.push_back(malformed_service_binding ? 1 : 0);
+        ++readbacks_;
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
       }
       break;
     }
@@ -1064,6 +1088,31 @@ int main() {
   assert(read_policy.max_records_per_stream == 3);
   assert(read_policy.max_record_beats == 65);
   assert(read_policy.service_interval_cycles == 100);
+  const auto service_binding = client.read_service_binding(service.endpoint_id);
+  assert(service_binding.endpoint_id == service.endpoint_id);
+  assert(service_binding.service_generation == 1);
+  assert(service_binding.physical_slot == 0);
+  assert(service_binding.lifecycle == 3);
+  assert(service_binding.available && !service_binding.quarantined);
+  assert(service_binding.scheduler_configured && !service_binding.decoupled);
+  io.malformed_service_binding = true;
+  bool malformed_service_binding_rejected = false;
+  try {
+    (void)client.read_service_binding(service.endpoint_id);
+  } catch (const qshell::abi::codec_error &) {
+    malformed_service_binding_rejected = true;
+  }
+  io.malformed_service_binding = false;
+  assert(malformed_service_binding_rejected);
+  io.mismatch_service_binding = true;
+  bool mismatched_service_binding_rejected = false;
+  try {
+    (void)client.read_service_binding(service.endpoint_id);
+  } catch (const qshell::abi::codec_error &) {
+    mismatched_service_binding_rejected = true;
+  }
+  io.mismatch_service_binding = false;
+  assert(mismatched_service_binding_rejected);
   const qshell::abi::route_health_threshold_body threshold{route.capability_id,
                                                            true, 50};
   const auto configured_threshold =

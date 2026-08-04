@@ -538,6 +538,26 @@ module tb;
             $fatal(1, "scheduler policy readback mismatch");
         acknowledge(32'h21, 2'b00);
 
+        initialize_command(16'd58, 32'h24,
+                           QSHELL_READ_SERVICE_BINDING_BYTES);
+        command[128 +: 32] = 32'h30;
+        stage_command(command);
+        submit_command(16 + QSHELL_READ_SERVICE_BINDING_BYTES);
+        read_response();
+        if (response[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] !=
+                QSHELL_SERVICE_BINDING_BYTES ||
+            response[128 + QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] != 32'h30 ||
+            response[128 + QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] != 32'd2 ||
+            response[128 + QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] != 16'd0 ||
+            response[128 + QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] != 8'd0 ||
+            response[128 + QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] != 8'd0 ||
+            response[128 + QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] != 8'd0 ||
+            response[128 + QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] != 8'd1 ||
+            response[128 + QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] != 8'd0 ||
+            response[128 + QSHELL_SERVICE_BINDING_RESERVED_LSB +: 8] != 8'd0)
+            $fatal(1, "complete service binding readback mismatch");
+        acknowledge(32'h24, 2'b00);
+
         initialize_command(16'd16, 32'h22, QSHELL_SET_SERVICE_STATE_BYTES);
         command[128 +: 32] = 32'h30;
         command[160 +: 8] = 8'd1;

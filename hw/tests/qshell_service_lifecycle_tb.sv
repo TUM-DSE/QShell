@@ -262,6 +262,35 @@ module tb;
                request_id, expected_result);
     endtask
 
+    task automatic read_service_binding(
+        input logic [31:0] endpoint,
+        input logic [15:0] expected_slot,
+        input logic [31:0] expected_generation,
+        input logic [7:0] expected_lifecycle,
+        input logic expected_available,
+        input logic expected_quarantined,
+        input logic expected_scheduler_configured,
+        input logic expected_decoupled,
+        input logic [31:0] request_id
+    );
+        initialize_command(16'd58, request_id,
+                           QSHELL_READ_SERVICE_BINDING_BYTES);
+        command[128 +: 32] = endpoint;
+        submit_and_hold(16 + QSHELL_READ_SERVICE_BINDING_BYTES,
+                        request_id, 16'd0);
+        read_response();
+        if (response[128 + QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] != endpoint ||
+            response[128 + QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] != expected_generation ||
+            response[128 + QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] != expected_slot ||
+            response[128 + QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] != expected_lifecycle ||
+            response[128 + QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] != {7'd0, expected_available} ||
+            response[128 + QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] != {7'd0, expected_quarantined} ||
+            response[128 + QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] != {7'd0, expected_scheduler_configured} ||
+            response[128 + QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] != {7'd0, expected_decoupled})
+            $fatal(1, "service binding readback mismatch");
+        write64(64'h020, 64'h8000_0000_0000_0000 | request_id);
+    endtask
+
     task automatic wait_healthy(input int slot);
         for (int cycle = 0; cycle < 8; cycle++) begin
             if (service_available[slot] &&
@@ -319,6 +348,8 @@ module tb;
         #1;
         if (service_lifecycle[1] != SERVICE_LOADING)
             $fatal(1, "decoupled available slot did not enter loading");
+        read_service_binding(32'h40, 16'd1, 32'd2, SERVICE_LOADING,
+                             1'b1, 1'b0, 1'b0, 1'b1, 32'h50);
 
         set_service(32'h40, 1'b0, 1'b0, 32'h12, 16'd0);
         if (service_lifecycle[1] != SERVICE_EMPTY || service_available[1])

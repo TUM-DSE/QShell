@@ -140,6 +140,16 @@ int main() {
   static_assert(frame_context_bytes == 16);
   static_assert(frame_word_request_bytes == 12);
   static_assert(frame_word_bytes == 32);
+  static_assert(
+      static_cast<std::uint16_t>(control_opcode::read_service_binding) == 58);
+  static_assert(read_service_binding_bytes == 4);
+  static_assert(service_binding_bytes == 16);
+  static_assert(service_binding_offset::service_generation == 4);
+  static_assert(service_binding_offset::physical_slot == 8);
+  static_assert(service_binding_offset::lifecycle == 10);
+  static_assert(service_binding_offset::scheduler_configured == 13);
+  static_assert(service_binding_offset::decoupled == 14);
+  static_assert(service_binding_offset::reserved == 15);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

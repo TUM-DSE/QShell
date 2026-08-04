@@ -38,6 +38,7 @@ def validate_spec(spec):
         "scheduler_modes",
         "latency_metrics",
         "telemetry_paths",
+        "route_change_reasons",
         "error_scopes",
         "error_codes",
     ):
@@ -121,6 +122,7 @@ def generate_cpp_abi(spec):
         ("scheduler_modes", "scheduler_mode", "std::uint8_t"),
         ("latency_metrics", "latency_metric", "std::uint8_t"),
         ("telemetry_paths", "telemetry_path", "std::uint8_t"),
+        ("route_change_reasons", "route_change_reason", "std::uint8_t"),
         ("error_scopes", "error_scope", "std::uint8_t"),
         ("error_codes", "error_code", "std::uint16_t"),
     ]:
@@ -204,6 +206,10 @@ def generate_sv_abi(spec):
     for name, value in spec["telemetry_paths"].items():
         lines.append(
             f"localparam logic [7:0] QSHELL_TELEMETRY_PATH_{upper(name)} = 8'h{value:02x};"
+        )
+    for name, value in spec["route_change_reasons"].items():
+        lines.append(
+            f"localparam logic [7:0] QSHELL_ROUTE_CHANGE_REASON_{upper(name)} = 8'h{value:02x};"
         )
     for name, value in spec["error_codes"].items():
         lines.append(

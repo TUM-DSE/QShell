@@ -25,19 +25,23 @@ Legal transitions are:
 
 ```text
 absent --install--> active
-active --stage(endpoint)--> active+pending
+active --stage(endpoint)--> active+pending(planned)
+active --install-fallback(endpoint,generation)--> active+fallback
+active+fallback --trigger while idle--> active(fallback, version+1)
+active+fallback --trigger while round open--> active+pending(fallback)
 active+pending --accepted syndrome EOR--> active(new endpoint, version+1)
+active+pending --cancel--> active
 active --remove while no round is open--> disabled
 any --reset epoch--> absent
 ```
 
-Installing a duplicate/zero capability, targeting an unavailable service, removing an open round, or staging at version `0xffffffff` fails without changing state.
+Installing a duplicate/zero capability, targeting an unavailable service, removing an open round, or staging/triggering at version `0xffffffff` fails without changing state. Fallback installation reserves the candidate endpoint's admitted stream capacity but never activates it. Explicit, latency, unavailable, quarantined, and generation-change triggers all use the same pending/commit operation. A trigger while no round is open commits at that already-safe boundary; a trigger during a round waits for its accepted EOR. A stale or unhealthy fallback fails closed, repeated identical triggers are idempotent, and fallback-derived commits consume the one-shot candidate.
 
 ## Syndrome transition
 
 An accepted syndrome must match class, capability, enabled state, route-version zero, producer, zero destination, context, schema, exact round, and exact sequence. The active service must be usable and have queue space. The first accepted record captures ownership. Every forwarded record is stamped with that decoder destination and active version.
 
-Only an accepted record carrying `END_OF_ROUND` closes the round. It retains ownership for correction validation, advances round modulo 2^32, resets sequence, and then commits a pending endpoint/version. Thus staging before or during a round cannot split ownership.
+Only an accepted record carrying `END_OF_ROUND` closes an open round. It retains ownership for correction validation, advances round modulo 2^32, resets sequence, and then commits a pending endpoint/version/generation with its reason. Thus staging or triggering before or during a round cannot split ownership. Queued records and delayed corrections retain their pre-commit endpoint/version identity.
 
 ## Correction transition
 

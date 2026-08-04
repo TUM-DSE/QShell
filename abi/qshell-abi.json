@@ -65,6 +65,11 @@
     "clear_route_health_event": 44,
     "read_datapath_rejection_reason": 45,
     "read_datapath_control_events": 46,
+    "install_route_fallback": 47,
+    "remove_route_fallback": 48,
+    "trigger_route_fallback": 49,
+    "cancel_route_change": 50,
+    "read_route_binding": 51,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -79,6 +84,15 @@
   "telemetry_paths": {
     "ingress": 1,
     "correction": 2
+  },
+  "route_change_reasons": {
+    "none": 0,
+    "planned_rebind": 1,
+    "explicit_fallback": 2,
+    "latency_threshold": 3,
+    "service_unavailable": 4,
+    "service_quarantined": 5,
+    "service_generation_changed": 6
   },
   "error_scopes": {
     "drop_record": 1,
@@ -410,6 +424,40 @@
         {"name": "route_removals", "offset": 24, "bytes": 8, "kind": "u64"},
         {"name": "quiesce_changes", "offset": 32, "bytes": 8, "kind": "u64"},
         {"name": "threshold_crossings", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "route_fallback": {
+      "bytes": 8,
+      "fields": [
+        {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "decoder_endpoint_id", "offset": 4, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "route_change_key": {
+      "bytes": 4,
+      "fields": [
+        {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "route_binding": {
+      "bytes": 48,
+      "fields": [
+        {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "active_endpoint_id", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "active_route_version", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "active_service_generation", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "pending_valid", "offset": 16, "bytes": 1, "kind": "u8"},
+        {"name": "pending_reason", "offset": 17, "bytes": 1, "kind": "u8"},
+        {"name": "pending_reserved", "offset": 18, "bytes": 2, "kind": "reserved"},
+        {"name": "pending_endpoint_id", "offset": 20, "bytes": 4, "kind": "u32"},
+        {"name": "pending_service_generation", "offset": 24, "bytes": 4, "kind": "u32"},
+        {"name": "fallback_valid", "offset": 28, "bytes": 1, "kind": "u8"},
+        {"name": "last_commit_reason", "offset": 29, "bytes": 1, "kind": "u8"},
+        {"name": "fallback_reserved", "offset": 30, "bytes": 2, "kind": "reserved"},
+        {"name": "fallback_endpoint_id", "offset": 32, "bytes": 4, "kind": "u32"},
+        {"name": "fallback_service_generation", "offset": 36, "bytes": 4, "kind": "u32"},
+        {"name": "last_commit_route_version", "offset": 40, "bytes": 4, "kind": "u32"},
+        {"name": "last_commit_endpoint_id", "offset": 44, "bytes": 4, "kind": "u32"}
       ]
     },
     "reset_epoch_response": {

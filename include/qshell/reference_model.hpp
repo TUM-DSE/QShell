@@ -24,6 +24,7 @@ struct service_state {
   std::size_t max_streams = 1;
   std::size_t max_record_beats = 1;
   std::size_t service_interval_cycles = 1;
+  std::uint32_t generation = 1;
 };
 
 std::uint64_t queue_delay_cycles(std::size_t admitted_streams,
@@ -73,9 +74,21 @@ public:
   bool add_service(const service_state &service, failure *error = nullptr);
   bool set_service_state(std::uint32_t endpoint_id, bool available,
                          bool quarantined, failure *error = nullptr);
+  bool set_service_generation(std::uint32_t endpoint_id,
+                              std::uint32_t generation,
+                              failure *error = nullptr);
   bool install_route(const route_install &route, failure *error = nullptr);
   bool stage_route(std::uint32_t capability_id,
                    std::uint32_t decoder_endpoint_id, failure *error = nullptr);
+  bool install_fallback(std::uint32_t capability_id,
+                        std::uint32_t decoder_endpoint_id,
+                        failure *error = nullptr);
+  bool remove_fallback(std::uint32_t capability_id, failure *error = nullptr);
+  bool trigger_fallback(std::uint32_t capability_id, failure *error = nullptr);
+  bool report_latency_violation(std::uint32_t capability_id,
+                                failure *error = nullptr);
+  bool cancel_route_change(std::uint32_t capability_id,
+                           failure *error = nullptr);
   bool remove_route(std::uint32_t capability_id, failure *error = nullptr);
 
   dispatch_result accept_syndrome(const abi::record &input);
@@ -86,6 +99,12 @@ public:
   active_endpoint(std::uint32_t capability_id) const;
   std::optional<std::uint32_t>
   active_version(std::uint32_t capability_id) const;
+  std::optional<std::uint32_t>
+  fallback_endpoint(std::uint32_t capability_id) const;
+  std::optional<abi::route_change_reason>
+  pending_reason(std::uint32_t capability_id) const;
+  std::optional<abi::route_change_reason>
+  last_commit_reason(std::uint32_t capability_id) const;
   std::size_t queued_records(std::uint32_t decoder_endpoint_id) const;
   const counters &statistics() const { return counters_; }
   void reset_epoch();
@@ -103,7 +122,14 @@ private:
     route_install contract;
     std::uint32_t active_endpoint_id = 0;
     std::uint32_t active_version = 0;
+    std::uint32_t active_service_generation = 0;
     std::optional<std::uint32_t> pending_endpoint_id;
+    std::uint32_t pending_service_generation = 0;
+    abi::route_change_reason pending_reason = abi::route_change_reason::none;
+    std::optional<std::uint32_t> fallback_endpoint_id;
+    std::uint32_t fallback_service_generation = 0;
+    abi::route_change_reason last_commit_reason =
+        abi::route_change_reason::none;
     std::uint32_t expected_round_id = 0;
     std::uint32_t expected_syndrome_sequence = 0;
     bool round_open = false;
@@ -124,6 +150,11 @@ private:
 
   std::size_t admitted_streams(std::uint32_t endpoint_id,
                                std::uint32_t excluded_capability = 0) const;
+  bool trigger_installed_fallback(route_state &route,
+                                  abi::route_change_reason reason,
+                                  failure *error = nullptr);
+  void commit_pending(route_state &route);
+  void evaluate_service_triggers(std::uint32_t endpoint_id);
 
   std::map<std::uint32_t, service_state> services_;
   std::map<std::uint32_t, route_state> routes_;

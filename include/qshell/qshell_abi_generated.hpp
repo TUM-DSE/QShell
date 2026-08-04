@@ -41,6 +41,11 @@ enum class control_opcode : std::uint16_t {
   clear_route_health_event = 44,
   read_datapath_rejection_reason = 45,
   read_datapath_control_events = 46,
+  install_route_fallback = 47,
+  remove_route_fallback = 48,
+  trigger_route_fallback = 49,
+  cancel_route_change = 50,
+  read_route_binding = 51,
   reset_epoch = 255,
 };
 
@@ -58,6 +63,16 @@ enum class latency_metric : std::uint8_t {
 enum class telemetry_path : std::uint8_t {
   ingress = 1,
   correction = 2,
+};
+
+enum class route_change_reason : std::uint8_t {
+  none = 0,
+  planned_rebind = 1,
+  explicit_fallback = 2,
+  latency_threshold = 3,
+  service_unavailable = 4,
+  service_quarantined = 5,
+  service_generation_changed = 6,
 };
 
 enum class error_scope : std::uint8_t {
@@ -395,6 +410,37 @@ inline constexpr std::size_t route_removals = 24;
 inline constexpr std::size_t quiesce_changes = 32;
 inline constexpr std::size_t threshold_crossings = 40;
 } // namespace datapath_control_event_snapshot_offset
+
+inline constexpr std::size_t route_fallback_bytes = 8;
+namespace route_fallback_offset {
+inline constexpr std::size_t capability_id = 0;
+inline constexpr std::size_t decoder_endpoint_id = 4;
+} // namespace route_fallback_offset
+
+inline constexpr std::size_t route_change_key_bytes = 4;
+namespace route_change_key_offset {
+inline constexpr std::size_t capability_id = 0;
+} // namespace route_change_key_offset
+
+inline constexpr std::size_t route_binding_bytes = 48;
+namespace route_binding_offset {
+inline constexpr std::size_t capability_id = 0;
+inline constexpr std::size_t active_endpoint_id = 4;
+inline constexpr std::size_t active_route_version = 8;
+inline constexpr std::size_t active_service_generation = 12;
+inline constexpr std::size_t pending_valid = 16;
+inline constexpr std::size_t pending_reason = 17;
+inline constexpr std::size_t pending_reserved = 18;
+inline constexpr std::size_t pending_endpoint_id = 20;
+inline constexpr std::size_t pending_service_generation = 24;
+inline constexpr std::size_t fallback_valid = 28;
+inline constexpr std::size_t last_commit_reason = 29;
+inline constexpr std::size_t fallback_reserved = 30;
+inline constexpr std::size_t fallback_endpoint_id = 32;
+inline constexpr std::size_t fallback_service_generation = 36;
+inline constexpr std::size_t last_commit_route_version = 40;
+inline constexpr std::size_t last_commit_endpoint_id = 44;
+} // namespace route_binding_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

@@ -12,6 +12,7 @@ using qshell::abi::error_code;
 using qshell::abi::flag_end_of_round;
 using qshell::abi::record;
 using qshell::abi::record_class;
+using qshell::abi::route_change_reason;
 using qshell::model::queue_delay_cycles;
 using qshell::model::queue_policy;
 using qshell::model::reference_model;
@@ -130,6 +131,100 @@ int main() {
     assert(next.accepted);
     assert(next.forwarded.header.destination_endpoint_id == 0x102);
     assert(next.forwarded.header.route_version == 8);
+  }
+
+  // Installing fallback never activates it. An explicit between-round trigger
+  // commits immediately, consumes the one-shot candidate, and retains delayed
+  // correction authority for the old owner.
+  {
+    auto model = make_model();
+    assert(model.install_fallback(0x1234, 0x102));
+    assert(model.active_endpoint(0x1234) == 0x101);
+    assert(model.fallback_endpoint(0x1234) == 0x102);
+    assert(model.trigger_fallback(0x1234));
+    assert(model.active_endpoint(0x1234) == 0x102);
+    assert(model.active_version(0x1234) == 8);
+    assert(!model.fallback_endpoint(0x1234).has_value());
+    assert(model.last_commit_reason(0x1234) ==
+           route_change_reason::explicit_fallback);
+    const auto next = model.accept_syndrome(syndrome(10, 0, true));
+    assert(next.accepted);
+    assert(next.forwarded.header.destination_endpoint_id == 0x102);
+    assert(next.forwarded.header.route_version == 8);
+  }
+
+  // A trigger during an open round is pending, may be cancelled, is
+  // idempotent when repeated, and commits with EOR without changing that
+  // round's stamped owner.
+  {
+    auto model = make_model();
+    assert(model.install_fallback(0x1234, 0x102));
+    const auto first = model.accept_syndrome(syndrome(10, 0));
+    assert(first.accepted &&
+           first.forwarded.header.destination_endpoint_id == 0x101);
+    assert(model.trigger_fallback(0x1234));
+    assert(model.trigger_fallback(0x1234));
+    assert(model.pending_reason(0x1234) ==
+           route_change_reason::explicit_fallback);
+    assert(model.cancel_route_change(0x1234));
+    assert(!model.pending_reason(0x1234).has_value());
+    assert(model.trigger_fallback(0x1234));
+    const auto last = model.accept_syndrome(syndrome(10, 1, true));
+    assert(last.accepted &&
+           last.forwarded.header.destination_endpoint_id == 0x101 &&
+           last.forwarded.header.route_version == 7);
+    assert(model.active_endpoint(0x1234) == 0x102);
+    assert(model.active_version(0x1234) == 8);
+    assert(model.accept_correction(correction(10, 7, 0x101)).accepted);
+  }
+
+  // Lifecycle and latency triggers use the same fallback commit operation.
+  {
+    auto unavailable = make_model();
+    assert(unavailable.install_fallback(0x1234, 0x102));
+    assert(unavailable.set_service_state(0x101, false, false));
+    assert(unavailable.active_endpoint(0x1234) == 0x102);
+    assert(unavailable.last_commit_reason(0x1234) ==
+           route_change_reason::service_unavailable);
+
+    auto quarantined = make_model();
+    assert(quarantined.install_fallback(0x1234, 0x102));
+    assert(quarantined.set_service_state(0x101, true, true));
+    assert(quarantined.active_endpoint(0x1234) == 0x102);
+    assert(quarantined.last_commit_reason(0x1234) ==
+           route_change_reason::service_quarantined);
+
+    auto generation = make_model();
+    assert(generation.install_fallback(0x1234, 0x102));
+    assert(generation.set_service_generation(0x101, 2));
+    assert(generation.active_endpoint(0x1234) == 0x102);
+    assert(generation.last_commit_reason(0x1234) ==
+           route_change_reason::service_generation_changed);
+
+    auto latency = make_model();
+    assert(latency.install_fallback(0x1234, 0x102));
+    assert(latency.report_latency_violation(0x1234));
+    assert(latency.active_endpoint(0x1234) == 0x102);
+    assert(latency.last_commit_reason(0x1234) ==
+           route_change_reason::latency_threshold);
+  }
+
+  // Reconfigured or unhealthy fallback state fails closed, and installation
+  // reserves scheduler capacity conservatively.
+  {
+    auto model = make_model();
+    assert(model.install_fallback(0x1234, 0x102));
+    assert(model.set_service_generation(0x102, 2));
+    assert(!model.trigger_fallback(0x1234));
+    assert(model.active_endpoint(0x1234) == 0x101);
+    assert(model.active_version(0x1234) == 7);
+
+    auto second = base_route();
+    second.capability_id = 0x5678;
+    second.decoder_endpoint_id = 0x102;
+    assert(!model.install_route(second));
+    assert(model.remove_fallback(0x1234));
+    assert(model.install_route(second));
   }
 
   // Queue overflow is a failed handshake: it does not consume sequence state.

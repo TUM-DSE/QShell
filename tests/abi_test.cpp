@@ -108,6 +108,20 @@ int main() {
   static_assert(datapath_control_event_snapshot_offset::quiesce_changes == 32);
   static_assert(datapath_control_event_snapshot_offset::threshold_crossings ==
                 40);
+  static_assert(
+      static_cast<std::uint16_t>(control_opcode::install_route_fallback) == 47);
+  static_assert(
+      static_cast<std::uint16_t>(control_opcode::read_route_binding) == 51);
+  static_assert(
+      static_cast<std::uint8_t>(route_change_reason::planned_rebind) == 1);
+  static_assert(static_cast<std::uint8_t>(
+                    route_change_reason::service_generation_changed) == 6);
+  static_assert(route_fallback_bytes == 8);
+  static_assert(route_change_key_bytes == 4);
+  static_assert(route_binding_bytes == 48);
+  static_assert(route_binding_offset::pending_reason == 17);
+  static_assert(route_binding_offset::fallback_endpoint_id == 32);
+  static_assert(route_binding_offset::last_commit_route_version == 40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

@@ -50,7 +50,7 @@ bool reference_model::add_service(const service_state &service,
                                   failure *error) {
   if (service.endpoint_id == 0 || service.queue_limit_records == 0 ||
       service.max_streams == 0 || service.max_record_beats == 0 ||
-      service.service_interval_cycles == 0 ||
+      service.service_interval_cycles == 0 || service.generation == 0 ||
       (service.policy == queue_policy::exclusive && service.max_streams != 1) ||
       services_.count(service.endpoint_id) != 0) {
     assign_failure(error, abi::error_code::invalid_transition,
@@ -74,7 +74,9 @@ reference_model::admitted_streams(std::uint32_t endpoint_id,
         }
         return route.active_endpoint_id == endpoint_id ||
                (route.pending_endpoint_id.has_value() &&
-                *route.pending_endpoint_id == endpoint_id);
+                *route.pending_endpoint_id == endpoint_id) ||
+               (route.fallback_endpoint_id.has_value() &&
+                *route.fallback_endpoint_id == endpoint_id);
       }));
 }
 
@@ -89,6 +91,21 @@ bool reference_model::set_service_state(std::uint32_t endpoint_id,
   }
   service->second.available = available;
   service->second.quarantined = quarantined;
+  evaluate_service_triggers(endpoint_id);
+  return true;
+}
+
+bool reference_model::set_service_generation(std::uint32_t endpoint_id,
+                                             std::uint32_t generation,
+                                             failure *error) {
+  auto service = services_.find(endpoint_id);
+  if (service == services_.end() || generation == 0) {
+    assign_failure(error, abi::error_code::service_unavailable,
+                   abi::error_scope::quarantine_service, endpoint_id, 0);
+    return false;
+  }
+  service->second.generation = generation;
+  evaluate_service_triggers(endpoint_id);
   return true;
 }
 
@@ -123,6 +140,7 @@ bool reference_model::install_route(const route_install &route,
   state.contract = route;
   state.active_endpoint_id = route.decoder_endpoint_id;
   state.active_version = route.initial_route_version;
+  state.active_service_generation = service->second.generation;
   state.expected_round_id = route.initial_round_id;
   routes_.emplace(route.capability_id, state);
   queues_.emplace(route.capability_id, std::deque<abi::record>{});
@@ -163,7 +181,186 @@ bool reference_model::stage_route(std::uint32_t capability_id,
     return false;
   }
   route->second.pending_endpoint_id = decoder_endpoint_id;
+  route->second.pending_service_generation = service->second.generation;
+  route->second.pending_reason = abi::route_change_reason::planned_rebind;
   return true;
+}
+
+bool reference_model::install_fallback(std::uint32_t capability_id,
+                                       std::uint32_t decoder_endpoint_id,
+                                       failure *error) {
+  auto route = routes_.find(capability_id);
+  const auto service = services_.find(decoder_endpoint_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    assign_failure(error, abi::error_code::unknown_capability,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  if (decoder_endpoint_id == 0 ||
+      decoder_endpoint_id == route->second.active_endpoint_id ||
+      (route->second.pending_endpoint_id.has_value() &&
+       *route->second.pending_endpoint_id == decoder_endpoint_id)) {
+    assign_failure(error, abi::error_code::invalid_transition,
+                   abi::error_scope::disable_route, decoder_endpoint_id, 0);
+    return false;
+  }
+  if (service == services_.end() || !service_usable(service->second)) {
+    assign_failure(error, abi::error_code::service_unavailable,
+                   abi::error_scope::disable_route, decoder_endpoint_id, 0);
+    return false;
+  }
+  if (route->second.contract.queue_limit_records >
+          service->second.queue_limit_records ||
+      admitted_streams(decoder_endpoint_id, capability_id) >=
+          service->second.max_streams) {
+    assign_failure(error, abi::error_code::queue_overflow,
+                   abi::error_scope::disable_route,
+                   admitted_streams(decoder_endpoint_id, capability_id),
+                   service->second.max_streams);
+    return false;
+  }
+  route->second.fallback_endpoint_id = decoder_endpoint_id;
+  route->second.fallback_service_generation = service->second.generation;
+  return true;
+}
+
+bool reference_model::remove_fallback(std::uint32_t capability_id,
+                                      failure *error) {
+  auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    assign_failure(error, abi::error_code::unknown_capability,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  if (route->second.pending_endpoint_id.has_value() &&
+      route->second.pending_reason !=
+          abi::route_change_reason::planned_rebind) {
+    assign_failure(error, abi::error_code::invalid_transition,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  route->second.fallback_endpoint_id.reset();
+  route->second.fallback_service_generation = 0;
+  return true;
+}
+
+void reference_model::commit_pending(route_state &route) {
+  route.active_endpoint_id = *route.pending_endpoint_id;
+  route.active_service_generation = route.pending_service_generation;
+  ++route.active_version;
+  route.last_commit_reason = route.pending_reason;
+  if (route.pending_reason != abi::route_change_reason::planned_rebind) {
+    route.fallback_endpoint_id.reset();
+    route.fallback_service_generation = 0;
+  }
+  route.pending_endpoint_id.reset();
+  route.pending_service_generation = 0;
+  route.pending_reason = abi::route_change_reason::none;
+  ++counters_.route_commits;
+}
+
+bool reference_model::trigger_installed_fallback(
+    route_state &route, abi::route_change_reason reason, failure *error) {
+  if (!route.fallback_endpoint_id.has_value()) {
+    assign_failure(error, abi::error_code::invalid_transition,
+                   abi::error_scope::disable_route,
+                   route.contract.capability_id, 0);
+    return false;
+  }
+  const auto endpoint = *route.fallback_endpoint_id;
+  const auto service = services_.find(endpoint);
+  if (service == services_.end() || !service_usable(service->second) ||
+      service->second.generation != route.fallback_service_generation) {
+    assign_failure(error, abi::error_code::service_unavailable,
+                   abi::error_scope::disable_route, endpoint,
+                   route.fallback_service_generation);
+    return false;
+  }
+  if (route.active_version == std::numeric_limits<std::uint32_t>::max()) {
+    assign_failure(error, abi::error_code::version_exhausted,
+                   abi::error_scope::disable_route, route.active_version, 0);
+    return false;
+  }
+  if (route.pending_endpoint_id.has_value()) {
+    if (*route.pending_endpoint_id == endpoint &&
+        route.pending_service_generation == service->second.generation &&
+        route.pending_reason == reason) {
+      return true;
+    }
+    assign_failure(error, abi::error_code::invalid_transition,
+                   abi::error_scope::disable_route,
+                   route.contract.capability_id, 0);
+    return false;
+  }
+  route.pending_endpoint_id = endpoint;
+  route.pending_service_generation = service->second.generation;
+  route.pending_reason = reason;
+  if (!route.round_open) {
+    commit_pending(route);
+  }
+  return true;
+}
+
+bool reference_model::trigger_fallback(std::uint32_t capability_id,
+                                       failure *error) {
+  auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    assign_failure(error, abi::error_code::unknown_capability,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  return trigger_installed_fallback(
+      route->second, abi::route_change_reason::explicit_fallback, error);
+}
+
+bool reference_model::report_latency_violation(std::uint32_t capability_id,
+                                               failure *error) {
+  auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    assign_failure(error, abi::error_code::unknown_capability,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  return trigger_installed_fallback(
+      route->second, abi::route_change_reason::latency_threshold, error);
+}
+
+bool reference_model::cancel_route_change(std::uint32_t capability_id,
+                                          failure *error) {
+  auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    assign_failure(error, abi::error_code::unknown_capability,
+                   abi::error_scope::disable_route, capability_id, 0);
+    return false;
+  }
+  route->second.pending_endpoint_id.reset();
+  route->second.pending_service_generation = 0;
+  route->second.pending_reason = abi::route_change_reason::none;
+  return true;
+}
+
+void reference_model::evaluate_service_triggers(std::uint32_t endpoint_id) {
+  const auto service = services_.find(endpoint_id);
+  if (service == services_.end()) {
+    return;
+  }
+  for (auto &[capability, route] : routes_) {
+    (void)capability;
+    if (!route.enabled || route.active_endpoint_id != endpoint_id ||
+        route.pending_endpoint_id.has_value()) {
+      continue;
+    }
+    if (service->second.quarantined) {
+      trigger_installed_fallback(route,
+                                 abi::route_change_reason::service_quarantined);
+    } else if (!service->second.available) {
+      trigger_installed_fallback(route,
+                                 abi::route_change_reason::service_unavailable);
+    } else if (service->second.generation != route.active_service_generation) {
+      trigger_installed_fallback(
+          route, abi::route_change_reason::service_generation_changed);
+    }
+  }
 }
 
 bool reference_model::remove_route(std::uint32_t capability_id,
@@ -182,6 +379,11 @@ bool reference_model::remove_route(std::uint32_t capability_id,
   }
   route->second.enabled = false;
   route->second.pending_endpoint_id.reset();
+  route->second.pending_service_generation = 0;
+  route->second.pending_reason = abi::route_change_reason::none;
+  route->second.fallback_endpoint_id.reset();
+  route->second.fallback_service_generation = 0;
+  route->second.last_commit_reason = abi::route_change_reason::none;
   return true;
 }
 
@@ -252,9 +454,11 @@ dispatch_result reference_model::accept_syndrome(const abi::record &input) {
   }
 
   const auto service_it = services_.find(route.active_endpoint_id);
-  if (service_it == services_.end() || !service_it->second.available) {
+  if (service_it == services_.end() || !service_it->second.available ||
+      service_it->second.generation != route.active_service_generation) {
     return reject_syndrome(abi::error_code::service_unavailable,
-                           route.active_endpoint_id, 0);
+                           route.active_endpoint_id,
+                           route.active_service_generation);
   }
   if (service_it->second.quarantined) {
     return reject_syndrome(abi::error_code::service_quarantined,
@@ -296,10 +500,7 @@ dispatch_result reference_model::accept_syndrome(const abi::record &input) {
     }
 
     if (route.pending_endpoint_id.has_value()) {
-      route.active_endpoint_id = *route.pending_endpoint_id;
-      ++route.active_version;
-      route.pending_endpoint_id.reset();
-      ++counters_.route_commits;
+      commit_pending(route);
     }
   }
 
@@ -426,6 +627,35 @@ reference_model::active_version(std::uint32_t capability_id) const {
     return std::nullopt;
   }
   return route->second.active_version;
+}
+
+std::optional<std::uint32_t>
+reference_model::fallback_endpoint(std::uint32_t capability_id) const {
+  const auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled) {
+    return std::nullopt;
+  }
+  return route->second.fallback_endpoint_id;
+}
+
+std::optional<abi::route_change_reason>
+reference_model::pending_reason(std::uint32_t capability_id) const {
+  const auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled ||
+      !route->second.pending_endpoint_id.has_value()) {
+    return std::nullopt;
+  }
+  return route->second.pending_reason;
+}
+
+std::optional<abi::route_change_reason>
+reference_model::last_commit_reason(std::uint32_t capability_id) const {
+  const auto route = routes_.find(capability_id);
+  if (route == routes_.end() || !route->second.enabled ||
+      route->second.last_commit_reason == abi::route_change_reason::none) {
+    return std::nullopt;
+  }
+  return route->second.last_commit_reason;
 }
 
 std::size_t

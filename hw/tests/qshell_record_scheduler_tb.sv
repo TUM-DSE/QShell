@@ -99,6 +99,8 @@ module tb;
             value[31:0] = tag;
             value[63:32] = beat;
             value[127:64] = {tag, tag};
+            value[383:256] = {4{32'(beat)}};
+            value[511:384] = {4{tag}};
             beat_data = value;
         end
     endfunction

@@ -333,15 +333,15 @@ module qshell_record_scheduler #(
                     default: begin end
                 endcase
                 if (telemetry_enqueue_record[route] &&
-                    !&route_enqueued_records[route])
+                    !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=
                         route_enqueued_records[route] + 1'b1;
                 if (telemetry_dequeue_record[route] &&
-                    !&route_dequeued_records[route])
+                    !(&route_dequeued_records[route]))
                     route_dequeued_records[route] <=
                         route_dequeued_records[route] + 1'b1;
                 if (telemetry_backpressure_cycle[route] &&
-                    !&route_backpressure_cycles[route])
+                    !(&route_backpressure_cycles[route]))
                     route_backpressure_cycles[route] <=
                         route_backpressure_cycles[route] + 1'b1;
                 if (dequeue_record[route]) begin

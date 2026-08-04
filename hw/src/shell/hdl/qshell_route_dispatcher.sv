@@ -1414,7 +1414,7 @@ module qshell_route_dispatcher #(
                         end else if (semantic_error_code != 0) begin
                             if (semantic_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
                                 lookup_found &&
-                                !&telemetry_route_overflow_attempts[lookup_index])
+                                !(&telemetry_route_overflow_attempts[lookup_index]))
                                 telemetry_route_overflow_attempts[lookup_index] <=
                                     telemetry_route_overflow_attempts[lookup_index] + 1'b1;
                             reject_record(semantic_error_code,

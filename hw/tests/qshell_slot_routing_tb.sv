@@ -164,8 +164,17 @@ module tb;
     endtask
 
     task automatic trigger_fallback(input logic [31:0] capability,
-                                    input logic [31:0] request_id);
+                                    input logic [31:0] request_id,
+                                    input logic [15:0] expected_result);
         initialize_command(16'd49, request_id, QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = capability;
+        submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id,
+               expected_result);
+    endtask
+
+    task automatic cancel_route_change(input logic [31:0] capability,
+                                       input logic [31:0] request_id);
+        initialize_command(16'd50, request_id, QSHELL_ROUTE_CHANGE_KEY_BYTES);
         command[128 +: 32] = capability;
         submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
     endtask
@@ -212,18 +221,25 @@ module tb;
         end
     endfunction
 
-    task automatic send_syndrome(input logic [31:0] capability,
-                                 input logic [31:0] context_id,
-                                 input logic [31:0] source_endpoint,
-                                 input logic [31:0] round_id,
-                                 input int expected_slot,
-                                 input logic expect_accept);
+    task automatic send_syndrome_record(
+        input logic [31:0] capability,
+        input logic [31:0] context_id,
+        input logic [31:0] source_endpoint,
+        input logic [31:0] round_id,
+        input logic [31:0] record_sequence,
+        input logic end_of_round,
+        input int expected_slot,
+        input logic expect_accept
+    );
         logic [511:0] record_data;
         logic [63:0] rejected_before;
         begin
             record_data = record_header(QSHELL_CLASS_SYNDROME,
                 capability, context_id, source_endpoint, 0,
                 32'h10001, round_id, 0);
+            record_data[QSHELL_FLAGS_LSB +: 16] =
+                end_of_round ? QSHELL_FLAG_END_OF_ROUND : 16'd0;
+            record_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] = record_sequence;
             rejected_before = dut.ingress_rejected;
             @(negedge aclk);
             axis_host_in_shell[0].tdata = record_data;
@@ -262,6 +278,17 @@ module tb;
                     $fatal(1, "unavailable slot did not reject syndrome");
             end
         end
+    endtask
+
+    task automatic send_syndrome(input logic [31:0] capability,
+                                 input logic [31:0] context_id,
+                                 input logic [31:0] source_endpoint,
+                                 input logic [31:0] round_id,
+                                 input int expected_slot,
+                                 input logic expect_accept);
+        send_syndrome_record(capability, context_id, source_endpoint,
+                             round_id, 32'd0, 1'b1, expected_slot,
+                             expect_accept);
     endtask
 
     task automatic send_correction(input int physical_slot,
@@ -408,7 +435,13 @@ module tb;
         if (!dut.inst_route_dispatcher.route_fallback_valid[1] ||
             dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h30)
             $fatal(1, "fallback installation changed the active owner");
-        trigger_fallback(32'hbeef, 32'h1c);
+        set_service_state(32'h40, 1'b0, 1'b0, 32'h25);
+        trigger_fallback(32'hbeef, 32'h26, 16'd6);
+        set_service_state(32'h40, 1'b1, 1'b0, 32'h27);
+        while (!dut.service_available[1]) @(posedge aclk);
+        trigger_fallback(32'hbeef, 32'h28, 16'd6);
+        install_fallback(32'hbeef, 32'h40, 32'h29);
+        trigger_fallback(32'hbeef, 32'h1c, 16'd0);
         if (dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h40 ||
             dut.inst_route_dispatcher.route_active_version[1] != 32'd8 ||
             dut.inst_route_dispatcher.route_fallback_valid[1] ||
@@ -418,6 +451,71 @@ module tb;
         send_correction(0, 32'hbeef, 32'h11, 32'h30, 32'h51,
                         32'd0, 32'd7, 1'b1);
         send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd1, 1, 1'b1);
+
+        // An idle active-service fault uses the same commit operation without
+        // software participation.
+        remove_route(32'hbeef, 32'h1d);
+        install_route(32'hbabe, 32'h12, 32'h22,
+                      32'h30, 32'h52, 32'd0, 32'h1e);
+        install_fallback(32'hbabe, 32'h40, 32'h1f);
+        set_service_state(32'h30, 1'b0, 1'b0, 32'h20);
+        while (dut.inst_route_dispatcher.route_active_endpoint[2] != 32'h40)
+            @(posedge aclk);
+        if (dut.inst_route_dispatcher.route_active_version[2] != 32'd8 ||
+            dut.inst_route_dispatcher.route_last_commit_reason[2] !=
+                QSHELL_ROUTE_CHANGE_REASON_SERVICE_UNAVAILABLE)
+            $fatal(1, "service fault did not trigger fallback");
+
+        // A route-qualified sticky latency level also commits at an idle
+        // boundary and records its distinct reason.
+        set_service_state(32'h30, 1'b1, 1'b0, 32'h21);
+        while (!dut.service_available[0]) @(posedge aclk);
+        remove_route(32'hbabe, 32'h22);
+        install_route(32'hd00d, 32'h13, 32'h23,
+                      32'h30, 32'h53, 32'd0, 32'h23);
+        install_fallback(32'hd00d, 32'h40, 32'h24);
+        send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
+                             32'd0, 1'b0, 0, 1'b1);
+        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b1;
+        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
+            32'd7;
+        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
+            dut.service_generation[0];
+        while (!dut.inst_route_dispatcher.route_pending_valid[3])
+            @(posedge aclk);
+        if (dut.inst_route_dispatcher.route_active_endpoint[3] != 32'h30 ||
+            dut.inst_route_dispatcher.route_pending_reason[3] !=
+                QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD)
+            $fatal(1, "open-round latency trigger changed ownership early");
+        cancel_route_change(32'hd00d, 32'h2a);
+        if (dut.inst_route_dispatcher.route_pending_valid[3] ||
+            dut.inst_route_dispatcher.route_active_endpoint[3] != 32'h30)
+            $fatal(1, "route-change cancellation changed active ownership");
+        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b0;
+        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
+            32'd0;
+        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
+            32'd0;
+        repeat (2) begin
+            @(posedge aclk);
+            #1;
+        end
+        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b1;
+        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
+            32'd7;
+        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
+            dut.service_generation[0];
+        while (!dut.inst_route_dispatcher.route_pending_valid[3])
+            @(posedge aclk);
+        send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
+                             32'd1, 1'b1, 0, 1'b1);
+        release dut.inst_route_dispatcher.route_health_event_valid[3];
+        release dut.inst_route_dispatcher.route_health_event_route_version[3];
+        release dut.inst_route_dispatcher.route_health_event_service_generation[3];
+        if (dut.inst_route_dispatcher.route_active_version[3] != 32'd8 ||
+            dut.inst_route_dispatcher.route_last_commit_reason[3] !=
+                QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD)
+            $fatal(1, "latency event did not trigger fallback");
 
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");

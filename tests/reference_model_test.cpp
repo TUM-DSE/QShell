@@ -358,6 +358,41 @@ int main() {
     assert(model.active_endpoint(0x1234) == 0x101);
   }
 
+  // Exhaust every fallback trigger position around a three-record round. An
+  // idle trigger before the round owns all records immediately; every trigger
+  // after the round opens leaves all records with the old owner and commits no
+  // earlier than EOR.
+  for (std::uint32_t trigger_before_record = 0; trigger_before_record <= 3;
+       ++trigger_before_record) {
+    auto model = make_model();
+    assert(model.install_fallback(0x1234, 0x102));
+    std::vector<record> forwarded;
+    for (std::uint32_t sequence = 0; sequence < 3; ++sequence) {
+      if (trigger_before_record == sequence) {
+        assert(model.trigger_fallback(0x1234));
+      }
+      const auto result =
+          model.accept_syndrome(syndrome(10, sequence, sequence == 2));
+      assert(result.accepted);
+      forwarded.push_back(result.forwarded);
+    }
+    if (trigger_before_record == 3) {
+      assert(model.trigger_fallback(0x1234));
+    }
+    const auto expected_endpoint = trigger_before_record == 0 ? 0x102u : 0x101u;
+    const auto expected_version = trigger_before_record == 0 ? 8u : 7u;
+    for (const auto &value : forwarded) {
+      assert(value.header.destination_endpoint_id == expected_endpoint);
+      assert(value.header.route_version == expected_version);
+    }
+    assert(model.active_endpoint(0x1234) == 0x102);
+    assert(model.active_version(0x1234) == 8);
+    assert(model
+               .accept_correction(
+                   correction(10, expected_version, expected_endpoint))
+               .accepted);
+  }
+
   // Exhaust each possible staging point and prove one endpoint/version owns all
   // accepted records in a round.
   for (std::uint32_t stage_before_record = 0; stage_before_record <= 3;

@@ -518,6 +518,12 @@
         {"name": "reserved", "offset": 12, "bytes": 4, "kind": "reserved"}
       ]
     },
+    "frame_context_id_key": {
+      "bytes": 4,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
     "frame_context_key": {
       "bytes": 8,
       "fields": [

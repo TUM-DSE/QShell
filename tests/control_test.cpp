@@ -84,6 +84,10 @@ private:
   std::uint32_t last_commit_version_ = 0;
   std::uint32_t last_commit_endpoint_ = 0;
   bool health_event_valid_ = false;
+  bool frame_context_valid_ = false;
+  std::uint32_t frame_context_id_ = 0;
+  std::uint16_t frame_qubit_count_ = 0;
+  std::uint32_t frame_generation_ = 0;
   bool quiesced_ = false;
   std::uint32_t reset_generation_ = 0;
   std::uint32_t snapshot_generation_ = 0;
@@ -846,6 +850,59 @@ private:
       }
       break;
     }
+    case opcode::initialize_frame_context: {
+      frame_context_id_ = read_u32(body, 0);
+      frame_qubit_count_ = read_u16(body, 4);
+      frame_generation_ = frame_generation_ + 1;
+      frame_context_valid_ = true;
+      std::vector<std::uint8_t> result;
+      append_u32(result, frame_context_id_);
+      append_u16(result, frame_qubit_count_);
+      append_u16(result, 0);
+      append_u32(result, frame_generation_);
+      append_u32(result, 0);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    case opcode::read_frame_context: {
+      if (!frame_context_valid_ || read_u32(body, 0) != frame_context_id_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, frame_context_id_);
+        append_u16(result, frame_qubit_count_);
+        append_u16(result, 0);
+        append_u32(result, frame_generation_);
+        append_u32(result, 0);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
+    case opcode::read_frame_word: {
+      std::vector<std::uint8_t> result;
+      append_u32(result, read_u32(body, 0));
+      append_u32(result, read_u32(body, 4));
+      append_u16(result, 0);
+      append_u16(result, read_u16(body, 8));
+      append_u64(result, 0x1234);
+      append_u64(result, 0x5678);
+      append_u32(result, 0);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    case opcode::clear_frame_context:
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              body);
+      break;
+    case opcode::release_frame_context:
+      frame_context_valid_ = false;
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              body);
+      break;
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -879,6 +936,10 @@ private:
       last_commit_version_ = 0;
       last_commit_endpoint_ = 0;
       health_event_valid_ = false;
+      frame_context_valid_ = false;
+      frame_context_id_ = 0;
+      frame_qubit_count_ = 0;
+      frame_generation_ = 0;
       quiesced_ = false;
       datapath_snapshot_generation_ = 0;
       shell_cycles_ = 0;
@@ -1207,6 +1268,27 @@ int main() {
     not_found = error.result() == qshell::control_result::not_found;
   }
   assert(not_found);
+
+  const auto frame = client.initialize_frame_context(0x44, 130);
+  assert(frame.context_id == 0x44 && frame.qubit_count == 130 &&
+         frame.physical_slot == 0 && frame.frame_generation == 1);
+  const auto frame_readback = client.read_frame_context(0x44);
+  assert(frame_readback.context_id == frame.context_id &&
+         frame_readback.frame_generation == frame.frame_generation);
+  const auto word = client.read_frame_word(0x44, 1, 2);
+  assert(word.context_id == 0x44 && word.frame_generation == 1 &&
+         word.physical_slot == 0 && word.word_index == 2 &&
+         word.x_value == 0x1234 && word.z_value == 0x5678);
+  client.clear_frame_context(0x44, 1);
+  client.release_frame_context(0x44, 1);
+  bool released_frame_missing = false;
+  try {
+    (void)client.read_frame_context(0x44);
+  } catch (const qshell::control_error &error) {
+    released_frame_missing =
+        error.result() == qshell::control_result::not_found;
+  }
+  assert(released_frame_missing);
 
   assert(client.reset_epoch() == 1);
   assert(!client.status().route_valid);

@@ -22,6 +22,11 @@ T read_le(const std::vector<std::uint8_t> &bytes, std::size_t offset) {
   return value;
 }
 
+void append_u16(std::vector<std::uint8_t> &bytes, std::uint16_t value) {
+  bytes.push_back(static_cast<std::uint8_t>(value));
+  bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+}
+
 void append_u32(std::vector<std::uint8_t> &bytes, std::uint32_t value) {
   for (std::size_t index = 0; index < sizeof(value); ++index) {
     bytes.push_back(static_cast<std::uint8_t>(value >> (index * 8)));
@@ -833,6 +838,123 @@ control_client::read_datapath_route_change_reason(
       read_le<std::uint64_t>(body,
                              abi::datapath_route_change_reason_offset::commits),
   };
+}
+
+resident_frame_context
+control_client::initialize_frame_context(std::uint32_t context_id,
+                                         std::uint16_t qubit_count) {
+  if (context_id == 0 || qubit_count == 0 || qubit_count > 256) {
+    throw std::invalid_argument("invalid QShell resident frame context");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, context_id);
+  append_u16(request, qubit_count);
+  append_u16(request, 0);
+  const auto body =
+      execute(abi::control_opcode::initialize_frame_context, request);
+  if (body.size() != abi::frame_context_bytes ||
+      read_le<std::uint32_t>(body, abi::frame_context_offset::reserved) != 0) {
+    throw abi::codec_error("QShell frame context is malformed");
+  }
+  resident_frame_context context{
+      read_le<std::uint32_t>(body, abi::frame_context_offset::context_id),
+      read_le<std::uint16_t>(body, abi::frame_context_offset::qubit_count),
+      read_le<std::uint16_t>(body, abi::frame_context_offset::physical_slot),
+      read_le<std::uint32_t>(body, abi::frame_context_offset::frame_generation),
+  };
+  if (context.context_id != context_id || context.qubit_count != qubit_count ||
+      context.physical_slot >= 4 || context.frame_generation == 0) {
+    throw abi::codec_error("QShell frame context response mismatch");
+  }
+  return context;
+}
+
+resident_frame_context
+control_client::read_frame_context(std::uint32_t context_id) {
+  if (context_id == 0) {
+    throw std::invalid_argument("invalid QShell frame context id");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, context_id);
+  const auto body = execute(abi::control_opcode::read_frame_context, request);
+  if (body.size() != abi::frame_context_bytes ||
+      read_le<std::uint32_t>(body, abi::frame_context_offset::reserved) != 0) {
+    throw abi::codec_error("QShell frame context is malformed");
+  }
+  resident_frame_context context{
+      read_le<std::uint32_t>(body, abi::frame_context_offset::context_id),
+      read_le<std::uint16_t>(body, abi::frame_context_offset::qubit_count),
+      read_le<std::uint16_t>(body, abi::frame_context_offset::physical_slot),
+      read_le<std::uint32_t>(body, abi::frame_context_offset::frame_generation),
+  };
+  if (context.context_id != context_id || context.qubit_count == 0 ||
+      context.qubit_count > 256 || context.physical_slot >= 4 ||
+      context.frame_generation == 0) {
+    throw abi::codec_error("QShell frame context response mismatch");
+  }
+  return context;
+}
+
+resident_frame_word
+control_client::read_frame_word(std::uint32_t context_id,
+                                std::uint32_t frame_generation,
+                                std::uint16_t word_index) {
+  if (context_id == 0 || frame_generation == 0 || word_index >= 4) {
+    throw std::invalid_argument("invalid QShell resident frame word key");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, context_id);
+  append_u32(request, frame_generation);
+  append_u16(request, word_index);
+  append_u16(request, 0);
+  const auto body = execute(abi::control_opcode::read_frame_word, request);
+  if (body.size() != abi::frame_word_bytes ||
+      read_le<std::uint32_t>(body, abi::frame_word_offset::reserved) != 0) {
+    throw abi::codec_error("QShell resident frame word is malformed");
+  }
+  resident_frame_word word{
+      read_le<std::uint32_t>(body, abi::frame_word_offset::context_id),
+      read_le<std::uint32_t>(body, abi::frame_word_offset::frame_generation),
+      read_le<std::uint16_t>(body, abi::frame_word_offset::physical_slot),
+      read_le<std::uint16_t>(body, abi::frame_word_offset::word_index),
+      read_le<std::uint64_t>(body, abi::frame_word_offset::x_value),
+      read_le<std::uint64_t>(body, abi::frame_word_offset::z_value),
+  };
+  if (word.context_id != context_id ||
+      word.frame_generation != frame_generation ||
+      word.word_index != word_index || word.physical_slot >= 4) {
+    throw abi::codec_error("QShell resident frame word key mismatch");
+  }
+  return word;
+}
+
+void control_client::clear_frame_context(std::uint32_t context_id,
+                                         std::uint32_t frame_generation) {
+  if (context_id == 0 || frame_generation == 0) {
+    throw std::invalid_argument("invalid QShell resident frame context key");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, context_id);
+  append_u32(request, frame_generation);
+  const auto body = execute(abi::control_opcode::clear_frame_context, request);
+  if (body != request) {
+    throw abi::codec_error("QShell clear frame context response mismatch");
+  }
+}
+
+void control_client::release_frame_context(std::uint32_t context_id,
+                                           std::uint32_t frame_generation) {
+  if (context_id == 0 || frame_generation == 0) {
+    throw std::invalid_argument("invalid QShell resident frame context key");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, context_id);
+  append_u32(request, frame_generation);
+  const auto body =
+      execute(abi::control_opcode::release_frame_context, request);
+  if (body != request) {
+    throw abi::codec_error("QShell release frame context response mismatch");
+  }
 }
 
 control_status control_client::status() {

@@ -211,6 +211,22 @@ struct datapath_route_change_reason_snapshot {
   std::uint64_t commits = 0;
 };
 
+struct resident_frame_context {
+  std::uint32_t context_id = 0;
+  std::uint16_t qubit_count = 0;
+  std::uint16_t physical_slot = 0;
+  std::uint32_t frame_generation = 0;
+};
+
+struct resident_frame_word {
+  std::uint32_t context_id = 0;
+  std::uint32_t frame_generation = 0;
+  std::uint16_t physical_slot = 0;
+  std::uint16_t word_index = 0;
+  std::uint64_t x_value = 0;
+  std::uint64_t z_value = 0;
+};
+
 struct datapath_control_event_snapshot {
   std::uint32_t snapshot_generation = 0;
   std::uint32_t reset_generation = 0;
@@ -279,6 +295,16 @@ public:
   datapath_route_change_reason_snapshot
   read_datapath_route_change_reason(std::uint32_t snapshot_generation,
                                     abi::route_change_reason reason);
+  resident_frame_context initialize_frame_context(std::uint32_t context_id,
+                                                  std::uint16_t qubit_count);
+  resident_frame_context read_frame_context(std::uint32_t context_id);
+  resident_frame_word read_frame_word(std::uint32_t context_id,
+                                      std::uint32_t frame_generation,
+                                      std::uint16_t word_index);
+  void clear_frame_context(std::uint32_t context_id,
+                           std::uint32_t frame_generation);
+  void release_frame_context(std::uint32_t context_id,
+                             std::uint32_t frame_generation);
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

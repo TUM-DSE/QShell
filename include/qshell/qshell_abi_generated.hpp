@@ -495,6 +495,11 @@ inline constexpr std::size_t frame_generation = 8;
 inline constexpr std::size_t reserved = 12;
 } // namespace frame_context_offset
 
+inline constexpr std::size_t frame_context_id_key_bytes = 4;
+namespace frame_context_id_key_offset {
+inline constexpr std::size_t context_id = 0;
+} // namespace frame_context_id_key_offset
+
 inline constexpr std::size_t frame_context_key_bytes = 8;
 namespace frame_context_key_offset {
 inline constexpr std::size_t context_id = 0;

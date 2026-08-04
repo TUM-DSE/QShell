@@ -499,6 +499,78 @@ decode_route_health_threshold_body(const std::vector<std::uint8_t> &body) {
   };
 }
 
+std::vector<std::uint8_t>
+encode_pauli_frame_update_payload(const pauli_frame_update_payload &value) {
+  if (value.frame_generation == 0 || value.entries.empty() ||
+      value.entries.size() > maximum_pauli_frame_update_entries) {
+    throw codec_error("QShell Pauli-frame update bounds are invalid");
+  }
+  std::vector<std::uint8_t> payload;
+  payload.reserve(pauli_frame_update_prefix_bytes +
+                  value.entries.size() * pauli_frame_update_entry_bytes);
+  append_u32(payload, value.frame_generation);
+  append_u16(payload, static_cast<std::uint16_t>(value.entries.size()));
+  append_u16(payload, 0);
+  std::uint32_t previous_index = 0;
+  bool first = true;
+  for (const auto &entry : value.entries) {
+    if ((entry.x_mask == 0 && entry.z_mask == 0) ||
+        (!first && entry.word_index <= previous_index)) {
+      throw codec_error("QShell Pauli-frame update entries are not canonical");
+    }
+    append_u32(payload, entry.word_index);
+    append_u64(payload, entry.x_mask);
+    append_u64(payload, entry.z_mask);
+    previous_index = entry.word_index;
+    first = false;
+  }
+  return payload;
+}
+
+pauli_frame_update_payload
+decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload) {
+  if (payload.size() < pauli_frame_update_prefix_bytes) {
+    throw codec_error("QShell Pauli-frame update prefix is truncated");
+  }
+  const auto generation = read_le<std::uint32_t>(
+      payload.data(), pauli_frame_update_prefix_offset::frame_generation);
+  const auto count = read_le<std::uint16_t>(
+      payload.data(), pauli_frame_update_prefix_offset::entry_count);
+  const auto reserved = read_le<std::uint16_t>(
+      payload.data(), pauli_frame_update_prefix_offset::reserved);
+  if (generation == 0 || count == 0 ||
+      count > maximum_pauli_frame_update_entries || reserved != 0 ||
+      payload.size() != pauli_frame_update_prefix_bytes +
+                            static_cast<std::size_t>(count) *
+                                pauli_frame_update_entry_bytes) {
+    throw codec_error("QShell Pauli-frame update prefix is invalid");
+  }
+  pauli_frame_update_payload result;
+  result.frame_generation = generation;
+  result.entries.reserve(count);
+  std::uint32_t previous_index = 0;
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto offset = pauli_frame_update_prefix_bytes +
+                        index * pauli_frame_update_entry_bytes;
+    pauli_frame_update_entry entry{
+        read_le<std::uint32_t>(payload.data(),
+                               offset +
+                                   pauli_frame_update_entry_offset::word_index),
+        read_le<std::uint64_t>(
+            payload.data(), offset + pauli_frame_update_entry_offset::x_mask),
+        read_le<std::uint64_t>(
+            payload.data(), offset + pauli_frame_update_entry_offset::z_mask),
+    };
+    if ((entry.x_mask == 0 && entry.z_mask == 0) ||
+        (index != 0 && entry.word_index <= previous_index)) {
+      throw codec_error("QShell Pauli-frame update entries are not canonical");
+    }
+    previous_index = entry.word_index;
+    result.entries.push_back(entry);
+  }
+  return result;
+}
+
 std::vector<std::uint8_t> encode_error_payload(const error_payload &value) {
   std::vector<std::uint8_t> result;
   result.reserve(error_payload_bytes);

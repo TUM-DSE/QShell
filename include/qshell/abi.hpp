@@ -120,6 +120,34 @@ struct service_scheduler_policy_body {
   std::uint32_t service_interval_cycles = 1;
 };
 
+inline constexpr std::size_t maximum_pauli_frame_update_entries = 4;
+
+struct pauli_frame_update_entry {
+  std::uint32_t word_index = 0;
+  std::uint64_t x_mask = 0;
+  std::uint64_t z_mask = 0;
+
+  bool operator==(const pauli_frame_update_entry &other) const {
+    return word_index == other.word_index && x_mask == other.x_mask &&
+           z_mask == other.z_mask;
+  }
+};
+
+struct pauli_frame_update_payload {
+  std::uint32_t frame_generation = 0;
+  std::vector<pauli_frame_update_entry> entries;
+
+  bool operator==(const pauli_frame_update_payload &other) const {
+    return frame_generation == other.frame_generation &&
+           entries == other.entries;
+  }
+};
+
+std::vector<std::uint8_t>
+encode_pauli_frame_update_payload(const pauli_frame_update_payload &value);
+pauli_frame_update_payload
+decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload);
+
 struct route_health_threshold_body {
   std::uint32_t capability_id = 0;
   bool enabled = false;

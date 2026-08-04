@@ -128,6 +128,18 @@ int main() {
   static_assert(datapath_route_change_reason_request_bytes == 8);
   static_assert(datapath_route_change_reason_bytes == 16);
   static_assert(datapath_route_change_reason_offset::commits == 8);
+  static_assert(schema_pauli_frame_xor == 0x00030001u);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::initialize_frame_context) == 53);
+  static_assert(
+      static_cast<std::uint16_t>(control_opcode::release_frame_context) == 57);
+  static_assert(pauli_frame_update_prefix_bytes == 8);
+  static_assert(pauli_frame_update_entry_bytes == 20);
+  static_assert(pauli_frame_update_entry_offset::z_mask == 12);
+  static_assert(initialize_frame_context_bytes == 8);
+  static_assert(frame_context_bytes == 16);
+  static_assert(frame_word_request_bytes == 12);
+  static_assert(frame_word_bytes == 32);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

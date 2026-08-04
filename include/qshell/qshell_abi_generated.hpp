@@ -47,6 +47,11 @@ enum class control_opcode : std::uint16_t {
   cancel_route_change = 50,
   read_route_binding = 51,
   read_datapath_route_change_reason = 52,
+  initialize_frame_context = 53,
+  read_frame_context = 54,
+  read_frame_word = 55,
+  clear_frame_context = 56,
+  release_frame_context = 57,
   reset_epoch = 255,
 };
 
@@ -126,6 +131,7 @@ inline constexpr std::uint32_t schema_helios_phenom_syndrome = 0x00010001u;
 inline constexpr std::uint32_t schema_helios_sparse_correction = 0x00010002u;
 inline constexpr std::uint32_t schema_microblossom_command = 0x00020001u;
 inline constexpr std::uint32_t schema_microblossom_response = 0x00020002u;
+inline constexpr std::uint32_t schema_pauli_frame_xor = 0x00030001u;
 inline constexpr std::uint32_t schema_control = 0xffff0001u;
 inline constexpr std::uint32_t schema_error = 0xffff0002u;
 
@@ -458,6 +464,61 @@ inline constexpr std::size_t reason = 4;
 inline constexpr std::size_t reserved = 5;
 inline constexpr std::size_t commits = 8;
 } // namespace datapath_route_change_reason_offset
+
+inline constexpr std::size_t pauli_frame_update_prefix_bytes = 8;
+namespace pauli_frame_update_prefix_offset {
+inline constexpr std::size_t frame_generation = 0;
+inline constexpr std::size_t entry_count = 4;
+inline constexpr std::size_t reserved = 6;
+} // namespace pauli_frame_update_prefix_offset
+
+inline constexpr std::size_t pauli_frame_update_entry_bytes = 20;
+namespace pauli_frame_update_entry_offset {
+inline constexpr std::size_t word_index = 0;
+inline constexpr std::size_t x_mask = 4;
+inline constexpr std::size_t z_mask = 12;
+} // namespace pauli_frame_update_entry_offset
+
+inline constexpr std::size_t initialize_frame_context_bytes = 8;
+namespace initialize_frame_context_offset {
+inline constexpr std::size_t context_id = 0;
+inline constexpr std::size_t qubit_count = 4;
+inline constexpr std::size_t reserved = 6;
+} // namespace initialize_frame_context_offset
+
+inline constexpr std::size_t frame_context_bytes = 16;
+namespace frame_context_offset {
+inline constexpr std::size_t context_id = 0;
+inline constexpr std::size_t qubit_count = 4;
+inline constexpr std::size_t physical_slot = 6;
+inline constexpr std::size_t frame_generation = 8;
+inline constexpr std::size_t reserved = 12;
+} // namespace frame_context_offset
+
+inline constexpr std::size_t frame_context_key_bytes = 8;
+namespace frame_context_key_offset {
+inline constexpr std::size_t context_id = 0;
+inline constexpr std::size_t frame_generation = 4;
+} // namespace frame_context_key_offset
+
+inline constexpr std::size_t frame_word_request_bytes = 12;
+namespace frame_word_request_offset {
+inline constexpr std::size_t context_id = 0;
+inline constexpr std::size_t frame_generation = 4;
+inline constexpr std::size_t word_index = 8;
+inline constexpr std::size_t reserved = 10;
+} // namespace frame_word_request_offset
+
+inline constexpr std::size_t frame_word_bytes = 32;
+namespace frame_word_offset {
+inline constexpr std::size_t context_id = 0;
+inline constexpr std::size_t frame_generation = 4;
+inline constexpr std::size_t physical_slot = 8;
+inline constexpr std::size_t word_index = 10;
+inline constexpr std::size_t x_value = 12;
+inline constexpr std::size_t z_value = 20;
+inline constexpr std::size_t reserved = 28;
+} // namespace frame_word_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

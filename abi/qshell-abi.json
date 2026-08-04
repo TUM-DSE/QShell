@@ -38,6 +38,7 @@
     "helios_sparse_correction": 65538,
     "microblossom_command": 131073,
     "microblossom_response": 131074,
+    "pauli_frame_xor": 196609,
     "control": 4294901761,
     "error": 4294901762
   },
@@ -71,6 +72,11 @@
     "cancel_route_change": 50,
     "read_route_binding": 51,
     "read_datapath_route_change_reason": 52,
+    "initialize_frame_context": 53,
+    "read_frame_context": 54,
+    "read_frame_word": 55,
+    "clear_frame_context": 56,
+    "release_frame_context": 57,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -476,6 +482,68 @@
         {"name": "reason", "offset": 4, "bytes": 1, "kind": "u8"},
         {"name": "reserved", "offset": 5, "bytes": 3, "kind": "reserved"},
         {"name": "commits", "offset": 8, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "pauli_frame_update_prefix": {
+      "bytes": 8,
+      "fields": [
+        {"name": "frame_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "entry_count", "offset": 4, "bytes": 2, "kind": "u16"},
+        {"name": "reserved", "offset": 6, "bytes": 2, "kind": "reserved"}
+      ]
+    },
+    "pauli_frame_update_entry": {
+      "bytes": 20,
+      "fields": [
+        {"name": "word_index", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "x_mask", "offset": 4, "bytes": 8, "kind": "u64"},
+        {"name": "z_mask", "offset": 12, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "initialize_frame_context": {
+      "bytes": 8,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "qubit_count", "offset": 4, "bytes": 2, "kind": "u16"},
+        {"name": "reserved", "offset": 6, "bytes": 2, "kind": "reserved"}
+      ]
+    },
+    "frame_context": {
+      "bytes": 16,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "qubit_count", "offset": 4, "bytes": 2, "kind": "u16"},
+        {"name": "physical_slot", "offset": 6, "bytes": 2, "kind": "u16"},
+        {"name": "frame_generation", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "reserved", "offset": 12, "bytes": 4, "kind": "reserved"}
+      ]
+    },
+    "frame_context_key": {
+      "bytes": 8,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "frame_generation", "offset": 4, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "frame_word_request": {
+      "bytes": 12,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "frame_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "word_index", "offset": 8, "bytes": 2, "kind": "u16"},
+        {"name": "reserved", "offset": 10, "bytes": 2, "kind": "reserved"}
+      ]
+    },
+    "frame_word": {
+      "bytes": 32,
+      "fields": [
+        {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "frame_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "physical_slot", "offset": 8, "bytes": 2, "kind": "u16"},
+        {"name": "word_index", "offset": 10, "bytes": 2, "kind": "u16"},
+        {"name": "x_value", "offset": 12, "bytes": 8, "kind": "u64"},
+        {"name": "z_value", "offset": 20, "bytes": 8, "kind": "u64"},
+        {"name": "reserved", "offset": 28, "bytes": 4, "kind": "reserved"}
       ]
     },
     "reset_epoch_response": {

@@ -33,6 +33,12 @@ void append_u64(std::vector<std::uint8_t> &bytes, std::uint64_t value) {
   }
 }
 
+std::uint16_t read_u16(const std::vector<std::uint8_t> &bytes,
+                       std::size_t offset) {
+  return static_cast<std::uint16_t>(bytes.at(offset)) |
+         (static_cast<std::uint16_t>(bytes.at(offset + 1)) << 8);
+}
+
 std::uint32_t read_u32(const std::vector<std::uint8_t> &bytes,
                        std::size_t offset) {
   std::uint32_t value = 0;
@@ -653,6 +659,62 @@ private:
       }
       break;
     }
+    case opcode::read_datapath_rejection_reason: {
+      const auto generation =
+          read_u32(body, qshell::abi::datapath_rejection_reason_request_offset::
+                             snapshot_generation);
+      const auto path =
+          body[qshell::abi::datapath_rejection_reason_request_offset::path];
+      const auto code = read_u16(
+          body,
+          qshell::abi::datapath_rejection_reason_request_offset::error_code);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        result.push_back(path);
+        result.push_back(0);
+        append_u16(result, code);
+        std::uint64_t count = 0;
+        if (path == static_cast<std::uint8_t>(
+                        qshell::abi::telemetry_path::ingress) &&
+            code == static_cast<std::uint16_t>(
+                        qshell::abi::error_code::sequence_mismatch))
+          count = 2;
+        if (path == static_cast<std::uint8_t>(
+                        qshell::abi::telemetry_path::correction) &&
+            code == static_cast<std::uint16_t>(
+                        qshell::abi::error_code::stale_correction))
+          count = 3;
+        append_u64(result, count);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
+    case opcode::read_datapath_control_events: {
+      const auto generation =
+          read_u32(body, qshell::abi::datapath_control_event_request_offset::
+                             snapshot_generation);
+      if (generation == 0 || generation != datapath_snapshot_generation_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        std::vector<std::uint8_t> result;
+        append_u32(result, generation);
+        append_u32(result, reset_generation_);
+        append_u64(result, 2);
+        append_u64(result, 1);
+        append_u64(result, 0);
+        append_u64(result, 0);
+        append_u64(result, 4);
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, result);
+      }
+      break;
+    }
     case opcode::get_control_status: {
       ++readbacks_;
       std::vector<std::uint8_t> result;
@@ -867,6 +929,24 @@ int main() {
               service_latency.round_trip.maximum_cycles == 19 &&
               service_latency.round_trip.total_cycles == 19,
           "service round-trip latency summary mismatch");
+  const auto ingress_sequence_reason = client.read_datapath_rejection_reason(
+      datapath.snapshot_generation, qshell::abi::telemetry_path::ingress,
+      qshell::abi::error_code::sequence_mismatch);
+  require(ingress_sequence_reason.count == 2,
+          "ingress rejection reason decode mismatch");
+  const auto correction_stale_reason = client.read_datapath_rejection_reason(
+      datapath.snapshot_generation, qshell::abi::telemetry_path::correction,
+      qshell::abi::error_code::stale_correction);
+  require(correction_stale_reason.count == 3,
+          "correction rejection reason decode mismatch");
+  const auto control_events =
+      client.read_datapath_control_events(datapath.snapshot_generation);
+  require(control_events.route_installs == 2 &&
+              control_events.route_commits == 1 &&
+              control_events.route_removals == 0 &&
+              control_events.quiesce_changes == 0 &&
+              control_events.threshold_crossings == 4,
+          "control-event snapshot decode mismatch");
   const auto health_event = client.read_route_health_event(
       datapath.snapshot_generation, 0, route.capability_id);
   require(health_event.valid && health_event.route_slot == 0 &&

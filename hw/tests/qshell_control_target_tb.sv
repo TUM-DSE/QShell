@@ -622,6 +622,11 @@ module tb;
         force dut.route_health_event_observed_cycles[0] = 64'd11;
         force dut.route_health_event_threshold_cycles[0] = 64'd10;
         force dut.route_health_event_cycle[0] = 64'd123;
+        force dut.ingress_rejection_reasons[QSHELL_ERROR_SEQUENCE_MISMATCH] =
+            64'd2;
+        force dut.correction_rejection_reasons[QSHELL_ERROR_STALE_CORRECTION] =
+            64'd3;
+        force dut.threshold_crossings = 64'd4;
         initialize_command(16'd35, 32'h25, 16'd0);
         stage_command(command);
         submit_command(16);
@@ -631,6 +636,11 @@ module tb;
         release dut.route_health_event_observed_cycles[0];
         release dut.route_health_event_threshold_cycles[0];
         release dut.route_health_event_cycle[0];
+        release dut.ingress_rejection_reasons[
+            QSHELL_ERROR_SEQUENCE_MISMATCH];
+        release dut.correction_rejection_reasons[
+            QSHELL_ERROR_STALE_CORRECTION];
+        release dut.threshold_crossings;
         read64(64'h028, 2'b00, value);
         if (value[15:0] != 0 || value[31:16] != 64)
             $fatal(1, "datapath snapshot response info mismatch");
@@ -704,6 +714,48 @@ module tb;
         if (response[128 +: 384] !== snapshot_response[128 +: 384])
             $fatal(1, "clearing live event changed frozen health snapshot");
         acknowledge(32'h3d, 2'b00);
+
+        initialize_command(16'd45, 32'h40,
+                           QSHELL_DATAPATH_REJECTION_REASON_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_PATH_LSB +: 8] =
+            QSHELL_TELEMETRY_PATH_INGRESS;
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 16] =
+            QSHELL_ERROR_SEQUENCE_MISMATCH;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] != 2)
+            $fatal(1, "frozen ingress rejection reason mismatch");
+        acknowledge(32'h40, 2'b00);
+
+        initialize_command(16'd45, 32'h41,
+                           QSHELL_DATAPATH_REJECTION_REASON_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_PATH_LSB +: 8] =
+            QSHELL_TELEMETRY_PATH_CORRECTION;
+        command[128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 16] =
+            QSHELL_ERROR_STALE_CORRECTION;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] != 3)
+            $fatal(1, "frozen correction rejection reason mismatch");
+        acknowledge(32'h41, 2'b00);
+
+        initialize_command(16'd46, 32'h42,
+                           QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_BYTES);
+        command[128 + QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] = 1;
+        stage_command(command);
+        submit_command(16 + QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_BYTES);
+        read_response();
+        if (response[128 + QSHELL_DATAPATH_CONTROL_EVENT_SNAPSHOT_ROUTE_INSTALLS_LSB +: 64] != 2 ||
+            response[128 + QSHELL_DATAPATH_CONTROL_EVENT_SNAPSHOT_ROUTE_COMMITS_LSB +: 64] != 1 ||
+            response[128 + QSHELL_DATAPATH_CONTROL_EVENT_SNAPSHOT_ROUTE_REMOVALS_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_CONTROL_EVENT_SNAPSHOT_QUIESCE_CHANGES_LSB +: 64] != 0 ||
+            response[128 + QSHELL_DATAPATH_CONTROL_EVENT_SNAPSHOT_THRESHOLD_CROSSINGS_LSB +: 64] != 4)
+            $fatal(1, "frozen route/control event snapshot mismatch");
+        acknowledge(32'h42, 2'b00);
 
         initialize_command(16'd36, 32'h29,
                            QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES);
@@ -1073,7 +1125,8 @@ module tb;
         acknowledge(32'h17, 2'b00);
         read64(64'h010, 2'b00, value);
         if (!value[3] || axis_host_in_user[0].tvalid ||
-            dut.scheduler_route_occupancy[1] != 1)
+            dut.scheduler_route_occupancy[1] != 1 ||
+            dut.inst_control_target.quiesce_changes != 1)
             $fatal(1, "quiesce did not hold occupied scheduler state");
 
         initialize_command(16'd33, 32'h18, 16'd0);
@@ -1133,7 +1186,18 @@ module tb;
             dut.service_scheduler_shared != '0 ||
             dut.scheduler_route_occupancy != '0 ||
             dut.route_health_event_valid != '0 ||
-            dut.inst_control_target.snapshot_route_health_event_valid != '0)
+            dut.ingress_rejection_reasons != '0 ||
+            dut.correction_rejection_reasons != '0 ||
+            dut.route_installs != 0 || dut.route_commits != 0 ||
+            dut.route_removals != 0 || dut.threshold_crossings != 0 ||
+            dut.inst_control_target.snapshot_route_health_event_valid != '0 ||
+            dut.inst_control_target.snapshot_ingress_rejection_reasons != '0 ||
+            dut.inst_control_target.snapshot_correction_rejection_reasons != '0 ||
+            dut.inst_control_target.snapshot_route_installs != 0 ||
+            dut.inst_control_target.snapshot_route_commits != 0 ||
+            dut.inst_control_target.snapshot_route_removals != 0 ||
+            dut.inst_control_target.snapshot_quiesce_changes != 0 ||
+            dut.inst_control_target.snapshot_threshold_crossings != 0)
             $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)

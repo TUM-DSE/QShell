@@ -8,7 +8,8 @@ module qshell_route_dispatcher #(
     parameter int MAX_RECORD_BEATS = 65,
     parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16,
     parameter int SERVICE_SLOTS = 1,
-    parameter int QUEUE_DEPTH = 8
+    parameter int QUEUE_DEPTH = 8,
+    parameter int ERROR_CODE_COUNT = QSHELL_ERROR_CODE_COUNT
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -75,7 +76,11 @@ module qshell_route_dispatcher #(
 
     output logic [63:0]  ingress_accepted,
     output logic [63:0]  ingress_rejected,
-    output logic [63:0]  route_commits
+    output logic [ERROR_CODE_COUNT-1:0][63:0] ingress_rejection_reasons,
+    output logic [63:0]  route_installs,
+    output logic [63:0]  route_commits,
+    output logic [63:0]  route_removals,
+    output logic [63:0]  threshold_crossings
 );
     `include "qshell_abi_generated.svh"
 
@@ -257,6 +262,9 @@ module qshell_route_dispatcher #(
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
             ingress_rejected <= saturating_increment(ingress_rejected);
+            if (int'(code) < ERROR_CODE_COUNT)
+                ingress_rejection_reasons[code] <=
+                    saturating_increment(ingress_rejection_reasons[code]);
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -568,7 +576,11 @@ module qshell_route_dispatcher #(
             error_expected <= '0;
             ingress_accepted <= '0;
             ingress_rejected <= '0;
+            ingress_rejection_reasons <= '0;
+            route_installs <= '0;
             route_commits <= '0;
+            route_removals <= '0;
+            threshold_crossings <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 telemetry_route_overflow_attempts[index] <= '0;
                 telemetry_dispatch_latency_samples[index] <= '0;
@@ -654,18 +666,21 @@ module qshell_route_dispatcher #(
                     round_trip_event_service_generation ==
                         route_service_generation[event_route] &&
                     round_trip_event_latency >
-                        route_maximum_round_trip_cycles[event_route] &&
-                    !route_health_event_valid[event_route]) begin
-                    route_health_event_valid[event_route] <= 1'b1;
-                    route_health_event_route_version[event_route] <=
-                        round_trip_event_route_version;
-                    route_health_event_service_generation[event_route] <=
-                        round_trip_event_service_generation;
-                    route_health_event_observed_cycles[event_route] <=
-                        round_trip_event_latency;
-                    route_health_event_threshold_cycles[event_route] <=
-                        route_maximum_round_trip_cycles[event_route];
-                    route_health_event_cycle[event_route] <= telemetry_cycle;
+                        route_maximum_round_trip_cycles[event_route]) begin
+                    threshold_crossings <=
+                        saturating_increment(threshold_crossings);
+                    if (!route_health_event_valid[event_route]) begin
+                        route_health_event_valid[event_route] <= 1'b1;
+                        route_health_event_route_version[event_route] <=
+                            round_trip_event_route_version;
+                        route_health_event_service_generation[event_route] <=
+                            round_trip_event_service_generation;
+                        route_health_event_observed_cycles[event_route] <=
+                            round_trip_event_latency;
+                        route_health_event_threshold_cycles[event_route] <=
+                            route_maximum_round_trip_cycles[event_route];
+                        route_health_event_cycle[event_route] <= telemetry_cycle;
+                    end
                 end
             end
 
@@ -796,6 +811,7 @@ module qshell_route_dispatcher #(
                                      install_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else begin
+                            route_installs <= saturating_increment(route_installs);
                             route_valid[install_index] <= 1'b1;
                             route_enabled[install_index] <= 1'b1;
                             route_capability[install_index] <= route_config.capability_id;
@@ -868,6 +884,7 @@ module qshell_route_dispatcher #(
                         else if (route_round_open[found_index])
                             route_config.result <= RESULT_CONFLICT;
                         else begin
+                            route_removals <= saturating_increment(route_removals);
                             route_enabled[found_index] <= 1'b0;
                             route_pending_valid[found_index] <= 1'b0;
                             route_threshold_enabled[found_index] <= 1'b0;
@@ -967,7 +984,11 @@ module qshell_route_dispatcher #(
                     CFG_RESET: begin
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
+                        ingress_rejection_reasons <= '0;
+                        route_installs <= '0;
                         route_commits <= '0;
+                        route_removals <= '0;
+                        threshold_crossings <= '0;
                         dispatch_latency_pending <= 1'b0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
                             telemetry_route_overflow_attempts[index] <= '0;
@@ -1157,6 +1178,8 @@ module qshell_route_dispatcher #(
             $fatal(1, "SERVICE_SLOTS must be positive");
         if (QUEUE_DEPTH < 1)
             $fatal(1, "QUEUE_DEPTH must be positive");
+        if (ERROR_CODE_COUNT < QSHELL_ERROR_CODE_COUNT)
+            $fatal(1, "error counter bank must cover generated error codes");
     end
 
 `ifndef SYNTHESIS

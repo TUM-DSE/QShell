@@ -148,6 +148,10 @@ module qshell_route_dispatcher_model_top (
         .error_expected(error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .route_commits(route_commits)
+        .ingress_rejection_reasons(),
+        .route_installs(),
+        .route_commits(route_commits),
+        .route_removals(),
+        .threshold_crossings()
     );
 endmodule

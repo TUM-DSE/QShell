@@ -63,6 +63,7 @@ module tb;
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
+    logic [QSHELL_ERROR_CODE_COUNT-1:0][63:0] correction_rejection_reasons;
     logic [1:0][63:0] route_return_latency_samples;
     logic [1:0][63:0] route_return_latency_minimum;
     logic [1:0][63:0] route_return_latency_maximum;
@@ -165,7 +166,11 @@ module tb;
         .error_expected(syndrome_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .route_commits(route_commits)
+        .ingress_rejection_reasons(),
+        .route_installs(),
+        .route_commits(route_commits),
+        .route_removals(),
+        .threshold_crossings()
     );
 
     qshell_correction_router #(
@@ -198,6 +203,7 @@ module tb;
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
+        .correction_rejection_reasons(correction_rejection_reasons),
         .route_return_latency_samples(route_return_latency_samples),
         .route_return_latency_minimum(route_return_latency_minimum),
         .route_return_latency_maximum(route_return_latency_maximum),
@@ -472,6 +478,7 @@ module tb;
     initial begin : tests
         logic [511:0] value;
         logic [511:0] malformed_first;
+        logic [63:0] reason_sum;
 
         route_config.valid = 1'b0;
         route_config.response_ready = 1'b0;
@@ -597,6 +604,14 @@ module tb;
         @(negedge aclk);
         correction_error_ready = 1'b0;
 
+        reason_sum = 0;
+        for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
+            reason_sum += correction_rejection_reasons[code];
+        if (reason_sum != corrections_rejected ||
+            correction_rejection_reasons[QSHELL_ERROR_STALE_CORRECTION] == 0 ||
+            correction_rejection_reasons[
+                QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH] == 0)
+            $fatal(1, "correction rejection reason accounting mismatch");
         if (corrections_accepted != 2 || corrections_rejected != 12 ||
             ingress_accepted != 3 || ingress_rejected != 0 ||
             route_commits != 1)
@@ -616,6 +631,19 @@ module tb;
             service_round_trip_latency_total[0] <
                 service_round_trip_latency_maximum[0])
             $fatal(1, "service round-trip latency summary mismatch");
+
+        force inst_validator.correction_rejection_reasons[
+            QSHELL_ERROR_UNKNOWN_RECORD_CLASS] = 64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release inst_validator.correction_rejection_reasons[
+            QSHELL_ERROR_UNKNOWN_RECORD_CLASS];
+        value = correction(6, 8, 1);
+        value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+        send_correction_first(value);
+        expect_correction_error(QSHELL_ERROR_UNKNOWN_RECORD_CLASS);
+        if (correction_rejection_reasons[QSHELL_ERROR_UNKNOWN_RECORD_CLASS] !=
+            64'hffff_ffff_ffff_ffff)
+            $fatal(1, "correction rejection reason did not saturate");
 
         $display("qshell_correction_validator_tb: PASS");
         $finish;

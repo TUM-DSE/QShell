@@ -181,6 +181,23 @@ struct route_health_event {
   std::uint64_t event_cycle = 0;
 };
 
+struct datapath_rejection_reason_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  abi::telemetry_path path = abi::telemetry_path::ingress;
+  abi::error_code code = abi::error_code::malformed_record;
+  std::uint64_t count = 0;
+};
+
+struct datapath_control_event_snapshot {
+  std::uint32_t snapshot_generation = 0;
+  std::uint32_t reset_generation = 0;
+  std::uint64_t route_installs = 0;
+  std::uint64_t route_commits = 0;
+  std::uint64_t route_removals = 0;
+  std::uint64_t quiesce_changes = 0;
+  std::uint64_t threshold_crossings = 0;
+};
+
 class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
@@ -224,6 +241,12 @@ public:
                                              std::uint32_t route_slot,
                                              std::uint32_t capability_id);
   void clear_route_health_event(std::uint32_t capability_id);
+  datapath_rejection_reason_snapshot
+  read_datapath_rejection_reason(std::uint32_t snapshot_generation,
+                                 abi::telemetry_path path,
+                                 abi::error_code code);
+  datapath_control_event_snapshot
+  read_datapath_control_events(std::uint32_t snapshot_generation);
   control_status status();
   bool set_quiesced(bool value);
   std::uint32_t reset_epoch();

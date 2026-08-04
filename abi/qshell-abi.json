@@ -63,6 +63,8 @@
     "read_route_health_threshold": 42,
     "read_route_health_event": 43,
     "clear_route_health_event": 44,
+    "read_datapath_rejection_reason": 45,
+    "read_datapath_control_events": 46,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -73,6 +75,10 @@
     "dispatch": 1,
     "queue": 2,
     "return_path": 3
+  },
+  "telemetry_paths": {
+    "ingress": 1,
+    "correction": 2
   },
   "error_scopes": {
     "drop_record": 1,
@@ -367,6 +373,43 @@
         {"name": "observed_round_trip_cycles", "offset": 24, "bytes": 8, "kind": "u64"},
         {"name": "threshold_cycles", "offset": 32, "bytes": 8, "kind": "u64"},
         {"name": "event_cycle", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "datapath_rejection_reason_request": {
+      "bytes": 8,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "path", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 5, "bytes": 1, "kind": "reserved"},
+        {"name": "error_code", "offset": 6, "bytes": 2, "kind": "u16"}
+      ]
+    },
+    "datapath_rejection_reason": {
+      "bytes": 16,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "path", "offset": 4, "bytes": 1, "kind": "u8"},
+        {"name": "reserved", "offset": 5, "bytes": 1, "kind": "reserved"},
+        {"name": "error_code", "offset": 6, "bytes": 2, "kind": "u16"},
+        {"name": "count", "offset": 8, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "datapath_control_event_request": {
+      "bytes": 4,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "datapath_control_event_snapshot": {
+      "bytes": 48,
+      "fields": [
+        {"name": "snapshot_generation", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "reset_generation", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "route_installs", "offset": 8, "bytes": 8, "kind": "u64"},
+        {"name": "route_commits", "offset": 16, "bytes": 8, "kind": "u64"},
+        {"name": "route_removals", "offset": 24, "bytes": 8, "kind": "u64"},
+        {"name": "quiesce_changes", "offset": 32, "bytes": 8, "kind": "u64"},
+        {"name": "threshold_crossings", "offset": 40, "bytes": 8, "kind": "u64"}
       ]
     },
     "reset_epoch_response": {

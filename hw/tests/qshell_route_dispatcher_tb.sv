@@ -106,7 +106,11 @@ module tb;
     logic [63:0] error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
+    logic [QSHELL_ERROR_CODE_COUNT-1:0][63:0] ingress_rejection_reasons;
+    logic [63:0] route_installs;
     logic [63:0] route_commits;
+    logic [63:0] route_removals;
+    logic [63:0] threshold_crossings;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -391,6 +395,7 @@ module tb;
         logic [511:0] first;
         logic [511:0] expected_first;
         logic [511:0] continuation;
+        logic [63:0] reason_sum;
 
         cfg_valid = 1'b0;
         cfg_response_ready = 1'b0;
@@ -575,6 +580,25 @@ module tb;
         expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
         quiesced = 1'b0;
 
+        reason_sum = 0;
+        for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
+            reason_sum += ingress_rejection_reasons[code];
+        if (reason_sum != ingress_rejected)
+            $fatal(1, "ingress reason sum did not match rejected total");
+        if (ingress_rejection_reasons[QSHELL_ERROR_ROUTE_DISABLED] == 0 ||
+            ingress_rejection_reasons[
+                QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO] == 0)
+            $fatal(1, "expected ingress rejection reason was not counted");
+        force dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] =
+            64'hffff_ffff_ffff_ffff;
+        @(posedge aclk);
+        release dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY];
+        send_single_record(32'hdead, 32'h10, 32'h20, 0, 0, 0, 0, 0, first);
+        expect_error(QSHELL_ERROR_UNKNOWN_CAPABILITY, 32'hdead);
+        if (ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] !=
+            64'hffff_ffff_ffff_ffff)
+            $fatal(1, "ingress rejection reason did not saturate");
+
         if (telemetry_dispatch_latency_samples[0] +
                 telemetry_dispatch_latency_samples[1] +
                 telemetry_dispatch_latency_samples[2] +
@@ -596,7 +620,10 @@ module tb;
         transact_config(CFG_READ, 16'd5);
 
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
-            route_commits != 64'd0 || telemetry_route_overflow_attempts != '0 ||
+            route_commits != 64'd0 || route_installs != 64'd0 ||
+            route_removals != 64'd0 || threshold_crossings != 64'd0 ||
+            ingress_rejection_reasons != '0 ||
+            telemetry_route_overflow_attempts != '0 ||
             telemetry_dispatch_latency_samples != '0 ||
             telemetry_dispatch_latency_minimum != '0 ||
             telemetry_dispatch_latency_maximum != '0 ||
@@ -686,6 +713,9 @@ module tb;
         cfg_threshold_enabled = 1'b1;
         cfg_maximum_round_trip_cycles = 64'd12;
         transact_config(CFG_CONFIGURE_THRESHOLD, 16'd6);
+        if (route_installs != 1 || route_commits != 0 || route_removals != 0 ||
+            threshold_crossings != 2)
+            $fatal(1, "route/control event counter mismatch");
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

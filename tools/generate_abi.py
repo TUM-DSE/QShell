@@ -37,6 +37,7 @@ def validate_spec(spec):
         "control_opcodes",
         "scheduler_modes",
         "latency_metrics",
+        "telemetry_paths",
         "error_scopes",
         "error_codes",
     ):
@@ -119,6 +120,7 @@ def generate_cpp_abi(spec):
         ("control_opcodes", "control_opcode", "std::uint16_t"),
         ("scheduler_modes", "scheduler_mode", "std::uint8_t"),
         ("latency_metrics", "latency_metric", "std::uint8_t"),
+        ("telemetry_paths", "telemetry_path", "std::uint8_t"),
         ("error_scopes", "error_scope", "std::uint8_t"),
         ("error_codes", "error_code", "std::uint16_t"),
     ]:
@@ -126,6 +128,11 @@ def generate_cpp_abi(spec):
         for name, value in spec[group].items():
             lines.append(f"  {name} = {value},")
         lines.extend(["};", ""])
+    lines.append(
+        "inline constexpr std::size_t error_code_count = "
+        f"{max(spec['error_codes'].values()) + 1};"
+    )
+    lines.append("")
     for name, value in spec["flags"].items():
         lines.append(f"inline constexpr std::uint16_t flag_{name} = 0x{value:04x}u;")
     lines.append(
@@ -194,10 +201,18 @@ def generate_sv_abi(spec):
         lines.append(
             f"localparam logic [7:0] QSHELL_LATENCY_METRIC_{upper(name)} = 8'h{value:02x};"
         )
+    for name, value in spec["telemetry_paths"].items():
+        lines.append(
+            f"localparam logic [7:0] QSHELL_TELEMETRY_PATH_{upper(name)} = 8'h{value:02x};"
+        )
     for name, value in spec["error_codes"].items():
         lines.append(
             f"localparam logic [15:0] QSHELL_ERROR_{upper(name)} = 16'h{value:04x};"
         )
+    lines.append(
+        "localparam int QSHELL_ERROR_CODE_COUNT = "
+        f"{max(spec['error_codes'].values()) + 1};"
+    )
     lines.append("")
     for layout_name, layout in spec["payload_layouts"].items():
         lines.append(

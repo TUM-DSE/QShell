@@ -7,7 +7,8 @@ module qshell_correction_router #(
     parameter int KEEP_W = DATA_W / 8,
     parameter int MAX_RECORD_BEATS = 65,
     parameter int ROUTE_SLOTS = 4,
-    parameter int SERVICE_SLOTS = 1
+    parameter int SERVICE_SLOTS = 1,
+    parameter int ERROR_CODE_COUNT = QSHELL_ERROR_CODE_COUNT
 ) (
     input  logic              aclk,
     input  logic              aresetn,
@@ -38,6 +39,7 @@ module qshell_correction_router #(
     output logic [63:0]       error_expected,
     output logic [63:0]       corrections_accepted,
     output logic [63:0]       corrections_rejected,
+    output logic [ERROR_CODE_COUNT-1:0][63:0] correction_rejection_reasons,
     output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_samples,
     output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_minimum,
     output logic [ROUTE_SLOTS-1:0][63:0] route_return_latency_maximum,
@@ -213,6 +215,9 @@ module qshell_correction_router #(
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
             corrections_rejected <= saturating_increment(corrections_rejected);
+            if (int'(code) < ERROR_CODE_COUNT)
+                correction_rejection_reasons[code] <=
+                    saturating_increment(correction_rejection_reasons[code]);
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -330,6 +335,7 @@ module qshell_correction_router #(
             error_expected <= '0;
             corrections_accepted <= '0;
             corrections_rejected <= '0;
+            correction_rejection_reasons <= '0;
             route_return_latency_samples <= '0;
             route_return_latency_minimum <= '0;
             route_return_latency_maximum <= '0;
@@ -482,6 +488,8 @@ module qshell_correction_router #(
             $fatal(1, "MAX_RECORD_BEATS must be positive");
         if (ROUTE_SLOTS < 1 || SERVICE_SLOTS < 1)
             $fatal(1, "latency slot counts must be positive");
+        if (ERROR_CODE_COUNT < QSHELL_ERROR_CODE_COUNT)
+            $fatal(1, "error counter bank must cover generated error codes");
     end
 
 `ifndef SYNTHESIS

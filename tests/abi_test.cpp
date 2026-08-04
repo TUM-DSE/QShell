@@ -90,6 +90,24 @@ int main() {
   static_assert(route_health_event_offset::observed_round_trip_cycles == 24);
   static_assert(route_health_event_offset::threshold_cycles == 32);
   static_assert(route_health_event_offset::event_cycle == 40);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_datapath_rejection_reason) == 45);
+  static_assert(static_cast<std::uint16_t>(
+                    control_opcode::read_datapath_control_events) == 46);
+  static_assert(static_cast<std::uint8_t>(telemetry_path::ingress) == 1);
+  static_assert(static_cast<std::uint8_t>(telemetry_path::correction) == 2);
+  static_assert(error_code_count == 66);
+  static_assert(datapath_rejection_reason_request_bytes == 8);
+  static_assert(datapath_rejection_reason_bytes == 16);
+  static_assert(datapath_rejection_reason_offset::count == 8);
+  static_assert(datapath_control_event_request_bytes == 4);
+  static_assert(datapath_control_event_snapshot_bytes == 48);
+  static_assert(datapath_control_event_snapshot_offset::route_installs == 8);
+  static_assert(datapath_control_event_snapshot_offset::route_commits == 16);
+  static_assert(datapath_control_event_snapshot_offset::route_removals == 24);
+  static_assert(datapath_control_event_snapshot_offset::quiesce_changes == 32);
+  static_assert(datapath_control_event_snapshot_offset::threshold_crossings ==
+                40);
   const auto fixtures = qshell::test::golden_fixtures();
   assert(fixtures.size() == 7);
 

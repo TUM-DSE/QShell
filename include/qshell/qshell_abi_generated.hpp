@@ -39,6 +39,8 @@ enum class control_opcode : std::uint16_t {
   read_route_health_threshold = 42,
   read_route_health_event = 43,
   clear_route_health_event = 44,
+  read_datapath_rejection_reason = 45,
+  read_datapath_control_events = 46,
   reset_epoch = 255,
 };
 
@@ -51,6 +53,11 @@ enum class latency_metric : std::uint8_t {
   dispatch = 1,
   queue = 2,
   return_path = 3,
+};
+
+enum class telemetry_path : std::uint8_t {
+  ingress = 1,
+  correction = 2,
 };
 
 enum class error_scope : std::uint8_t {
@@ -90,6 +97,8 @@ enum class error_code : std::uint16_t {
   service_unavailable = 64,
   service_quarantined = 65,
 };
+
+inline constexpr std::size_t error_code_count = 66;
 
 inline constexpr std::uint16_t flag_end_of_round = 0x0001u;
 inline constexpr std::uint16_t flag_control_response = 0x0002u;
@@ -353,6 +362,39 @@ inline constexpr std::size_t observed_round_trip_cycles = 24;
 inline constexpr std::size_t threshold_cycles = 32;
 inline constexpr std::size_t event_cycle = 40;
 } // namespace route_health_event_offset
+
+inline constexpr std::size_t datapath_rejection_reason_request_bytes = 8;
+namespace datapath_rejection_reason_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t path = 4;
+inline constexpr std::size_t reserved = 5;
+inline constexpr std::size_t error_code = 6;
+} // namespace datapath_rejection_reason_request_offset
+
+inline constexpr std::size_t datapath_rejection_reason_bytes = 16;
+namespace datapath_rejection_reason_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t path = 4;
+inline constexpr std::size_t reserved = 5;
+inline constexpr std::size_t error_code = 6;
+inline constexpr std::size_t count = 8;
+} // namespace datapath_rejection_reason_offset
+
+inline constexpr std::size_t datapath_control_event_request_bytes = 4;
+namespace datapath_control_event_request_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+} // namespace datapath_control_event_request_offset
+
+inline constexpr std::size_t datapath_control_event_snapshot_bytes = 48;
+namespace datapath_control_event_snapshot_offset {
+inline constexpr std::size_t snapshot_generation = 0;
+inline constexpr std::size_t reset_generation = 4;
+inline constexpr std::size_t route_installs = 8;
+inline constexpr std::size_t route_commits = 16;
+inline constexpr std::size_t route_removals = 24;
+inline constexpr std::size_t quiesce_changes = 32;
+inline constexpr std::size_t threshold_crossings = 40;
+} // namespace datapath_control_event_snapshot_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

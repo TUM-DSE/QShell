@@ -620,6 +620,79 @@ void control_client::clear_route_health_event(std::uint32_t capability_id) {
   }
 }
 
+datapath_rejection_reason_snapshot
+control_client::read_datapath_rejection_reason(
+    std::uint32_t snapshot_generation, abi::telemetry_path path,
+    abi::error_code code) {
+  const auto path_value = static_cast<std::uint8_t>(path);
+  const auto code_value = static_cast<std::uint16_t>(code);
+  if ((path != abi::telemetry_path::ingress &&
+       path != abi::telemetry_path::correction) ||
+      code_value == 0 || code_value >= abi::error_code_count) {
+    throw std::invalid_argument("invalid QShell rejection-reason key");
+  }
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  request.push_back(path_value);
+  request.push_back(0);
+  request.push_back(static_cast<std::uint8_t>(code_value));
+  request.push_back(static_cast<std::uint8_t>(code_value >> 8));
+  const auto body =
+      execute(abi::control_opcode::read_datapath_rejection_reason, request);
+  if (body.size() != abi::datapath_rejection_reason_bytes ||
+      body[abi::datapath_rejection_reason_offset::reserved] != 0) {
+    throw abi::codec_error("QShell rejection-reason snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_rejection_reason_offset::snapshot_generation);
+  const auto observed_path = body[abi::datapath_rejection_reason_offset::path];
+  const auto observed_code = read_le<std::uint16_t>(
+      body, abi::datapath_rejection_reason_offset::error_code);
+  if (observed_generation != snapshot_generation ||
+      observed_path != path_value || observed_code != code_value) {
+    throw abi::codec_error("QShell rejection-reason snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      path,
+      code,
+      read_le<std::uint64_t>(body,
+                             abi::datapath_rejection_reason_offset::count),
+  };
+}
+
+datapath_control_event_snapshot control_client::read_datapath_control_events(
+    std::uint32_t snapshot_generation) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, snapshot_generation);
+  const auto body =
+      execute(abi::control_opcode::read_datapath_control_events, request);
+  if (body.size() != abi::datapath_control_event_snapshot_bytes) {
+    throw abi::codec_error("QShell control-event snapshot is malformed");
+  }
+  const auto observed_generation = read_le<std::uint32_t>(
+      body, abi::datapath_control_event_snapshot_offset::snapshot_generation);
+  if (observed_generation != snapshot_generation) {
+    throw abi::codec_error("QShell control-event snapshot key mismatch");
+  }
+  return {
+      observed_generation,
+      read_le<std::uint32_t>(
+          body, abi::datapath_control_event_snapshot_offset::reset_generation),
+      read_le<std::uint64_t>(
+          body, abi::datapath_control_event_snapshot_offset::route_installs),
+      read_le<std::uint64_t>(
+          body, abi::datapath_control_event_snapshot_offset::route_commits),
+      read_le<std::uint64_t>(
+          body, abi::datapath_control_event_snapshot_offset::route_removals),
+      read_le<std::uint64_t>(
+          body, abi::datapath_control_event_snapshot_offset::quiesce_changes),
+      read_le<std::uint64_t>(
+          body,
+          abi::datapath_control_event_snapshot_offset::threshold_crossings),
+  };
+}
+
 control_status control_client::status() {
   const auto body = execute(abi::control_opcode::get_control_status, {});
   if (body.size() != abi::control_status_bytes) {

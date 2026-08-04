@@ -97,7 +97,11 @@ module qshell_dynamic_service (
     logic [63:0] dispatcher_error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
+    logic [65:0][63:0] ingress_rejection_reasons;
+    logic [63:0] route_installs;
     logic [63:0] route_commits;
+    logic [63:0] route_removals;
+    logic [63:0] threshold_crossings;
     logic correction_error_valid;
     logic [15:0] correction_error_code;
     logic [31:0] correction_error_capability;
@@ -105,6 +109,7 @@ module qshell_dynamic_service (
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
+    logic [65:0][63:0] correction_rejection_reasons;
     logic correction_s_ready;
     logic [511:0] correction_m_data;
     logic [63:0] correction_m_keep;
@@ -191,6 +196,12 @@ module qshell_dynamic_service (
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
         .datapath_corrections_rejected(corrections_rejected),
+        .datapath_ingress_rejection_reasons(ingress_rejection_reasons),
+        .datapath_correction_rejection_reasons(correction_rejection_reasons),
+        .datapath_route_installs(route_installs),
+        .datapath_route_commits(route_commits),
+        .datapath_route_removals(route_removals),
+        .datapath_threshold_crossings(threshold_crossings),
         .datapath_route_capability_id(telemetry_route_capability_id),
         .datapath_route_occupancy(scheduler_route_occupancy),
         .datapath_route_high_water_occupancy(scheduler_route_high_water_occupancy),
@@ -301,7 +312,11 @@ module qshell_dynamic_service (
         .error_expected(dispatcher_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .route_commits(route_commits)
+        .ingress_rejection_reasons(ingress_rejection_reasons),
+        .route_installs(route_installs),
+        .route_commits(route_commits),
+        .route_removals(route_removals),
+        .threshold_crossings(threshold_crossings)
     );
 
     assign scheduler_flush = reset_generation != scheduler_reset_generation;
@@ -427,6 +442,7 @@ module qshell_dynamic_service (
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
+        .correction_rejection_reasons(correction_rejection_reasons),
         .route_return_latency_samples(return_route_latency_samples),
         .route_return_latency_minimum(return_route_latency_minimum),
         .route_return_latency_maximum(return_route_latency_maximum),

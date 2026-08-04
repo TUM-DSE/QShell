@@ -164,7 +164,11 @@ module qshell_correction_model_top (
         .error_expected(unused_syndrome_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .route_commits(route_commits)
+        .ingress_rejection_reasons(),
+        .route_installs(),
+        .route_commits(route_commits),
+        .route_removals(),
+        .threshold_crossings()
     );
 
     qshell_correction_router #(
@@ -197,6 +201,7 @@ module qshell_correction_model_top (
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
+        .correction_rejection_reasons(),
         .route_return_latency_samples(),
         .route_return_latency_minimum(),
         .route_return_latency_maximum(),

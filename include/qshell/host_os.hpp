@@ -19,6 +19,7 @@ enum class rejection_reason {
   source_endpoint_not_found,
   correction_endpoint_not_found,
   endpoint_unauthorized,
+  endpoint_schema_mismatch,
   endpoint_timing_unbounded,
   artifact_not_found,
   code_family_mismatch,
@@ -58,6 +59,7 @@ struct resource_vector {
 
 struct stream_contract {
   std::uint32_t schema_id = 0;
+  std::string schema_name;
   std::uint32_t maximum_payload_bytes = 0;
   bool requires_end_of_round = true;
 };
@@ -66,6 +68,8 @@ struct queue_contract {
   queue_kind kind = queue_kind::exclusive;
   std::uint32_t maximum_streams = 1;
   std::uint32_t maximum_records_per_stream = 1;
+  std::string arbitration;
+  std::string bound_formula;
 };
 
 struct context_contract {
@@ -80,12 +84,21 @@ struct decoder_timing_contract {
   std::uint64_t decoder_latency_ns = 0;
   std::uint64_t service_rate_records_per_second = 0;
   std::uint32_t output_window_rounds = 0;
+  std::string bound_kind;
 };
 
 struct auxiliary_contract {
   auxiliary_kind kind = auxiliary_kind::none;
   bool exclusive = false;
   std::string resource_id;
+  std::string runtime;
+  std::string time_sharing_model;
+};
+
+struct lifecycle_contract {
+  std::vector<std::string> commands;
+  bool quiesce_requires_empty = true;
+  bool reset_clears_context = true;
 };
 
 struct decoder_contract {
@@ -107,6 +120,9 @@ struct decoder_contract {
   context_contract contexts;
   queue_contract queue;
   decoder_timing_contract timing;
+  lifecycle_contract lifecycle;
+  std::uint32_t record_abi = 0;
+  std::uint32_t control_abi = 0;
 };
 
 struct endpoint_state {
@@ -115,6 +131,8 @@ struct endpoint_state {
   bool may_receive_corrections = false;
   bool timing_bounded = false;
   std::uint64_t transport_bound_ns = 0;
+  std::vector<std::uint32_t> syndrome_schema_ids;
+  std::vector<std::uint32_t> correction_schema_ids;
 };
 
 struct shell_state {

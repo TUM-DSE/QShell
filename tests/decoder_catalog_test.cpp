@@ -1,0 +1,169 @@
+#include "qshell/decoder_catalog.hpp"
+
+#include <cassert>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#ifndef QSHELL_SOURCE_DIR
+#error "QSHELL_SOURCE_DIR is required"
+#endif
+
+namespace {
+
+std::string fixture_path(const std::string &name) {
+  return std::string(QSHELL_SOURCE_DIR) + "/contracts/fixtures/" + name;
+}
+
+std::string read_file(const std::string &path) {
+  std::ifstream input(path);
+  assert(input);
+  std::ostringstream contents;
+  contents << input.rdbuf();
+  return contents.str();
+}
+
+template <typename Function> void expect_catalog_error(Function function) {
+  bool rejected = false;
+  try {
+    function();
+  } catch (const qshell::os::catalog_error &) {
+    rejected = true;
+  }
+  assert(rejected);
+}
+
+} // namespace
+
+int main() {
+  using namespace qshell::os;
+
+  const auto helios =
+      load_decoder_contract(fixture_path("helios-d3-phenom.json"));
+  assert(helios.artifact_id ==
+         "b84e0d7f2e91c184410aa3caa99eac33112bb92c348f438d47cd2c2eb3532386");
+  assert(helios.service_family == "helios");
+  assert(helios.code_family == "surface-phenomenological");
+  assert(helios.problem_sizes == std::vector<std::uint32_t>({3}));
+  assert(helios.targets == std::vector<std::string>({"u280"}));
+  assert(helios.resources.luts == 5462);
+  assert(helios.auxiliary.kind == auxiliary_kind::none);
+  assert(helios.syndrome.schema_id == 65537);
+  assert(helios.syndrome.schema_name == "helios-phenom-syndrome");
+  assert(helios.correction.schema_id == 65538);
+  assert(helios.contexts.kind == context_kind::single);
+  assert(helios.queue.kind == queue_kind::exclusive);
+  assert(helios.queue.arbitration == "none");
+  assert(helios.queue.bound_formula.empty());
+  assert(helios.timing.decoder_latency_ns == 1000);
+  assert(helios.timing.bound_kind == "worst_case");
+  assert(helios.lifecycle.commands.size() == 5);
+  assert(helios.record_abi == 2 && helios.control_abi == 1);
+
+  const auto microblossom =
+      load_decoder_contract(fixture_path("microblossom-d3-host.json"));
+  assert(microblossom.targets.size() == 2);
+  assert(microblossom.auxiliary.kind == auxiliary_kind::hard_cpu);
+  assert(microblossom.auxiliary.exclusive);
+  assert(microblossom.auxiliary.resource_id == "hard_cpu");
+  assert(microblossom.auxiliary.runtime == "x86-host-baseline");
+  assert(microblossom.auxiliary.time_sharing_model == "exclusive");
+  assert(microblossom.queue.maximum_records_per_stream == 16);
+
+  const auto loopback = load_decoder_contract(fixture_path("loopback.json"));
+  assert(loopback.contexts.kind == context_kind::stateless);
+  assert(loopback.syndrome.maximum_payload_bytes == 1048576);
+
+  decoder_catalog catalog;
+  catalog.register_artifact(helios);
+  catalog.register_artifact(microblossom);
+  catalog.register_artifact(loopback);
+  assert(catalog.artifacts().size() == 3);
+  assert(catalog.find(helios.artifact_id) != nullptr);
+  assert(catalog.find("missing") == nullptr);
+  for (std::size_t index = 1; index < catalog.artifacts().size(); ++index) {
+    assert(catalog.artifacts()[index - 1].artifact_id <
+           catalog.artifacts()[index].artifact_id);
+  }
+  expect_catalog_error([&] { catalog.register_artifact(helios); });
+
+  fleet_snapshot fleet;
+  fleet.shell = {
+      "fpga-0", "u280", helios.shell_compatibility_id, true, 250000000, 3, 5, 4,
+      8,        65};
+  fleet.endpoints = {
+      {10, true, false, true, 20, {65537}, {}},
+      {11, false, true, true, 10, {}, {65538}},
+  };
+  fleet.artifacts = catalog.artifacts();
+  slot_state slot;
+  slot.slot_id = "slot-0";
+  slot.fpga_id = "fpga-0";
+  slot.slot_class = "coyote-region-0";
+  slot.service_endpoint_id = 100;
+  slot.capacity = {100000, 100000, 100, 100, 100};
+  fleet.slots = {slot};
+  decoder_request request;
+  request.context_id = 1;
+  request.code_family = "surface-phenomenological";
+  request.problem_size = 3;
+  request.decoder_class = "mwpm";
+  request.quality_classes = {"mwpm-exact"};
+  request.syndrome_schema_id = 65537;
+  request.correction_schema_id = 65538;
+  request.maximum_syndrome_payload_bytes = 64;
+  request.maximum_correction_payload_bytes = 64;
+  request.source_endpoint_id = 10;
+  request.correction_endpoint_id = 11;
+  request.deadline_ns = 2000;
+  request.queue_limit_records = 1;
+  const auto admitted = admission_planner().plan(fleet, request);
+  assert(admitted.accepted());
+  assert(admitted.plan->primary.artifact_id == helios.artifact_id);
+  assert(admitted.plan->primary.timing.total_ns == 1062);
+
+  auto future_family = read_file(fixture_path("loopback.json"));
+  const auto family_position = future_family.find("\"family\": \"loopback\"");
+  assert(family_position != std::string::npos);
+  future_family.replace(family_position,
+                        std::string("\"family\": \"loopback\"").size(),
+                        "\"family\": \"future-decoder-family\"");
+  assert(parse_decoder_contract(future_family).service_family ==
+         "future-decoder-family");
+
+  auto unknown_field = read_file(fixture_path("loopback.json"));
+  const auto object_end = unknown_field.rfind('}');
+  assert(object_end != std::string::npos);
+  unknown_field.insert(object_end, ", \"unknown\": true");
+  expect_catalog_error([&] { parse_decoder_contract(unknown_field); });
+
+  auto wrong_record_class = read_file(fixture_path("loopback.json"));
+  const auto correction_class =
+      wrong_record_class.find("\"record_classes\": [\"correction\"]");
+  assert(correction_class != std::string::npos);
+  wrong_record_class.replace(
+      correction_class,
+      std::string("\"record_classes\": [\"correction\"]").size(),
+      "\"record_classes\": [\"syndrome\"]");
+  expect_catalog_error([&] { parse_decoder_contract(wrong_record_class); });
+
+  auto invalid_exclusive = read_file(fixture_path("loopback.json"));
+  const auto maximum_streams = invalid_exclusive.find("\"max_streams\": 1");
+  assert(maximum_streams != std::string::npos);
+  invalid_exclusive.replace(maximum_streams,
+                            std::string("\"max_streams\": 1").size(),
+                            "\"max_streams\": 2");
+  expect_catalog_error([&] { parse_decoder_contract(invalid_exclusive); });
+
+  auto invalid_abi = read_file(fixture_path("loopback.json"));
+  const auto record_abi = invalid_abi.find("\"record_abi\": 2");
+  assert(record_abi != std::string::npos);
+  invalid_abi.replace(record_abi, std::string("\"record_abi\": 2").size(),
+                      "\"record_abi\": 3");
+  expect_catalog_error([&] { parse_decoder_contract(invalid_abi); });
+
+  expect_catalog_error(
+      [&] { load_decoder_contract(fixture_path("does-not-exist.json")); });
+
+  return 0;
+}

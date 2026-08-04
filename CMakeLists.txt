@@ -26,6 +26,7 @@ else()
 endif()
 
 find_package(Boost CONFIG REQUIRED COMPONENTS program_options)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(qshell_host STATIC
   src/qshell.cpp
@@ -34,12 +35,13 @@ add_library(qshell_host STATIC
   src/reference_model.cpp
   src/pauli_frame.cpp
   src/host_os.cpp
+  src/decoder_catalog.cpp
   src/coyote_transport.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(qshell_host PUBLIC cxx_std_17)
-target_link_libraries(qshell_host PUBLIC Coyote)
+target_link_libraries(qshell_host PUBLIC Coyote PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(qshell_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
@@ -77,4 +79,10 @@ if(BUILD_TESTING)
   add_executable(qshell-host-os-test tests/host_os_test.cpp)
   target_link_libraries(qshell-host-os-test PRIVATE qshell_host)
   add_test(NAME qshell-host-os-test COMMAND qshell-host-os-test)
+
+  add_executable(qshell-decoder-catalog-test tests/decoder_catalog_test.cpp)
+  target_compile_definitions(qshell-decoder-catalog-test PRIVATE
+    QSHELL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(qshell-decoder-catalog-test PRIVATE qshell_host)
+  add_test(NAME qshell-decoder-catalog-test COMMAND qshell-decoder-catalog-test)
 endif()

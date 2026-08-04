@@ -26,11 +26,14 @@ decoder_contract make_artifact(std::string id = "artifact-primary",
   artifact.targets = {"u280"};
   artifact.slot_classes = {"small"};
   artifact.resources = {100, 200, 1, 0, 2};
-  artifact.syndrome = {0x10001, 4096, true};
-  artifact.correction = {0x30001, 88, true};
+  artifact.syndrome = {0x10001, "syndrome", 4096, true};
+  artifact.correction = {0x30001, "correction", 88, true};
   artifact.contexts = {context_kind::single, 1, true};
-  artifact.queue = {queue_kind::exclusive, 1, 2};
-  artifact.timing = {true, 250000000, 100, 50000000, 0};
+  artifact.queue = {queue_kind::exclusive, 1, 2, "none", {}};
+  artifact.timing = {true, 250000000, 100, 50000000, 0, "worst_case"};
+  artifact.lifecycle = {{"identify", "quiesce", "reset", "health"}, true, true};
+  artifact.record_abi = 2;
+  artifact.control_abi = 1;
   return artifact;
 }
 
@@ -75,10 +78,10 @@ fleet_snapshot make_fleet() {
   fleet.shell.maximum_queue_records = 8;
   fleet.shell.maximum_record_beats = 65;
   fleet.endpoints = {
-      {10, true, false, true, 20},
-      {11, false, true, true, 10},
-      {12, true, false, true, 30},
-      {13, false, true, true, 15},
+      {10, true, false, true, 20, {0x10001}, {}},
+      {11, false, true, true, 10, {}, {0x30001}},
+      {12, true, false, true, 30, {0x10001}, {}},
+      {13, false, true, true, 15, {}, {0x30001}},
   };
   fleet.artifacts = {make_artifact()};
   fleet.slots = {make_slot("slot-a", 100), make_slot("slot-b", 101)};
@@ -90,7 +93,8 @@ loaded_service_state load_primary(fleet_snapshot &fleet, queue_kind kind,
   auto &artifact = fleet.artifacts.front();
   if (kind == queue_kind::bounded) {
     artifact.contexts = {context_kind::banked, 3, true};
-    artifact.queue = {queue_kind::bounded, 3, 2};
+    artifact.queue = {queue_kind::bounded, 3, 2, "record_round_robin",
+                      "qshell-conservative"};
   }
 
   loaded_service_state service;
@@ -227,7 +231,8 @@ int main() {
 
   {
     auto fleet = make_fleet();
-    fleet.artifacts[0].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0"};
+    fleet.artifacts[0].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0",
+                                    "fixture-runtime", "exclusive"};
     expect_failure(planner.plan(fleet, make_request()),
                    rejection_reason::auxiliary_unavailable);
     fleet.slots[0].auxiliary_resources = {"cpu-0"};
@@ -240,6 +245,7 @@ int main() {
     auto fleet = make_fleet();
     auto request = make_request();
     request.correction_schema_id = 0xdead;
+    fleet.endpoints[1].correction_schema_ids.push_back(0xdead);
     expect_failure(planner.plan(fleet, request),
                    rejection_reason::correction_schema_mismatch);
   }
@@ -286,6 +292,10 @@ int main() {
     fleet.endpoints[0].may_source_syndromes = false;
     expect_failure(planner.plan(fleet, request),
                    rejection_reason::endpoint_unauthorized);
+    fleet.endpoints[0].may_source_syndromes = true;
+    fleet.endpoints[0].syndrome_schema_ids.clear();
+    expect_failure(planner.plan(fleet, request),
+                   rejection_reason::endpoint_schema_mismatch);
   }
 
   {
@@ -354,8 +364,10 @@ int main() {
     auto fleet = make_fleet();
     fleet.artifacts.push_back(
         make_artifact("artifact-fallback", "union-find", "bounded"));
-    fleet.artifacts[0].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0"};
-    fleet.artifacts[1].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0"};
+    fleet.artifacts[0].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0",
+                                    "fixture-runtime", "exclusive"};
+    fleet.artifacts[1].auxiliary = {auxiliary_kind::hard_cpu, true, "cpu-0",
+                                    "fixture-runtime", "exclusive"};
     fleet.slots[0].auxiliary_resources = {"cpu-0"};
     fleet.slots[1].auxiliary_resources = {"cpu-0"};
     auto request = make_request();

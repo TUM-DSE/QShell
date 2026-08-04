@@ -94,6 +94,7 @@
           root = ./.;
           fileset = lib.fileset.unions [
             ./CMakeLists.txt
+            ./contracts
             ./include
             ./src
             ./tests
@@ -111,7 +112,10 @@
             pkgs.pkg-config
             pkgs.patchelf
           ];
-          buildInputs = [ pkgs.boost ];
+          buildInputs = [
+            pkgs.boost
+            pkgs.nlohmann_json
+          ];
 
           COYOTE_ROOT = coyoteRoot;
 
@@ -459,14 +463,17 @@
             clang-format -i \
               "$root/include/qshell/abi.hpp" \
               "$root/include/qshell/control.hpp" \
+              "$root/include/qshell/decoder_catalog.hpp" \
               "$root/include/qshell/host_os.hpp" \
               "$root/include/qshell/reference_model.hpp" \
               "$root/src/abi.cpp" \
               "$root/src/control.cpp" \
+              "$root/src/decoder_catalog.cpp" \
               "$root/src/host_os.cpp" \
               "$root/src/reference_model.cpp" \
               "$root/tests/abi_test.cpp" \
               "$root/tests/control_test.cpp" \
+              "$root/tests/decoder_catalog_test.cpp" \
               "$root/tests/host_os_test.cpp" \
               "$root/tests/reference_model_test.cpp"
           '';
@@ -920,13 +927,16 @@
                   ./include/qshell/abi.hpp
                   ./include/qshell/reference_model.hpp
                   ./include/qshell/control.hpp
+                  ./include/qshell/decoder_catalog.hpp
                   ./include/qshell/host_os.hpp
                   ./src/abi.cpp
                   ./src/control.cpp
+                  ./src/decoder_catalog.cpp
                   ./src/host_os.cpp
                   ./src/reference_model.cpp
                   ./tests/abi_test.cpp
                   ./tests/control_test.cpp
+                  ./tests/decoder_catalog_test.cpp
                   ./tests/host_os_test.cpp
                   ./tests/reference_model_test.cpp
                 ];

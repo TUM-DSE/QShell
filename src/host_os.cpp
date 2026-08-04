@@ -664,6 +664,8 @@ const char *to_string(rejection_reason reason) noexcept {
     return "correction_endpoint_not_found";
   case rejection_reason::endpoint_unauthorized:
     return "endpoint_unauthorized";
+  case rejection_reason::endpoint_schema_mismatch:
+    return "endpoint_schema_mismatch";
   case rejection_reason::endpoint_timing_unbounded:
     return "endpoint_timing_unbounded";
   case rejection_reason::artifact_not_found:
@@ -741,6 +743,15 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
     return {std::nullopt,
             {rejection_reason::endpoint_unauthorized,
              !source->may_source_syndromes
+                 ? std::to_string(source->endpoint_id)
+                 : std::to_string(correction->endpoint_id)}};
+  }
+  if (!contains(source->syndrome_schema_ids, request.syndrome_schema_id) ||
+      !contains(correction->correction_schema_ids,
+                request.correction_schema_id)) {
+    return {std::nullopt,
+            {rejection_reason::endpoint_schema_mismatch,
+             !contains(source->syndrome_schema_ids, request.syndrome_schema_id)
                  ? std::to_string(source->endpoint_id)
                  : std::to_string(correction->endpoint_id)}};
   }

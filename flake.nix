@@ -682,6 +682,50 @@
               touch "$out"
             '';
 
+        recordSchedulerSynthesisCheck =
+          pkgs.runCommand "qshell-record-scheduler-synthesis-check"
+            {
+              nativeBuildInputs = [
+                doctor.xilinxShell
+                tools.vivado
+              ];
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.u280.xilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = ./hw/src/shell/hdl/qshell_record_scheduler.sv;
+              };
+            }
+            ''
+              mkdir -p "$out" "$TMPDIR/home"
+              export HOME="$TMPDIR/home"
+              cat > synth.tcl <<'EOF'
+              read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_record_scheduler.sv
+              synth_design -top qshell_record_scheduler \
+                -part xcu280-fsvh2892-2L-e -mode out_of_context
+              set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
+              set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
+              set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
+              puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
+              if {[llength $brams] < 32 || [llength $brams] > 80} {
+                error "scheduler block RAM count is outside the physical envelope"
+              }
+              if {[llength $flops] > 10000} {
+                error "scheduler synthesized to too many flip-flops"
+              }
+              if {[llength $luts] > 20000} {
+                error "scheduler synthesized to too many LUTs"
+              }
+              report_utilization -file $::env(out)/utilization.rpt
+              write_checkpoint -force $::env(out)/scheduler_synthesized.dcp
+              EOF
+              vivado -mode batch -source synth.tcl 2>&1 | tee "$out/vivado.log"
+              grep -F 'QSHELL_SCHEDULER_SYNTHESIS' "$out/vivado.log" > "$out/summary.txt"
+            '';
+
         correctionSystemVerilogCheck =
           pkgs.runCommand "qshell-correction-validator-systemverilog-check"
             {
@@ -1101,6 +1145,7 @@
           qshell-slot-routing = slotRoutingSystemVerilogCheck;
         }
         // lib.optionalAttrs isX86_64 {
+          qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
           two-stage-package-api = twoStagePackageApiCheck;
         };
 

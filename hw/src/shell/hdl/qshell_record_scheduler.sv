@@ -51,20 +51,22 @@ module qshell_record_scheduler #(
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
-    localparam int DATA_HALF_W = DATA_W / 2;
+    localparam int RECORD_BEAT_W = DATA_W + KEEP_W + 1;
+    localparam int ROUTE_MEMORY_DEPTH = QUEUE_DEPTH * MAX_RECORD_BEATS;
+    localparam int MEMORY_ADDRESS_W = ROUTE_MEMORY_DEPTH <= 1 ?
+                                      1 : $clog2(ROUTE_MEMORY_DEPTH);
     localparam logic [ROUTE_INDEX_W-1:0] LAST_ROUTE = ROUTE_INDEX_W'(ROUTE_SLOTS - 1);
     localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
     localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
 
-    // Separate payload banks keep each inferred variable below Vivado's
-    // front-end elaboration limit without reducing scheduler capacity.
-    logic [DATA_HALF_W-1:0] queue_data_lower
-        [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
-    logic [DATA_HALF_W-1:0] queue_data_upper
-        [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
-    logic [KEEP_W-1:0] queue_keep
-        [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
-    logic queue_last [ROUTE_SLOTS][QUEUE_DEPTH][MAX_RECORD_BEATS];
+    logic                                      memory_write_enable;
+    logic [ROUTE_INDEX_W-1:0]                  memory_write_route;
+    logic [MEMORY_ADDRESS_W-1:0]               memory_write_address;
+    logic [RECORD_BEAT_W-1:0]                  memory_write_data;
+    logic [ROUTE_SLOTS-1:0]                    memory_read_enable;
+    logic [ROUTE_SLOTS-1:0][MEMORY_ADDRESS_W-1:0]
+                                               memory_read_address;
+    logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data;
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [63:0] queue_enqueue_cycle [ROUTE_SLOTS][QUEUE_DEPTH];
@@ -108,6 +110,14 @@ module qshell_record_scheduler #(
     logic [SERVICE_INDEX_W-1:0] input_service;
     logic input_shared;
 
+    function automatic logic [MEMORY_ADDRESS_W-1:0] queue_address(
+        input logic [QUEUE_INDEX_W-1:0] queue_index,
+        input logic [BEAT_INDEX_W-1:0] beat_index
+    );
+        queue_address = MEMORY_ADDRESS_W'(
+            int'(queue_index) * MAX_RECORD_BEATS + int'(beat_index));
+    endfunction
+
     function automatic logic [63:0] saturating_add(
         input logic [63:0] value,
         input logic [63:0] delta
@@ -133,6 +143,19 @@ module qshell_record_scheduler #(
                 route_queue_latency_total[route], latency);
         end
     endtask
+
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_payload_storage
+        (* ram_style = "block" *)
+        logic [RECORD_BEAT_W-1:0] memory [0:ROUTE_MEMORY_DEPTH-1];
+
+        always_ff @(posedge aclk) begin
+            if (memory_write_enable &&
+                memory_write_route == ROUTE_INDEX_W'(route))
+                memory[memory_write_address] <= memory_write_data;
+            if (memory_read_enable[route])
+                memory_read_data[route] <= memory[memory_read_address[route]];
+        end
+    end
 
     always_comb begin : input_metadata
         input_route_valid = s_route_slot < ROUTE_SLOTS;
@@ -182,16 +205,12 @@ module qshell_record_scheduler #(
                 queue_generation[output_route[service]]
                     [queue_head[output_route[service]]] ==
                     service_generation[service]) begin
-                m_tdata[service] = {
-                    queue_data_upper[output_route[service]]
-                        [queue_head[output_route[service]]][output_beat[service]],
-                    queue_data_lower[output_route[service]]
-                        [queue_head[output_route[service]]][output_beat[service]]
-                };
-                m_tkeep[service] = queue_keep[output_route[service]]
-                    [queue_head[output_route[service]]][output_beat[service]];
-                m_tlast[service] = queue_last[output_route[service]]
-                    [queue_head[output_route[service]]][output_beat[service]];
+                m_tdata[service] = memory_read_data[output_route[service]]
+                    [DATA_W-1:0];
+                m_tkeep[service] = memory_read_data[output_route[service]]
+                    [DATA_W +: KEEP_W];
+                m_tlast[service] = memory_read_data[output_route[service]]
+                    [RECORD_BEAT_W-1];
                 m_tvalid[service] = 1'b1;
             end
         end
@@ -224,6 +243,50 @@ module qshell_record_scheduler #(
                 m_tlast[input_service] = s_tlast;
                 m_tvalid[input_service] = s_tvalid;
                 s_tready = m_tready[input_service];
+            end
+        end
+    end
+
+    always_comb begin : memory_controls
+        memory_write_enable = 1'b0;
+        memory_write_route = '0;
+        memory_write_address = '0;
+        memory_write_data = {s_tlast, s_tkeep, s_tdata};
+        memory_read_enable = '0;
+        memory_read_address = '0;
+
+        if (s_tvalid && s_tready && !drop_active) begin
+            if (capture_active) begin
+                memory_write_enable = 1'b1;
+                memory_write_route = capture_route;
+                memory_write_address = queue_address(
+                    queue_tail[capture_route], capture_beat);
+            end else if (!bypass_active && input_route_valid &&
+                         input_service_valid && input_shared &&
+                         s_service_generation ==
+                             service_generation[input_service]) begin
+                memory_write_enable = 1'b1;
+                memory_write_route = input_route;
+                memory_write_address = queue_address(
+                    queue_tail[input_route], '0);
+            end
+        end
+
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (output_active[service]) begin
+                if (m_tvalid[service] && m_tready[service] &&
+                    !m_tlast[service]) begin
+                    memory_read_enable[output_route[service]] = 1'b1;
+                    memory_read_address[output_route[service]] = queue_address(
+                        queue_head[output_route[service]],
+                        output_beat[service] + 1'b1);
+                end
+            end else if (service_shared[service] &&
+                         service_available[service] &&
+                         candidate_valid[service]) begin
+                memory_read_enable[candidate_route[service]] = 1'b1;
+                memory_read_address[candidate_route[service]] = queue_address(
+                    queue_head[candidate_route[service]], '0);
             end
         end
     end
@@ -370,14 +433,6 @@ module qshell_record_scheduler #(
                     if (s_tlast)
                         drop_active <= 1'b0;
                 end else if (capture_active) begin
-                    queue_data_lower[capture_route][queue_tail[capture_route]]
-                        [capture_beat] <= s_tdata[DATA_HALF_W-1:0];
-                    queue_data_upper[capture_route][queue_tail[capture_route]]
-                        [capture_beat] <= s_tdata[DATA_W-1:DATA_HALF_W];
-                    queue_keep[capture_route][queue_tail[capture_route]]
-                        [capture_beat] <= s_tkeep;
-                    queue_last[capture_route][queue_tail[capture_route]]
-                        [capture_beat] <= s_tlast;
                     if (s_tlast) begin
                         queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
                             telemetry_cycle;
@@ -402,12 +457,6 @@ module qshell_record_scheduler #(
                     if (!s_tlast)
                         drop_active <= 1'b1;
                 end else if (input_shared) begin
-                    queue_data_lower[input_route][queue_tail[input_route]][0] <=
-                        s_tdata[DATA_HALF_W-1:0];
-                    queue_data_upper[input_route][queue_tail[input_route]][0] <=
-                        s_tdata[DATA_W-1:DATA_HALF_W];
-                    queue_keep[input_route][queue_tail[input_route]][0] <= s_tkeep;
-                    queue_last[input_route][queue_tail[input_route]][0] <= s_tlast;
                     queue_service[input_route][queue_tail[input_route]] <= input_service;
                     queue_generation[input_route][queue_tail[input_route]] <=
                         s_service_generation;

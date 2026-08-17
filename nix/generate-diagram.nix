@@ -2,7 +2,7 @@
 
 let
   inherit (builtins) baseNameOf;
-  inherit (pkgs.lib) removeSuffix;
+  inherit (pkgs.lib) hasSuffix removeSuffix;
 
   tex = pkgs.texlive.combine {
     inherit (pkgs.texlive)
@@ -25,11 +25,18 @@ in
       diagramStem = removeSuffix ".tex" diagramFile;
       outputStem = removeSuffix "-standalone" diagramStem;
       diagramDirectory = builtins.dirOf diagram;
+      diagramSource = builtins.path {
+        name = "diagram-source";
+        path = diagramDirectory;
+        filter =
+          path: type:
+          type == "directory" || hasSuffix ".sty" path || hasSuffix ".tex" path || hasSuffix ".tikz" path;
+      };
     in
     pkgs.stdenvNoCC.mkDerivation {
       pname = "${outputStem}-diagram";
       version = "0.1.0";
-      src = diagramDirectory;
+      src = diagramSource;
 
       nativeBuildInputs = [
         tex

@@ -2,9 +2,11 @@
 
 ![QShell system overview](qshell-overview.svg)
 
-`qshell-overview.tikz` is an unchanged copy of the QShell overview figure from the paper. Its shared TikZ styles and helper macros are in `qshell-figures.tex`.
+The figure keeps the geometry and paths of the paper's QShell overview. Individual component boxes carry implementation status, while containers such as QShell OS and QShell FPGA shell keep the paper styling.
 
-Regenerate the SVG from the repository root after editing the figure.
+Green marks completed components. Yellow marks work in progress, including components that still need system integration or physical validation. Red marks components whose implementation has not started.
+
+Status assignments are collected in `qshell-overview-status.tex`. Regenerate the SVG from the repository root after changing them.
 
 ```sh
 nix run .#update-architecture-diagram

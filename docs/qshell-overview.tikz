@@ -23,14 +23,18 @@
 \draw[densely dotted,line width=0.55pt] (70,13) rectangle (258,59);
 \qfigBadge{121}{21}{1}
 \node[smalltitle,inner sep=1pt] at (164,21) {Service packaging};
-\node[box,minimum width=41,minimum height=20] (code) at (96,40) {Decoder\\code};
-\node[bluebox,minimum width=51,minimum height=20] (wrap) at (163,40) {Service\\wrapper};
-\qfigStackedBoxes{219}{31}{34}{19}{Decoder\\contract}
+\node[box,minimum width=41,minimum height=20,decoder code status]
+  (code) at (96,40) {Decoder\\code};
+\node[bluebox,minimum width=51,minimum height=20,service wrapper status]
+  (wrap) at (163,40) {Service\\wrapper};
+\qfigStackedBoxes[style={box,decoder contract status}]
+  {219}{31}{34}{19}{Decoder\\contract}
 \draw[package] (43,40) -- (75,40);
 \draw[package] (117,40) -- (137,40);
 \draw[package] (189,40) -- (219,40);
 
-\qfigCylinder{288}{22}{42}{34}{Decoder\\catalog}
+\qfigDatabase[fill style={decoder catalog status},draw style={decoder catalog status}]
+  {288}{22}{42}{34}{Decoder\\catalog}
 \draw[package] (257,40) -- node[above,tiny,pos=.56]{publish} (288,40);
 
 % ----- QEC workloads and API requests -----
@@ -46,7 +50,8 @@
 \node[chip] at (64,106) {code};
 \node[chip] at (98,106) {distance};
 \node[chip] at (132,106) {deadline};
-\node[api,minimum width=124,anchor=north west] (apiA) at (36,113) {QShell API};
+\node[api,minimum width=124,anchor=north west,qshell api status]
+  (apiA) at (36,113) {QShell API};
 \qfigBadge{71}{119}{2}
 
 \node[box,minimum width=124,minimum height=58,anchor=north west] (workB) at (172,68) {};
@@ -56,7 +61,8 @@
 \node[chip] at (200,106) {code};
 \node[chip] at (234,106) {distance};
 \node[chip] at (268,106) {fallback};
-\node[api,minimum width=124,anchor=north west] (apiB) at (172,113) {QShell API};
+\node[api,minimum width=124,anchor=north west,qshell api status]
+  (apiB) at (172,113) {QShell API};
 
 \draw[densely dotted,line width=0.45pt] (0,134) -- (108,134);
 \node[fill=white,inner sep=1pt] at (169,134) {user--OS boundary};
@@ -70,17 +76,21 @@
 \qfigBadge{141}{162}{3}
 \node[smalltitle] at (168,162) {QShell OS};
 
-\node[module] (reg) at (47,178) {Decoder\\registry};
-\node[module] (prov) at (121,178) {Loader};
-\node[module] (mgr) at (195,178) {Service\\table};
-\node[module,minimum width=64] (adm) at (281,178) {Route\\scheduler};
+\node[module,decoder registry status] (reg) at (47,178) {Decoder\\registry};
+\node[module,loader status] (prov) at (121,178) {Loader};
+\node[module,service table status] (mgr) at (195,178) {Service\\table};
+\node[module,minimum width=64,route scheduler status]
+  (adm) at (281,178) {Route\\scheduler};
 \draw[control] (reg.east) -- (prov.west);
 \draw[control] (prov.east) -- (mgr.west);
 \draw[control] (mgr.east) -- (adm.west);
 
-\node[statebox,minimum width=70,minimum height=12,fill=yellow!9] (manifests) at (47,201) {cached artifacts};
-\node[statebox,minimum width=80,minimum height=12,fill=yellow!9] (loaded) at (195,201) {loaded services};
-\node[statebox,minimum width=80,minimum height=12,fill=yellow!9] (bindings) at (281,201) {route capabilities};
+\node[statebox,minimum width=70,minimum height=12,fill=yellow!9,
+  cached artifacts status] (manifests) at (47,201) {cached artifacts};
+\node[statebox,minimum width=80,minimum height=12,fill=yellow!9,
+  loaded services status] (loaded) at (195,201) {loaded services};
+\node[statebox,minimum width=80,minimum height=12,fill=yellow!9,
+  route capabilities status] (bindings) at (281,201) {route capabilities};
 \draw[control] (reg.south) -- (manifests.north);
 \draw[control] (mgr.south) -- (loaded.north);
 \draw[control] (adm.south) -- (bindings.north);
@@ -90,8 +100,8 @@
 \draw[reference] (309,56) -- node[right,tiny,pos=.60,fill=white,inner sep=0.4pt] {lookup} (309,154);
 
 \node[bluebox,minimum width=315,minimum height=14,anchor=north west,
-  font=\fontsize{7.3}{7.9}\selectfont\sffamily\bfseries] at (10,214)
-  {QShell driver};
+  font=\fontsize{7.3}{7.9}\selectfont\sffamily\bfseries,qshell driver status]
+  at (10,214) {QShell driver};
 
 % ----- decoder FPGA fleet and admitted datapath -----
 \draw[box,fill=black!6] (8,243) rectangle (335,356);
@@ -103,18 +113,25 @@
 \qfigBadge{120}{279}{4}
 \node[smalltitle] at (166,279) {QShell FPGA shell};
 
-\node[box,minimum width=130,minimum height=12,fill=white] (pcie) at (132,292)
-  {PCIe bridge and control registers};
+\node[box,minimum width=130,minimum height=12,fill=white,pcie control status]
+  (pcie) at (132,292) {PCIe bridge and control registers};
 \node[tiny,align=left,anchor=west] at (12,306) {QPU controllers};
-\node[hwmodule,minimum width=42,minimum height=20] (peer) at (44,328) {Peer\\ingress};
-\node[hwmodule,minimum width=48,minimum height=20] (rpr) at (98,328) {Route\\dispatcher};
-\node[hwmodule,minimum width=50,minimum height=20] (sched) at (156,328) {FPGA-local\\scheduler};
+\node[hwmodule,minimum width=42,minimum height=20,peer ingress status]
+  (peer) at (44,328) {Peer\\ingress};
+\node[hwmodule,minimum width=48,minimum height=20,route dispatcher status]
+  (rpr) at (98,328) {Route\\dispatcher};
+\node[hwmodule,minimum width=50,minimum height=20,fpga scheduler status]
+  (sched) at (156,328) {FPGA-local\\scheduler};
 \node[slot,minimum width=52,minimum height=48,anchor=north west] (slots) at (190,306) {};
 \node[tiny] at (216,313) {decoder slots};
-\node[service,minimum width=40,minimum height=10,fill=posRedFill,draw=posRedLine] (helios) at (216,323) {Union-Find};
-\node[service,minimum width=40,minimum height=10] (mwpm) at (216,335) {MWPM};
-\node[fallback,minimum width=40,minimum height=10] (fb) at (216,347) {Fallback};
-\node[hwmodule,minimum width=52,minimum height=24,fill=violet!14,draw=violet!60!black]
+\node[service,minimum width=40,minimum height=10,fill=posRedFill,
+  draw=posRedLine,union find status] (helios) at (216,323) {Union-Find};
+\node[service,minimum width=40,minimum height=10,mwpm status]
+  (mwpm) at (216,335) {MWPM};
+\node[fallback,minimum width=40,minimum height=10,fallback service status]
+  (fb) at (216,347) {Fallback};
+\node[hwmodule,minimum width=52,minimum height=24,fill=violet!14,
+  draw=violet!60!black,pauli frame status]
   (corr) at (283,328) {Pauli\\frame};
 \node[tiny] at (283,347) {updates to controllers};
 

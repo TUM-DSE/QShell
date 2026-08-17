@@ -1,0 +1,208 @@
+% QShell project architecture and component-status map.
+% Edit architecture-status.tikz to color individual components.
+\definecolor{qshellBlueFill}{HTML}{D7E8FA}
+\definecolor{qshellBlueLine}{HTML}{5B86C5}
+\definecolor{qshellDoneFill}{HTML}{E4F4D7}
+\definecolor{qshellDoneLine}{HTML}{2FA04A}
+\definecolor{qshellWipFill}{HTML}{FFF0B8}
+\definecolor{qshellWipLine}{HTML}{C58A00}
+\definecolor{qshellTodoFill}{HTML}{F7D9D9}
+\definecolor{qshellTodoLine}{HTML}{C85B5B}
+\definecolor{qshellNeutralFill}{HTML}{F4F5F7}
+\definecolor{qshellNeutralLine}{HTML}{626B77}
+
+\begin{tikzpicture}[
+  x=1pt,
+  y=-1pt,
+  font=\fontsize{7.4}{8.2}\selectfont\sffamily,
+  >=Latex,
+  line cap=round,
+  line join=round,
+  panel/.style={
+    draw=black!65,
+    line width=0.8pt,
+    fill=black!3,
+    rounded corners=3pt,
+  },
+  resident/.style={
+    draw=qshellBlueLine,
+    line width=0.8pt,
+    fill=qshellBlueFill,
+    rounded corners=2pt,
+  },
+  slot region/.style={
+    draw=black!60,
+    line width=0.65pt,
+    densely dashed,
+    fill=yellow!5,
+    rounded corners=2pt,
+  },
+  component/.style={
+    draw=qshellNeutralLine,
+    line width=0.65pt,
+    fill=qshellNeutralFill,
+    rounded corners=2pt,
+    minimum height=30pt,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=4pt,
+  },
+  endpoint/.style={
+    draw=black!65,
+    line width=0.6pt,
+    fill=white,
+    rounded corners=2pt,
+    minimum height=24pt,
+    align=center,
+    inner xsep=6pt,
+  },
+  status neutral/.style={
+    fill=qshellNeutralFill,
+    draw=qshellNeutralLine,
+  },
+  status done/.style={
+    fill=qshellDoneFill,
+    draw=qshellDoneLine,
+  },
+  status wip/.style={
+    fill=qshellWipFill,
+    draw=qshellWipLine,
+  },
+  status todo/.style={
+    fill=qshellTodoFill,
+    draw=qshellTodoLine,
+  },
+  data path/.style={
+    blue!85!black,
+    line width=1.0pt,
+    -{Latex[length=4.2pt,width=3.5pt]},
+  },
+  control path/.style={
+    green!55!black,
+    line width=0.9pt,
+    -{Latex[length=4.0pt,width=3.3pt]},
+  },
+  load path/.style={
+    magenta!80!black,
+    line width=0.9pt,
+    -{Latex[length=4.0pt,width=3.3pt]},
+  },
+  telemetry path/.style={
+    black!70,
+    line width=0.7pt,
+    densely dashed,
+    -{Latex[length=3.6pt,width=3.0pt]},
+  },
+  panel title/.style={
+    font=\fontsize{9.0}{9.8}\selectfont\sffamily\bfseries,
+    text=black!65,
+  },
+  region title/.style={
+    font=\fontsize{7.6}{8.2}\selectfont\sffamily\bfseries,
+    text=black!65,
+  },
+  path label/.style={
+    font=\fontsize{6.4}{7.0}\selectfont\sffamily,
+    fill=white,
+    inner sep=1.5pt,
+  },
+]
+
+\input{architecture-status.tikz}
+
+% Host control plane.
+\draw[panel] (20,24) rectangle (318,318);
+\node[panel title] at (169,42) {Host control plane};
+
+\node[endpoint,minimum width=88pt] (request) at (72,78) {Decoder request};
+\node[component,catalog status,minimum width=94pt] (catalog) at (82,142)
+  {Decoder catalog};
+\node[component,service table status,minimum width=94pt] (services) at (82,210)
+  {Service table};
+\node[component,loader status,minimum width=92pt] (loader) at (226,142)
+  {Loader};
+\node[component,route scheduler status,minimum width=92pt] (admission) at (226,210)
+  {Route scheduler};
+\node[component,driver status,minimum width=228pt,minimum height=34pt]
+  (driver) at (169,278) {QShell driver};
+
+\draw[control path] (request.east) -- ++(18,0) |- (loader.west);
+\draw[control path] (catalog.east) -- (loader.west);
+\draw[control path] (services.east) -- ++(18,0) |- (admission.west);
+\draw[control path] (loader.south) -- (admission.north);
+\draw[control path] (admission.south) -- (driver.north -| admission);
+
+% Decoder FPGA and resident shell.
+\draw[panel] (346,24) rectangle (890,318);
+\node[panel title] at (618,42) {Decoder FPGA};
+
+\draw[resident] (366,58) rectangle (870,180);
+\node[region title] at (618,72) {Resident QShell region};
+
+\node[component,peer ingress status,minimum width=72pt] (ingress) at (405,118)
+  {Peer\\ingress};
+\node[component,route dispatcher status,minimum width=76pt] (dispatcher) at (500,118)
+  {Route\\dispatcher};
+\node[component,record scheduler status,minimum width=78pt] (scheduler) at (599,118)
+  {Record\\scheduler};
+\node[component,correction validation status,minimum width=82pt]
+  (validation) at (704,118) {Correction\\validation};
+\node[component,pauli frame status,minimum width=68pt] (frame) at (804,118)
+  {Pauli frame};
+\node[component,telemetry status,minimum width=88pt,minimum height=24pt]
+  (telemetry) at (814,160) {Timing and health counters};
+
+\draw[slot region] (468,212) rectangle (742,292);
+\node[region title] at (605,226) {Decoder service slots};
+\node[component,primary service status,minimum width=102pt,minimum height=32pt]
+  (primary) at (540,260) {Primary decoder service};
+\node[component,fallback service status,minimum width=102pt,minimum height=32pt]
+  (fallback) at (670,260) {Fallback decoder service};
+
+\node[endpoint,minimum width=74pt] (producer) at (405,350)
+  {Syndrome producer};
+\node[endpoint,minimum width=76pt] (controller) at (804,350)
+  {Controller endpoint};
+
+% Fast syndrome and correction paths.
+\draw[data path] (producer.north) -- (ingress.south);
+\draw[data path] (ingress.east) -- (dispatcher.west);
+\draw[data path] (dispatcher.east) -- (scheduler.west);
+\draw[data path] (scheduler.south) -- ++(0,66) -| (primary.north);
+\draw[data path] (scheduler.south) -- ++(0,52) -| (fallback.north);
+\draw[data path] (primary.north) -- ++(0,-18) -| (validation.south);
+\draw[data path] (fallback.north) -- ++(0,-32) -| (validation.south);
+\draw[data path] (validation.east) -- (frame.west);
+\draw[data path] (frame.south) -- (controller.north);
+
+% Slow-path programming and feedback.
+\draw[control path] (driver.east) -- (332,278) -- (332,88) --
+  node[path label,pos=.74] {routes and limits} (500,88) -- (dispatcher.north);
+\draw[control path] (driver.east) -- (340,278) -- (340,82) --
+  (599,82) -- (scheduler.north);
+\draw[load path] (driver.east) -- ++(58,0) |- node[path label,pos=.78]
+  {load service} (468,252);
+\draw[telemetry path] (telemetry.north) -- (814,8) -- (8,8) -- (8,210) --
+  node[path label,pos=.92] {measurements} (services.west);
+
+% Status and path legends.
+\draw[black!45,densely dotted,line width=0.5pt] (20,392) rectangle (318,436);
+\node[region title,anchor=west] at (30,405) {Component status};
+\node[component,status done,minimum width=48pt,minimum height=20pt] at (112,420) {Done};
+\node[component,status wip,minimum width=64pt,minimum height=20pt] at (184,420)
+  {In progress};
+\node[component,status todo,minimum width=64pt,minimum height=20pt] at (270,420)
+  {Not started};
+
+\draw[black!45,densely dotted,line width=0.5pt] (346,392) rectangle (890,436);
+\node[region title,anchor=west] at (356,405) {Paths};
+\draw[data path] (412,420) -- (444,420);
+\node[anchor=west] at (450,420) {round data};
+\draw[control path] (558,420) -- (590,420);
+\node[anchor=west] at (596,420) {control};
+\draw[load path] (674,420) -- (706,420);
+\node[anchor=west] at (712,420) {service loading};
+\draw[telemetry path] (816,420) -- (848,420);
+\node[anchor=west] at (854,420) {telemetry};
+
+\end{tikzpicture}

@@ -70,6 +70,22 @@
           inherit pkgs coyoteRoot;
         };
         mkApp = coyoteNix.lib.mkApp;
+        diagramTools = import ./nix/generate-diagram.nix { inherit pkgs; };
+        inherit (diagramTools) generateDiagram;
+        architectureDiagram = generateDiagram ./docs/architecture-standalone.tex;
+        updateArchitectureDiagram = pkgs.writeShellApplication {
+          name = "update-architecture-diagram";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.git
+          ];
+          text = ''
+            repository_root="$(git rev-parse --show-toplevel)"
+            install -m644 \
+              ${architectureDiagram}/architecture.svg \
+              "$repository_root/docs/architecture.svg"
+          '';
+        };
         treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {
           projectRootFile = "flake.nix";
           programs.clang-format.enable = true;
@@ -1033,6 +1049,8 @@
           qshell-host = qshellHost;
           update-generated-abi = updateGeneratedAbi;
           format-contracts = formatContracts;
+          architecture-diagram = architectureDiagram;
+          update-architecture-diagram = updateArchitectureDiagram;
           vivado = tools.vivado;
           hw_server = tools.hw_server;
           vitis_hls = tools.vitis_hls;
@@ -1074,6 +1092,12 @@
             type = "app";
             program = "${formatContracts}/bin/format-contracts";
             meta.description = "Format QShell contract sources with pinned clang-format";
+          };
+
+          update-architecture-diagram = {
+            type = "app";
+            program = "${updateArchitectureDiagram}/bin/update-architecture-diagram";
+            meta.description = "Regenerate the checked QShell architecture SVG";
           };
 
           program-cli = mkApp tools.program-cli "program-cli";
@@ -1143,6 +1167,7 @@
           qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
           qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
           qshell-slot-routing = slotRoutingSystemVerilogCheck;
+          architecture-diagram = architectureDiagram;
         }
         // lib.optionalAttrs isX86_64 {
           qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
@@ -1151,6 +1176,7 @@
 
         lib = {
           inherit
+            generateDiagram
             mkQshellAppPackage
             qshellAbiSource
             qshellContractSource

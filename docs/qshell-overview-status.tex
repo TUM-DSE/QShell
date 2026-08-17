@@ -1,5 +1,7 @@
 % Implementation status for individual components in qshell-overview.tikz.
-% Select status done, status wip, or status todo for each component.
+% Select status integrated, status done, status wip, or status todo.
+\definecolor{statusIntegratedFill}{HTML}{2E7D32}
+\definecolor{statusIntegratedLine}{HTML}{1B5E20}
 \definecolor{statusDoneFill}{HTML}{E4F4D7}
 \definecolor{statusDoneLine}{HTML}{2FA04A}
 \definecolor{statusWipFill}{HTML}{FFF0B8}
@@ -8,28 +10,33 @@
 \definecolor{statusTodoLine}{HTML}{C85B5B}
 
 \tikzset{
+  status integrated/.style={
+    fill=statusIntegratedFill,
+    draw=statusIntegratedLine,
+    text=white,
+  },
   status done/.style={fill=statusDoneFill,draw=statusDoneLine},
   status wip/.style={fill=statusWipFill,draw=statusWipLine},
   status todo/.style={fill=statusTodoFill,draw=statusTodoLine},
-  decoder code status/.style={status done},
+  decoder code status/.style={status integrated},
   service wrapper status/.style={status wip},
-  decoder contract status/.style={status wip},
+  decoder contract status/.style={status done},
   decoder catalog status/.style={status done},
   qshell api status/.style={status wip},
-  decoder registry status/.style={status wip},
-  loader status/.style={status wip},
-  service table status/.style={status wip},
+  decoder registry status/.style={status done},
+  loader status/.style={status done},
+  service table status/.style={status done},
   route scheduler status/.style={status done},
-  cached artifacts status/.style={status wip},
-  loaded services status/.style={status wip},
-  route capabilities status/.style={status wip},
-  qshell driver status/.style={status wip},
-  pcie control status/.style={status wip},
+  cached artifacts status/.style={status done},
+  loaded services status/.style={status done},
+  route capabilities status/.style={status done},
+  qshell driver status/.style={status done},
+  pcie control status/.style={status integrated},
   peer ingress status/.style={status todo},
-  route dispatcher status/.style={status wip},
-  fpga scheduler status/.style={status wip},
+  route dispatcher status/.style={status done},
+  fpga scheduler status/.style={status done},
   union find status/.style={status wip},
-  mwpm status/.style={status wip},
+  mwpm status/.style={status integrated},
   fallback service status/.style={status todo},
-  pauli frame status/.style={status wip},
+  pauli frame status/.style={status done},
 }

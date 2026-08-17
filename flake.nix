@@ -44,7 +44,7 @@
         system: builtins.match ".*-linux" system != null
       ) flake-utils.lib.defaultSystems;
     in
-    flake-utils.lib.eachSystem linuxSystems (
+    flake-utils.lib.eachDefaultSystem (
       system:
       let
         lib = nixpkgs.lib;
@@ -1043,164 +1043,170 @@
             EOF
           '';
       in
-      {
-        packages = {
-          default = qshellHost;
-          qshell-host = qshellHost;
-          update-generated-abi = updateGeneratedAbi;
-          format-contracts = formatContracts;
-          architecture-diagram = architectureDiagram;
-          update-architecture-diagram = updateArchitectureDiagram;
-          vivado = tools.vivado;
-          hw_server = tools.hw_server;
-          vitis_hls = tools.vitis_hls;
+      if pkgs.stdenv.isDarwin then
+        import ./nix/diagram-outputs.nix {
+          inherit pkgs;
+          sourceRoot = ./.;
         }
-        // lib.optionalAttrs isX86_64 {
-          qshell-u280-shell = qshellShells.u280;
-          qshell-v80-shell = qshellShells.v80;
-          qshell-loopback-u280-app = qshellLoopbackApps.u280;
-          qshell-loopback-v80-app = qshellLoopbackApps.v80;
-          inherit (qshellSimulationPackages)
-            qshell-u280-service-sim
-            qshell-v80-service-sim
-            ;
-          qshell-xdb-u280 = qshellXdbU280;
-          qshell-xdb-v80 = qshellXdbV80;
+      else
+        {
+          packages = {
+            default = qshellHost;
+            qshell-host = qshellHost;
+            update-generated-abi = updateGeneratedAbi;
+            format-contracts = formatContracts;
+            architecture-diagram = architectureDiagram;
+            update-architecture-diagram = updateArchitectureDiagram;
+            vivado = tools.vivado;
+            hw_server = tools.hw_server;
+            vitis_hls = tools.vitis_hls;
+          }
+          // lib.optionalAttrs isX86_64 {
+            qshell-u280-shell = qshellShells.u280;
+            qshell-v80-shell = qshellShells.v80;
+            qshell-loopback-u280-app = qshellLoopbackApps.u280;
+            qshell-loopback-v80-app = qshellLoopbackApps.v80;
+            inherit (qshellSimulationPackages)
+              qshell-u280-service-sim
+              qshell-v80-service-sim
+              ;
+            qshell-xdb-u280 = qshellXdbU280;
+            qshell-xdb-v80 = qshellXdbV80;
+          }
+          // coyoteDriverPackages;
+
+          apps = {
+            default = {
+              type = "app";
+              program = "${qshellHost}/bin/qshell";
+              meta.description = "Run the QShell host-side CLI";
+            };
+
+            qshell = {
+              type = "app";
+              program = "${qshellHost}/bin/qshell";
+              meta.description = "Run the QShell host-side CLI";
+            };
+
+            update-generated-abi = {
+              type = "app";
+              program = "${updateGeneratedAbi}/bin/update-generated-abi";
+              meta.description = "Regenerate checked QShell ABI constants and fixtures";
+            };
+
+            format-contracts = {
+              type = "app";
+              program = "${formatContracts}/bin/format-contracts";
+              meta.description = "Format QShell contract sources with pinned clang-format";
+            };
+
+            update-architecture-diagram = {
+              type = "app";
+              program = "${updateArchitectureDiagram}/bin/update-architecture-diagram";
+              meta.description = "Regenerate the checked QShell architecture SVG";
+            };
+
+            program-cli = mkApp tools.program-cli "program-cli";
+            deploy-hw = mkApp tools.deploy-hw "deploy-hw";
+            unload-driver = mkApp tools.unload-driver "unload-driver";
+            hot-reset = mkApp tools.hot-reset "hot-reset";
+            insert-driver = mkApp tools.insert-driver "insert-driver";
+            set-hugepages = mkApp tools.set-hugepages "set-hugepages";
+            vivado = mkApp tools.vivado "vivado";
+            hw_server = mkApp tools.hw_server "hw_server";
+            vitis_hls = mkApp tools.vitis_hls "vitis_hls";
+          }
+          // lib.optionalAttrs isX86_64 {
+            xdb = mkApp qshellXdbU280 "qshell-xdb-u280";
+            xdb-u280 = mkApp qshellXdbU280 "qshell-xdb-u280";
+            xdb-v80 = mkApp qshellXdbV80 "qshell-xdb-v80";
+          };
+
+          devShells = {
+            default = coyoteNix.lib.mkCoyoteDevShell {
+              inherit pkgs tools coyoteRoot;
+              packages = [
+                qshellHost
+                qshellXdbU280
+                treefmtEval.config.build.wrapper
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.pkg-config
+                pkgs.stdenv.cc
+                pkgs.clang-tools
+                pkgs.python3
+                pkgs.verilator
+                pkgs.gdb
+                tools.checkXilinxEnv
+                tools.program-cli
+                tools.deploy-hw
+                tools.unload-driver
+                tools.hot-reset
+                tools.insert-driver
+                tools.set-hugepages
+                tools.gen-verible-filelist
+              ];
+              shellHook = qshellShellHook;
+            };
+          }
+          // lib.optionalAttrs isX86_64 {
+            ultrascale = mkXilinxDevShell doctor.boards.u280;
+            versal = mkXilinxDevShell doctor.boards.v80;
+            xilinx = mkXilinxDevShell doctor.boards.u280;
+          };
+
+          checks = {
+            cpp-tests = qshellHost;
+            abi-generated = abiGeneratedCheck;
+            abi-systemverilog = abiSystemVerilogCheck;
+            decoder-contracts = decoderContractCheck;
+            contract-formatting = contractFormattingCheck;
+            formatting = treefmtEval.config.build.check inputs.self;
+            coyote-resident-control-render = coyoteSourceChecks.renderContract;
+            coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
+            coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
+            qshell-control-systemverilog = controlSystemVerilogCheck;
+            qshell-correction-validator = correctionSystemVerilogCheck;
+            qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
+            qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
+            qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
+            qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
+            qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
+            qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            architecture-diagram = architectureDiagram;
+          }
+          // lib.optionalAttrs isX86_64 {
+            qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
+            two-stage-package-api = twoStagePackageApiCheck;
+          };
+
+          lib = {
+            inherit
+              generateDiagram
+              mkQshellAppPackage
+              qshellAbiSource
+              qshellContractSource
+              qshellLoopbackAppHwSource
+              qshellShellHwSource
+              ;
+            boards = qshellBoards;
+            applicationContract = {
+              serviceName = "qshell-pass-through";
+              serviceAbi = "1";
+              recordAbi = 1;
+              controlPayloadAbi = 2;
+              coyoteExternalServiceInterface = 1;
+              coyoteResidentControlInterface = 1;
+              controlAbi = "qshell-control";
+              hostStreams = 1;
+              peerStreams = false;
+              serviceMmio = true;
+            };
+            shellPackages = qshellShells;
+          };
+
+          formatter = treefmtEval.config.build.wrapper;
         }
-        // coyoteDriverPackages;
-
-        apps = {
-          default = {
-            type = "app";
-            program = "${qshellHost}/bin/qshell";
-            meta.description = "Run the QShell host-side CLI";
-          };
-
-          qshell = {
-            type = "app";
-            program = "${qshellHost}/bin/qshell";
-            meta.description = "Run the QShell host-side CLI";
-          };
-
-          update-generated-abi = {
-            type = "app";
-            program = "${updateGeneratedAbi}/bin/update-generated-abi";
-            meta.description = "Regenerate checked QShell ABI constants and fixtures";
-          };
-
-          format-contracts = {
-            type = "app";
-            program = "${formatContracts}/bin/format-contracts";
-            meta.description = "Format QShell contract sources with pinned clang-format";
-          };
-
-          update-architecture-diagram = {
-            type = "app";
-            program = "${updateArchitectureDiagram}/bin/update-architecture-diagram";
-            meta.description = "Regenerate the checked QShell architecture SVG";
-          };
-
-          program-cli = mkApp tools.program-cli "program-cli";
-          deploy-hw = mkApp tools.deploy-hw "deploy-hw";
-          unload-driver = mkApp tools.unload-driver "unload-driver";
-          hot-reset = mkApp tools.hot-reset "hot-reset";
-          insert-driver = mkApp tools.insert-driver "insert-driver";
-          set-hugepages = mkApp tools.set-hugepages "set-hugepages";
-          vivado = mkApp tools.vivado "vivado";
-          hw_server = mkApp tools.hw_server "hw_server";
-          vitis_hls = mkApp tools.vitis_hls "vitis_hls";
-        }
-        // lib.optionalAttrs isX86_64 {
-          xdb = mkApp qshellXdbU280 "qshell-xdb-u280";
-          xdb-u280 = mkApp qshellXdbU280 "qshell-xdb-u280";
-          xdb-v80 = mkApp qshellXdbV80 "qshell-xdb-v80";
-        };
-
-        devShells = {
-          default = coyoteNix.lib.mkCoyoteDevShell {
-            inherit pkgs tools coyoteRoot;
-            packages = [
-              qshellHost
-              qshellXdbU280
-              treefmtEval.config.build.wrapper
-              pkgs.cmake
-              pkgs.ninja
-              pkgs.pkg-config
-              pkgs.stdenv.cc
-              pkgs.clang-tools
-              pkgs.python3
-              pkgs.verilator
-              pkgs.gdb
-              tools.checkXilinxEnv
-              tools.program-cli
-              tools.deploy-hw
-              tools.unload-driver
-              tools.hot-reset
-              tools.insert-driver
-              tools.set-hugepages
-              tools.gen-verible-filelist
-            ];
-            shellHook = qshellShellHook;
-          };
-        }
-        // lib.optionalAttrs isX86_64 {
-          ultrascale = mkXilinxDevShell doctor.boards.u280;
-          versal = mkXilinxDevShell doctor.boards.v80;
-          xilinx = mkXilinxDevShell doctor.boards.u280;
-        };
-
-        checks = {
-          cpp-tests = qshellHost;
-          abi-generated = abiGeneratedCheck;
-          abi-systemverilog = abiSystemVerilogCheck;
-          decoder-contracts = decoderContractCheck;
-          contract-formatting = contractFormattingCheck;
-          formatting = treefmtEval.config.build.check inputs.self;
-          coyote-resident-control-render = coyoteSourceChecks.renderContract;
-          coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
-          coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
-          qshell-control-systemverilog = controlSystemVerilogCheck;
-          qshell-correction-validator = correctionSystemVerilogCheck;
-          qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
-          qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
-          qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
-          qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
-          qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
-          qshell-slot-routing = slotRoutingSystemVerilogCheck;
-          architecture-diagram = architectureDiagram;
-        }
-        // lib.optionalAttrs isX86_64 {
-          qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
-          two-stage-package-api = twoStagePackageApiCheck;
-        };
-
-        lib = {
-          inherit
-            generateDiagram
-            mkQshellAppPackage
-            qshellAbiSource
-            qshellContractSource
-            qshellLoopbackAppHwSource
-            qshellShellHwSource
-            ;
-          boards = qshellBoards;
-          applicationContract = {
-            serviceName = "qshell-pass-through";
-            serviceAbi = "1";
-            recordAbi = 1;
-            controlPayloadAbi = 2;
-            coyoteExternalServiceInterface = 1;
-            coyoteResidentControlInterface = 1;
-            controlAbi = "qshell-control";
-            hostStreams = 1;
-            peerStreams = false;
-            serviceMmio = true;
-          };
-          shellPackages = qshellShells;
-        };
-
-        formatter = treefmtEval.config.build.wrapper;
-      }
     );
 
   nixConfig = {

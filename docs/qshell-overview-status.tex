@@ -1,24 +1,17 @@
 % Implementation status for individual components in qshell-overview.tikz.
-% Select status integrated, status done, status wip, or status todo.
-\definecolor{statusIntegratedFill}{HTML}{2E7D32}
-\definecolor{statusIntegratedLine}{HTML}{1B5E20}
-\definecolor{statusDoneFill}{HTML}{E4F4D7}
-\definecolor{statusDoneLine}{HTML}{2FA04A}
-\definecolor{statusWipFill}{HTML}{FFF0B8}
-\definecolor{statusWipLine}{HTML}{C58A00}
-\definecolor{statusTodoFill}{HTML}{F7D9D9}
-\definecolor{statusTodoLine}{HTML}{C85B5B}
+% Select status done, status wip, or status todo.
+\definecolor{statusDoneFill}{HTML}{42D66B}
+\definecolor{statusDoneLine}{HTML}{118A36}
+\definecolor{statusWipFill}{HTML}{FFA62B}
+\definecolor{statusWipLine}{HTML}{C56A00}
+\definecolor{statusTodoFill}{HTML}{FF5C5C}
+\definecolor{statusTodoLine}{HTML}{B71C1C}
 
 \tikzset{
-  status integrated/.style={
-    fill=statusIntegratedFill,
-    draw=statusIntegratedLine,
-    text=white,
-  },
   status done/.style={fill=statusDoneFill,draw=statusDoneLine},
   status wip/.style={fill=statusWipFill,draw=statusWipLine},
   status todo/.style={fill=statusTodoFill,draw=statusTodoLine},
-  decoder code status/.style={status integrated},
+  decoder code status/.style={status done},
   service wrapper status/.style={status wip},
   decoder contract status/.style={status done},
   decoder catalog status/.style={status done},
@@ -31,12 +24,12 @@
   loaded services status/.style={status done},
   route capabilities status/.style={status done},
   qshell driver status/.style={status done},
-  pcie control status/.style={status integrated},
+  pcie control status/.style={status done},
   peer ingress status/.style={status todo},
   route dispatcher status/.style={status done},
   fpga scheduler status/.style={status done},
   union find status/.style={status wip},
-  mwpm status/.style={status integrated},
+  mwpm status/.style={status wip},
   fallback service status/.style={status todo},
   pauli frame status/.style={status done},
 }

@@ -1,0 +1,295 @@
+% Shared TikZ visual language for QShell/POS-style figures.
+% Include from the main preamble after tikz/arrows.meta/circledtext are loaded.
+%
+% Reusable helpers in this file take point-like coordinates, matching the
+% x=1pt,y=-1pt coordinate system used by the qshell figure style.  The older
+% helper names are kept as wrappers so existing figures continue to render the
+% same way while newer figures can use the more explicit names/options.
+
+\definecolor{posBlueFill}{HTML}{D7E8FA}
+\definecolor{posBlueLine}{HTML}{5B86C5}
+\definecolor{posGreenFill}{HTML}{E4F4D7}
+\definecolor{posGreenLine}{HTML}{2FA04A}
+\definecolor{posRedFill}{HTML}{F7D9D9}
+\definecolor{posRedLine}{HTML}{C85B5B}
+\definecolor{posOrangeFill}{HTML}{FCE1C3}
+\definecolor{posOrangeLine}{HTML}{D97918}
+
+\tikzset{
+  qshell figure/.style={
+    x=1pt,
+    y=-1pt,
+    scale=0.90,
+    transform shape,
+    font=\fontsize{6.0}{6.6}\selectfont\sffamily,
+    >=Latex,
+    line cap=round,
+    line join=round,
+    box/.style={
+      draw=black,
+      line width=0.55pt,
+      fill=white,
+      inner sep=0pt,
+      align=center,
+    },
+    roundbox/.style={box,rounded corners=2.0pt},
+    bluebox/.style={
+      box,
+      fill=posBlueFill,
+      draw=posBlueLine,
+      line width=0.6pt,
+    },
+    blueRound/.style={
+      roundbox,
+      fill=posBlueFill,
+      draw=posBlueLine,
+      line width=0.6pt,
+    },
+    shellbox/.style={
+      box,
+      densely dotted,
+      draw=black,
+      line width=0.6pt,
+      fill=white,
+    },
+    statebox/.style={
+      box,
+      densely dotted,
+      fill=white,
+      draw=black!55,
+      line width=0.45pt,
+    },
+    service/.style={
+      box,
+      fill=posGreenFill,
+      draw=posGreenLine,
+      line width=0.5pt,
+    },
+    fallback/.style={
+      box,
+      fill=posOrangeFill,
+      draw=posOrangeLine,
+      line width=0.5pt,
+    },
+    badge/.style={
+      draw=none,
+      fill=none,
+      inner sep=0pt,
+      font=\fontsize{7.0}{7.0}\selectfont\sffamily,
+    },
+    package/.style={
+      black,
+      line width=0.65pt,
+      densely dashed,
+      -{Latex[length=3.2pt,width=2.8pt]},
+    },
+    control/.style={
+      green!65!black,
+      line width=0.8pt,
+      -{Latex[length=3.6pt,width=3.0pt]},
+    },
+    provision/.style={
+      magenta!85!black,
+      line width=0.8pt,
+      -{Latex[length=3.6pt,width=3.0pt]},
+    },
+    fast/.style={
+      blue!95!black,
+      line width=0.8pt,
+      -{Latex[length=3.6pt,width=3.0pt]},
+    },
+    reference/.style={
+      black,
+      line width=0.6pt,
+      densely dashed,
+      -{Latex[length=3.0pt,width=2.6pt]},
+    },
+    tiny/.style={font=\fontsize{5.6}{6.2}\selectfont\sffamily},
+    title/.style={font=\fontsize{7.0}{7.6}\selectfont\sffamily\bfseries},
+  },
+}
+
+% ----- numbered callouts -----
+% Usage: \qfigBadge[<extra node options>]{<x>}{<y>}{<number>}
+\newcommand{\qfigBadge}[4][]{%
+  \node[badge,#1] at (#2,#3) {\circledtext{#4}};}
+
+% ----- bottom arrow legends -----
+% Usage:
+%   \qfigArrowLegend{<x>}{<y>}{<width>}{<height>}{%
+%     \qfigLegendArrow{<arrow x>}{<arrow y>}{<arrow style>}{<len>}{<label>}
+%   }
+\newcommand{\qfigArrowLegendBox}[5][]{%
+  \draw[densely dotted,line width=0.45pt,#1]
+    (#2,#3) rectangle (#2+#4,#3+#5);}
+
+\newcommand{\qfigLegendArrow}[6][]{%
+  \draw[#4] (#2,#3) -- (#2+#5,#3);
+  \node[anchor=west,tiny,#1] at (#2+#5+4,#3) {#6};}
+
+\newcommand{\qfigArrowLegend}[6][]{%
+  \qfigArrowLegendBox[#1]{#2}{#3}{#4}{#5}%
+  #6}
+
+% ----- cascading boxes / stacked sheets -----
+% Usage: \qfigStackedBoxes[<keys>]{<x>}{<y>}{<width>}{<height>}{<label>}
+% Keys: count, x offset, y offset, style, label style.
+\pgfkeys{
+  /qfig/stacked boxes/.cd,
+  count/.store in=\qfigStackCount,
+  x offset/.store in=\qfigStackXOffset,
+  y offset/.store in=\qfigStackYOffset,
+  style/.code={\tikzset{qfig stacked boxes style/.style={#1}}},
+  label style/.code={\tikzset{qfig stacked boxes label style/.style={#1}}},
+}
+
+\newcommand{\qfigStackedBoxes}[6][]{%
+  \begingroup
+  \pgfkeys{/qfig/stacked boxes/.cd,
+    count=3,
+    x offset=1.5,
+    y offset=-1.5,
+    style={box,fill=white},
+    label style={align=center},
+    #1}%
+  \pgfmathtruncatemacro{\qfigStackLast}{\qfigStackCount}%
+  \foreach \qfigStackIndex in {\qfigStackLast,...,1}{%
+    \pgfmathsetmacro{\qfigStackX}{(\qfigStackIndex-1)*\qfigStackXOffset}%
+    \pgfmathsetmacro{\qfigStackY}{(\qfigStackIndex-1)*\qfigStackYOffset}%
+    \draw[qfig stacked boxes style]
+      (#2+\qfigStackX,#3+\qfigStackY)
+      rectangle (#2+#4+\qfigStackX,#3+#5+\qfigStackY);}%
+  \node[qfig stacked boxes label style] at (#2+#4/2,#3+#5/2) {#6};%
+  \endgroup}
+
+\newcommand{\qfigStackedSheets}[5]{%
+  \qfigStackedBoxes{#1}{#2}{#3}{#4}{#5}}
+
+% ----- database/catalog cylinder -----
+% Usage: \qfigDatabase[<keys>]{<x>}{<y>}{<width>}{<height>}{<label>}
+% Keys: top height, bottom bulge, fill style, draw style, label style,
+%       label y offset.
+\pgfkeys{
+  /qfig/database/.cd,
+  top height/.store in=\qfigDatabaseTopHeight,
+  bottom bulge/.store in=\qfigDatabaseBottomBulge,
+  fill style/.code={\tikzset{qfig database fill style/.style={#1}}},
+  draw style/.code={\tikzset{qfig database draw style/.style={#1}}},
+  label style/.code={\tikzset{qfig database label style/.style={#1}}},
+  label y offset/.store in=\qfigDatabaseLabelYOffset,
+}
+
+\newcommand{\qfigDatabase}[6][]{%
+  \begingroup
+  \pgfkeys{/qfig/database/.cd,
+    top height=5,
+    bottom bulge=1.4,
+    fill style={fill=white},
+    draw style={line width=0.45pt},
+    label style={align=center},
+    label y offset=3,
+    #1}%
+  \path[qfig database fill style]
+    (#2,#3+\qfigDatabaseTopHeight) -- (#2,#3+#5-\qfigDatabaseTopHeight)
+    .. controls (#2+#4/4,#3+#5+\qfigDatabaseBottomBulge)
+    and (#2+3*#4/4,#3+#5+\qfigDatabaseBottomBulge)
+    .. (#2+#4,#3+#5-\qfigDatabaseTopHeight)
+    -- (#2+#4,#3+\qfigDatabaseTopHeight)
+    arc[start angle=0,end angle=180,x radius=#4/2,y radius=\qfigDatabaseTopHeight]
+    -- cycle;
+  \draw[qfig database draw style]
+    (#2,#3+\qfigDatabaseTopHeight) -- (#2,#3+#5-\qfigDatabaseTopHeight);
+  \draw[qfig database draw style]
+    (#2+#4,#3+\qfigDatabaseTopHeight) -- (#2+#4,#3+#5-\qfigDatabaseTopHeight);
+  \draw[qfig database draw style]
+    (#2,#3+#5-\qfigDatabaseTopHeight)
+    .. controls (#2+#4/4,#3+#5+\qfigDatabaseBottomBulge)
+    and (#2+3*#4/4,#3+#5+\qfigDatabaseBottomBulge)
+    .. (#2+#4,#3+#5-\qfigDatabaseTopHeight);
+  \draw[qfig database draw style,qfig database fill style]
+    (#2+#4/2,#3+\qfigDatabaseTopHeight)
+    ellipse[x radius=#4/2,y radius=\qfigDatabaseTopHeight];
+  \node[qfig database label style] at (#2+#4/2,#3+#5/2+\qfigDatabaseLabelYOffset)
+    {#6};%
+  \endgroup}
+
+\newcommand{\qfigCylinder}[5]{%
+  \qfigDatabase{#1}{#2}{#3}{#4}{#5}}
+
+\newcommand{\qfigCatalogCache}[5][]{%
+  \qfigDatabase[#1]{#2}{#3}{#4}{#5}{Catalog\\+ cache}}
+
+% ----- developers/users icon -----
+% Usage: \qfigPeopleIcon[scale=<s>,fill=<color>,style={<tikz opts>}]{<x>}{<y>}
+\pgfkeys{
+  /qfig/people icon/.cd,
+  scale/.store in=\qfigPeopleScale,
+  fill/.store in=\qfigPeopleFill,
+  style/.code={\tikzset{qfig people icon style/.style={#1}}},
+}
+
+\newcommand{\qfigPeopleIcon}[3][]{%
+  \begingroup
+  \pgfkeys{/qfig/people icon/.cd,
+    scale=1,
+    fill=black,
+    style={},
+    #1}%
+  \begin{scope}[shift={(#2,#3)},scale=\qfigPeopleScale]
+    \path[fill=\qfigPeopleFill,qfig people icon style] (14,23) circle[radius=4];
+    \path[fill=\qfigPeopleFill,qfig people icon style] (30,23) circle[radius=4];
+    \path[fill=\qfigPeopleFill,qfig people icon style] (22,19) circle[radius=4.3];
+    \path[fill=\qfigPeopleFill,qfig people icon style] (7,38)
+      .. controls (7,31) and (10,27) .. (16,27)
+      .. controls (19,29) and (19,35) .. (18,38)
+      -- cycle;
+    \path[fill=\qfigPeopleFill,qfig people icon style] (26,38)
+      .. controls (25,35) and (25,29) .. (28,27)
+      .. controls (34,27) and (37,31) .. (37,38)
+      -- cycle;
+    \path[fill=\qfigPeopleFill,qfig people icon style] (12,42)
+      .. controls (12,32) and (15,23) .. (22,23)
+      .. controls (29,23) and (32,32) .. (32,42)
+      -- cycle;
+  \end{scope}%
+  \endgroup}
+
+\newcommand{\qfigUsersIcon}[2]{%
+  \qfigPeopleIcon{#1}{#2}}
+
+% ----- mini quantum-circuit glyph -----
+% Usage: \qfigCircuitIcon[<scale>]{<x>}{<y>}   (40 x 26 pt at scale 1)
+\newcommand{\qfigCircuitIcon}[3][1]{%
+  \begin{scope}[shift={(#2,#3)},scale=#1]
+    \draw[line width=0.5pt] (0,4) -- (40,4);
+    \draw[line width=0.5pt] (0,13) -- (40,13);
+    \draw[line width=0.5pt] (0,22) -- (40,22);
+    \draw[line width=0.5pt,fill=white] (6,0) rectangle (14,8);
+    \fill (22,13) circle[radius=1.4];
+    \draw[line width=0.5pt] (22,13) -- (22,4);
+    \draw[line width=0.5pt,fill=white] (22,4) circle[radius=2.6];
+    \draw[line width=0.5pt] (22,1.4) -- (22,6.6) (19.4,4) -- (24.6,4);
+    % Measurement gauge: the figure style flips y, so the arc runs 180->360
+    % to bow upward on the page, with the needle inside the dial.
+    \draw[line width=0.5pt,fill=white] (28,17) rectangle (38,27);
+    \draw[line width=0.5pt] (30,24.5) arc[start angle=180,end angle=360,radius=3];
+    \draw[line width=0.5pt,-{Latex[length=0.9pt,width=0.8pt]}]
+      (33,24.5) -- (35.6,21.3);
+  \end{scope}}
+
+% ----- chip/controller glyph -----
+% Usage: \qfigChipIcon[<scale>]{<x>}{<y>}   (16 x 16 pt body at scale 1, pins extend 3pt)
+\newcommand{\qfigChipIcon}[3][1]{%
+  \begin{scope}[shift={(#2,#3)},scale=#1,line width=0.5pt]
+    \foreach \p in {3,8,13}{
+      \draw (\p,0) -- (\p,-3) (\p,16) -- (\p,19);
+      \draw (0,\p) -- (-3,\p) (16,\p) -- (19,\p);}
+    \draw[fill=white] (0,0) rectangle (16,16);
+    % Atom in the die: nucleus plus three electron orbits.
+    \fill (8,8) circle[radius=1.2];
+    \draw[line width=0.4pt] (8,8) ellipse[x radius=5.0,y radius=1.9];
+    \draw[line width=0.4pt,rotate around={60:(8,8)}]
+      (8,8) ellipse[x radius=5.0,y radius=1.9];
+    \draw[line width=0.4pt,rotate around={-60:(8,8)}]
+      (8,8) ellipse[x radius=5.0,y radius=1.9];
+  \end{scope}}

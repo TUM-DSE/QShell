@@ -9,6 +9,8 @@ let
       scheme-basic
       latex-bin
       latexmk
+      circledtext
+      l3experimental
       pgf
       preview
       xcolor

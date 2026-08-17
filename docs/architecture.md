@@ -1,21 +1,11 @@
 # Architecture
 
-The paper organizes QShell around a host management path and a resident per-round decoder path. The figure follows a decoder request through admission, service loading, FPGA execution, and correction return.
+![QShell system overview](qshell-overview.svg)
 
-![QShell architecture](architecture.svg)
+`qshell-overview.tikz` is an unchanged copy of the QShell overview figure from the paper. Its shared TikZ styles and helper macros are in `qshell-figures.tex`.
 
-## Component status
-
-`architecture-status.tikz` assigns a style to every component. Change only the corresponding entry when a component moves between states.
-
-```tex
-loader status/.style={status wip},
-```
-
-The available styles are `status done`, `status wip`, `status todo`, and `status neutral`. Regenerate the SVG from the repository root after changing the status map or drawing.
+Regenerate the SVG from the repository root after editing the figure.
 
 ```sh
 nix run .#update-architecture-diagram
 ```
-
-`architecture.tikz` contains the drawing, while `architecture-standalone.tex` provides the compilation entry point used by the flake.

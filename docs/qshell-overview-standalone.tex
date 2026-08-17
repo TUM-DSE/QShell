@@ -2,12 +2,16 @@
 
 \usepackage{xcolor}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,calc}
+\usetikzlibrary{arrows.meta}
+\usepackage{circledtext}
+\circledtextset{resize=real,height=1.9ex,charshrink=0.65}
 \usepackage[active,tightpage]{preview}
 
 \PreviewEnvironment{tikzpicture}
 \setlength\PreviewBorder{2pt}
 
+\input{qshell-figures.tex}
+
 \begin{document}
-\input{architecture.tikz}
+\input{qshell-overview.tikz}
 \end{document}

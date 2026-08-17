@@ -72,7 +72,7 @@
         mkApp = coyoteNix.lib.mkApp;
         diagramTools = import ./nix/generate-diagram.nix { inherit pkgs; };
         inherit (diagramTools) generateDiagram;
-        architectureDiagram = generateDiagram ./docs/architecture-standalone.tex;
+        architectureDiagram = generateDiagram ./docs/qshell-overview-standalone.tex;
         updateArchitectureDiagram = pkgs.writeShellApplication {
           name = "update-architecture-diagram";
           runtimeInputs = [
@@ -82,8 +82,8 @@
           text = ''
             repository_root="$(git rev-parse --show-toplevel)"
             install -m644 \
-              ${architectureDiagram}/architecture.svg \
-              "$repository_root/docs/architecture.svg"
+              ${architectureDiagram}/qshell-overview.svg \
+              "$repository_root/docs/qshell-overview.svg"
           '';
         };
         treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {

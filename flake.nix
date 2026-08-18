@@ -550,6 +550,7 @@
               assert {path.name for path in fixtures} == {
                   "loopback.json",
                   "helios-d3-phenom.json",
+                  "hybrid-coprocessor.json",
                   "microblossom-d3-host.json",
               }
               values = []
@@ -562,6 +563,7 @@
               generic["service"]["family"] = "future-decoder-family"
               validator.validate(generic)
 
+              by_name = {value["service"]["name"]: value for value in values}
               invalid_values = []
               unknown = copy.deepcopy(values[0])
               unknown["unknown"] = True
@@ -572,6 +574,12 @@
               unbounded_exclusive = copy.deepcopy(values[0])
               unbounded_exclusive["queue_model"]["max_streams"] = 2
               invalid_values.append(unbounded_exclusive)
+              version_two_without_coprocessor = copy.deepcopy(by_name["qshell-loopback"])
+              version_two_without_coprocessor["contract_version"] = 2
+              invalid_values.append(version_two_without_coprocessor)
+              missing_coprocessor = copy.deepcopy(by_name["hybrid-coprocessor-fixture"])
+              del missing_coprocessor["auxiliary"]["coprocessor"]
+              invalid_values.append(missing_coprocessor)
               for invalid in invalid_values:
                   assert not validator.is_valid(invalid)
               PY

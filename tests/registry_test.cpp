@@ -99,6 +99,55 @@ loaded_service_state loaded(const service_plan &plan, std::string service_id,
   return service;
 }
 
+fleet_snapshot hybrid_loaded_fleet() {
+  auto value = fleet();
+  value.shell.coprocessor_port_count = 1;
+  auto &decoder = value.artifacts.front();
+  decoder.auxiliary.kind = auxiliary_kind::coprocessor;
+  decoder.auxiliary.exclusive = true;
+  decoder.auxiliary.time_sharing_model = "exclusive";
+  decoder.auxiliary.coprocessor = coprocessor_requirement{
+      0,
+      1,
+      1,
+      "baremetal",
+      "fixture-provider-v1",
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      4,
+      true,
+  };
+  coprocessor_provider_state provider;
+  provider.endpoint_id = 1;
+  provider.processor_class = "r5";
+  provider.reachable_slots = {"slot-a"};
+  provider.stream_abi = 1;
+  provider.mmio_abi = 1;
+  provider.runtime_abi = "baremetal";
+  provider.firmware_abi = "fixture-provider-v1";
+  provider.image_identity =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  provider.maximum_packet_beats = 64;
+  provider.available = true;
+  provider.healthy = true;
+  provider.endpoint_generation = 8;
+  value.coprocessors = {provider};
+
+  const auto plan = admission_planner().plan(value, request()).plan->primary;
+  auto service = loaded(plan, "hybrid-service", 7);
+  coprocessor_binding_state binding;
+  binding.logical_port = 0;
+  binding.endpoint_id = 1;
+  binding.endpoint_generation = 8;
+  binding.binding_generation = 5;
+  binding.status = coprocessor_binding_status::ready;
+  binding.service_id = service.service_id;
+  service.coprocessor = binding;
+  value.coprocessors[0].binding = binding;
+  value.slots[0].loaded_service_id = service.service_id;
+  value.services = {service};
+  return value;
+}
+
 template <typename Function>
 void expect_registry_error(Function function, registry_result expected) {
   bool rejected = false;
@@ -244,6 +293,45 @@ int main() {
              rejection_reason::endpoint_schema_mismatch);
     }
     assert(rejected);
+  }
+
+  {
+    host_registry registry(hybrid_loaded_fleet(), 0x1800);
+    const auto reservation = registry.reserve(request());
+    assert(reservation.plan.primary.kind == candidate_kind::loaded_dedicated);
+    assert(reservation.plan.primary.coprocessor.has_value());
+    assert(reservation.plan.primary.coprocessor->binding_generation == 5);
+    registry.cancel(reservation.handle);
+    expect_registry_error(
+        [&] { registry.remove_loaded_service("hybrid-service", 7); },
+        registry_result::conflict);
+  }
+
+  {
+    auto invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].endpoint_generation = 0;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1810); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].mmio_abi = 2;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1820); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].reachable_slots.clear();
+    expect_registry_error([&] { host_registry registry(invalid, 0x1830); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.services[0].coprocessor.reset();
+    expect_registry_error([&] { host_registry registry(invalid, 0x1840); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    ++invalid.coprocessors[0].binding->binding_generation;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1850); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.services[0].coprocessor->service_id = "other-service";
+    expect_registry_error([&] { host_registry registry(invalid, 0x1860); },
+                          registry_result::invalid_state);
   }
 
   {

@@ -70,6 +70,17 @@ int main() {
   assert(microblossom.auxiliary.time_sharing_model == "exclusive");
   assert(microblossom.queue.maximum_records_per_stream == 16);
 
+  const auto hybrid =
+      load_decoder_contract(fixture_path("hybrid-coprocessor.json"));
+  assert(hybrid.auxiliary.kind == auxiliary_kind::coprocessor);
+  assert(hybrid.auxiliary.exclusive);
+  assert(hybrid.auxiliary.coprocessor.has_value());
+  assert(hybrid.auxiliary.coprocessor->logical_port == 0);
+  assert(hybrid.auxiliary.coprocessor->stream_abi == 1);
+  assert(hybrid.auxiliary.coprocessor->mmio_abi == 1);
+  assert(hybrid.auxiliary.coprocessor->runtime_abi == "baremetal");
+  assert(hybrid.auxiliary.coprocessor->maximum_packet_beats == 4);
+
   const auto loopback = load_decoder_contract(fixture_path("loopback.json"));
   assert(loopback.contexts.kind == context_kind::stateless);
   assert(loopback.syndrome.maximum_payload_bytes == 1048576);
@@ -77,8 +88,9 @@ int main() {
   decoder_catalog catalog;
   catalog.register_artifact(helios);
   catalog.register_artifact(microblossom);
+  catalog.register_artifact(hybrid);
   catalog.register_artifact(loopback);
-  assert(catalog.artifacts().size() == 3);
+  assert(catalog.artifacts().size() == 4);
   assert(catalog.find(helios.artifact_id) != nullptr);
   assert(catalog.find("missing") == nullptr);
   for (std::size_t index = 1; index < catalog.artifacts().size(); ++index) {
@@ -154,6 +166,13 @@ int main() {
                             std::string("\"max_streams\": 1").size(),
                             "\"max_streams\": 2");
   expect_catalog_error([&] { parse_decoder_contract(invalid_exclusive); });
+
+  auto invalid_coprocessor = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto image_identity = invalid_coprocessor.find(
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  assert(image_identity != std::string::npos);
+  invalid_coprocessor.replace(image_identity, 64, "invalid");
+  expect_catalog_error([&] { parse_decoder_contract(invalid_coprocessor); });
 
   auto invalid_abi = read_file(fixture_path("loopback.json"));
   const auto record_abi = invalid_abi.find("\"record_abi\": 2");

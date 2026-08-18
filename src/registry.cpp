@@ -16,12 +16,34 @@ bool scheduler_equal(const scheduler_policy_state &left,
          left.service_interval_cycles == right.service_interval_cycles;
 }
 
+bool coprocessor_plan_matches(const loaded_service_state &service,
+                              const service_plan &plan) {
+  if (!plan.coprocessor.has_value()) {
+    return !service.coprocessor.has_value();
+  }
+  if (!service.coprocessor.has_value()) {
+    return false;
+  }
+  const auto &selection = *plan.coprocessor;
+  const auto &binding = *service.coprocessor;
+  return binding.logical_port == selection.logical_port &&
+         binding.endpoint_id == selection.endpoint_id &&
+         binding.endpoint_generation == selection.endpoint_generation &&
+         binding.binding_generation != 0 &&
+         (selection.binding_generation == 0 ||
+          binding.binding_generation == selection.binding_generation) &&
+         binding.status == coprocessor_binding_status::ready &&
+         !binding.application_decoupled &&
+         binding.service_id == service.service_id;
+}
+
 bool service_plan_matches(const loaded_service_state &service,
                           const service_plan &plan) {
   return service.artifact_id == plan.artifact_id &&
          service.slot_id == plan.slot_id &&
          service.physical_slot == plan.physical_slot &&
-         service.endpoint_id == plan.endpoint_id;
+         service.endpoint_id == plan.endpoint_id &&
+         coprocessor_plan_matches(service, plan);
 }
 
 } // namespace
@@ -70,6 +92,32 @@ void host_registry::validate_initial_state() const {
     }
   }
 
+  std::set<std::uint16_t> coprocessor_endpoints;
+  for (const auto &provider : state_.coprocessors) {
+    if (provider.endpoint_id == 0 || provider.processor_class.empty() ||
+        provider.stream_abi == 0 || provider.mmio_abi == 0 ||
+        provider.runtime_abi.empty() || provider.firmware_abi.empty() ||
+        provider.image_identity.empty() || provider.maximum_packet_beats == 0 ||
+        !coprocessor_endpoints.insert(provider.endpoint_id).second ||
+        provider.endpoint_generation == 0) {
+      throw registry_error(registry_result::invalid_state,
+                           "coprocessor provider identity is invalid");
+    }
+    if (provider.binding.has_value() &&
+        (provider.binding->logical_port >=
+             state_.shell.coprocessor_port_count ||
+         provider.binding->endpoint_id != provider.endpoint_id ||
+         provider.binding->endpoint_generation !=
+             provider.endpoint_generation ||
+         provider.binding->binding_generation == 0 ||
+         provider.binding->service_id.empty() ||
+         provider.binding->status != coprocessor_binding_status::ready ||
+         provider.binding->application_decoupled)) {
+      throw registry_error(registry_result::invalid_state,
+                           "coprocessor provider binding is invalid");
+    }
+  }
+
   std::set<std::string> artifact_ids;
   for (const auto &artifact : state_.artifacts) {
     if (artifact.artifact_id.empty() ||
@@ -95,6 +143,7 @@ void host_registry::validate_initial_state() const {
 
   std::set<std::string> service_ids;
   std::set<std::uint32_t> service_endpoints;
+  std::set<std::pair<std::string, std::uint16_t>> bound_coprocessor_roles;
   for (const auto &service : state_.services) {
     if (service.service_id.empty() || service.generation == 0 ||
         !service_ids.insert(service.service_id).second ||
@@ -105,9 +154,20 @@ void host_registry::validate_initial_state() const {
           registry_result::invalid_state,
           "loaded service identity or initial routes are invalid");
     }
-    if (artifact_ids.count(service.artifact_id) == 0) {
+    const auto artifact =
+        std::find_if(state_.artifacts.begin(), state_.artifacts.end(),
+                     [&](const auto &candidate) {
+                       return candidate.artifact_id == service.artifact_id;
+                     });
+    if (artifact == state_.artifacts.end()) {
       throw registry_error(registry_result::invalid_state,
                            "loaded service artifact is absent");
+    }
+    const bool requires_coprocessor =
+        artifact->auxiliary.kind == auxiliary_kind::coprocessor;
+    if (requires_coprocessor != service.coprocessor.has_value()) {
+      throw registry_error(registry_result::invalid_state,
+                           "loaded service auxiliary binding is inconsistent");
     }
     const auto slot = std::find_if(
         state_.slots.begin(), state_.slots.end(), [&](const auto &candidate) {
@@ -120,6 +180,71 @@ void host_registry::validate_initial_state() const {
         *slot->loaded_service_id != service.service_id) {
       throw registry_error(registry_result::invalid_state,
                            "loaded service does not match its slot");
+    }
+    if (service.coprocessor.has_value()) {
+      if (!artifact->auxiliary.coprocessor.has_value()) {
+        throw registry_error(registry_result::invalid_state,
+                             "coprocessor artifact requirement is absent");
+      }
+      const auto &requirement = *artifact->auxiliary.coprocessor;
+      if (!bound_coprocessor_roles
+               .insert({service.slot_id, service.coprocessor->logical_port})
+               .second) {
+        throw registry_error(registry_result::invalid_state,
+                             "coprocessor logical role is duplicated");
+      }
+      const auto provider = std::find_if(
+          state_.coprocessors.begin(), state_.coprocessors.end(),
+          [&](const auto &candidate) {
+            return candidate.endpoint_id == service.coprocessor->endpoint_id;
+          });
+      if (provider == state_.coprocessors.end() ||
+          !provider->binding.has_value() ||
+          std::find(provider->reachable_slots.begin(),
+                    provider->reachable_slots.end(),
+                    service.slot_id) == provider->reachable_slots.end() ||
+          provider->stream_abi != requirement.stream_abi ||
+          provider->mmio_abi != requirement.mmio_abi ||
+          provider->runtime_abi != requirement.runtime_abi ||
+          provider->firmware_abi != requirement.firmware_abi ||
+          provider->image_identity != requirement.image_identity ||
+          provider->maximum_packet_beats < requirement.maximum_packet_beats ||
+          !provider->available || !provider->healthy || provider->faulted ||
+          service.coprocessor->logical_port != requirement.logical_port ||
+          provider->binding->logical_port !=
+              service.coprocessor->logical_port ||
+          provider->binding->endpoint_generation !=
+              service.coprocessor->endpoint_generation ||
+          provider->binding->binding_generation !=
+              service.coprocessor->binding_generation ||
+          provider->binding->service_id != service.service_id ||
+          service.coprocessor->service_id != service.service_id ||
+          provider->binding->status != service.coprocessor->status ||
+          service.coprocessor->status != coprocessor_binding_status::ready ||
+          provider->binding->application_decoupled !=
+              service.coprocessor->application_decoupled) {
+        throw registry_error(registry_result::invalid_state,
+                             "loaded service coprocessor binding is invalid");
+      }
+    }
+  }
+
+  for (const auto &provider : state_.coprocessors) {
+    if (!provider.binding.has_value()) {
+      continue;
+    }
+    const auto owner = std::find_if(
+        state_.services.begin(), state_.services.end(),
+        [&](const auto &service) {
+          return service.service_id == provider.binding->service_id;
+        });
+    if (owner == state_.services.end() || !owner->coprocessor.has_value() ||
+        owner->coprocessor->endpoint_id != provider.endpoint_id ||
+        owner->coprocessor->binding_generation !=
+            provider.binding->binding_generation) {
+      throw registry_error(
+          registry_result::invalid_state,
+          "coprocessor provider owner is absent or inconsistent");
     }
   }
 
@@ -188,12 +313,64 @@ void host_registry::register_loaded_service(loaded_service_state service) {
     throw registry_error(registry_result::conflict,
                          "loaded service identity is already in use");
   }
-  if (std::none_of(state_.artifacts.begin(), state_.artifacts.end(),
-                   [&](const auto &artifact) {
-                     return artifact.artifact_id == service.artifact_id;
-                   })) {
+  const auto artifact = std::find_if(
+      state_.artifacts.begin(), state_.artifacts.end(), [&](const auto &value) {
+        return value.artifact_id == service.artifact_id;
+      });
+  if (artifact == state_.artifacts.end()) {
     throw registry_error(registry_result::not_found,
                          "loaded service artifact is not registered");
+  }
+  const bool requires_coprocessor =
+      artifact->auxiliary.kind == auxiliary_kind::coprocessor;
+  if (requires_coprocessor != service.coprocessor.has_value()) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service auxiliary binding is inconsistent");
+  }
+  if (service.coprocessor.has_value()) {
+    if (!artifact->auxiliary.coprocessor.has_value()) {
+      throw registry_error(registry_result::conflict,
+                           "coprocessor artifact requirement is absent");
+    }
+    const auto &requirement = *artifact->auxiliary.coprocessor;
+    if (std::any_of(state_.services.begin(), state_.services.end(),
+                    [&](const auto &current) {
+                      return current.slot_id == service.slot_id &&
+                             current.coprocessor.has_value() &&
+                             current.coprocessor->logical_port ==
+                                 service.coprocessor->logical_port;
+                    })) {
+      throw registry_error(registry_result::conflict,
+                           "coprocessor logical role is already owned");
+    }
+    const auto provider = std::find_if(
+        state_.coprocessors.begin(), state_.coprocessors.end(),
+        [&](const auto &candidate) {
+          return candidate.endpoint_id == service.coprocessor->endpoint_id;
+        });
+    if (provider == state_.coprocessors.end() ||
+        !provider->binding.has_value() ||
+        std::find(provider->reachable_slots.begin(),
+                  provider->reachable_slots.end(),
+                  service.slot_id) == provider->reachable_slots.end() ||
+        provider->stream_abi != requirement.stream_abi ||
+        provider->mmio_abi != requirement.mmio_abi ||
+        provider->runtime_abi != requirement.runtime_abi ||
+        provider->firmware_abi != requirement.firmware_abi ||
+        provider->image_identity != requirement.image_identity ||
+        provider->maximum_packet_beats < requirement.maximum_packet_beats ||
+        service.coprocessor->logical_port != requirement.logical_port ||
+        provider->binding->logical_port != service.coprocessor->logical_port ||
+        provider->binding->endpoint_generation !=
+            service.coprocessor->endpoint_generation ||
+        provider->binding->binding_generation !=
+            service.coprocessor->binding_generation ||
+        provider->binding->service_id != service.service_id ||
+        service.coprocessor->service_id != service.service_id) {
+      throw registry_error(
+          registry_result::conflict,
+          "loaded service coprocessor is not authoritatively bound");
+    }
   }
   auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
                            [&](const auto &candidate) {
@@ -277,6 +454,11 @@ void host_registry::remove_loaded_service(const std::string &service_id,
       !service->fallback_reservations.empty()) {
     throw registry_error(registry_result::conflict,
                          "loaded service still has route ownership");
+  }
+  if (service->coprocessor.has_value()) {
+    throw registry_error(
+        registry_result::conflict,
+        "coprocessor service requires transactional eviction before removal");
   }
   auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
                            [&](const auto &candidate) {
@@ -382,6 +564,22 @@ void host_registry::validate_service_for_plan(
       *slot.loaded_service_id != service.service_id) {
     throw registry_error(registry_result::invalid_state,
                          "loaded service is not published by its slot");
+  }
+  if (service.coprocessor.has_value()) {
+    const auto provider = std::find_if(
+        state_.coprocessors.begin(), state_.coprocessors.end(),
+        [&](const auto &candidate) {
+          return candidate.endpoint_id == service.coprocessor->endpoint_id;
+        });
+    if (provider == state_.coprocessors.end() ||
+        !provider->binding.has_value() ||
+        provider->binding->binding_generation !=
+            service.coprocessor->binding_generation ||
+        provider->endpoint_generation !=
+            service.coprocessor->endpoint_generation) {
+      throw registry_error(registry_result::stale_generation,
+                           "coprocessor binding changed after admission");
+    }
   }
 }
 

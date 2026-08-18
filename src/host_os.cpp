@@ -144,6 +144,107 @@ const slot_state *find_slot(const fleet_snapshot &fleet,
   return found == fleet.slots.end() ? nullptr : &*found;
 }
 
+bool coprocessor_compatible(const coprocessor_provider_state &provider,
+                            const coprocessor_requirement &requirement) {
+  return provider.stream_abi == requirement.stream_abi &&
+         provider.mmio_abi == requirement.mmio_abi &&
+         provider.runtime_abi == requirement.runtime_abi &&
+         provider.firmware_abi == requirement.firmware_abi &&
+         provider.image_identity == requirement.image_identity &&
+         provider.maximum_packet_beats >= requirement.maximum_packet_beats;
+}
+
+bool binding_equal(const coprocessor_binding_state &left,
+                   const coprocessor_binding_state &right) {
+  return left.logical_port == right.logical_port &&
+         left.endpoint_id == right.endpoint_id &&
+         left.endpoint_generation == right.endpoint_generation &&
+         left.binding_generation == right.binding_generation &&
+         left.status == right.status && left.service_id == right.service_id &&
+         left.application_decoupled == right.application_decoupled;
+}
+
+const coprocessor_provider_state *
+select_coprocessor(const fleet_snapshot &fleet,
+                   const decoder_contract &artifact, const slot_state &slot,
+                   const loaded_service_state *service,
+                   std::uint16_t excluded_endpoint,
+                   std::uint16_t required_endpoint, failure_tracker &failures) {
+  if (artifact.auxiliary.kind != auxiliary_kind::coprocessor) {
+    return nullptr;
+  }
+  if (!artifact.auxiliary.coprocessor.has_value()) {
+    failures.record(rejection_reason::coprocessor_incompatible,
+                    artifact.artifact_id);
+    return nullptr;
+  }
+  const auto &requirement = *artifact.auxiliary.coprocessor;
+  if (fleet.shell.coprocessor_port_count == 0 ||
+      requirement.logical_port >= fleet.shell.coprocessor_port_count) {
+    failures.record(rejection_reason::coprocessor_unavailable,
+                    std::to_string(requirement.logical_port));
+    return nullptr;
+  }
+  std::vector<const coprocessor_provider_state *> providers;
+  for (const auto &provider : fleet.coprocessors) {
+    if (provider.endpoint_id == excluded_endpoint ||
+        (required_endpoint != 0 && provider.endpoint_id != required_endpoint) ||
+        !contains(provider.reachable_slots, slot.slot_id)) {
+      continue;
+    }
+    providers.push_back(&provider);
+  }
+  std::sort(providers.begin(), providers.end(),
+            [](const auto *left, const auto *right) {
+              return left->endpoint_id < right->endpoint_id;
+            });
+  if (providers.empty()) {
+    failures.record(rejection_reason::coprocessor_unavailable, slot.slot_id);
+    return nullptr;
+  }
+
+  for (const auto *provider : providers) {
+    const auto subject = std::to_string(provider->endpoint_id);
+    if (!coprocessor_compatible(*provider, requirement)) {
+      failures.record(rejection_reason::coprocessor_incompatible, subject);
+      continue;
+    }
+    if (provider->endpoint_generation == 0) {
+      failures.record(rejection_reason::coprocessor_generation_invalid,
+                      subject);
+      continue;
+    }
+    if (!provider->available || !provider->healthy || provider->faulted) {
+      failures.record(rejection_reason::coprocessor_unhealthy, subject);
+      continue;
+    }
+    if (service == nullptr) {
+      if (provider->binding.has_value()) {
+        failures.record(rejection_reason::coprocessor_occupied, subject);
+        continue;
+      }
+      return provider;
+    }
+
+    if (!service->coprocessor.has_value() || !provider->binding.has_value() ||
+        !binding_equal(*service->coprocessor, *provider->binding) ||
+        provider->binding->service_id != service->service_id ||
+        provider->binding->logical_port != requirement.logical_port ||
+        provider->binding->endpoint_id != provider->endpoint_id ||
+        provider->binding->endpoint_generation !=
+            provider->endpoint_generation ||
+        provider->binding->binding_generation == 0 ||
+        provider->binding->status != coprocessor_binding_status::ready ||
+        provider->binding->application_decoupled) {
+      failures.record(rejection_reason::coprocessor_generation_invalid,
+                      subject);
+      continue;
+    }
+    return provider;
+  }
+  return nullptr;
+}
+
 bool artifact_matches(const decoder_contract &artifact,
                       const decoder_request &request,
                       const std::vector<std::string> &decoder_classes,
@@ -341,13 +442,12 @@ all_reserved_routes(const loaded_service_state &service) {
   return routes;
 }
 
-bool evaluate_loaded(const fleet_snapshot &fleet,
-                     const decoder_contract &artifact,
-                     const loaded_service_state &service,
-                     const decoder_request &request,
-                     std::uint32_t request_record_beats,
-                     failure_tracker &failures,
-                     evaluated_candidate &candidate) {
+bool evaluate_loaded(
+    const fleet_snapshot &fleet, const decoder_contract &artifact,
+    const loaded_service_state &service, const decoder_request &request,
+    std::uint32_t request_record_beats, std::uint16_t excluded_coprocessor,
+    std::uint16_t required_coprocessor, failure_tracker &failures,
+    evaluated_candidate &candidate) {
   if (service.health != service_health::healthy) {
     failures.record(rejection_reason::service_unhealthy, service.service_id);
     return false;
@@ -372,12 +472,21 @@ bool evaluate_loaded(const fleet_snapshot &fleet,
                     service.service_id);
     return false;
   }
-  if (artifact.auxiliary.kind != auxiliary_kind::none &&
+  const coprocessor_provider_state *coprocessor = nullptr;
+  if (artifact.auxiliary.kind == auxiliary_kind::hard_cpu &&
       (artifact.auxiliary.resource_id.empty() ||
        !contains(slot->auxiliary_resources, artifact.auxiliary.resource_id))) {
     failures.record(rejection_reason::auxiliary_unavailable,
                     service.service_id);
     return false;
+  }
+  if (artifact.auxiliary.kind == auxiliary_kind::coprocessor) {
+    coprocessor = select_coprocessor(fleet, artifact, *slot, &service,
+                                     excluded_coprocessor, required_coprocessor,
+                                     failures);
+    if (coprocessor == nullptr) {
+      return false;
+    }
   }
 
   const auto reserved = all_reserved_routes(service);
@@ -437,8 +546,27 @@ bool evaluate_loaded(const fleet_snapshot &fleet,
   candidate.plan.service_generation = service.generation;
   candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
   candidate.plan.scheduler = service.scheduler;
-  candidate.stable_key = service.service_id;
-  if (artifact.auxiliary.exclusive) {
+  if (coprocessor != nullptr) {
+    candidate.plan.coprocessor = coprocessor_selection{
+        artifact.auxiliary.coprocessor->logical_port,
+        coprocessor->endpoint_id,
+        coprocessor->endpoint_generation,
+        coprocessor->stream_abi,
+        coprocessor->mmio_abi,
+        coprocessor->runtime_abi,
+        coprocessor->firmware_abi,
+        coprocessor->image_identity,
+        coprocessor->maximum_packet_beats,
+        service.coprocessor->binding_generation,
+    };
+  }
+  candidate.stable_key =
+      service.service_id +
+      (coprocessor == nullptr
+           ? ""
+           : "/coprocessor-" + std::to_string(coprocessor->endpoint_id));
+  if (artifact.auxiliary.kind == auxiliary_kind::hard_cpu &&
+      artifact.auxiliary.exclusive) {
     candidate.exclusive_auxiliary = artifact.auxiliary.resource_id;
   }
   return true;
@@ -464,7 +592,7 @@ bool slot_matches(const fleet_snapshot &fleet, const decoder_contract &artifact,
     failures.record(rejection_reason::resource_capacity_exceeded, slot.slot_id);
     return false;
   }
-  if (artifact.auxiliary.kind != auxiliary_kind::none) {
+  if (artifact.auxiliary.kind == auxiliary_kind::hard_cpu) {
     if (artifact.auxiliary.resource_id.empty() ||
         !contains(slot.auxiliary_resources, artifact.auxiliary.resource_id) ||
         (artifact.auxiliary.exclusive &&
@@ -480,8 +608,19 @@ bool evaluate_placement(const fleet_snapshot &fleet,
                         const decoder_contract &artifact,
                         const slot_state &slot, const decoder_request &request,
                         std::uint32_t request_record_beats,
+                        std::uint16_t excluded_coprocessor,
+                        std::uint16_t required_coprocessor,
                         failure_tracker &failures,
                         evaluated_candidate &candidate) {
+  const coprocessor_provider_state *coprocessor = nullptr;
+  if (artifact.auxiliary.kind == auxiliary_kind::coprocessor) {
+    coprocessor =
+        select_coprocessor(fleet, artifact, slot, nullptr, excluded_coprocessor,
+                           required_coprocessor, failures);
+    if (coprocessor == nullptr) {
+      return false;
+    }
+  }
   scheduler_policy_state scheduler;
   scheduler.kind =
       request.allow_time_sharing && artifact.queue.kind == queue_kind::bounded
@@ -525,9 +664,28 @@ bool evaluate_placement(const fleet_snapshot &fleet,
   candidate.plan.endpoint_id = slot.service_endpoint_id;
   candidate.plan.output_window_rounds = artifact.timing.output_window_rounds;
   candidate.plan.scheduler = scheduler;
+  if (coprocessor != nullptr) {
+    candidate.plan.coprocessor = coprocessor_selection{
+        artifact.auxiliary.coprocessor->logical_port,
+        coprocessor->endpoint_id,
+        coprocessor->endpoint_generation,
+        coprocessor->stream_abi,
+        coprocessor->mmio_abi,
+        coprocessor->runtime_abi,
+        coprocessor->firmware_abi,
+        coprocessor->image_identity,
+        coprocessor->maximum_packet_beats,
+        0,
+    };
+  }
   candidate.minimum_slack_ns = candidate.plan.timing.slack_ns;
-  candidate.stable_key = artifact.artifact_id + "/" + slot.slot_id;
-  if (artifact.auxiliary.exclusive) {
+  candidate.stable_key =
+      artifact.artifact_id + "/" + slot.slot_id +
+      (coprocessor == nullptr
+           ? ""
+           : "/coprocessor-" + std::to_string(coprocessor->endpoint_id));
+  if (artifact.auxiliary.kind == auxiliary_kind::hard_cpu &&
+      artifact.auxiliary.exclusive) {
     candidate.exclusive_auxiliary = artifact.auxiliary.resource_id;
   }
   return true;
@@ -564,7 +722,8 @@ std::vector<evaluated_candidate> collect_candidates(
     const std::vector<std::string> &decoder_classes,
     const std::vector<std::string> &quality_classes,
     const std::string &excluded_slot, std::uint32_t excluded_endpoint,
-    const std::string &excluded_auxiliary, failure_tracker &failures) {
+    const std::string &excluded_auxiliary, std::uint16_t excluded_coprocessor,
+    failure_tracker &failures) {
   std::vector<evaluated_candidate> candidates;
   std::uint32_t request_record_beats = 0;
   if (!record_beats(request.maximum_syndrome_payload_bytes,
@@ -598,7 +757,8 @@ std::vector<evaluated_candidate> collect_candidates(
                       artifact->artifact_id);
       continue;
     }
-    if (artifact->auxiliary.exclusive &&
+    if (artifact->auxiliary.kind == auxiliary_kind::hard_cpu &&
+        artifact->auxiliary.exclusive &&
         artifact->auxiliary.resource_id == excluded_auxiliary) {
       failures.record(rejection_reason::auxiliary_unavailable,
                       service.service_id);
@@ -606,7 +766,11 @@ std::vector<evaluated_candidate> collect_candidates(
     }
     evaluated_candidate candidate;
     if (evaluate_loaded(fleet, *artifact, service, request,
-                        request_record_beats, failures, candidate)) {
+                        request_record_beats, excluded_coprocessor,
+                        service.coprocessor.has_value()
+                            ? service.coprocessor->endpoint_id
+                            : 0,
+                        failures, candidate)) {
       candidates.push_back(std::move(candidate));
     }
   }
@@ -631,10 +795,21 @@ std::vector<evaluated_candidate> collect_candidates(
                         excluded_auxiliary, failures)) {
         continue;
       }
-      evaluated_candidate candidate;
-      if (evaluate_placement(fleet, artifact, slot, request,
-                             request_record_beats, failures, candidate)) {
-        candidates.push_back(std::move(candidate));
+      const auto evaluate_provider = [&](std::uint16_t endpoint_id) {
+        evaluated_candidate candidate;
+        if (evaluate_placement(fleet, artifact, slot, request,
+                               request_record_beats, excluded_coprocessor,
+                               endpoint_id, failures, candidate)) {
+          candidates.push_back(std::move(candidate));
+        }
+      };
+      if (artifact.auxiliary.kind == auxiliary_kind::coprocessor &&
+          !fleet.coprocessors.empty()) {
+        for (const auto &provider : fleet.coprocessors) {
+          evaluate_provider(provider.endpoint_id);
+        }
+      } else {
+        evaluate_provider(0);
       }
     }
   }
@@ -699,6 +874,16 @@ const char *to_string(rejection_reason reason) noexcept {
     return "resource_capacity_exceeded";
   case rejection_reason::auxiliary_unavailable:
     return "auxiliary_unavailable";
+  case rejection_reason::coprocessor_unavailable:
+    return "coprocessor_unavailable";
+  case rejection_reason::coprocessor_incompatible:
+    return "coprocessor_incompatible";
+  case rejection_reason::coprocessor_unhealthy:
+    return "coprocessor_unhealthy";
+  case rejection_reason::coprocessor_occupied:
+    return "coprocessor_occupied";
+  case rejection_reason::coprocessor_generation_invalid:
+    return "coprocessor_generation_invalid";
   case rejection_reason::service_unhealthy:
     return "service_unhealthy";
   case rejection_reason::service_generation_invalid:
@@ -789,9 +974,9 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
 
   failure_tracker primary_failures;
   const std::vector<std::string> primary_classes{request.decoder_class};
-  auto primary_candidates =
-      collect_candidates(fleet, request, primary_classes,
-                         request.quality_classes, {}, 0, {}, primary_failures);
+  auto primary_candidates = collect_candidates(fleet, request, primary_classes,
+                                               request.quality_classes, {}, 0,
+                                               {}, 0, primary_failures);
   if (primary_candidates.empty()) {
     return {std::nullopt, primary_failures.failure};
   }
@@ -804,11 +989,14 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
     }
 
     failure_tracker fallback_failures;
-    auto fallback_candidates =
-        collect_candidates(fleet, request, request.fallback.decoder_classes,
-                           request.fallback.quality_classes,
-                           primary.plan.slot_id, primary.plan.endpoint_id,
-                           primary.exclusive_auxiliary, fallback_failures);
+    auto fallback_candidates = collect_candidates(
+        fleet, request, request.fallback.decoder_classes,
+        request.fallback.quality_classes, primary.plan.slot_id,
+        primary.plan.endpoint_id, primary.exclusive_auxiliary,
+        primary.plan.coprocessor.has_value()
+            ? primary.plan.coprocessor->endpoint_id
+            : 0,
+        fallback_failures);
     if (!fallback_candidates.empty()) {
       accepted.fallback = fallback_candidates.front().plan;
       accepted.route_output_window_rounds =

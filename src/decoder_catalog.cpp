@@ -216,14 +216,35 @@ void validate_decoder_contract(const decoder_contract &contract) {
     if (contract.auxiliary.exclusive ||
         !contract.auxiliary.resource_id.empty() ||
         !contract.auxiliary.runtime.empty() ||
-        contract.auxiliary.time_sharing_model != "none") {
+        contract.auxiliary.time_sharing_model != "none" ||
+        contract.auxiliary.coprocessor.has_value()) {
       throw catalog_error("none auxiliary contract is inconsistent");
     }
-  } else if (contract.auxiliary.resource_id != "hard_cpu" ||
-             contract.auxiliary.runtime.empty() ||
-             (contract.auxiliary.time_sharing_model != "exclusive" &&
-              contract.auxiliary.time_sharing_model != "bounded")) {
-    throw catalog_error("hard_cpu auxiliary contract is incomplete");
+  } else if (contract.auxiliary.kind == auxiliary_kind::hard_cpu) {
+    if (contract.auxiliary.resource_id != "hard_cpu" ||
+        contract.auxiliary.runtime.empty() ||
+        contract.auxiliary.coprocessor.has_value() ||
+        (contract.auxiliary.time_sharing_model != "exclusive" &&
+         contract.auxiliary.time_sharing_model != "bounded")) {
+      throw catalog_error("hard_cpu auxiliary contract is incomplete");
+    }
+  } else {
+    if (!contract.auxiliary.exclusive ||
+        contract.auxiliary.time_sharing_model != "exclusive" ||
+        !contract.auxiliary.resource_id.empty() ||
+        !contract.auxiliary.runtime.empty() ||
+        !contract.auxiliary.coprocessor.has_value()) {
+      throw catalog_error("coprocessor auxiliary contract is incomplete");
+    }
+    const auto &requirement = *contract.auxiliary.coprocessor;
+    if (requirement.logical_port > 7 || requirement.stream_abi == 0 ||
+        requirement.mmio_abi == 0 || requirement.runtime_abi.empty() ||
+        requirement.firmware_abi.empty() ||
+        !is_hex(requirement.image_identity, 64, 64) ||
+        requirement.maximum_packet_beats == 0 ||
+        requirement.maximum_packet_beats > 64 || !requirement.exclusive) {
+      throw catalog_error("coprocessor requirement is invalid");
+    }
   }
   require_unique_nonempty(contract.lifecycle.commands, "lifecycle.commands");
   for (const auto &command : contract.lifecycle.commands) {
@@ -244,8 +265,9 @@ decoder_contract parse_decoder_contract(const std::string &json_text) {
                          "correction_interface", "context_model", "queue_model",
                          "timing", "lifecycle", "provenance"},
                         "contract");
-    if (require_unsigned<std::uint32_t>(root.at("contract_version"),
-                                        "contract.contract_version") != 1) {
+    const auto contract_version = require_unsigned<std::uint32_t>(
+        root.at("contract_version"), "contract.contract_version", 1);
+    if (contract_version > 2) {
       throw catalog_error("contract_version is unsupported");
     }
 
@@ -299,16 +321,33 @@ decoder_contract parse_decoder_contract(const std::string &json_text) {
     };
 
     const auto &auxiliary = root.at("auxiliary");
-    require_object_keys(auxiliary,
-                        {"kind", "exclusive", "runtime", "time_sharing_model"},
-                        "contract.auxiliary");
+    if (!auxiliary.is_object() || !auxiliary.contains("kind")) {
+      throw catalog_error("contract.auxiliary is incomplete");
+    }
     const auto auxiliary_kind_name =
         require_string(auxiliary.at("kind"), "contract.auxiliary.kind");
-    require_enum(auxiliary_kind_name, {"none", "hard_cpu"},
+    require_enum(auxiliary_kind_name, {"none", "hard_cpu", "coprocessor"},
                  "contract.auxiliary.kind");
-    contract.auxiliary.kind = auxiliary_kind_name == "none"
-                                  ? auxiliary_kind::none
-                                  : auxiliary_kind::hard_cpu;
+    if (auxiliary_kind_name == "coprocessor") {
+      require_object_keys(
+          auxiliary,
+          {"kind", "exclusive", "runtime", "time_sharing_model", "coprocessor"},
+          "contract.auxiliary");
+      if (contract_version != 2) {
+        throw catalog_error("coprocessor contracts require contract_version 2");
+      }
+      contract.auxiliary.kind = auxiliary_kind::coprocessor;
+    } else {
+      require_object_keys(
+          auxiliary, {"kind", "exclusive", "runtime", "time_sharing_model"},
+          "contract.auxiliary");
+      if (contract_version != 1) {
+        throw catalog_error("contract_version 2 requires a coprocessor");
+      }
+      contract.auxiliary.kind = auxiliary_kind_name == "none"
+                                    ? auxiliary_kind::none
+                                    : auxiliary_kind::hard_cpu;
+    }
     contract.auxiliary.exclusive =
         require_bool(auxiliary.at("exclusive"), "contract.auxiliary.exclusive");
     if (auxiliary.at("runtime").is_null()) {
@@ -325,6 +364,35 @@ decoder_contract parse_decoder_contract(const std::string &json_text) {
                  "contract.auxiliary.time_sharing_model");
     if (contract.auxiliary.kind == auxiliary_kind::hard_cpu) {
       contract.auxiliary.resource_id = "hard_cpu";
+    } else if (contract.auxiliary.kind == auxiliary_kind::coprocessor) {
+      const auto &coprocessor = auxiliary.at("coprocessor");
+      require_object_keys(coprocessor,
+                          {"logical_port", "stream_abi", "mmio_abi",
+                           "runtime_abi", "firmware_abi", "image_identity",
+                           "max_packet_beats", "exclusive"},
+                          "contract.auxiliary.coprocessor");
+      contract.auxiliary.coprocessor = coprocessor_requirement{
+          require_unsigned<std::uint16_t>(
+              coprocessor.at("logical_port"),
+              "contract.auxiliary.coprocessor.logical_port"),
+          require_unsigned<std::uint32_t>(
+              coprocessor.at("stream_abi"),
+              "contract.auxiliary.coprocessor.stream_abi", 1),
+          require_unsigned<std::uint32_t>(
+              coprocessor.at("mmio_abi"),
+              "contract.auxiliary.coprocessor.mmio_abi", 1),
+          require_string(coprocessor.at("runtime_abi"),
+                         "contract.auxiliary.coprocessor.runtime_abi"),
+          require_string(coprocessor.at("firmware_abi"),
+                         "contract.auxiliary.coprocessor.firmware_abi"),
+          require_string(coprocessor.at("image_identity"),
+                         "contract.auxiliary.coprocessor.image_identity"),
+          require_unsigned<std::uint32_t>(
+              coprocessor.at("max_packet_beats"),
+              "contract.auxiliary.coprocessor.max_packet_beats", 1),
+          require_bool(coprocessor.at("exclusive"),
+                       "contract.auxiliary.coprocessor.exclusive"),
+      };
     }
 
     contract.syndrome = parse_stream(root.at("syndrome_interface"),

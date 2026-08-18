@@ -72,6 +72,14 @@ transaction_error::transaction_error(std::string primary_failure,
 
 capability_handle admission_executor::admit(const decoder_request &request) {
   const auto reservation = registry_.reserve(request);
+  if (reservation.plan.primary.coprocessor.has_value() ||
+      (reservation.plan.fallback.has_value() &&
+       reservation.plan.fallback->coprocessor.has_value())) {
+    registry_.cancel(reservation.handle);
+    throw registry_error(
+        registry_result::invalid_state,
+        "coprocessor admission requires the transactional provider driver");
+  }
   materialized_service primary{reservation.plan.primary};
   materialized_service fallback;
   if (reservation.plan.fallback.has_value()) {

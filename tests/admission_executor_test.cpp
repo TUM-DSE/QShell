@@ -62,6 +62,41 @@ fleet_snapshot fleet() {
   return value;
 }
 
+fleet_snapshot hybrid_fleet() {
+  auto value = fleet();
+  value.shell.coprocessor_port_count = 1;
+  auto &primary = value.artifacts.front();
+  primary.auxiliary.kind = auxiliary_kind::coprocessor;
+  primary.auxiliary.exclusive = true;
+  primary.auxiliary.time_sharing_model = "exclusive";
+  primary.auxiliary.coprocessor = coprocessor_requirement{
+      0,
+      1,
+      1,
+      "baremetal",
+      "fixture-provider-v1",
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      4,
+      true,
+  };
+  coprocessor_provider_state provider;
+  provider.endpoint_id = 1;
+  provider.processor_class = "r5";
+  provider.reachable_slots = {"slot-a"};
+  provider.stream_abi = 1;
+  provider.mmio_abi = 1;
+  provider.runtime_abi = "baremetal";
+  provider.firmware_abi = "fixture-provider-v1";
+  provider.image_identity =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  provider.maximum_packet_beats = 64;
+  provider.available = true;
+  provider.healthy = true;
+  provider.endpoint_generation = 8;
+  value.coprocessors = {provider};
+  return value;
+}
+
 decoder_request request() {
   decoder_request value;
   value.context_id = 0x44;
@@ -421,6 +456,23 @@ int main() {
     assert(quarantined != state.services.end());
     assert(quarantined->health == service_health::quarantined);
     assert(driver.images.count("slot-b") == 1);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5800);
+    fake_driver driver;
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const registry_error &error) {
+      rejected = error.result() == registry_result::invalid_state;
+    }
+    assert(rejected);
+    assert(driver.operations.empty());
+    assert(!registry.recovery_required());
+    assert(registry.snapshot().services.empty());
   }
 
   {

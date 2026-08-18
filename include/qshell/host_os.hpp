@@ -9,7 +9,14 @@ namespace qshell::os {
 
 enum class queue_kind { exclusive, bounded };
 enum class context_kind { stateless, single, banked };
-enum class auxiliary_kind { none, hard_cpu };
+enum class auxiliary_kind { none, hard_cpu, coprocessor };
+enum class coprocessor_binding_status {
+  unbound,
+  ready,
+  quiescing,
+  quiesced,
+  faulted,
+};
 enum class service_health { healthy, unavailable, quarantined, faulted };
 enum class candidate_kind { loaded_dedicated, loaded_shared, cached_placement };
 
@@ -34,6 +41,11 @@ enum class rejection_reason {
   slot_class_incompatible,
   resource_capacity_exceeded,
   auxiliary_unavailable,
+  coprocessor_unavailable,
+  coprocessor_incompatible,
+  coprocessor_unhealthy,
+  coprocessor_occupied,
+  coprocessor_generation_invalid,
   service_unhealthy,
   service_generation_invalid,
   context_capacity_exceeded,
@@ -88,12 +100,24 @@ struct decoder_timing_contract {
   std::string bound_kind;
 };
 
+struct coprocessor_requirement {
+  std::uint16_t logical_port = 0;
+  std::uint32_t stream_abi = 0;
+  std::uint32_t mmio_abi = 0;
+  std::string runtime_abi;
+  std::string firmware_abi;
+  std::string image_identity;
+  std::uint32_t maximum_packet_beats = 0;
+  bool exclusive = true;
+};
+
 struct auxiliary_contract {
   auxiliary_kind kind = auxiliary_kind::none;
   bool exclusive = false;
   std::string resource_id;
   std::string runtime;
   std::string time_sharing_model;
+  std::optional<coprocessor_requirement> coprocessor;
 };
 
 struct lifecycle_contract {
@@ -149,6 +173,7 @@ struct shell_state {
   std::uint32_t maximum_route_capabilities = 4;
   std::uint32_t maximum_queue_records = 8;
   std::uint32_t maximum_record_beats = 65;
+  std::uint16_t coprocessor_port_count = 0;
 };
 
 struct slot_state {
@@ -179,6 +204,36 @@ struct scheduler_policy_state {
   std::uint64_t service_interval_cycles = 1;
 };
 
+struct coprocessor_binding_state {
+  std::uint16_t logical_port = 0;
+  std::uint16_t endpoint_id = 0;
+  std::uint32_t endpoint_generation = 0;
+  std::uint32_t binding_generation = 0;
+  coprocessor_binding_status status = coprocessor_binding_status::unbound;
+  std::string service_id;
+  bool application_decoupled = false;
+  bool streams_idle = true;
+  bool mmio_idle = true;
+  bool provider_idle = true;
+};
+
+struct coprocessor_provider_state {
+  std::uint16_t endpoint_id = 0;
+  std::string processor_class;
+  std::vector<std::string> reachable_slots;
+  std::uint32_t stream_abi = 0;
+  std::uint32_t mmio_abi = 0;
+  std::string runtime_abi;
+  std::string firmware_abi;
+  std::string image_identity;
+  std::uint32_t maximum_packet_beats = 0;
+  bool available = false;
+  bool healthy = false;
+  bool faulted = false;
+  std::uint32_t endpoint_generation = 0;
+  std::optional<coprocessor_binding_state> binding;
+};
+
 struct loaded_service_state {
   std::string service_id;
   std::string artifact_id;
@@ -190,6 +245,7 @@ struct loaded_service_state {
   scheduler_policy_state scheduler;
   std::vector<admitted_route_state> admitted_routes;
   std::vector<admitted_route_state> fallback_reservations;
+  std::optional<coprocessor_binding_state> coprocessor;
 };
 
 struct fallback_request {
@@ -225,6 +281,7 @@ struct fleet_snapshot {
   std::vector<decoder_contract> artifacts;
   std::vector<slot_state> slots;
   std::vector<loaded_service_state> services;
+  std::vector<coprocessor_provider_state> coprocessors;
 };
 
 struct timing_composition {
@@ -235,6 +292,19 @@ struct timing_composition {
   std::uint64_t return_ns = 0;
   std::uint64_t total_ns = 0;
   std::uint64_t slack_ns = 0;
+};
+
+struct coprocessor_selection {
+  std::uint16_t logical_port = 0;
+  std::uint16_t endpoint_id = 0;
+  std::uint32_t endpoint_generation = 0;
+  std::uint32_t stream_abi = 0;
+  std::uint32_t mmio_abi = 0;
+  std::string runtime_abi;
+  std::string firmware_abi;
+  std::string image_identity;
+  std::uint32_t maximum_packet_beats = 0;
+  std::uint32_t binding_generation = 0;
 };
 
 struct service_plan {
@@ -248,6 +318,7 @@ struct service_plan {
   std::uint32_t output_window_rounds = 0;
   scheduler_policy_state scheduler;
   timing_composition timing;
+  std::optional<coprocessor_selection> coprocessor;
 };
 
 struct resident_frame_binding {

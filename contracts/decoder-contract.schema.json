@@ -10,7 +10,7 @@
     "timing", "lifecycle", "provenance"
   ],
   "properties": {
-    "contract_version": {"const": 1},
+    "contract_version": {"enum": [1, 2]},
     "service": {
       "type": "object", "additionalProperties": false,
       "required": ["name", "family", "quality_class"],
@@ -53,10 +53,11 @@
       "type": "object", "additionalProperties": false,
       "required": ["kind", "exclusive", "runtime", "time_sharing_model"],
       "properties": {
-        "kind": {"enum": ["none", "hard_cpu"]},
+        "kind": {"enum": ["none", "hard_cpu", "coprocessor"]},
         "exclusive": {"type": "boolean"},
         "runtime": {"type": ["string", "null"]},
-        "time_sharing_model": {"enum": ["none", "exclusive", "bounded"]}
+        "time_sharing_model": {"enum": ["none", "exclusive", "bounded"]},
+        "coprocessor": {"$ref": "#/$defs/coprocessor"}
       }
     },
     "syndrome_interface": {
@@ -139,16 +140,59 @@
       }}}}
     },
     {
+      "if": {"properties": {"contract_version": {"const": 2}}},
+      "then": {"properties": {"auxiliary": {"properties": {"kind": {"const": "coprocessor"}}}}}
+    },
+    {
       "if": {"properties": {"auxiliary": {"properties": {"kind": {"const": "none"}}}}},
-      "then": {"properties": {"auxiliary": {"properties": {
-        "exclusive": {"const": false},
-        "runtime": {"const": null},
-        "time_sharing_model": {"const": "none"}
-      }}}}
+      "then": {"properties": {"auxiliary": {
+        "properties": {
+          "exclusive": {"const": false},
+          "runtime": {"const": null},
+          "time_sharing_model": {"const": "none"}
+        },
+        "not": {"required": ["coprocessor"]}
+      }}}
+    },
+    {
+      "if": {"properties": {"auxiliary": {"properties": {"kind": {"const": "hard_cpu"}}}}},
+      "then": {"properties": {"auxiliary": {
+        "not": {"required": ["coprocessor"]}
+      }}}
+    },
+    {
+      "if": {"properties": {"auxiliary": {"properties": {"kind": {"const": "coprocessor"}}}}},
+      "then": {
+        "properties": {
+          "contract_version": {"const": 2},
+          "auxiliary": {
+            "required": ["coprocessor"],
+            "properties": {
+              "exclusive": {"const": true},
+              "runtime": {"const": null},
+              "time_sharing_model": {"const": "exclusive"}
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
     "nonnegative": {"type": "integer", "minimum": 0},
+    "coprocessor": {
+      "type": "object", "additionalProperties": false,
+      "required": ["logical_port", "stream_abi", "mmio_abi", "runtime_abi", "firmware_abi", "image_identity", "max_packet_beats", "exclusive"],
+      "properties": {
+        "logical_port": {"type": "integer", "minimum": 0, "maximum": 7},
+        "stream_abi": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "mmio_abi": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "runtime_abi": {"type": "string", "minLength": 1},
+        "firmware_abi": {"type": "string", "minLength": 1},
+        "image_identity": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "max_packet_beats": {"type": "integer", "minimum": 1, "maximum": 64},
+        "exclusive": {"const": true}
+      }
+    },
     "stream": {
       "type": "object", "additionalProperties": false,
       "required": ["schema_id", "schema_name", "record_classes", "max_payload_bytes", "requires_end_of_round"],

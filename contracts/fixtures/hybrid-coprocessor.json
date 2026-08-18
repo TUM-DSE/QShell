@@ -1,0 +1,37 @@
+{
+  "contract_version": 2,
+  "service": {"name": "hybrid-coprocessor-fixture", "family": "hybrid-fixture", "quality_class": "exact"},
+  "qec": {"code_family": "repetition-code-capacity", "problem_sizes": [3], "decoder_class": "hybrid"},
+  "placement": {
+    "targets": ["v80"], "slot_classes": ["coyote-region-0"],
+    "bitstream_id": "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+  },
+  "resources": {"luts": 1000, "registers": 2000, "bram36": 4, "uram": 0, "dsps": 0},
+  "auxiliary": {
+    "kind": "coprocessor", "exclusive": true, "runtime": null,
+    "time_sharing_model": "exclusive",
+    "coprocessor": {
+      "logical_port": 0, "stream_abi": 1, "mmio_abi": 1,
+      "runtime_abi": "baremetal", "firmware_abi": "fixture-provider-v1",
+      "image_identity": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "max_packet_beats": 4, "exclusive": true
+    }
+  },
+  "syndrome_interface": {
+    "schema_id": 262145, "schema_name": "hybrid-request", "record_classes": ["syndrome"],
+    "max_payload_bytes": 128, "requires_end_of_round": true
+  },
+  "correction_interface": {
+    "schema_id": 262146, "schema_name": "hybrid-result", "record_classes": ["correction"],
+    "max_payload_bytes": 128, "requires_end_of_round": true
+  },
+  "context_model": {"kind": "single", "max_contexts": 1, "reset_between_tenants": true},
+  "queue_model": {"kind": "exclusive", "max_streams": 1, "max_records_per_stream": 4, "arbitration": "none", "bound_formula": null},
+  "timing": {"clock_hz": 333000000, "latency_bound_ns": 10000, "service_rate_records_per_second": 10000, "output_window_rounds": 0, "bound_kind": "worst_case"},
+  "lifecycle": {"commands": ["identify", "start", "quiesce", "reset", "health"], "quiesce_requires_empty": true, "reset_clears_context": true},
+  "provenance": {
+    "record_abi": 2, "control_abi": 1,
+    "shell_compatibility_id": "090d82cad5b0886137c49adeee11ad7a8b967a0be724b26145336e16ec5cea72",
+    "source_revision": "349b420e1268bd3dc73017f3a48195696063ff36"
+  }
+}

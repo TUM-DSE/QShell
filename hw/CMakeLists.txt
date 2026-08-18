@@ -10,7 +10,7 @@ list(APPEND CMAKE_MODULE_PATH "${CYT_DIR}/cmake")
 find_package(CoyoteHW REQUIRED)
 
 project(qshell-fpga)
-message("*** QShell resident pass-through service with loopback vFPGA ***")
+message("*** QShell resident service with loopback vFPGA ***")
 
 # The resident service uses one aggregate host stream, one privileged control
 # target, and one reconfigurable application. Card memory and networking
@@ -22,8 +22,28 @@ set(EN_RDMA 0)
 set(EN_TCP 0)
 set(N_REGIONS 1)
 set(N_CONFIG 1)
-set(EN_PR 1)
+if(BUILD_STATIC)
+    set(EN_PR 0)
+else()
+    set(EN_PR 1)
+endif()
 set(BUILD_OPT 1)
+
+if(EN_V80_R5_PROVIDER)
+    set(N_COPROCESSOR_PORTS 1)
+    if(NOT BUILD_APP)
+        register_coprocessor_provider(
+            NAME v80-r5-0
+            TOP r5_coprocessor_provider_stack
+            ENDPOINT_ID 1
+            PROCESSOR_CLASS r5
+            RUNTIME_ABI baremetal
+            FIRMWARE_ABI coyote-r5-provider-mmio-v1
+            STREAM_ABI 1
+            MMIO_ABI 1
+        )
+    endif()
+endif()
 
 # Application DFX needs a board-specific RP. Versal does not support Coyote's
 # nested shell/application DFX mode, so only the application remains an RP.
@@ -41,9 +61,9 @@ endif()
 # package. Only shell/static builds own and register the implementation sources.
 if(NOT BUILD_APP)
     register_dynamic_service(
-        NAME qshell-pass-through
+        NAME qshell-resident
         TOP qshell_dynamic_service
-        ABI 1
+        ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
         SOURCES
@@ -69,7 +89,13 @@ endif()
 # Keep registration before validation: validation verifies service ownership and
 # service-aware simulation constraints. Config 0 is the stable loopback seed.
 validation_checks_hw()
-load_apps(
-    VFPGA_C0_0 "src/app/service src/abi"
-)
+if(N_COPROCESSOR_PORTS GREATER 0)
+    load_apps(
+        VFPGA_C0_0 "src/app/coprocessor-loopback src/app/service src/abi"
+    )
+else()
+    load_apps(
+        VFPGA_C0_0 "src/app/service src/abi"
+    )
+endif()
 create_hw()

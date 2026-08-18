@@ -20,6 +20,17 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
+    coyote-provider = {
+      url = "github:taugoust/Coyote/a576d424eac3cdd8ec2dec78ef737b016b52d533";
+      flake = false;
+    };
+
+    coyote-nix-provider = {
+      url = "github:TUM-DSE/coyote-nix/898a069a95c756b02c2a848b95cd735e1f3a1b63";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "flake-utils";
+    };
+
     xdb = {
       url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -52,6 +63,8 @@
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
         coyoteRoot = coyote;
+        providerCoyoteRoot = inputs."coyote-provider";
+        providerCoyoteNix = inputs."coyote-nix-provider";
         qshellRevision =
           if inputs.self ? rev then
             inputs.self.rev
@@ -64,6 +77,11 @@
         xilinxShareRoot = doctor.xilinxShareRoot;
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
+          platforms = linuxSystems;
+        };
+        providerTools = providerCoyoteNix.lib.mkTools {
+          inherit pkgs xilinxShareRoot;
+          coyoteRoot = providerCoyoteRoot;
           platforms = linuxSystems;
         };
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
@@ -226,6 +244,19 @@
           ];
         };
 
+        qshellProviderShellHwSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = lib.fileset.unions [
+            ./hw/CMakeLists.txt
+            ./hw/floorplans
+            ./hw/src/abi
+            ./hw/src/control
+            ./hw/src/shell
+            ./hw/src/app/service
+            ./hw/src/app/coprocessor-loopback
+          ];
+        };
+
         qshellLoopbackAppHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
@@ -261,8 +292,8 @@
             version = "0.1.0";
             provenance = {
               inherit qshellRevision;
-              service = "qshell-pass-through";
-              serviceAbi = "1";
+              service = "qshell-resident";
+              serviceAbi = "2";
               seedApplication = "qshell-loopback";
               slotTopology = {
                 gatewayRegion = 0;
@@ -284,6 +315,55 @@
         qshellShells = {
           u280 = mkQshellShellPackage "u280";
           v80 = mkQshellShellPackage "v80";
+        };
+
+        qshellV80CoprocessorProjectPreflight = providerCoyoteNix.lib.mkCoyoteHwStagePackage {
+          inherit pkgs xilinxShareRoot;
+          tools = providerTools;
+          coyoteRoot = providerCoyoteRoot;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellProviderShellHwSource;
+          pname = "qshell-v80-coprocessor-project-preflight";
+          platform = "v80";
+          coyotePlatform = "versal";
+          xilinxVersion = qshellBoards.v80.xilinxVersion;
+          cmakeFlags = [
+            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DBUILD_APP:STRING=0"
+            "-DBUILD_STATIC:STRING=1"
+            "-DBUILD_SHELL:STRING=0"
+            "-DEN_PR:STRING=0"
+            "-DEN_SHELL_PBLOCK:STRING=0"
+            "-DSCLK_F:STRING=333"
+            "-DEN_V80_R5_PLATFORM:STRING=1"
+            "-DEN_V80_R5_PROVIDER:STRING=1"
+          ];
+          buildCommands = [
+            "make project"
+            "vivado -mode tcl -source \"$build_dir/check_v80_r5_platform.tcl\" -notrace -log \"$build_dir/platform-design-check.log\" -journal \"$build_dir/platform-design-check.jou\""
+            "vivado -mode tcl -source \"$build_dir/check_v80_r5_provider_project.tcl\" -notrace -log \"$build_dir/provider-project-design-check.log\" -journal \"$build_dir/provider-project-design-check.jou\""
+            "vivado -mode tcl -log \"$build_dir/application-project-design-check.log\" -journal \"$build_dir/application-project-design-check.jou\" -source \"${./hw/checks/check_coprocessor_application_project.tcl}\" -notrace -tclargs \"$build_dir/qshell-fpga_config_0/user_c0_0/qshell-fpga.xpr\""
+          ];
+          expectedPaths = [
+            "qshell-fpga_static/qshell-fpga.xpr"
+            "qshell-fpga_shell/qshell-fpga.xpr"
+            "qshell-fpga_config_0/user_c0_0/qshell-fpga.xpr"
+          ];
+          extraInstallPhase = ''
+            mkdir -p "$out/metadata"
+            cp "$build_dir/export.cmake" "$out/metadata/export.cmake"
+            cp "$build_dir/base.tcl" "$out/metadata/base.tcl"
+            cp "$build_dir/platform-design-check.log" \
+              "$out/logs/platform-design-check.log"
+            cp "$build_dir/provider-project-design-check.log" \
+              "$out/logs/provider-project-design-check.log"
+            cp "$build_dir/application-project-design-check.log" \
+              "$out/logs/application-project-design-check.log"
+            printf '%s\n' \
+              'QShell V80 co-processor project generation and block-design validation passed' \
+              > "$out/metadata/result"
+          '';
+          description = "QShell V80 co-processor static, shell, and application project preflight";
         };
 
         mkQshellAppPackage =
@@ -311,8 +391,8 @@
             shellPackage = qshellShells.${board};
             provenance = {
               inherit qshellRevision;
-              qshellService = "qshell-pass-through";
-              qshellServiceAbi = "1";
+              qshellService = "qshell-resident";
+              qshellServiceAbi = "2";
               caller = provenance;
             };
           };
@@ -1072,6 +1152,7 @@
           // lib.optionalAttrs isX86_64 {
             qshell-u280-shell = qshellShells.u280;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
             inherit (qshellSimulationPackages)
@@ -1195,13 +1276,14 @@
               qshellAbiSource
               qshellContractSource
               qshellLoopbackAppHwSource
+              qshellProviderShellHwSource
               qshellShellHwSource
               ;
             boards = qshellBoards;
             applicationContract = {
-              serviceName = "qshell-pass-through";
-              serviceAbi = "1";
-              recordAbi = 1;
+              serviceName = "qshell-resident";
+              serviceAbi = "2";
+              recordAbi = 2;
               controlPayloadAbi = 2;
               coyoteExternalServiceInterface = 1;
               coyoteResidentControlInterface = 1;

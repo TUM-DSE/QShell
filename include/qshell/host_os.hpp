@@ -44,6 +44,7 @@ enum class rejection_reason {
   coprocessor_unavailable,
   coprocessor_incompatible,
   coprocessor_unhealthy,
+  coprocessor_faulted,
   coprocessor_occupied,
   coprocessor_generation_invalid,
   service_unhealthy,
@@ -215,6 +216,7 @@ struct coprocessor_binding_state {
   bool streams_idle = true;
   bool mmio_idle = true;
   bool provider_idle = true;
+  std::uint16_t physical_slot = 0;
 };
 
 struct coprocessor_provider_state {

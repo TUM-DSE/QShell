@@ -40,9 +40,29 @@ struct materialized_service {
   std::optional<loaded_service_state> state;
   bool image_loaded = false;
   bool started = false;
+  bool registry_resident = false;
   bool registered = false;
+  bool coprocessor_bind_attempted = false;
+  bool coprocessor_acquired = false;
+  bool coprocessor_unbound = false;
   bool context_initialized = false;
   bool hardware_removed = false;
+};
+
+class maintenance_guard {
+public:
+  explicit maintenance_guard(host_registry &registry) : registry_(registry) {
+    registry_.begin_maintenance();
+  }
+  ~maintenance_guard() {
+    try {
+      registry_.end_maintenance();
+    } catch (...) {
+    }
+  }
+
+private:
+  host_registry &registry_;
 };
 
 const endpoint_state &find_endpoint(const fleet_snapshot &snapshot,
@@ -72,14 +92,6 @@ transaction_error::transaction_error(std::string primary_failure,
 
 capability_handle admission_executor::admit(const decoder_request &request) {
   const auto reservation = registry_.reserve(request);
-  if (reservation.plan.primary.coprocessor.has_value() ||
-      (reservation.plan.fallback.has_value() &&
-       reservation.plan.fallback->coprocessor.has_value())) {
-    registry_.cancel(reservation.handle);
-    throw registry_error(
-        registry_result::invalid_state,
-        "coprocessor admission requires the transactional provider driver");
-  }
   materialized_service primary{reservation.plan.primary};
   materialized_service fallback;
   if (reservation.plan.fallback.has_value()) {
@@ -92,15 +104,32 @@ capability_handle admission_executor::admit(const decoder_request &request) {
   const auto materialize = [&](materialized_service &service) {
     if (service.plan.kind != candidate_kind::cached_placement) {
       service.state = driver_.verify_loaded_service(service.plan);
+      service.registry_resident = true;
+      if (service.plan.coprocessor.has_value()) {
+        service.state->coprocessor =
+            driver_.verify_coprocessor(service.plan, *service.state);
+      }
       return;
     }
     driver_.load_image(service.plan);
     service.image_loaded = true;
     service.state = driver_.start_service(service.plan);
     service.started = true;
+    if (service.plan.coprocessor.has_value()) {
+      try {
+        service.state->coprocessor =
+            driver_.bind_coprocessor(service.plan, *service.state);
+        service.coprocessor_bind_attempted = true;
+        service.coprocessor_acquired = true;
+      } catch (const coprocessor_lifecycle_error &error) {
+        service.coprocessor_bind_attempted = error.binding_may_remain();
+        throw;
+      }
+    }
     service.state =
         driver_.configure_scheduler(*service.state, service.plan.scheduler);
     registry_.register_loaded_service(*service.state);
+    service.registry_resident = true;
     service.registered = true;
   };
 
@@ -143,13 +172,19 @@ capability_handle admission_executor::admit(const decoder_request &request) {
     route.initial_route_version = request.initial_route_version;
     route.output_window_rounds = reservation.plan.route_output_window_rounds;
     route.queue_limit_records = request.queue_limit_records;
-    driver_.install_route(route);
-    route_installed = true;
+    try {
+      driver_.install_route(route, primary.state->generation);
+      route_installed = true;
+    } catch (const route_authority_error &error) {
+      route_installed = error.authority_may_remain();
+      throw;
+    }
 
     if (reservation.plan.fallback.has_value()) {
-      driver_.install_fallback(reservation.hardware_capability_id,
-                               fallback.state->endpoint_id);
       fallback_installed = true;
+      driver_.install_fallback(reservation.hardware_capability_id,
+                               fallback.state->endpoint_id,
+                               fallback.state->generation);
     }
 
     return registry_.commit(
@@ -164,8 +199,10 @@ capability_handle admission_executor::admit(const decoder_request &request) {
     const auto rollback = [&](const std::string &operation, auto action) {
       try {
         action();
+        return true;
       } catch (...) {
         rollback_failures.push_back(operation + ": " + exception_message());
+        return false;
       }
     };
 
@@ -174,80 +211,135 @@ capability_handle admission_executor::admit(const decoder_request &request) {
         driver_.remove_fallback(reservation.hardware_capability_id);
       });
     }
-    if (route_installed) {
-      rollback("remove route", [&] {
-        driver_.remove_route(reservation.hardware_capability_id);
+
+    bool authority_retired = !route_installed;
+    if (route_installed && rollback("remove route", [&] {
+          driver_.remove_route(reservation.hardware_capability_id);
+        })) {
+      authority_retired = rollback("fence route", [&] {
+        driver_.fence_route(reservation.hardware_capability_id);
       });
     }
-    if (fallback.context_initialized) {
-      rollback("release fallback context", [&] {
+
+    bool dependencies_clean = authority_retired;
+    if (dependencies_clean && fallback.context_initialized) {
+      dependencies_clean = rollback("release fallback context", [&] {
         driver_.release_context(*fallback.state, request.context_id);
       });
     }
-    if (primary.context_initialized) {
-      rollback("release primary context", [&] {
+    if (dependencies_clean && primary.context_initialized) {
+      dependencies_clean = rollback("release primary context", [&] {
         driver_.release_context(*primary.state, request.context_id);
       });
     }
-    if (frame.has_value()) {
-      rollback("release resident frame",
-               [&] { driver_.release_frame(*frame); });
+    if (dependencies_clean && frame.has_value()) {
+      dependencies_clean = rollback("release resident frame",
+                                    [&] { driver_.release_frame(*frame); });
     }
+
+    const auto release_coprocessor = [&](materialized_service &service,
+                                         const std::string &name) {
+      if (!dependencies_clean || !service.coprocessor_bind_attempted) {
+        return;
+      }
+      if (!service.coprocessor_acquired ||
+          !service.state->coprocessor.has_value()) {
+        rollback_failures.push_back(name +
+                                    " co-processor bind outcome is uncertain");
+        dependencies_clean = false;
+        return;
+      }
+      const auto quiesced = rollback("quiesce " + name + " co-processor", [&] {
+        service.state->coprocessor =
+            driver_.quiesce_coprocessor(*service.state);
+      });
+      if (quiesced && service.state->coprocessor->status ==
+                          coprocessor_binding_status::unbound) {
+        service.coprocessor_unbound = true;
+      } else if (quiesced) {
+        service.coprocessor_unbound =
+            rollback("unbind " + name + " co-processor",
+                     [&] { driver_.unbind_coprocessor(*service.state); });
+      }
+      dependencies_clean = dependencies_clean && service.coprocessor_unbound;
+    };
+    if (reservation.plan.fallback.has_value()) {
+      release_coprocessor(fallback, "fallback service");
+    }
+    release_coprocessor(primary, "primary service");
 
     const auto remove_hardware = [&](materialized_service &service,
                                      const std::string &name) {
-      if (!service.image_loaded) {
+      if (!dependencies_clean || !service.image_loaded) {
         return;
       }
       bool stopped = !service.started;
       if (service.started) {
-        const auto failures_before = rollback_failures.size();
-        rollback("stop " + name, [&] { driver_.stop_service(*service.state); });
-        stopped = rollback_failures.size() == failures_before;
+        stopped = rollback("stop " + name,
+                           [&] { driver_.stop_service(*service.state); });
       }
       if (stopped) {
-        const auto failures_before = rollback_failures.size();
-        rollback("unload " + name, [&] { driver_.unload_image(service.plan); });
-        service.hardware_removed = rollback_failures.size() == failures_before;
+        service.hardware_removed = rollback(
+            "unload " + name, [&] { driver_.unload_image(service.plan); });
       }
+      dependencies_clean = dependencies_clean && service.hardware_removed;
     };
     if (reservation.plan.fallback.has_value()) {
       remove_hardware(fallback, "fallback service");
     }
     remove_hardware(primary, "primary service");
 
-    const bool hardware_clean = rollback_failures.empty();
-    rollback(hardware_clean ? "cancel reservation" : "abandon reservation",
-             [&] {
-               if (hardware_clean) {
-                 registry_.cancel(reservation.handle);
-               } else {
-                 registry_.abandon(reservation.handle);
-               }
-             });
+    const bool cleanup_clean = rollback_failures.empty();
+    const bool reservation_clean = rollback(
+        cleanup_clean ? "cancel reservation" : "abandon reservation", [&] {
+          if (cleanup_clean) {
+            registry_.cancel(reservation.handle);
+          } else {
+            registry_.abandon(reservation.handle);
+          }
+        });
+    const bool clean = cleanup_clean && reservation_clean;
+    if (!clean) {
+      rollback("quiesce QShell routing", [&] { driver_.quiesce_routing(); });
+    }
 
-    const auto cleanup_registry_service = [&](materialized_service &service,
-                                              const std::string &name) {
-      if (!service.registered) {
+    const auto reconcile_service = [&](materialized_service &service,
+                                       const std::string &name) {
+      if (!service.state.has_value()) {
         return;
       }
-      if (service.hardware_removed) {
+      if (service.registered && service.hardware_removed) {
         rollback("remove " + name + " registry entry", [&] {
-          registry_.remove_loaded_service(service.state->service_id,
-                                          service.state->generation);
+          if (service.state->coprocessor.has_value()) {
+            registry_.complete_service_eviction(
+                service.state->service_id, service.state->generation,
+                service.state->coprocessor->binding_generation);
+          } else {
+            registry_.remove_loaded_service(service.state->service_id,
+                                            service.state->generation);
+          }
         });
-      } else {
-        rollback("quarantine " + name, [&] {
-          registry_.update_service_state(
-              service.state->service_id, service.state->generation,
-              service_health::quarantined, service.state->generation);
-        });
+        return;
+      }
+      if (!clean) {
+        const auto prior = *service.state;
+        const auto quarantined =
+            rollback("quarantine " + name + " hardware", [&] {
+              service.state = driver_.quarantine_service(prior);
+            });
+        if (quarantined && service.registry_resident) {
+          rollback("quarantine " + name + " registry entry", [&] {
+            registry_.update_service_state(
+                service.state->service_id, prior.generation,
+                service_health::quarantined, service.state->generation);
+          });
+        }
       }
     };
     if (reservation.plan.fallback.has_value()) {
-      cleanup_registry_service(fallback, "fallback service");
+      reconcile_service(fallback, "fallback service");
     }
-    cleanup_registry_service(primary, "primary service");
+    reconcile_service(primary, "primary service");
 
     if (!rollback_failures.empty()) {
       registry_.require_recovery();
@@ -257,7 +349,83 @@ capability_handle admission_executor::admit(const decoder_request &request) {
   }
 }
 
+void admission_executor::evict(const std::string &service_id) {
+  maintenance_guard maintenance(registry_);
+  const auto snapshot = registry_.snapshot();
+  const auto found = std::find_if(
+      snapshot.services.begin(), snapshot.services.end(),
+      [&](const auto &service) { return service.service_id == service_id; });
+  if (found == snapshot.services.end()) {
+    throw registry_error(registry_result::not_found,
+                         "service eviction target is absent");
+  }
+  auto service = *found;
+  if (!service.admitted_routes.empty() ||
+      !service.fallback_reservations.empty()) {
+    throw registry_error(registry_result::conflict,
+                         "service eviction target still owns routes");
+  }
+
+  service_plan plan;
+  plan.artifact_id = service.artifact_id;
+  plan.service_id = service.service_id;
+  plan.slot_id = service.slot_id;
+  plan.physical_slot = service.physical_slot;
+  plan.endpoint_id = service.endpoint_id;
+  plan.service_generation = service.generation;
+
+  std::vector<std::string> failures;
+  const auto step = [&](const std::string &operation, auto action) {
+    if (!failures.empty()) {
+      return false;
+    }
+    try {
+      action();
+      return true;
+    } catch (...) {
+      failures.push_back(operation + ": " + exception_message());
+      return false;
+    }
+  };
+
+  const auto prior_generation = service.generation;
+  if (step("quarantine service hardware",
+           [&] { service = driver_.quarantine_service(service); })) {
+    step("quarantine service registry", [&] {
+      registry_.update_service_state(service.service_id, prior_generation,
+                                     service_health::quarantined,
+                                     service.generation);
+    });
+  }
+  if (service.coprocessor.has_value()) {
+    step("quiesce service co-processor",
+         [&] { service.coprocessor = driver_.quiesce_coprocessor(service); });
+    if (service.coprocessor->status != coprocessor_binding_status::unbound) {
+      step("unbind service co-processor",
+           [&] { driver_.unbind_coprocessor(service); });
+    }
+  }
+  step("stop service", [&] { driver_.stop_service(service); });
+  step("unload service image", [&] { driver_.unload_image(plan); });
+  step("remove service registry entry", [&] {
+    if (service.coprocessor.has_value()) {
+      registry_.complete_service_eviction(
+          service.service_id, service.generation,
+          service.coprocessor->binding_generation);
+    } else {
+      registry_.remove_loaded_service(service.service_id, service.generation);
+    }
+  });
+
+  if (!failures.empty()) {
+    registry_.require_recovery();
+    throw transaction_error("service eviction failed", std::move(failures),
+                            true);
+  }
+}
+
 void admission_executor::release(const capability_handle &handle) {
+  maintenance_guard maintenance(registry_);
   const auto view = registry_.lookup(handle);
   const auto snapshot = registry_.snapshot();
   const auto find_snapshot_service = [&](const std::string &service_id) {
@@ -280,8 +448,10 @@ void admission_executor::release(const capability_handle &handle) {
   const auto cleanup = [&](const std::string &operation, auto action) {
     try {
       action();
+      return true;
     } catch (...) {
       failures.push_back(operation + ": " + exception_message());
+      return false;
     }
   };
 
@@ -289,31 +459,47 @@ void admission_executor::release(const capability_handle &handle) {
     cleanup("remove fallback",
             [&] { driver_.remove_fallback(view.hardware_capability_id); });
   }
-  cleanup("remove route",
-          [&] { driver_.remove_route(view.hardware_capability_id); });
-  if (fallback.has_value()) {
-    cleanup("release fallback context", [&] {
+  const bool route_removed = cleanup("remove route", [&] {
+    driver_.remove_route(view.hardware_capability_id);
+  });
+  const bool route_fenced = route_removed && cleanup("fence route", [&] {
+                              driver_.fence_route(view.hardware_capability_id);
+                            });
+
+  bool dependencies_clean = route_fenced;
+  if (dependencies_clean && fallback.has_value()) {
+    dependencies_clean = cleanup("release fallback context", [&] {
       driver_.release_context(*fallback, view.request.context_id);
     });
   }
-  cleanup("release primary context",
-          [&] { driver_.release_context(primary, view.request.context_id); });
-  if (view.resident_frame.has_value()) {
-    cleanup("release resident frame",
-            [&] { driver_.release_frame(*view.resident_frame); });
+  if (dependencies_clean) {
+    dependencies_clean = cleanup("release primary context", [&] {
+      driver_.release_context(primary, view.request.context_id);
+    });
   }
-
-  if (failures.empty()) {
+  if (dependencies_clean && view.resident_frame.has_value()) {
+    dependencies_clean = cleanup("release resident frame", [&] {
+      driver_.release_frame(*view.resident_frame);
+    });
+  }
+  if (dependencies_clean && failures.empty()) {
     cleanup("release registry capability", [&] { registry_.release(handle); });
   }
+
   if (!failures.empty()) {
+    cleanup("quiesce QShell routing", [&] { driver_.quiesce_routing(); });
     const auto quarantine = [&](const loaded_service_state &service,
                                 const std::string &name) {
-      cleanup("quarantine " + name, [&] {
-        registry_.update_service_state(service.service_id, service.generation,
-                                       service_health::quarantined,
-                                       service.generation);
-      });
+      std::optional<loaded_service_state> authoritative;
+      if (cleanup("quarantine " + name + " hardware", [&] {
+            authoritative = driver_.quarantine_service(service);
+          })) {
+        cleanup("quarantine " + name + " registry entry", [&] {
+          registry_.update_service_state(service.service_id, service.generation,
+                                         service_health::quarantined,
+                                         authoritative->generation);
+        });
+      }
     };
     if (fallback.has_value()) {
       quarantine(*fallback, "fallback service");

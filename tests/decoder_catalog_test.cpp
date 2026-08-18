@@ -79,7 +79,11 @@ int main() {
   assert(hybrid.auxiliary.coprocessor->stream_abi == 1);
   assert(hybrid.auxiliary.coprocessor->mmio_abi == 1);
   assert(hybrid.auxiliary.coprocessor->runtime_abi == "baremetal");
+  assert(hybrid.auxiliary.coprocessor->firmware_abi == "fixture-provider-v1");
+  assert(hybrid.auxiliary.coprocessor->image_identity ==
+         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
   assert(hybrid.auxiliary.coprocessor->maximum_packet_beats == 4);
+  assert(hybrid.auxiliary.coprocessor->exclusive);
 
   const auto loopback = load_decoder_contract(fixture_path("loopback.json"));
   assert(loopback.contexts.kind == context_kind::stateless);
@@ -173,6 +177,45 @@ int main() {
   assert(image_identity != std::string::npos);
   invalid_coprocessor.replace(image_identity, 64, "invalid");
   expect_catalog_error([&] { parse_decoder_contract(invalid_coprocessor); });
+
+  auto unknown_coprocessor = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto exclusive_field = unknown_coprocessor.find("\"exclusive\": true");
+  assert(exclusive_field != std::string::npos);
+  unknown_coprocessor.insert(exclusive_field, "\"unknown\": 1, ");
+  expect_catalog_error([&] { parse_decoder_contract(unknown_coprocessor); });
+
+  auto missing_firmware = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto firmware_field =
+      missing_firmware.find("\"firmware_abi\": \"fixture-provider-v1\",");
+  assert(firmware_field != std::string::npos);
+  missing_firmware.erase(
+      firmware_field,
+      std::string("\"firmware_abi\": \"fixture-provider-v1\",").size());
+  expect_catalog_error([&] { parse_decoder_contract(missing_firmware); });
+
+  auto zero_packet_bound = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto packet_bound = zero_packet_bound.find("\"max_packet_beats\": 4");
+  assert(packet_bound != std::string::npos);
+  zero_packet_bound.replace(packet_bound,
+                            std::string("\"max_packet_beats\": 4").size(),
+                            "\"max_packet_beats\": 0");
+  expect_catalog_error([&] { parse_decoder_contract(zero_packet_bound); });
+
+  auto nonexclusive = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto exclusive = nonexclusive.find("\"exclusive\": true");
+  assert(exclusive != std::string::npos);
+  nonexclusive.replace(exclusive, std::string("\"exclusive\": true").size(),
+                       "\"exclusive\": false");
+  expect_catalog_error([&] { parse_decoder_contract(nonexclusive); });
+
+  auto version_one_hybrid = read_file(fixture_path("hybrid-coprocessor.json"));
+  const auto contract_version =
+      version_one_hybrid.find("\"contract_version\": 2");
+  assert(contract_version != std::string::npos);
+  version_one_hybrid.replace(contract_version,
+                             std::string("\"contract_version\": 2").size(),
+                             "\"contract_version\": 1");
+  expect_catalog_error([&] { parse_decoder_contract(version_one_hybrid); });
 
   auto invalid_abi = read_file(fixture_path("loopback.json"));
   const auto record_abi = invalid_abi.find("\"record_abi\": 2");

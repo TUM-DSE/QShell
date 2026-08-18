@@ -29,6 +29,10 @@ module qshell_route_dispatcher #(
     input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_records,
     input  logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_record_beats,
     input  logic [ROUTE_SLOTS-1:0][31:0]   route_occupancy,
+    input  logic [ROUTE_SLOTS-1:0]         scheduler_route_idle,
+    input  logic                            retirement_safe,
+    input  logic [31:0]                     release_context_id,
+    output logic                            release_context_permitted,
     output logic [ROUTE_SLOTS-1:0]         scheduler_route_enabled,
     output logic [ROUTE_SLOTS-1:0][31:0]   scheduler_route_queue_limit,
     output logic [ROUTE_SLOTS-1:0][31:0]   telemetry_route_capability_id,
@@ -98,6 +102,7 @@ module qshell_route_dispatcher #(
     localparam logic [3:0] CFG_TRIGGER_FALLBACK = 4'd10;
     localparam logic [3:0] CFG_CANCEL_CHANGE = 4'd11;
     localparam logic [3:0] CFG_READ_BINDING = 4'd12;
+    localparam logic [3:0] CFG_FENCE = 4'd13;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -114,6 +119,7 @@ module qshell_route_dispatcher #(
     typedef enum logic [1:0] {ST_IDLE, ST_CAPTURE, ST_DISCARD, ST_OUTPUT} state_t;
     state_t state;
 
+    logic enforcement_active;
     logic route_valid[ROUTE_SLOTS];
     logic route_enabled[ROUTE_SLOTS];
     logic [31:0] route_capability[ROUTE_SLOTS];
@@ -405,11 +411,20 @@ module qshell_route_dispatcher #(
         scheduler_route_enabled = '0;
         scheduler_route_queue_limit = '0;
         telemetry_route_capability_id = '0;
+        release_context_permitted = 1'b1;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
             scheduler_route_enabled[index] = route_enabled[index];
             scheduler_route_queue_limit[index] = route_queue_limit[index];
-            if (route_valid[index])
+            if (route_valid[index]) begin
                 telemetry_route_capability_id[index] = route_capability[index];
+                if (route_context[index] == release_context_id)
+                    release_context_permitted = 1'b0;
+            end
+            for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                if (ownership_valid[index][owner] &&
+                    ownership_context[index][owner] == release_context_id)
+                    release_context_permitted = 1'b0;
+            end
             if (!lookup_found && route_valid[index] &&
                 route_capability[index] == first_route_capability_id) begin
                 lookup_found = 1'b1;
@@ -587,11 +602,9 @@ module qshell_route_dispatcher #(
         correction_ownership.request_start_cycle = '0;
         correction_ownership.expected_sequence = '0;
         correction_ownership.correction_closed = 1'b0;
-        correction_ownership.validation_active = 1'b0;
+        correction_ownership.validation_active = enforcement_active;
 
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (route_valid[route])
-                correction_ownership.validation_active = 1'b1;
             if (correction_ownership.query_valid &&
                 !correction_ownership.route_found && route_valid[route] &&
                 route_capability[route] == correction_ownership.query_capability_id) begin
@@ -657,6 +670,7 @@ module qshell_route_dispatcher #(
 
     always_ff @(posedge aclk) begin : state_and_configuration
         if (!aresetn) begin
+            enforcement_active <= 1'b0;
             state <= ST_IDLE;
             capture_index <= '0;
             record_beats <= '0;
@@ -912,8 +926,17 @@ module qshell_route_dispatcher #(
                     end
                     for (int owner = 0;
                          owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                        int owner_service_slot;
+                        owner_service_slot =
+                            ownership_service_slot[found_index][owner];
                         if (ownership_valid[found_index][owner] &&
-                            !ownership_correction_closed[found_index][owner])
+                            !ownership_correction_closed[found_index][owner] &&
+                            owner_service_slot < SERVICE_SLOTS &&
+                            service_state_valid[owner_service_slot] &&
+                            service_available[owner_service_slot] &&
+                            !service_quarantined[owner_service_slot] &&
+                            service_generation[owner_service_slot] ==
+                                ownership_service_generation[found_index][owner])
                             open_corrections++;
                     end
                 end
@@ -998,6 +1021,7 @@ module qshell_route_dispatcher #(
                                      install_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else begin
+                            enforcement_active <= 1'b1;
                             route_installs <= saturating_increment(route_installs);
                             route_valid[install_index] <= 1'b1;
                             route_enabled[install_index] <= 1'b1;
@@ -1102,6 +1126,72 @@ module qshell_route_dispatcher #(
                             route_automatic_trigger_seen[found_index] <= 1'b0;
                             route_threshold_enabled[found_index] <= 1'b0;
                             route_maximum_round_trip_cycles[found_index] <= '0;
+                        end
+                    end
+
+                    CFG_FENCE: begin
+                        if (route_config.capability_id == 0)
+                            route_config.result <= RESULT_INVALID_BODY;
+                        else if (found_index < 0)
+                            route_config.result <= RESULT_NOT_FOUND;
+                        else if (route_enabled[found_index] ||
+                                 !scheduler_route_idle[found_index] ||
+                                 open_corrections != 0 || !retirement_safe ||
+                                 ((state == ST_CAPTURE || state == ST_OUTPUT) &&
+                                  captured_route_index ==
+                                      ROUTE_INDEX_W'(found_index)))
+                            route_config.result <= RESULT_CONFLICT;
+                        else begin
+                            route_valid[found_index] <= 1'b0;
+                            route_enabled[found_index] <= 1'b0;
+                            route_capability[found_index] <= '0;
+                            route_context[found_index] <= '0;
+                            route_source_endpoint[found_index] <= '0;
+                            route_active_endpoint[found_index] <= '0;
+                            route_correction_endpoint[found_index] <= '0;
+                            route_syndrome_schema[found_index] <= '0;
+                            route_correction_schema[found_index] <= '0;
+                            route_expected_round[found_index] <= '0;
+                            route_active_version[found_index] <= '0;
+                            route_output_window[found_index] <= '0;
+                            route_queue_limit[found_index] <= '0;
+                            route_expected_sequence[found_index] <= '0;
+                            route_service_generation[found_index] <= '0;
+                            route_round_open[found_index] <= 1'b0;
+                            route_pending_valid[found_index] <= 1'b0;
+                            route_pending_endpoint[found_index] <= '0;
+                            route_pending_service_generation[found_index] <= '0;
+                            route_pending_reason[found_index] <=
+                                QSHELL_ROUTE_CHANGE_REASON_NONE;
+                            route_fallback_valid[found_index] <= 1'b0;
+                            route_fallback_endpoint[found_index] <= '0;
+                            route_fallback_service_generation[found_index] <= '0;
+                            route_last_commit_reason[found_index] <=
+                                QSHELL_ROUTE_CHANGE_REASON_NONE;
+                            route_last_commit_route_version[found_index] <= '0;
+                            route_last_commit_endpoint[found_index] <= '0;
+                            route_automatic_trigger_seen[found_index] <= 1'b0;
+                            route_threshold_enabled[found_index] <= 1'b0;
+                            route_maximum_round_trip_cycles[found_index] <= '0;
+                            route_health_event_valid[found_index] <= 1'b0;
+                            ownership_insert_slot[found_index] <= '0;
+                            for (int owner = 0;
+                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                                ownership_valid[found_index][owner] <= 1'b0;
+                                ownership_capability[found_index][owner] <= '0;
+                                ownership_context[found_index][owner] <= '0;
+                                ownership_round[found_index][owner] <= '0;
+                                ownership_route_version[found_index][owner] <= '0;
+                                ownership_producer_endpoint[found_index][owner] <= '0;
+                                ownership_destination_endpoint[found_index][owner] <= '0;
+                                ownership_correction_schema[found_index][owner] <= '0;
+                                ownership_service_generation[found_index][owner] <= '0;
+                                ownership_service_slot[found_index][owner] <= '0;
+                                ownership_request_start_cycle[found_index][owner] <= '0;
+                                ownership_expected_sequence[found_index][owner] <= '0;
+                                ownership_age[found_index][owner] <= '0;
+                                ownership_correction_closed[found_index][owner] <= 1'b0;
+                            end
                         end
                     end
 
@@ -1343,6 +1433,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_RESET: begin
+                        enforcement_active <= 1'b0;
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
                         ingress_rejection_reasons <= '0;

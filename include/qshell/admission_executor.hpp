@@ -35,11 +35,50 @@ public:
   virtual void release_context(const loaded_service_state &service,
                                std::uint32_t context_id) = 0;
 
-  virtual void install_route(const abi::install_route_body &route) = 0;
+  virtual void install_route(const abi::install_route_body &route,
+                             std::uint32_t expected_service_generation) = 0;
   virtual void remove_route(std::uint32_t hardware_capability_id) = 0;
+  virtual void fence_route(std::uint32_t hardware_capability_id) = 0;
   virtual void install_fallback(std::uint32_t hardware_capability_id,
-                                std::uint32_t decoder_endpoint_id) = 0;
+                                std::uint32_t decoder_endpoint_id,
+                                std::uint32_t expected_service_generation) = 0;
   virtual void remove_fallback(std::uint32_t hardware_capability_id) = 0;
+  virtual void quiesce_routing() = 0;
+  virtual loaded_service_state
+  quarantine_service(const loaded_service_state &service) = 0;
+
+  virtual coprocessor_binding_state
+  bind_coprocessor(const service_plan &plan,
+                   const loaded_service_state &service) = 0;
+  virtual coprocessor_binding_state
+  verify_coprocessor(const service_plan &plan,
+                     const loaded_service_state &service) = 0;
+  virtual coprocessor_binding_state
+  quiesce_coprocessor(const loaded_service_state &service) = 0;
+  virtual void unbind_coprocessor(const loaded_service_state &service) = 0;
+  virtual void recover_coprocessor(const loaded_service_state &service) = 0;
+};
+
+class route_authority_error : public std::runtime_error {
+public:
+  route_authority_error(const std::string &message, bool authority_may_remain)
+      : std::runtime_error(message),
+        authority_may_remain_(authority_may_remain) {}
+  bool authority_may_remain() const noexcept { return authority_may_remain_; }
+
+private:
+  bool authority_may_remain_ = false;
+};
+
+class coprocessor_lifecycle_error : public std::runtime_error {
+public:
+  coprocessor_lifecycle_error(const std::string &message,
+                              bool binding_may_remain)
+      : std::runtime_error(message), binding_may_remain_(binding_may_remain) {}
+  bool binding_may_remain() const noexcept { return binding_may_remain_; }
+
+private:
+  bool binding_may_remain_ = false;
 };
 
 class transaction_error : public std::runtime_error {
@@ -69,6 +108,7 @@ public:
 
   capability_handle admit(const decoder_request &request);
   void release(const capability_handle &handle);
+  void evict(const std::string &service_id);
 
 private:
   host_registry &registry_;

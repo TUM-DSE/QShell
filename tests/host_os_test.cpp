@@ -337,6 +337,17 @@ int main() {
     assert(result.plan->primary.coprocessor->logical_port == 0);
     assert(result.plan->primary.coprocessor->endpoint_id == 1);
     assert(result.plan->primary.coprocessor->endpoint_generation == 8);
+    assert(result.plan->primary.coprocessor->stream_abi == 1);
+    assert(result.plan->primary.coprocessor->mmio_abi == 1);
+    assert(result.plan->primary.coprocessor->runtime_abi == "baremetal");
+    assert(result.plan->primary.coprocessor->firmware_abi ==
+           "fixture-provider-v1");
+    assert(result.plan->primary.coprocessor->image_identity ==
+           coprocessor_image_identity);
+    assert(result.plan->primary.coprocessor->maximum_packet_beats == 64);
+    std::reverse(fleet.coprocessors.begin(), fleet.coprocessors.end());
+    assert(planner.plan(fleet, make_request())
+               .plan->primary.coprocessor->endpoint_id == 1);
   }
 
   {
@@ -361,6 +372,19 @@ int main() {
     ++fleet.coprocessors[0].binding->binding_generation;
     expect_failure(planner.plan(fleet, make_request()),
                    rejection_reason::coprocessor_generation_invalid);
+    fleet.coprocessors[0].binding = binding;
+    fleet.coprocessors[0].binding->status =
+        coprocessor_binding_status::quiesced;
+    fleet.services[0].coprocessor->status =
+        coprocessor_binding_status::quiesced;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
+    fleet.coprocessors[0].binding = binding;
+    fleet.services[0].coprocessor = binding;
+    fleet.coprocessors[0].binding->application_decoupled = true;
+    fleet.services[0].coprocessor->application_decoupled = true;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
   }
 
   {
@@ -371,6 +395,41 @@ int main() {
     fleet.coprocessors[0].stream_abi = 2;
     expect_failure(planner.plan(fleet, make_request()),
                    rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].mmio_abi = 2;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].runtime_abi = "linux";
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].firmware_abi = "other";
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].image_identity[0] = 'f';
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].maximum_packet_beats = 3;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].reachable_slots.clear();
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors.clear();
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors = {make_coprocessor(1)};
+    fleet.coprocessors[0].available = false;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].faulted = true;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_faulted);
     fleet.coprocessors[0] = make_coprocessor(1);
     fleet.coprocessors[0].healthy = false;
     expect_failure(planner.plan(fleet, make_request()),
@@ -418,6 +477,13 @@ int main() {
     assert(same_local_port.accepted());
     assert(same_local_port.plan->primary.slot_id !=
            same_local_port.plan->fallback->slot_id);
+    fleet.coprocessors.resize(1);
+    const auto one_provider = planner.plan(fleet, request);
+    assert(!one_provider.accepted());
+    assert(one_provider.failure.reason ==
+               rejection_reason::fallback_unavailable ||
+           one_provider.failure.reason ==
+               rejection_reason::coprocessor_unavailable);
   }
 
   {

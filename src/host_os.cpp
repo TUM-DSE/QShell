@@ -161,7 +161,8 @@ bool binding_equal(const coprocessor_binding_state &left,
          left.endpoint_generation == right.endpoint_generation &&
          left.binding_generation == right.binding_generation &&
          left.status == right.status && left.service_id == right.service_id &&
-         left.application_decoupled == right.application_decoupled;
+         left.application_decoupled == right.application_decoupled &&
+         left.physical_slot == right.physical_slot;
 }
 
 const coprocessor_provider_state *
@@ -214,7 +215,15 @@ select_coprocessor(const fleet_snapshot &fleet,
                       subject);
       continue;
     }
-    if (!provider->available || !provider->healthy || provider->faulted) {
+    if (!provider->available) {
+      failures.record(rejection_reason::coprocessor_unavailable, subject);
+      continue;
+    }
+    if (provider->faulted) {
+      failures.record(rejection_reason::coprocessor_faulted, subject);
+      continue;
+    }
+    if (!provider->healthy) {
       failures.record(rejection_reason::coprocessor_unhealthy, subject);
       continue;
     }
@@ -880,6 +889,8 @@ const char *to_string(rejection_reason reason) noexcept {
     return "coprocessor_incompatible";
   case rejection_reason::coprocessor_unhealthy:
     return "coprocessor_unhealthy";
+  case rejection_reason::coprocessor_faulted:
+    return "coprocessor_faulted";
   case rejection_reason::coprocessor_occupied:
     return "coprocessor_occupied";
   case rejection_reason::coprocessor_generation_invalid:

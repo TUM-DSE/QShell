@@ -112,6 +112,7 @@ module qshell_control_target #(
     localparam logic [3:0] ROUTE_TRIGGER_FALLBACK = 4'd10;
     localparam logic [3:0] ROUTE_CANCEL_CHANGE = 4'd11;
     localparam logic [3:0] ROUTE_READ_BINDING = 4'd12;
+    localparam logic [3:0] ROUTE_FENCE = 4'd13;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -329,6 +330,10 @@ module qshell_control_target #(
                     end
                     ROUTE_REMOVE: begin
                         response_body_bytes = QSHELL_REMOVE_ROUTE_BYTES;
+                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                    end
+                    ROUTE_FENCE: begin
+                        response_body_bytes = QSHELL_FENCE_ROUTE_BYTES;
                         response_body[0 +: 32] = command_buffer[128 +: 32];
                     end
                     ROUTE_READ: begin
@@ -660,6 +665,16 @@ module qshell_control_target #(
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_READ;
+                            state <= STATE_ROUTE_REQUEST;
+                        end
+                    end
+
+                    16'd59: begin // fence_route
+                        key = command_buffer[128 +: 32];
+                        if (body_bytes != QSHELL_FENCE_ROUTE_BYTES || key == 32'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                        end else begin
+                            route_operation <= ROUTE_FENCE;
                             state <= STATE_ROUTE_REQUEST;
                         end
                     end

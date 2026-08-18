@@ -222,7 +222,9 @@ void host_registry::validate_initial_state() const {
           provider->binding->status != service.coprocessor->status ||
           service.coprocessor->status != coprocessor_binding_status::ready ||
           provider->binding->application_decoupled !=
-              service.coprocessor->application_decoupled) {
+              service.coprocessor->application_decoupled ||
+          provider->binding->physical_slot != service.physical_slot ||
+          service.coprocessor->physical_slot != service.physical_slot) {
         throw registry_error(registry_result::invalid_state,
                              "loaded service coprocessor binding is invalid");
       }
@@ -327,6 +329,7 @@ void host_registry::register_loaded_service(loaded_service_state service) {
     throw registry_error(registry_result::conflict,
                          "loaded service auxiliary binding is inconsistent");
   }
+  std::optional<std::uint16_t> provider_to_bind;
   if (service.coprocessor.has_value()) {
     if (!artifact->auxiliary.coprocessor.has_value()) {
       throw registry_error(registry_result::conflict,
@@ -349,7 +352,7 @@ void host_registry::register_loaded_service(loaded_service_state service) {
           return candidate.endpoint_id == service.coprocessor->endpoint_id;
         });
     if (provider == state_.coprocessors.end() ||
-        !provider->binding.has_value() ||
+        provider->binding.has_value() ||
         std::find(provider->reachable_slots.begin(),
                   provider->reachable_slots.end(),
                   service.slot_id) == provider->reachable_slots.end() ||
@@ -359,18 +362,20 @@ void host_registry::register_loaded_service(loaded_service_state service) {
         provider->firmware_abi != requirement.firmware_abi ||
         provider->image_identity != requirement.image_identity ||
         provider->maximum_packet_beats < requirement.maximum_packet_beats ||
-        service.coprocessor->logical_port != requirement.logical_port ||
-        provider->binding->logical_port != service.coprocessor->logical_port ||
-        provider->binding->endpoint_generation !=
+        !provider->available || !provider->healthy || provider->faulted ||
+        provider->endpoint_generation !=
             service.coprocessor->endpoint_generation ||
-        provider->binding->binding_generation !=
-            service.coprocessor->binding_generation ||
-        provider->binding->service_id != service.service_id ||
+        service.coprocessor->logical_port != requirement.logical_port ||
+        service.coprocessor->binding_generation == 0 ||
+        service.coprocessor->status != coprocessor_binding_status::ready ||
+        service.coprocessor->application_decoupled ||
+        service.coprocessor->physical_slot != service.physical_slot ||
         service.coprocessor->service_id != service.service_id) {
       throw registry_error(
           registry_result::conflict,
           "loaded service coprocessor is not authoritatively bound");
     }
+    provider_to_bind = provider->endpoint_id;
   }
   auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
                            [&](const auto &candidate) {
@@ -395,6 +400,14 @@ void host_registry::register_loaded_service(loaded_service_state service) {
     }
   }
   state_.services.reserve(state_.services.size() + 1);
+  if (provider_to_bind.has_value()) {
+    auto provider =
+        std::find_if(state_.coprocessors.begin(), state_.coprocessors.end(),
+                     [&](const auto &candidate) {
+                       return candidate.endpoint_id == *provider_to_bind;
+                     });
+    provider->binding = service.coprocessor;
+  }
   slot->loaded_service_id = service.service_id;
   state_.services.push_back(std::move(service));
   std::sort(state_.services.begin(), state_.services.end(),
@@ -423,9 +436,12 @@ void host_registry::update_service_state(const std::string &service_id,
   }
   if (new_generation != service.generation &&
       (!service.admitted_routes.empty() ||
-       !service.fallback_reservations.empty())) {
-    throw registry_error(registry_result::conflict,
-                         "generation cannot change while routes are published");
+       !service.fallback_reservations.empty()) &&
+      health != service_health::quarantined &&
+      health != service_health::faulted) {
+    throw registry_error(
+        registry_result::conflict,
+        "only containment may advance a generation with published routes");
   }
   service.health = health;
   service.generation = new_generation;
@@ -456,9 +472,8 @@ void host_registry::remove_loaded_service(const std::string &service_id,
                          "loaded service still has route ownership");
   }
   if (service->coprocessor.has_value()) {
-    throw registry_error(
-        registry_result::conflict,
-        "coprocessor service requires transactional eviction before removal");
+    throw registry_error(registry_result::conflict,
+                         "coprocessor service requires transactional eviction");
   }
   auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
                            [&](const auto &candidate) {
@@ -473,11 +488,60 @@ void host_registry::remove_loaded_service(const std::string &service_id,
   state_.services.erase(service);
 }
 
-admission_reservation host_registry::reserve(const decoder_request &request) {
+void host_registry::complete_service_eviction(
+    const std::string &service_id, std::uint32_t expected_generation,
+    std::uint32_t expected_binding_generation) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (pending_.has_value()) {
     throw registry_error(registry_result::busy,
-                         "another admission is already reserved");
+                         "service cannot evict during admission");
+  }
+  auto service = std::find_if(state_.services.begin(), state_.services.end(),
+                              [&](const auto &candidate) {
+                                return candidate.service_id == service_id;
+                              });
+  if (service == state_.services.end()) {
+    throw registry_error(registry_result::not_found,
+                         "loaded service was not found: " + service_id);
+  }
+  if (service->generation != expected_generation ||
+      !service->coprocessor.has_value() ||
+      service->coprocessor->binding_generation != expected_binding_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "service eviction identity is stale");
+  }
+  if (!service->admitted_routes.empty() ||
+      !service->fallback_reservations.empty()) {
+    throw registry_error(registry_result::conflict,
+                         "loaded service still has route ownership");
+  }
+  auto provider = std::find_if(
+      state_.coprocessors.begin(), state_.coprocessors.end(),
+      [&](const auto &candidate) {
+        return candidate.endpoint_id == service->coprocessor->endpoint_id;
+      });
+  auto slot = std::find_if(state_.slots.begin(), state_.slots.end(),
+                           [&](const auto &candidate) {
+                             return candidate.slot_id == service->slot_id;
+                           });
+  if (provider == state_.coprocessors.end() || !provider->binding.has_value() ||
+      provider->binding->service_id != service->service_id ||
+      provider->binding->binding_generation != expected_binding_generation ||
+      slot == state_.slots.end() || !slot->loaded_service_id.has_value() ||
+      *slot->loaded_service_id != service_id) {
+    throw registry_error(registry_result::invalid_state,
+                         "service eviction ownership is inconsistent");
+  }
+  provider->binding.reset();
+  slot->loaded_service_id.reset();
+  state_.services.erase(service);
+}
+
+admission_reservation host_registry::reserve(const decoder_request &request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value() || maintenance_active_) {
+    throw registry_error(registry_result::busy,
+                         "another lifecycle transaction is active");
   }
   if (recovery_required_) {
     throw registry_error(registry_result::invalid_state,
@@ -488,22 +552,15 @@ admission_reservation host_registry::reserve(const decoder_request &request) {
     throw admission_error(planned.failure);
   }
 
-  std::set<std::uint32_t> occupied;
-  for (const auto &route : routes_) {
-    occupied.insert(route.view.hardware_capability_id);
-  }
-  std::uint32_t hardware_capability_id = 0;
-  for (std::uint32_t candidate = 1;
-       candidate <= state_.shell.maximum_route_capabilities; ++candidate) {
-    if (occupied.count(candidate) == 0) {
-      hardware_capability_id = candidate;
-      break;
-    }
-  }
-  if (hardware_capability_id == 0) {
+  if (routes_.size() >= state_.shell.maximum_route_capabilities) {
     throw registry_error(registry_result::capacity_exhausted,
                          "hardware route-capability table is full");
   }
+  if (next_hardware_capability_id_ == 0) {
+    throw registry_error(registry_result::capacity_exhausted,
+                         "route-capability identifier epoch is exhausted");
+  }
+  const auto hardware_capability_id = next_hardware_capability_id_++;
 
   ++sequence_;
   reservation_handle handle;
@@ -545,6 +602,41 @@ void host_registry::require_recovery() {
 bool host_registry::recovery_required() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return recovery_required_;
+}
+
+void host_registry::begin_maintenance() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value() || maintenance_active_) {
+    throw registry_error(registry_result::busy,
+                         "another lifecycle transaction is active");
+  }
+  maintenance_active_ = true;
+}
+
+void host_registry::end_maintenance() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!maintenance_active_) {
+    throw registry_error(registry_result::invalid_state,
+                         "lifecycle transaction is not active");
+  }
+  maintenance_active_ = false;
+}
+
+void host_registry::reconcile(fleet_snapshot authoritative_state) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value() || maintenance_active_ || !routes_.empty()) {
+    throw registry_error(registry_result::busy,
+                         "registry cannot reconcile active ownership");
+  }
+  auto previous = std::move(state_);
+  state_ = std::move(authoritative_state);
+  try {
+    validate_initial_state();
+  } catch (...) {
+    state_ = std::move(previous);
+    throw;
+  }
+  recovery_required_ = false;
 }
 
 void host_registry::validate_service_for_plan(
@@ -590,6 +682,10 @@ host_registry::commit(const reservation_handle &reservation,
                       std::optional<resident_frame_binding> resident_frame) {
   std::lock_guard<std::mutex> lock(mutex_);
   validate_reservation(reservation);
+  if (recovery_required_) {
+    throw registry_error(registry_result::invalid_state,
+                         "admission cannot publish during recovery");
+  }
   auto &primary = find_service(primary_service_id);
   validate_service_for_plan(primary, pending_->plan.primary);
 
@@ -626,9 +722,17 @@ host_registry::commit(const reservation_handle &reservation,
   auto published_plan = pending_->plan;
   published_plan.primary.service_id = primary.service_id;
   published_plan.primary.service_generation = primary.generation;
+  if (published_plan.primary.coprocessor.has_value()) {
+    published_plan.primary.coprocessor->binding_generation =
+        primary.coprocessor->binding_generation;
+  }
   if (fallback != nullptr) {
     published_plan.fallback->service_id = fallback->service_id;
     published_plan.fallback->service_generation = fallback->generation;
+    if (published_plan.fallback->coprocessor.has_value()) {
+      published_plan.fallback->coprocessor->binding_generation =
+          fallback->coprocessor->binding_generation;
+    }
   }
   route_capability_view view{
       pending_->hardware_capability_id,

@@ -337,6 +337,7 @@
             "-DSCLK_F:STRING=333"
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
+            "-DPCIE_GEN:STRING=5"
           ];
           buildCommands = [
             "make project"
@@ -364,6 +365,117 @@
               > "$out/metadata/result"
           '';
           description = "QShell V80 co-processor static, shell, and application project preflight";
+        };
+
+        qshellV80CoprocessorStaticPackages = providerCoyoteNix.lib.mkCoyoteBoardPackages {
+          inherit pkgs xilinxShareRoot;
+          tools = providerTools;
+          coyoteRoot = providerCoyoteRoot;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellProviderShellHwSource;
+          pnamePrefix = "qshell-v80-coprocessor-static";
+          projectName = "qshell-fpga";
+          boards.v80 = {
+            xilinxVersion = qshellBoards.v80.xilinxVersion;
+            finalPname = "qshell-v80-coprocessor-static-build";
+            cmakeFlags = [
+              "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+              "-DBUILD_APP:STRING=0"
+              "-DBUILD_STATIC:STRING=1"
+              "-DBUILD_SHELL:STRING=0"
+              "-DEN_PR:STRING=0"
+              "-DEN_SHELL_PBLOCK:STRING=0"
+              "-DSCLK_F:STRING=333"
+              "-DEN_V80_R5_PLATFORM:STRING=1"
+              "-DEN_V80_R5_PROVIDER:STRING=1"
+              "-DPCIE_GEN:STRING=5"
+            ];
+          };
+        };
+        qshellV80CoprocessorStaticBuild =
+          qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-build;
+        qshellV80CoprocessorStatic = pkgs.runCommand "qshell-v80-coprocessor-static" { } ''
+          mkdir -p "$out"
+          cp -r ${qshellV80CoprocessorStaticBuild}/. "$out/"
+          chmod -R u+w "$out"
+          test -f "$out/checkpoints/static_routed_locked.dcp"
+          cp "$out/checkpoints/static_routed_locked.dcp" \
+            "$out/checkpoints/static_routed_locked_v80.dcp"
+        '';
+        qshellV80CoprocessorShell = providerCoyoteNix.lib.mkCoyoteShellPackage {
+          inherit pkgs xilinxShareRoot;
+          tools = providerTools;
+          coyoteRoot = providerCoyoteRoot;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellProviderShellHwSource;
+          pname = "qshell-v80-coprocessor-shell";
+          board = "v80";
+          xilinxVersion = qshellBoards.v80.xilinxVersion;
+          staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
+          cmakeFlags = [
+            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DSCLK_F:STRING=333"
+            "-DEN_V80_R5_PROVIDER:STRING=1"
+            "-DEN_V80_R5_PLATFORM:STRING=0"
+            "-DPCIE_GEN:STRING=5"
+          ];
+          provenance = {
+            inherit qshellRevision;
+            service = "qshell-resident";
+            serviceAbi = "2";
+            controlAbi = "qshell-control";
+            controlAbiVersion = "1";
+            recordAbi = "2";
+            seedApplication = "qshell-coprocessor-loopback";
+            provider = "v80-r5-0";
+            coprocessorPorts = "1";
+            slotTopology = {
+              gatewayRegion = 0;
+              endpointBinding = "privileged-dynamic";
+              descriptors = [
+                {
+                  region = 0;
+                  targetBoard = "v80";
+                  slotClass = "proven-single-region-v80";
+                  resourceEnvelope = "existing-routed-floorplan";
+                  streamAbi = "1";
+                  controlAbi = "qshell-control";
+                  coprocessorLogicalPorts = [ 0 ];
+                }
+              ];
+            };
+            providerCoyoteRevision = "a576d424eac3cdd8ec2dec78ef737b016b52d533";
+            providerCoyoteNixRevision = "898a069a95c756b02c2a848b95cd735e1f3a1b63";
+            staticPackage = toString qshellV80CoprocessorStatic;
+          };
+        };
+
+        qshellV80CoprocessorApp = providerCoyoteNix.lib.mkCoyoteAppPackage {
+          inherit pkgs xilinxShareRoot;
+          tools = providerTools;
+          coyoteRoot = providerCoyoteRoot;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellProviderShellHwSource;
+          pname = "qshell-coprocessor-loopback-v80-app";
+          board = "v80";
+          shellPackage = qshellV80CoprocessorShell;
+          cmakeFlags = [
+            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DSCLK_F:STRING=333"
+            "-DN_COPROCESSOR_PORTS:STRING=1"
+            "-DEN_V80_R5_PLATFORM:STRING=0"
+            "-DPCIE_GEN:STRING=5"
+          ];
+          provenance = {
+            inherit qshellRevision;
+            application = "qshell-coprocessor-loopback";
+            service = "qshell-resident";
+            serviceAbi = "2";
+            recordAbi = "2";
+            controlAbi = "qshell-control";
+            coprocessorPorts = "1";
+            provider = "v80-r5-0";
+          };
         };
 
         mkQshellAppPackage =
@@ -1123,11 +1235,16 @@
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
+          assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
+          assert qshellV80CoprocessorApp.coyoteTwoStage.kind == "app";
+          assert qshellV80CoprocessorApp.coyoteTwoStage.shellPackage == qshellV80CoprocessorShell;
           pkgs.runCommand "qshell-two-stage-package-api" { } ''
             mkdir -p "$out"
             cat > "$out/contract" <<'EOF'
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
+            qshell-v80-coprocessor-static -> qshell-v80-coprocessor-shell -> qshell-coprocessor-loopback-v80-app
             EOF
           '';
       in
@@ -1153,6 +1270,9 @@
             qshell-u280-shell = qshellShells.u280;
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
+            qshell-v80-coprocessor-static = qshellV80CoprocessorStatic;
+            qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
+            qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
             inherit (qshellSimulationPackages)

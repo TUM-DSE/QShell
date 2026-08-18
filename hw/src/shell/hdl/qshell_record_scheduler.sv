@@ -18,6 +18,7 @@ module qshell_record_scheduler #(
     input  logic [SERVICE_SLOTS-1:0]                  service_available,
     input  logic [SERVICE_SLOTS-1:0][31:0]            service_generation,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_occupancy,
+    output logic [ROUTE_SLOTS-1:0]                    route_idle,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_high_water_occupancy,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_enqueued_records,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_dequeued_records,
@@ -199,6 +200,18 @@ module qshell_record_scheduler #(
         m_tlast = '0;
         m_tvalid = '0;
         route_occupancy = occupancy;
+        route_idle = '1;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            if (occupancy[route] != 0 ||
+                (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
+                (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
+                route_idle[route] = 1'b0;
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (output_active[service] &&
+                    output_route[service] == ROUTE_INDEX_W'(route))
+                    route_idle[route] = 1'b0;
+            end
+        end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service] && service_available[service] &&

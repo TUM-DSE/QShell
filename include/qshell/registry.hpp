@@ -95,12 +95,18 @@ public:
                             std::uint32_t new_generation);
   void remove_loaded_service(const std::string &service_id,
                              std::uint32_t expected_generation);
+  void complete_service_eviction(const std::string &service_id,
+                                 std::uint32_t expected_generation,
+                                 std::uint32_t expected_binding_generation);
 
   admission_reservation reserve(const decoder_request &request);
   void cancel(const reservation_handle &reservation);
   void abandon(const reservation_handle &reservation);
   void require_recovery();
   bool recovery_required() const;
+  void begin_maintenance();
+  void end_maintenance();
+  void reconcile(fleet_snapshot authoritative_state);
   capability_handle
   commit(const reservation_handle &reservation,
          const std::string &primary_service_id,
@@ -140,9 +146,11 @@ private:
   std::uint64_t secret_ = 0;
   std::uint64_t registry_tag_ = 0;
   std::uint64_t sequence_ = 0;
+  std::uint32_t next_hardware_capability_id_ = 1;
   std::optional<pending_admission> pending_;
   std::vector<route_entry> routes_;
   bool recovery_required_ = false;
+  bool maintenance_active_ = false;
 };
 
 } // namespace qshell::os

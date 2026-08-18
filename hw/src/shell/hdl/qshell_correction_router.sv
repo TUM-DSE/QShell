@@ -42,6 +42,7 @@ module qshell_correction_router #(
     output logic [31:0]       error_capability_id,
     output logic [63:0]       error_observed,
     output logic [63:0]       error_expected,
+    output logic              idle,
     output logic [63:0]       corrections_accepted,
     output logic [63:0]       corrections_rejected,
     output logic [ERROR_CODE_COUNT-1:0][63:0] correction_rejection_reasons,
@@ -73,6 +74,7 @@ module qshell_correction_router #(
         ST_OUTPUT
     } state_t;
     state_t state;
+    assign idle = state == ST_IDLE;
 
     logic [511:0] beat_data[MAX_RECORD_BEATS];
     logic [63:0] beat_keep[MAX_RECORD_BEATS];

@@ -230,7 +230,7 @@ int main() {
     assert(!registry.snapshot().slots[0].loaded_service_id.has_value());
 
     const auto reused = registry.reserve(request());
-    assert(reused.hardware_capability_id == 1);
+    assert(reused.hardware_capability_id == 2);
     registry.cancel(reused.handle);
     expect_registry_error([&] { registry.cancel(reused.handle); },
                           registry_result::not_found);
@@ -296,6 +296,56 @@ int main() {
   }
 
   {
+    auto initial = hybrid_loaded_fleet();
+    initial.services.clear();
+    initial.slots[0].loaded_service_id.reset();
+    initial.coprocessors[0].binding.reset();
+    host_registry registry(initial, 0x1700);
+    const auto reservation = registry.reserve(request());
+    auto service = loaded(reservation.plan.primary, "hybrid-new", 7);
+    const auto &selection = *reservation.plan.primary.coprocessor;
+    service.coprocessor = coprocessor_binding_state{
+        selection.logical_port,
+        selection.endpoint_id,
+        selection.endpoint_generation,
+        9,
+        coprocessor_binding_status::ready,
+        service.service_id,
+        false,
+        true,
+        true,
+        true,
+        service.physical_slot,
+    };
+    registry.register_loaded_service(service);
+    assert(registry.snapshot().coprocessors[0].binding->service_id ==
+           service.service_id);
+    const auto handle =
+        registry.commit(reservation.handle, service.service_id, std::nullopt);
+    assert(
+        registry.lookup(handle).plan.primary.coprocessor->binding_generation ==
+        9);
+    expect_registry_error(
+        [&] {
+          registry.complete_service_eviction(service.service_id,
+                                             service.generation, 9);
+        },
+        registry_result::conflict);
+    registry.release(handle);
+    assert(registry.snapshot().services[0].coprocessor.has_value());
+    expect_registry_error(
+        [&] {
+          registry.complete_service_eviction(service.service_id,
+                                             service.generation, 8);
+        },
+        registry_result::stale_generation);
+    registry.complete_service_eviction(service.service_id, service.generation,
+                                       9);
+    assert(!registry.snapshot().coprocessors[0].binding.has_value());
+    assert(registry.snapshot().services.empty());
+  }
+
+  {
     host_registry registry(hybrid_loaded_fleet(), 0x1800);
     const auto reservation = registry.reserve(request());
     assert(reservation.plan.primary.kind == candidate_kind::loaded_dedicated);
@@ -311,6 +361,10 @@ int main() {
     auto invalid = hybrid_loaded_fleet();
     invalid.coprocessors[0].endpoint_generation = 0;
     expect_registry_error([&] { host_registry registry(invalid, 0x1810); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors.push_back(invalid.coprocessors[0]);
+    expect_registry_error([&] { host_registry registry(invalid, 0x1815); },
                           registry_result::invalid_state);
     invalid = hybrid_loaded_fleet();
     invalid.coprocessors[0].mmio_abi = 2;
@@ -332,6 +386,18 @@ int main() {
     invalid.services[0].coprocessor->service_id = "other-service";
     expect_registry_error([&] { host_registry registry(invalid, 0x1860); },
                           registry_result::invalid_state);
+  }
+
+  {
+    host_registry registry(fleet(), 0x1900);
+    registry.begin_maintenance();
+    expect_registry_error([&] { (void)registry.reserve(request()); },
+                          registry_result::busy);
+    registry.end_maintenance();
+    registry.require_recovery();
+    auto authoritative = registry.snapshot();
+    registry.reconcile(authoritative);
+    assert(!registry.recovery_required());
   }
 
   {

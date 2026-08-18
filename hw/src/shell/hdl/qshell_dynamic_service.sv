@@ -29,6 +29,8 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0][31:0] service_scheduler_max_record_beats;
     logic [N_REGIONS-1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
+    logic service_directory_nonempty;
+    logic service_zero_usable;
     logic [31:0] reset_generation;
     logic [63:0] telemetry_cycle;
 
@@ -45,6 +47,7 @@ module qshell_dynamic_service (
     logic [31:0] dispatcher_service_generation;
     logic [31:0] dispatcher_route_slot;
     logic [3:0][31:0] scheduler_route_occupancy;
+    logic [3:0] scheduler_route_idle;
     logic [3:0][31:0] scheduler_route_high_water_occupancy;
     logic [3:0][63:0] scheduler_route_enqueued_records;
     logic [3:0][63:0] scheduler_route_dequeued_records;
@@ -105,6 +108,7 @@ module qshell_dynamic_service (
     logic [63:0] threshold_crossings;
     logic [6:0][63:0] route_change_reason_commits;
     logic correction_error_valid;
+    logic correction_router_idle;
     logic [15:0] correction_error_code;
     logic [31:0] correction_error_capability;
     logic [63:0] correction_error_observed;
@@ -133,6 +137,7 @@ module qshell_dynamic_service (
     logic [63:0] frame_committed_records;
     logic [63:0] frame_rejected_records;
     logic frame_idle;
+    logic frame_release_permitted;
     logic correction_input_valid;
     logic [511:0] correction_input_data;
     logic [63:0] correction_input_keep;
@@ -262,6 +267,11 @@ module qshell_dynamic_service (
         .aresetn(aresetn)
     );
 
+    assign service_directory_nonempty = |service_state_valid;
+    assign service_zero_usable = !service_directory_nonempty ||
+                                 (service_state_valid[0] &&
+                                  service_available[0] &&
+                                  !service_quarantined[0] && !quiesced);
     assign configuration_safe = correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
                                  !s_axis_host_in[0].tvalid &&
@@ -286,6 +296,10 @@ module qshell_dynamic_service (
         .service_scheduler_max_records(service_scheduler_max_records),
         .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
         .route_occupancy(scheduler_route_occupancy),
+        .scheduler_route_idle(scheduler_route_idle),
+        .retirement_safe(correction_router_idle && frame_idle),
+        .release_context_id(frame_config.context_id),
+        .release_context_permitted(frame_release_permitted),
         .scheduler_route_enabled(scheduler_route_enabled),
         .scheduler_route_queue_limit(scheduler_route_queue_limit),
         .telemetry_route_capability_id(telemetry_route_capability_id),
@@ -366,6 +380,7 @@ module qshell_dynamic_service (
         .service_available(service_available & {N_REGIONS{!quiesced}}),
         .service_generation(service_generation),
         .route_occupancy(scheduler_route_occupancy),
+        .route_idle(scheduler_route_idle),
         .route_high_water_occupancy(scheduler_route_high_water_occupancy),
         .route_enqueued_records(scheduler_route_enqueued_records),
         .route_dequeued_records(scheduler_route_dequeued_records),
@@ -413,7 +428,7 @@ module qshell_dynamic_service (
                 host_in_m_valid[slot] = scheduler_m_valid[slot];
                 scheduler_m_ready[slot] = host_in_m_ready[slot];
             end
-        end else begin
+        end else if (service_zero_usable) begin
             host_in_s_ready[0] = host_in_m_ready[0];
             host_in_m_data[0] = host_in_s_data[0];
             host_in_m_keep[0] = host_in_s_keep[0];
@@ -466,6 +481,7 @@ module qshell_dynamic_service (
         .error_capability_id(correction_error_capability),
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
+        .idle(correction_router_idle),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
         .correction_rejection_reasons(correction_rejection_reasons),
@@ -490,7 +506,7 @@ module qshell_dynamic_service (
         .aresetn(aresetn),
         .flush(scheduler_flush),
         .frame_config(frame_config),
-        .release_permitted(!route_config.table_nonempty && frame_idle),
+        .release_permitted(frame_release_permitted && frame_idle),
         .s_tdata(correction_m_data),
         .s_tkeep(correction_m_keep),
         .s_tlast(correction_m_last),
@@ -558,7 +574,7 @@ module qshell_dynamic_service (
             host_out_m_keep[0] = frame_m_keep;
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
-        end else begin
+        end else if (service_zero_usable) begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = host_out_s_data[0];
             host_out_m_keep[0] = host_out_s_keep[0];

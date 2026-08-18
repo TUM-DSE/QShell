@@ -375,10 +375,7 @@ void admission_executor::evict(const std::string &service_id) {
   plan.service_generation = service.generation;
 
   std::vector<std::string> failures;
-  const auto step = [&](const std::string &operation, auto action) {
-    if (!failures.empty()) {
-      return false;
-    }
+  const auto attempt = [&](const std::string &operation, auto action) {
     try {
       action();
       return true;
@@ -387,34 +384,66 @@ void admission_executor::evict(const std::string &service_id) {
       return false;
     }
   };
+  const auto step = [&](const std::string &operation, auto action) {
+    if (!failures.empty()) {
+      return false;
+    }
+    return attempt(operation, action);
+  };
 
   const auto prior_generation = service.generation;
-  if (step("quarantine service hardware",
-           [&] { service = driver_.quarantine_service(service); })) {
-    step("quarantine service registry", [&] {
-      registry_.update_service_state(service.service_id, prior_generation,
-                                     service_health::quarantined,
-                                     service.generation);
+  const bool had_coprocessor = service.coprocessor.has_value();
+  std::uint32_t binding_generation = 0;
+  bool coprocessor_contained = !had_coprocessor;
+  if (had_coprocessor) {
+    binding_generation = service.coprocessor->binding_generation;
+    coprocessor_contained = attempt("quiesce service co-processor", [&] {
+      service.coprocessor = driver_.quiesce_coprocessor(service);
+    });
+    if (!coprocessor_contained) {
+      coprocessor_contained = attempt("contain service co-processor", [&] {
+        service.coprocessor = driver_.contain_coprocessor(service);
+      });
+    }
+  }
+  const bool service_quarantined = attempt("quarantine service hardware", [&] {
+    service = driver_.quarantine_service(service);
+  });
+  bool registry_contained = false;
+  if (service_quarantined && coprocessor_contained) {
+    registry_contained = attempt("quarantine service registry", [&] {
+      if (!had_coprocessor) {
+        registry_.update_service_state(service.service_id, prior_generation,
+                                       service_health::quarantined,
+                                       service.generation);
+      } else if (service.coprocessor->status ==
+                 coprocessor_binding_status::unbound) {
+        registry_.update_detached_service(
+            service.service_id, prior_generation, service_health::quarantined,
+            service.generation, binding_generation);
+        service.coprocessor.reset();
+      } else {
+        registry_.update_contained_service(
+            service.service_id, prior_generation, service_health::quarantined,
+            service.generation, *service.coprocessor);
+      }
     });
   }
-  if (service.coprocessor.has_value()) {
-    step("quiesce service co-processor",
-         [&] { service.coprocessor = driver_.quiesce_coprocessor(service); });
-    if (service.coprocessor->status != coprocessor_binding_status::unbound) {
-      step("unbind service co-processor",
-           [&] { driver_.unbind_coprocessor(service); });
+  if (had_coprocessor && registry_contained &&
+      service.coprocessor.has_value()) {
+    if (step("unbind service co-processor",
+             [&] { driver_.unbind_coprocessor(service); })) {
+      step("detach service co-processor registry entry", [&] {
+        registry_.detach_coprocessor(service.service_id, service.generation,
+                                     binding_generation);
+        service.coprocessor.reset();
+      });
     }
   }
   step("stop service", [&] { driver_.stop_service(service); });
   step("unload service image", [&] { driver_.unload_image(plan); });
   step("remove service registry entry", [&] {
-    if (service.coprocessor.has_value()) {
-      registry_.complete_service_eviction(
-          service.service_id, service.generation,
-          service.coprocessor->binding_generation);
-    } else {
-      registry_.remove_loaded_service(service.service_id, service.generation);
-    }
+    registry_.remove_loaded_service(service.service_id, service.generation);
   });
 
   if (!failures.empty()) {
@@ -490,15 +519,57 @@ void admission_executor::release(const capability_handle &handle) {
     cleanup("quiesce QShell routing", [&] { driver_.quiesce_routing(); });
     const auto quarantine = [&](const loaded_service_state &service,
                                 const std::string &name) {
+      std::optional<coprocessor_binding_state> contained_coprocessor;
+      bool coprocessor_contained = !service.coprocessor.has_value();
+      if (service.coprocessor.has_value()) {
+        coprocessor_contained =
+            cleanup("quiesce " + name + " co-processor", [&] {
+              contained_coprocessor = driver_.quiesce_coprocessor(service);
+            });
+        if (!coprocessor_contained) {
+          coprocessor_contained =
+              cleanup("contain " + name + " co-processor", [&] {
+                contained_coprocessor = driver_.contain_coprocessor(service);
+              });
+        }
+        if (coprocessor_contained &&
+            contained_coprocessor->status !=
+                coprocessor_binding_status::quiesced &&
+            contained_coprocessor->status !=
+                coprocessor_binding_status::faulted &&
+            contained_coprocessor->status !=
+                coprocessor_binding_status::unbound) {
+          failures.push_back(name +
+                             " co-processor containment state is invalid");
+          coprocessor_contained = false;
+        }
+      }
       std::optional<loaded_service_state> authoritative;
       if (cleanup("quarantine " + name + " hardware", [&] {
             authoritative = driver_.quarantine_service(service);
           })) {
-        cleanup("quarantine " + name + " registry entry", [&] {
-          registry_.update_service_state(service.service_id, service.generation,
-                                         service_health::quarantined,
-                                         authoritative->generation);
-        });
+        if (service.coprocessor.has_value() && coprocessor_contained) {
+          cleanup("contain " + name + " registry entry", [&] {
+            if (contained_coprocessor->status ==
+                coprocessor_binding_status::unbound) {
+              registry_.update_detached_service(
+                  service.service_id, service.generation,
+                  service_health::quarantined, authoritative->generation,
+                  service.coprocessor->binding_generation);
+            } else {
+              registry_.update_contained_service(
+                  service.service_id, service.generation,
+                  service_health::quarantined, authoritative->generation,
+                  *contained_coprocessor);
+            }
+          });
+        } else if (!service.coprocessor.has_value()) {
+          cleanup("quarantine " + name + " registry entry", [&] {
+            registry_.update_service_state(
+                service.service_id, service.generation,
+                service_health::quarantined, authoritative->generation);
+          });
+        }
       }
     };
     if (fallback.has_value()) {

@@ -93,6 +93,19 @@ public:
                             std::uint32_t expected_generation,
                             service_health health,
                             std::uint32_t new_generation);
+  void update_contained_service(const std::string &service_id,
+                                std::uint32_t expected_generation,
+                                service_health health,
+                                std::uint32_t new_generation,
+                                coprocessor_binding_state binding);
+  void detach_coprocessor(const std::string &service_id,
+                          std::uint32_t expected_generation,
+                          std::uint32_t expected_binding_generation);
+  void update_detached_service(const std::string &service_id,
+                               std::uint32_t expected_generation,
+                               service_health health,
+                               std::uint32_t new_generation,
+                               std::uint32_t expected_binding_generation);
   void remove_loaded_service(const std::string &service_id,
                              std::uint32_t expected_generation);
   void complete_service_eviction(const std::string &service_id,

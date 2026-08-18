@@ -346,6 +346,40 @@ int main() {
   }
 
   {
+    host_registry registry(hybrid_loaded_fleet(), 0x1780);
+    auto binding = *registry.snapshot().services[0].coprocessor;
+    binding.status = coprocessor_binding_status::quiesced;
+    binding.streams_idle = true;
+    binding.mmio_idle = true;
+    binding.provider_idle = true;
+    registry.update_contained_service("hybrid-service", 7,
+                                      service_health::quarantined, 8, binding);
+    auto contained = registry.snapshot();
+    assert(contained.services[0].generation == 8);
+    assert(contained.services[0].health == service_health::quarantined);
+    assert(contained.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    registry.detach_coprocessor("hybrid-service", 8, 5);
+    auto detached = registry.snapshot();
+    assert(!detached.services[0].coprocessor.has_value());
+    assert(!detached.coprocessors[0].binding.has_value());
+    host_registry reconstructed(detached, 0x1781);
+    reconstructed.remove_loaded_service("hybrid-service", 8);
+    assert(reconstructed.snapshot().services.empty());
+  }
+
+  {
+    host_registry registry(hybrid_loaded_fleet(), 0x1790);
+    registry.update_detached_service("hybrid-service", 7,
+                                     service_health::quarantined, 8, 5);
+    const auto state = registry.snapshot();
+    assert(state.services[0].generation == 8);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(!state.services[0].coprocessor.has_value());
+    assert(!state.coprocessors[0].binding.has_value());
+  }
+
+  {
     host_registry registry(hybrid_loaded_fleet(), 0x1800);
     const auto reservation = registry.reserve(request());
     assert(reservation.plan.primary.kind == candidate_kind::loaded_dedicated);

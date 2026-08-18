@@ -16,6 +16,23 @@ bool scheduler_equal(const scheduler_policy_state &left,
          left.service_interval_cycles == right.service_interval_cycles;
 }
 
+bool coprocessor_binding_contained(const coprocessor_binding_state &binding) {
+  if (binding.status == coprocessor_binding_status::quiesced) {
+    return !binding.application_decoupled && binding.streams_idle &&
+           binding.mmio_idle && binding.provider_idle;
+  }
+  if (binding.status == coprocessor_binding_status::faulted) {
+    return binding.application_decoupled && binding.streams_idle &&
+           binding.mmio_idle && binding.provider_idle;
+  }
+  return false;
+}
+
+bool coprocessor_binding_usable(const coprocessor_binding_state &binding) {
+  return binding.status == coprocessor_binding_status::ready &&
+         !binding.application_decoupled;
+}
+
 bool coprocessor_plan_matches(const loaded_service_state &service,
                               const service_plan &plan) {
   if (!plan.coprocessor.has_value()) {
@@ -32,8 +49,7 @@ bool coprocessor_plan_matches(const loaded_service_state &service,
          binding.binding_generation != 0 &&
          (selection.binding_generation == 0 ||
           binding.binding_generation == selection.binding_generation) &&
-         binding.status == coprocessor_binding_status::ready &&
-         !binding.application_decoupled &&
+         coprocessor_binding_usable(binding) &&
          binding.service_id == service.service_id;
 }
 
@@ -111,8 +127,8 @@ void host_registry::validate_initial_state() const {
              provider.endpoint_generation ||
          provider.binding->binding_generation == 0 ||
          provider.binding->service_id.empty() ||
-         provider.binding->status != coprocessor_binding_status::ready ||
-         provider.binding->application_decoupled)) {
+         (!coprocessor_binding_usable(*provider.binding) &&
+          !coprocessor_binding_contained(*provider.binding)))) {
       throw registry_error(registry_result::invalid_state,
                            "coprocessor provider binding is invalid");
     }
@@ -165,7 +181,12 @@ void host_registry::validate_initial_state() const {
     }
     const bool requires_coprocessor =
         artifact->auxiliary.kind == auxiliary_kind::coprocessor;
-    if (requires_coprocessor != service.coprocessor.has_value()) {
+    const bool contained_without_provider =
+        requires_coprocessor && !service.coprocessor.has_value() &&
+        (service.health == service_health::quarantined ||
+         service.health == service_health::faulted);
+    if (requires_coprocessor != service.coprocessor.has_value() &&
+        !contained_without_provider) {
       throw registry_error(registry_result::invalid_state,
                            "loaded service auxiliary binding is inconsistent");
     }
@@ -220,7 +241,10 @@ void host_registry::validate_initial_state() const {
           provider->binding->service_id != service.service_id ||
           service.coprocessor->service_id != service.service_id ||
           provider->binding->status != service.coprocessor->status ||
-          service.coprocessor->status != coprocessor_binding_status::ready ||
+          ((service.health == service_health::healthy &&
+            !coprocessor_binding_usable(*service.coprocessor)) ||
+           (service.health != service_health::healthy &&
+            !coprocessor_binding_contained(*service.coprocessor))) ||
           provider->binding->application_decoupled !=
               service.coprocessor->application_decoupled ||
           provider->binding->physical_slot != service.physical_slot ||
@@ -443,6 +467,131 @@ void host_registry::update_service_state(const std::string &service_id,
         registry_result::conflict,
         "only containment may advance a generation with published routes");
   }
+  service.health = health;
+  service.generation = new_generation;
+}
+
+void host_registry::update_contained_service(
+    const std::string &service_id, std::uint32_t expected_generation,
+    service_health health, std::uint32_t new_generation,
+    coprocessor_binding_state binding) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "service containment cannot change during admission");
+  }
+  auto &service = find_service(service_id);
+  if (service.generation != expected_generation ||
+      !service.coprocessor.has_value() ||
+      service.coprocessor->binding_generation != binding.binding_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "contained service identity is stale");
+  }
+  if (health != service_health::quarantined &&
+      health != service_health::faulted) {
+    throw registry_error(registry_result::invalid_state,
+                         "contained service health is invalid");
+  }
+  if (new_generation == 0 || new_generation < expected_generation ||
+      binding.logical_port != service.coprocessor->logical_port ||
+      binding.physical_slot != service.physical_slot ||
+      binding.endpoint_id != service.coprocessor->endpoint_id ||
+      binding.endpoint_generation != service.coprocessor->endpoint_generation ||
+      binding.service_id != service.service_id ||
+      !coprocessor_binding_contained(binding)) {
+    throw registry_error(registry_result::invalid_state,
+                         "contained co-processor binding is invalid");
+  }
+  auto provider =
+      std::find_if(state_.coprocessors.begin(), state_.coprocessors.end(),
+                   [&](const auto &candidate) {
+                     return candidate.endpoint_id == binding.endpoint_id;
+                   });
+  if (provider == state_.coprocessors.end() || !provider->binding.has_value() ||
+      provider->binding->binding_generation != binding.binding_generation ||
+      provider->binding->service_id != service.service_id) {
+    throw registry_error(registry_result::stale_generation,
+                         "contained provider ownership is stale");
+  }
+  service.health = health;
+  service.generation = new_generation;
+  service.coprocessor = binding;
+  provider->binding = std::move(binding);
+}
+
+void host_registry::detach_coprocessor(
+    const std::string &service_id, std::uint32_t expected_generation,
+    std::uint32_t expected_binding_generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "co-processor cannot detach during admission");
+  }
+  auto &service = find_service(service_id);
+  if (service.generation != expected_generation ||
+      !service.coprocessor.has_value() ||
+      service.coprocessor->binding_generation != expected_binding_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "co-processor detach identity is stale");
+  }
+  if ((!service.admitted_routes.empty() ||
+       !service.fallback_reservations.empty()) ||
+      (service.health != service_health::quarantined &&
+       service.health != service_health::faulted) ||
+      !coprocessor_binding_contained(*service.coprocessor)) {
+    throw registry_error(registry_result::conflict,
+                         "co-processor detach prerequisites are not met");
+  }
+  auto provider = std::find_if(
+      state_.coprocessors.begin(), state_.coprocessors.end(),
+      [&](const auto &candidate) {
+        return candidate.endpoint_id == service.coprocessor->endpoint_id;
+      });
+  if (provider == state_.coprocessors.end() || !provider->binding.has_value() ||
+      provider->binding->binding_generation != expected_binding_generation ||
+      provider->binding->service_id != service.service_id) {
+    throw registry_error(registry_result::stale_generation,
+                         "co-processor provider detach identity is stale");
+  }
+  provider->binding.reset();
+  service.coprocessor.reset();
+}
+
+void host_registry::update_detached_service(
+    const std::string &service_id, std::uint32_t expected_generation,
+    service_health health, std::uint32_t new_generation,
+    std::uint32_t expected_binding_generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "service detachment cannot change during admission");
+  }
+  auto &service = find_service(service_id);
+  if (service.generation != expected_generation ||
+      !service.coprocessor.has_value() ||
+      service.coprocessor->binding_generation != expected_binding_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "detached service identity is stale");
+  }
+  if ((health != service_health::quarantined &&
+       health != service_health::faulted) ||
+      new_generation == 0 || new_generation < expected_generation) {
+    throw registry_error(registry_result::invalid_state,
+                         "detached service state is invalid");
+  }
+  auto provider = std::find_if(
+      state_.coprocessors.begin(), state_.coprocessors.end(),
+      [&](const auto &candidate) {
+        return candidate.endpoint_id == service.coprocessor->endpoint_id;
+      });
+  if (provider == state_.coprocessors.end() || !provider->binding.has_value() ||
+      provider->binding->binding_generation != expected_binding_generation ||
+      provider->binding->service_id != service.service_id) {
+    throw registry_error(registry_result::stale_generation,
+                         "detached provider ownership is stale");
+  }
+  provider->binding.reset();
+  service.coprocessor.reset();
   service.health = health;
   service.generation = new_generation;
 }

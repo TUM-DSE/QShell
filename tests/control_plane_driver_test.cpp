@@ -192,6 +192,9 @@ public:
   coprocessor_binding_state binding;
   std::vector<std::string> operations;
   std::string fail_operation;
+  std::size_t fail_occurrence = 1;
+  std::string fail_after_operation;
+  std::map<std::string, std::size_t> operation_counts;
   std::size_t quiesce_polls = 1;
 
   fake_coprocessors() {
@@ -243,6 +246,7 @@ public:
     ++binding.binding_generation;
     binding.status = coprocessor_binding_status::ready;
     binding.application_decoupled = false;
+    post_operation("bind");
   }
 
   void quiesce(const coprocessor_port_key &,
@@ -250,6 +254,7 @@ public:
     operation("quiesce");
     assert(expected_binding_generation == binding.binding_generation);
     binding.status = coprocessor_binding_status::quiescing;
+    post_operation("quiesce");
   }
 
   void unbind(const coprocessor_port_key &,
@@ -262,6 +267,7 @@ public:
     binding.streams_idle = true;
     binding.mmio_idle = true;
     binding.provider_idle = true;
+    post_operation("unbind");
   }
 
   void recover(const coprocessor_port_key &,
@@ -274,13 +280,42 @@ public:
     binding.streams_idle = true;
     binding.mmio_idle = true;
     binding.provider_idle = true;
+    post_operation("recover");
+  }
+
+  coprocessor_binding_state
+  contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+          std::uint32_t expected_endpoint_generation) override {
+    operation("contain");
+    binding.physical_slot = port.physical_slot;
+    if (binding.status != coprocessor_binding_status::unbound &&
+        (binding.endpoint_id != expected_endpoint_id ||
+         binding.endpoint_generation != expected_endpoint_generation)) {
+      throw std::runtime_error("unexpected co-processor owns logical port");
+    }
+    binding.endpoint_id = 0;
+    binding.endpoint_generation = 0;
+    binding.status = coprocessor_binding_status::unbound;
+    binding.application_decoupled = false;
+    binding.streams_idle = true;
+    binding.mmio_idle = true;
+    binding.provider_idle = true;
+    post_operation("contain");
+    return binding;
   }
 
 private:
   void operation(const std::string &name) {
     operations.push_back(name);
-    if (name == fail_operation) {
+    const auto occurrence = ++operation_counts[name];
+    if (name == fail_operation && occurrence == fail_occurrence) {
       throw std::runtime_error("injected " + name);
+    }
+  }
+
+  void post_operation(const std::string &name) {
+    if (name == fail_after_operation) {
+      throw std::runtime_error("injected post-effect " + name);
     }
   }
 };
@@ -394,6 +429,18 @@ service_plan hybrid_plan() {
       0,
   };
   return plan;
+}
+
+loaded_service_state hybrid_service(const service_plan &plan) {
+  loaded_service_state service;
+  service.service_id = "hybrid-service";
+  service.artifact_id = plan.artifact_id;
+  service.slot_id = plan.slot_id;
+  service.physical_slot = plan.physical_slot;
+  service.endpoint_id = plan.endpoint_id;
+  service.generation = 3;
+  service.health = service_health::healthy;
+  return service;
 }
 
 decoder_request request() {
@@ -568,6 +615,187 @@ int main() {
   }
 
   {
+    for (const auto &operation :
+         {std::string("read_provider"), std::string("read_binding")}) {
+      fake_control control;
+      fake_images images;
+      fake_contexts contexts;
+      fake_coprocessors coprocessors;
+      coprocessors.fail_operation = operation;
+      control_plane_driver driver(control, images, contexts, coprocessors);
+      const auto plan = hybrid_plan();
+      const auto service = hybrid_service(plan);
+      bool rejected = false;
+      try {
+        (void)driver.bind_coprocessor(plan, service);
+      } catch (const std::runtime_error &) {
+        rejected = true;
+      }
+      assert(rejected);
+      assert(coprocessors.binding.status ==
+             coprocessor_binding_status::unbound);
+    }
+  }
+
+  {
+    const std::vector<std::pair<std::string, std::size_t>> failures = {
+        {"bind", 1}, {"read_binding", 2}, {"read_provider", 2}};
+    for (const auto &[operation, occurrence] : failures) {
+      fake_control control;
+      fake_images images;
+      fake_contexts contexts;
+      fake_coprocessors coprocessors;
+      coprocessors.fail_operation = operation;
+      coprocessors.fail_occurrence = occurrence;
+      control_plane_driver driver(control, images, contexts, coprocessors);
+      const auto plan = hybrid_plan();
+      const auto service = hybrid_service(plan);
+      bool contained = false;
+      try {
+        (void)driver.bind_coprocessor(plan, service);
+      } catch (const coprocessor_lifecycle_error &error) {
+        contained = !error.binding_may_remain();
+      }
+      assert(contained);
+      assert(coprocessors.binding.status ==
+             coprocessor_binding_status::unbound);
+      assert(std::find(coprocessors.operations.begin(),
+                       coprocessors.operations.end(),
+                       "contain") != coprocessors.operations.end());
+    }
+  }
+
+  {
+    fake_control control;
+    fake_images images;
+    fake_contexts contexts;
+    fake_coprocessors coprocessors;
+    coprocessors.fail_after_operation = "bind";
+    control_plane_driver driver(control, images, contexts, coprocessors);
+    const auto plan = hybrid_plan();
+    const auto service = hybrid_service(plan);
+    bool contained = false;
+    try {
+      (void)driver.bind_coprocessor(plan, service);
+    } catch (const coprocessor_lifecycle_error &error) {
+      contained = !error.binding_may_remain();
+    }
+    assert(contained);
+    assert(coprocessors.binding.status == coprocessor_binding_status::unbound);
+  }
+
+  {
+    fake_control control;
+    fake_images images;
+    fake_contexts contexts;
+    fake_coprocessors coprocessors;
+    coprocessors.fail_operation = "read_provider";
+    coprocessors.fail_occurrence = 2;
+    coprocessors.fail_after_operation = "contain";
+    control_plane_driver driver(control, images, contexts, coprocessors);
+    const auto plan = hybrid_plan();
+    const auto service = hybrid_service(plan);
+    bool contained = false;
+    try {
+      (void)driver.bind_coprocessor(plan, service);
+    } catch (const coprocessor_lifecycle_error &error) {
+      contained = !error.binding_may_remain();
+    }
+    assert(contained);
+    assert(coprocessors.binding.status == coprocessor_binding_status::unbound);
+  }
+
+  {
+    fake_control control;
+    fake_images images;
+    fake_contexts contexts;
+    fake_coprocessors coprocessors;
+    coprocessors.fail_after_operation = "bind";
+    coprocessors.fail_operation = "contain";
+    control_plane_driver driver(control, images, contexts, coprocessors);
+    const auto plan = hybrid_plan();
+    const auto service = hybrid_service(plan);
+    bool uncertain = false;
+    try {
+      (void)driver.bind_coprocessor(plan, service);
+    } catch (const coprocessor_lifecycle_error &error) {
+      uncertain = error.binding_may_remain();
+    }
+    assert(uncertain);
+    assert(coprocessors.binding.status == coprocessor_binding_status::ready);
+  }
+
+  {
+    for (const auto &operation :
+         {std::string("quiesce"), std::string("unbind"), std::string("recover"),
+          std::string("contain")}) {
+      fake_control control;
+      fake_images images;
+      fake_contexts contexts;
+      fake_coprocessors coprocessors;
+      control_plane_driver driver(control, images, contexts, coprocessors, 4);
+      const auto plan = hybrid_plan();
+      auto service = hybrid_service(plan);
+      service.coprocessor = driver.bind_coprocessor(plan, service);
+      if (operation == "recover") {
+        coprocessors.binding.status = coprocessor_binding_status::faulted;
+        service.coprocessor->status = coprocessor_binding_status::faulted;
+      }
+      coprocessors.fail_after_operation = operation;
+      if (operation == "quiesce") {
+        const auto contained = driver.quiesce_coprocessor(service);
+        assert(contained.status == coprocessor_binding_status::quiesced);
+      } else if (operation == "unbind") {
+        service.coprocessor = driver.quiesce_coprocessor(service);
+        driver.unbind_coprocessor(service);
+        assert(coprocessors.binding.status ==
+               coprocessor_binding_status::unbound);
+      } else if (operation == "recover") {
+        const auto contained = driver.quiesce_coprocessor(service);
+        assert(contained.status == coprocessor_binding_status::unbound);
+      } else {
+        const auto contained = driver.contain_coprocessor(service);
+        assert(contained.status == coprocessor_binding_status::unbound);
+      }
+    }
+  }
+
+  {
+    for (const auto &operation :
+         {std::string("quiesce"), std::string("unbind"), std::string("recover"),
+          std::string("contain")}) {
+      fake_control control;
+      fake_images images;
+      fake_contexts contexts;
+      fake_coprocessors coprocessors;
+      control_plane_driver driver(control, images, contexts, coprocessors, 2);
+      const auto plan = hybrid_plan();
+      auto service = hybrid_service(plan);
+      service.coprocessor = driver.bind_coprocessor(plan, service);
+      if (operation == "unbind") {
+        service.coprocessor = driver.quiesce_coprocessor(service);
+      } else if (operation == "recover") {
+        coprocessors.binding.status = coprocessor_binding_status::faulted;
+        service.coprocessor->status = coprocessor_binding_status::faulted;
+      }
+      coprocessors.fail_operation = operation;
+      bool rejected = false;
+      try {
+        if (operation == "quiesce" || operation == "recover") {
+          (void)driver.quiesce_coprocessor(service);
+        } else if (operation == "unbind") {
+          driver.unbind_coprocessor(service);
+        } else {
+          (void)driver.contain_coprocessor(service);
+        }
+      } catch (const registry_error &) {
+        rejected = true;
+      }
+      assert(rejected);
+    }
+  }
+
+  {
     fake_control control;
     fake_images images;
     fake_contexts contexts;
@@ -594,6 +822,43 @@ int main() {
     auto service = driver.verify_loaded_service(plan);
     service.coprocessor = driver.verify_coprocessor(plan, service);
     assert(service.coprocessor->binding_generation == 5);
+  }
+
+  {
+    for (const auto &operation :
+         {std::string("read_provider"), std::string("read_binding")}) {
+      fake_control control;
+      fake_images images;
+      fake_contexts contexts;
+      fake_coprocessors coprocessors;
+      auto plan = hybrid_plan();
+      plan.service_id = "hybrid-service";
+      plan.service_generation = 3;
+      plan.coprocessor->binding_generation = 5;
+      auto service = hybrid_service(plan);
+      service.coprocessor =
+          coprocessor_binding_state{0,
+                                    1,
+                                    8,
+                                    5,
+                                    coprocessor_binding_status::ready,
+                                    service.service_id,
+                                    false,
+                                    true,
+                                    true,
+                                    true,
+                                    0};
+      coprocessors.binding = *service.coprocessor;
+      coprocessors.fail_operation = operation;
+      control_plane_driver driver(control, images, contexts, coprocessors);
+      bool rejected = false;
+      try {
+        (void)driver.verify_coprocessor(plan, service);
+      } catch (const std::runtime_error &) {
+        rejected = true;
+      }
+      assert(rejected);
+    }
   }
 
   {

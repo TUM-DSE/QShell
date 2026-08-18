@@ -86,6 +86,12 @@ public:
                       std::uint32_t expected_binding_generation) = 0;
   virtual void recover(const coprocessor_port_key &port,
                        std::uint32_t expected_binding_generation) = 0;
+  // Status-driven containment is used only when bind completion is uncertain.
+  // It must either prove the port canonically unbound or quiesce/abort and
+  // unbind the expected provider without relying on a host-known binding epoch.
+  virtual coprocessor_binding_state
+  contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+          std::uint32_t expected_endpoint_generation) = 0;
 };
 
 class control_client_resident_control final : public resident_control {
@@ -167,6 +173,8 @@ public:
                      const loaded_service_state &service) override;
   coprocessor_binding_state
   quiesce_coprocessor(const loaded_service_state &service) override;
+  coprocessor_binding_state
+  contain_coprocessor(const loaded_service_state &service) override;
   void unbind_coprocessor(const loaded_service_state &service) override;
   void recover_coprocessor(const loaded_service_state &service) override;
 

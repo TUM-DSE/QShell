@@ -562,11 +562,53 @@ control_plane_driver::bind_coprocessor(const service_plan &plan,
     auto result = bound;
     result.service_id = service.service_id;
     return result;
-  } catch (const std::exception &error) {
-    throw coprocessor_lifecycle_error(error.what(), true);
   } catch (...) {
-    throw coprocessor_lifecycle_error(
-        "unknown co-processor bind completion failure", true);
+    std::string failure;
+    try {
+      throw;
+    } catch (const std::exception &error) {
+      failure = error.what();
+    } catch (...) {
+      failure = "unknown co-processor bind completion failure";
+    }
+
+    bool contained = false;
+    std::optional<coprocessor_binding_state> containment;
+    try {
+      containment = coprocessors_->contain(port, selection.endpoint_id,
+                                           selection.endpoint_generation);
+    } catch (const std::exception &error) {
+      failure += "; co-processor containment response failed: ";
+      failure += error.what();
+      try {
+        containment = coprocessors_->read_binding(port);
+      } catch (...) {
+      }
+    } catch (...) {
+      failure += "; unknown co-processor containment response failure";
+      try {
+        containment = coprocessors_->read_binding(port);
+      } catch (...) {
+      }
+    }
+    if (containment.has_value()) {
+      const auto &binding = *containment;
+      const auto maximum_generation = before.binding_generation + 1;
+      contained = maximum_generation != 0 &&
+                  binding.logical_port == port.logical_port &&
+                  binding.physical_slot == port.physical_slot &&
+                  binding.endpoint_id == 0 &&
+                  binding.endpoint_generation == 0 &&
+                  binding.binding_generation >= before.binding_generation &&
+                  binding.binding_generation <= maximum_generation &&
+                  binding.status == coprocessor_binding_status::unbound &&
+                  !binding.application_decoupled && binding.streams_idle &&
+                  binding.mmio_idle && binding.provider_idle;
+    }
+    if (!contained) {
+      failure += "; co-processor containment readback mismatch";
+    }
+    throw coprocessor_lifecycle_error(failure, !contained);
   }
 }
 
@@ -629,7 +671,11 @@ control_plane_driver::quiesce_coprocessor(const loaded_service_state &service) {
     current.service_id = service.service_id;
     return current;
   }
-  coprocessors_->quiesce(port, expected);
+  try {
+    coprocessors_->quiesce(port, expected);
+  } catch (...) {
+    // A lost command response is resolved from authoritative status below.
+  }
   for (std::size_t poll = 0; poll < lifecycle_poll_limit_; ++poll) {
     auto binding = coprocessors_->read_binding(port);
     if (binding.physical_slot != service.physical_slot ||
@@ -663,6 +709,36 @@ control_plane_driver::quiesce_coprocessor(const loaded_service_state &service) {
                        "co-processor did not quiesce within the poll bound");
 }
 
+coprocessor_binding_state
+control_plane_driver::contain_coprocessor(const loaded_service_state &service) {
+  if (coprocessors_ == nullptr || !service.coprocessor.has_value()) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor containment is unavailable");
+  }
+  const auto &expected = *service.coprocessor;
+  const auto port = port_key(service);
+  std::optional<coprocessor_binding_state> observed;
+  try {
+    observed = coprocessors_->contain(port, expected.endpoint_id,
+                                      expected.endpoint_generation);
+  } catch (...) {
+    observed = coprocessors_->read_binding(port);
+  }
+  auto binding = *observed;
+  if (binding.logical_port != expected.logical_port ||
+      binding.physical_slot != service.physical_slot ||
+      binding.endpoint_id != 0 || binding.endpoint_generation != 0 ||
+      binding.binding_generation != expected.binding_generation ||
+      binding.status != coprocessor_binding_status::unbound ||
+      binding.application_decoupled || !binding.streams_idle ||
+      !binding.mmio_idle || !binding.provider_idle) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor containment readback mismatch");
+  }
+  binding.service_id = service.service_id;
+  return binding;
+}
+
 void control_plane_driver::unbind_coprocessor(
     const loaded_service_state &service) {
   if (coprocessors_ == nullptr || !service.coprocessor.has_value()) {
@@ -671,7 +747,11 @@ void control_plane_driver::unbind_coprocessor(
   }
   const auto port = port_key(service);
   const auto expected = service.coprocessor->binding_generation;
-  coprocessors_->unbind(port, expected);
+  try {
+    coprocessors_->unbind(port, expected);
+  } catch (...) {
+    // Resolve a possible post-effect failure through canonical readback.
+  }
   const auto binding = coprocessors_->read_binding(port);
   if (binding.logical_port != service.coprocessor->logical_port ||
       binding.physical_slot != service.physical_slot ||
@@ -692,7 +772,11 @@ void control_plane_driver::recover_coprocessor(
                          "co-processor recovery is unavailable");
   }
   const auto port = port_key(service);
-  coprocessors_->recover(port, service.coprocessor->binding_generation);
+  try {
+    coprocessors_->recover(port, service.coprocessor->binding_generation);
+  } catch (...) {
+    // Resolve a possible post-effect failure through canonical readback.
+  }
   const auto binding = coprocessors_->read_binding(port);
   if (binding.logical_port != service.coprocessor->logical_port ||
       binding.physical_slot != service.physical_slot ||

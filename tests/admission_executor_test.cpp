@@ -125,8 +125,10 @@ class fake_driver final : public qshell_driver {
 public:
   std::string fail_forward;
   std::string fail_rollback;
+  std::set<std::string> fail_rollbacks;
   bool return_unhealthy_service = false;
   bool fail_bind_after_effect = false;
+  bool fail_bind_containment = false;
   std::vector<std::string> operations;
   std::set<std::string> images;
   std::map<std::string, loaded_service_state> services;
@@ -285,7 +287,13 @@ public:
                                   true,
                                   service.physical_slot};
     if (fail_bind_after_effect) {
-      throw coprocessor_lifecycle_error("lost bind response", true);
+      operations.push_back("contain_coprocessor:" + service.slot_id);
+      if (fail_bind_containment) {
+        throw coprocessor_lifecycle_error(
+            "lost bind response; injected containment failure", true);
+      }
+      coprocessor_binding.reset();
+      throw coprocessor_lifecycle_error("lost bind response", false);
     }
     return *coprocessor_binding;
   }
@@ -309,6 +317,20 @@ public:
     result.mmio_idle = true;
     result.provider_idle = true;
     coprocessor_binding = result;
+    return result;
+  }
+
+  coprocessor_binding_state
+  contain_coprocessor(const loaded_service_state &service) override {
+    rollback("contain_coprocessor:" + service.slot_id);
+    auto result = *service.coprocessor;
+    result.endpoint_id = 0;
+    result.endpoint_generation = 0;
+    result.status = coprocessor_binding_status::unbound;
+    result.streams_idle = true;
+    result.mmio_idle = true;
+    result.provider_idle = true;
+    coprocessor_binding.reset();
     return result;
   }
 
@@ -338,7 +360,7 @@ private:
 
   void rollback(const std::string &operation) {
     operations.push_back(operation);
-    if (operation == fail_rollback) {
+    if (operation == fail_rollback || fail_rollbacks.count(operation) != 0) {
       throw std::runtime_error("injected rollback " + operation);
     }
   }
@@ -560,6 +582,23 @@ int main() {
   {
     auto hybrid_request = request();
     hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5780);
+    fake_driver driver;
+    driver.fail_forward = "bind_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(driver.clean());
+    assert_registry_clean(registry);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
     host_registry registry(hybrid_fleet(), 0x5800);
     fake_driver driver;
     admission_executor executor(registry, driver);
@@ -584,6 +623,79 @@ int main() {
   {
     auto hybrid_request = request();
     hybrid_request.fallback.required = false;
+    host_registry first_registry(hybrid_fleet(), 0x5820);
+    fake_driver driver;
+    admission_executor first_executor(first_registry, driver);
+    const auto handle = first_executor.admit(hybrid_request);
+    first_executor.release(handle);
+    host_registry registry(first_registry.snapshot(), 0x5821);
+    driver.fail_forward = "verify_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(!registry.recovery_required());
+    assert(registry.snapshot().services.size() == 1);
+    assert(driver.coprocessor_binding.has_value());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5840);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    driver.fail_rollback = "remove_route";
+    bool rejected = false;
+    try {
+      executor.release(handle);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(state.services[0].coprocessor->status ==
+           coprocessor_binding_status::quiesced);
+    assert(state.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    assert(driver.coprocessor_binding->status ==
+           coprocessor_binding_status::quiesced);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5860);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    driver.fail_rollbacks = {"remove_route", "quiesce_coprocessor:slot-a"};
+    bool rejected = false;
+    try {
+      executor.release(handle);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(!state.services[0].coprocessor.has_value());
+    assert(!state.coprocessors[0].binding.has_value());
+    assert(!driver.coprocessor_binding.has_value());
+    assert(std::find(driver.operations.begin(), driver.operations.end(),
+                     "contain_coprocessor:slot-a") != driver.operations.end());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
     host_registry registry(hybrid_fleet(), 0x5880);
     fake_driver driver;
     admission_executor executor(registry, driver);
@@ -599,7 +711,11 @@ int main() {
     }
     assert(rejected);
     assert(registry.recovery_required());
-    assert(registry.snapshot().services.size() == 1);
+    const auto contained = registry.snapshot();
+    assert(contained.services.size() == 1);
+    assert(contained.services[0].health == service_health::quarantined);
+    assert(!contained.services[0].coprocessor.has_value());
+    assert(!contained.coprocessors[0].binding.has_value());
     assert(driver.images.count("slot-a") == 1);
     assert(std::none_of(driver.operations.begin(), driver.operations.end(),
                         [](const auto &operation) {
@@ -611,9 +727,56 @@ int main() {
   {
     auto hybrid_request = request();
     hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x58c0);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    executor.release(handle);
+    const auto service_id = registry.snapshot().services[0].service_id;
+    driver.fail_rollback = "unbind_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      executor.evict(service_id);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services[0].health == service_health::quarantined);
+    assert(state.services[0].coprocessor->status ==
+           coprocessor_binding_status::quiesced);
+    assert(state.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    assert(driver.coprocessor_binding->status ==
+           coprocessor_binding_status::quiesced);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
     host_registry registry(hybrid_fleet(), 0x5900);
     fake_driver driver;
     driver.fail_bind_after_effect = true;
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(!registry.recovery_required());
+    assert(!driver.coprocessor_binding.has_value());
+    assert(driver.images.empty());
+    assert_registry_clean(registry);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5980);
+    fake_driver driver;
+    driver.fail_bind_after_effect = true;
+    driver.fail_bind_containment = true;
     bool rejected = false;
     try {
       (void)admission_executor(registry, driver).admit(hybrid_request);

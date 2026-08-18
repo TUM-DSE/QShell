@@ -55,6 +55,8 @@ public:
                      const loaded_service_state &service) = 0;
   virtual coprocessor_binding_state
   quiesce_coprocessor(const loaded_service_state &service) = 0;
+  virtual coprocessor_binding_state
+  contain_coprocessor(const loaded_service_state &service) = 0;
   virtual void unbind_coprocessor(const loaded_service_state &service) = 0;
   virtual void recover_coprocessor(const loaded_service_state &service) = 0;
 };

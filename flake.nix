@@ -9,12 +9,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    coyote = {
+      url = "github:taugoust/Coyote/a576d424eac3cdd8ec2dec78ef737b016b52d533";
+      flake = false;
+    };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/7c9e7374052f030229a605136914dc05fd93df98";
+      url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
+      inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
-    coyote.follows = "coyote-nix/coyote";
 
     xdb = {
       url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
@@ -431,7 +435,7 @@
               ];
             };
             providerCoyoteRevision = "a576d424eac3cdd8ec2dec78ef737b016b52d533";
-            providerCoyoteNixRevision = "7c9e7374052f030229a605136914dc05fd93df98";
+            providerCoyoteNixRevision = "20cba063cb31a92fabc31b81391bd9504a97d733";
             staticPackage = toString qshellV80CoprocessorStatic;
           };
         };

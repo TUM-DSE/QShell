@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/a576d424eac3cdd8ec2dec78ef737b016b52d533";
+      url = "github:taugoust/Coyote/a8428c3afb9571e672634228fb1a7e0c1a6e72b0";
       flake = false;
     };
     coyote-nix = {
@@ -434,7 +434,7 @@
                 }
               ];
             };
-            providerCoyoteRevision = "a576d424eac3cdd8ec2dec78ef737b016b52d533";
+            providerCoyoteRevision = "a8428c3afb9571e672634228fb1a7e0c1a6e72b0";
             providerCoyoteNixRevision = "20cba063cb31a92fabc31b81391bd9504a97d733";
             staticPackage = toString qshellV80CoprocessorStatic;
           };
@@ -1221,7 +1221,7 @@
 
         twoStagePackageApiCheck =
           assert toString coyoteRoot == toString coyoteNix.lib.defaultCoyote;
-          assert coyoteNix.lib.defaultCoyoteRevision == "a576d424eac3cdd8ec2dec78ef737b016b52d533";
+          assert coyoteNix.lib.defaultCoyoteRevision == "a8428c3afb9571e672634228fb1a7e0c1a6e72b0";
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";

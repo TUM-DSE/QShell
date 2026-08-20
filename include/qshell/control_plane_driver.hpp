@@ -3,9 +3,13 @@
 #include "qshell/admission_executor.hpp"
 #include "qshell/control.hpp"
 
+#include <coyote/cCoprocessor.hpp>
+
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace qshell::os {
 
@@ -92,6 +96,38 @@ public:
   virtual coprocessor_binding_state
   contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
           std::uint32_t expected_endpoint_generation) = 0;
+};
+
+class coyote_coprocessor_control final : public coprocessor_control {
+public:
+  coyote_coprocessor_control(coyote::cCoprocessorControl &control,
+                             std::vector<std::string> reachable_slots,
+                             std::uint16_t physical_slot = 0,
+                             std::size_t lifecycle_poll_limit = 64)
+      : control_(control), reachable_slots_(std::move(reachable_slots)),
+        physical_slot_(physical_slot),
+        lifecycle_poll_limit_(lifecycle_poll_limit) {}
+
+  coprocessor_provider_state read_provider(std::uint16_t endpoint_id) override;
+  coprocessor_binding_state
+  read_binding(const coprocessor_port_key &port) override;
+  void bind(const coprocessor_port_key &port, std::uint16_t endpoint_id,
+            std::uint32_t expected_endpoint_generation) override;
+  void quiesce(const coprocessor_port_key &port,
+               std::uint32_t expected_binding_generation) override;
+  void unbind(const coprocessor_port_key &port,
+              std::uint32_t expected_binding_generation) override;
+  void recover(const coprocessor_port_key &port,
+               std::uint32_t expected_binding_generation) override;
+  coprocessor_binding_state
+  contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+          std::uint32_t expected_endpoint_generation) override;
+
+private:
+  coyote::cCoprocessorControl &control_;
+  std::vector<std::string> reachable_slots_;
+  std::uint16_t physical_slot_;
+  std::size_t lifecycle_poll_limit_;
 };
 
 class control_client_resident_control final : public resident_control {

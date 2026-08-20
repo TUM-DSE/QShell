@@ -443,6 +443,47 @@ loaded_service_state hybrid_service(const service_plan &plan) {
   return service;
 }
 
+class fake_coyote_control_io final : public coyote::CoprocessorControlIo {
+public:
+  coyote::CoprocessorControlCommand last;
+  coyote::CoprocessorBinding binding;
+
+  coyote::CoprocessorControlResponse
+  transact(const coyote::CoprocessorControlCommand &command) override {
+    last = command;
+    coyote::CoprocessorControlResponse response;
+    if (command.opcode ==
+        coyote::CoprocessorControlCommand::Opcode::get_provider) {
+      coyote::CoprocessorProvider provider;
+      provider.endpoint_id = 1;
+      provider.name = "v80-r5-0";
+      provider.processor_class = "r5";
+      provider.stream_abi = 1;
+      provider.mmio_abi = 1;
+      provider.runtime_abi = "baremetal";
+      provider.firmware_abi = "coyote-r5-provider-mmio-v1";
+      provider.generation = 8;
+      provider.maximum_packet_beats = 4;
+      provider.live_runtime_abi = 1;
+      provider.live_firmware_abi = 1;
+      provider.image_identity =
+          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      response.provider = provider;
+    } else if (command.opcode ==
+               coyote::CoprocessorControlCommand::Opcode::bind) {
+      binding.state = coyote::CoprocessorState::ready;
+      binding.endpoint_id = command.endpoint_id;
+      binding.endpoint_generation = command.endpoint_generation;
+      ++binding.binding_generation;
+      response.binding = binding;
+    } else if (command.opcode ==
+               coyote::CoprocessorControlCommand::Opcode::read_binding) {
+      response.binding = binding;
+    }
+    return response;
+  }
+};
+
 decoder_request request() {
   decoder_request value;
   value.context_id = 0x44;
@@ -470,6 +511,26 @@ decoder_request request() {
 } // namespace
 
 int main() {
+  {
+    fake_coyote_control_io io;
+    coyote::cCoprocessorControl raw(io);
+    coyote_coprocessor_control control(raw, {"slot-a"}, 0, 4);
+    const auto provider = control.read_provider(1);
+    assert(provider.endpoint_id == 1);
+    assert(provider.endpoint_generation == 8);
+    assert(provider.image_identity ==
+           "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    const coprocessor_port_key port{0, 0};
+    const auto unbound = control.read_binding(port);
+    assert(unbound.status == coprocessor_binding_status::unbound);
+    control.bind(port, 1, 8);
+    const auto bound = control.read_binding(port);
+    assert(bound.status == coprocessor_binding_status::ready);
+    assert(bound.endpoint_id == 1);
+    assert(bound.endpoint_generation == 8);
+    assert(bound.binding_generation == 1);
+  }
+
   {
     host_registry registry(fleet(), 0x1234);
     fake_control control;

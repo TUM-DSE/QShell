@@ -81,7 +81,189 @@ coprocessor_port_key port_key(const loaded_service_state &service) {
   return {service.physical_slot, service.coprocessor->logical_port};
 }
 
+coprocessor_binding_status binding_status(coyote::CoprocessorState state) {
+  switch (state) {
+  case coyote::CoprocessorState::unbound:
+    return coprocessor_binding_status::unbound;
+  case coyote::CoprocessorState::ready:
+    return coprocessor_binding_status::ready;
+  case coyote::CoprocessorState::quiescing:
+    return coprocessor_binding_status::quiescing;
+  case coyote::CoprocessorState::quiesced:
+    return coprocessor_binding_status::quiesced;
+  case coyote::CoprocessorState::faulted:
+    return coprocessor_binding_status::faulted;
+  }
+  throw registry_error(registry_result::invalid_state,
+                       "unknown Coyote co-processor state");
+}
+
+void require_coprocessor_result(
+    const coyote::CoprocessorControlResponse &response, const char *operation) {
+  if (response.result == coyote::CoprocessorResult::ok) {
+    return;
+  }
+  registry_result result = registry_result::invalid_state;
+  if (response.result == coyote::CoprocessorResult::stale_generation) {
+    result = registry_result::stale_generation;
+  } else if (response.result == coyote::CoprocessorResult::occupied) {
+    result = registry_result::conflict;
+  } else if (response.result == coyote::CoprocessorResult::not_idle) {
+    result = registry_result::busy;
+  }
+  throw registry_error(
+      result, std::string(operation) + " failed with Coyote result " +
+                  std::to_string(static_cast<unsigned>(response.result)));
+}
+
 } // namespace
+
+coprocessor_provider_state
+coyote_coprocessor_control::read_provider(std::uint16_t endpoint_id) {
+  const auto response = control_.provider(0);
+  require_coprocessor_result(response, "co-processor provider read");
+  if (!response.provider.has_value() ||
+      response.provider->endpoint_id != endpoint_id ||
+      response.provider->live_runtime_abi == 0 ||
+      response.provider->live_firmware_abi == 0 ||
+      response.provider->image_identity.size() != 64) {
+    throw registry_error(registry_result::invalid_state,
+                         "live co-processor provider identity is incomplete");
+  }
+  const auto &provider = *response.provider;
+  return {provider.endpoint_id,
+          provider.processor_class,
+          reachable_slots_,
+          provider.stream_abi,
+          provider.mmio_abi,
+          provider.runtime_abi,
+          provider.firmware_abi,
+          provider.image_identity,
+          provider.maximum_packet_beats,
+          provider.available,
+          provider.healthy,
+          provider.fault,
+          provider.generation,
+          std::nullopt};
+}
+
+coprocessor_binding_state
+coyote_coprocessor_control::read_binding(const coprocessor_port_key &port) {
+  if (port.physical_slot != physical_slot_) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor port is outside the controlled slot");
+  }
+  const auto response = control_.binding(port.logical_port);
+  require_coprocessor_result(response, "co-processor binding read");
+  const auto &binding = response.binding;
+  return {port.logical_port,
+          binding.endpoint_id.value_or(0),
+          binding.endpoint_generation,
+          binding.binding_generation,
+          binding_status(binding.state),
+          "",
+          binding.application_decoupled,
+          binding.streams_idle,
+          binding.mmio_idle,
+          binding.provider_idle,
+          port.physical_slot};
+}
+
+void coyote_coprocessor_control::bind(
+    const coprocessor_port_key &port, std::uint16_t endpoint_id,
+    std::uint32_t expected_endpoint_generation) {
+  if (port.physical_slot != physical_slot_) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor bind targets another physical slot");
+  }
+  require_coprocessor_result(control_.bind(port.logical_port, endpoint_id,
+                                           expected_endpoint_generation),
+                             "co-processor bind");
+}
+
+void coyote_coprocessor_control::quiesce(
+    const coprocessor_port_key &port,
+    std::uint32_t expected_binding_generation) {
+  if (port.physical_slot != physical_slot_) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor quiesce targets another physical slot");
+  }
+  require_coprocessor_result(
+      control_.quiesce(port.logical_port, expected_binding_generation),
+      "co-processor quiesce");
+}
+
+void coyote_coprocessor_control::unbind(
+    const coprocessor_port_key &port,
+    std::uint32_t expected_binding_generation) {
+  if (port.physical_slot != physical_slot_) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor unbind targets another physical slot");
+  }
+  require_coprocessor_result(
+      control_.unbind(port.logical_port, expected_binding_generation),
+      "co-processor unbind");
+}
+
+void coyote_coprocessor_control::recover(
+    const coprocessor_port_key &port,
+    std::uint32_t expected_binding_generation) {
+  if (port.physical_slot != physical_slot_) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor recovery targets another physical slot");
+  }
+  require_coprocessor_result(
+      control_.recover(port.logical_port, expected_binding_generation),
+      "co-processor recovery");
+}
+
+coprocessor_binding_state coyote_coprocessor_control::contain(
+    const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+    std::uint32_t expected_endpoint_generation) {
+  auto binding = read_binding(port);
+  if (binding.status == coprocessor_binding_status::unbound) {
+    return binding;
+  }
+  if (binding.endpoint_id != expected_endpoint_id ||
+      binding.endpoint_generation != expected_endpoint_generation ||
+      binding.binding_generation == 0) {
+    throw registry_error(registry_result::stale_generation,
+                         "co-processor containment identity mismatch");
+  }
+  if (binding.status == coprocessor_binding_status::faulted) {
+    recover(port, binding.binding_generation);
+    return read_binding(port);
+  }
+  if (binding.status == coprocessor_binding_status::ready ||
+      binding.status == coprocessor_binding_status::quiescing) {
+    quiesce(port, binding.binding_generation);
+  } else if (binding.status != coprocessor_binding_status::quiesced) {
+    throw registry_error(registry_result::invalid_state,
+                         "co-processor containment state is invalid");
+  }
+  for (std::size_t poll = 0; poll < lifecycle_poll_limit_; ++poll) {
+    binding = read_binding(port);
+    if (binding.endpoint_id != expected_endpoint_id ||
+        binding.endpoint_generation != expected_endpoint_generation) {
+      throw registry_error(registry_result::stale_generation,
+                           "co-processor changed during containment");
+    }
+    if (binding.status == coprocessor_binding_status::quiesced) {
+      unbind(port, binding.binding_generation);
+      return read_binding(port);
+    }
+    if (binding.status == coprocessor_binding_status::faulted) {
+      recover(port, binding.binding_generation);
+      return read_binding(port);
+    }
+    if (binding.status != coprocessor_binding_status::quiescing) {
+      throw registry_error(registry_result::invalid_state,
+                           "co-processor containment transition is invalid");
+    }
+  }
+  throw registry_error(registry_result::busy,
+                       "co-processor containment exceeded the poll bound");
+}
 
 abi::set_service_state_body control_client_resident_control::set_service_state(
     const abi::set_service_state_body &state) {

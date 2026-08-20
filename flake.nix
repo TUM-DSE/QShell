@@ -9,16 +9,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    coyote = {
-      url = "github:taugoust/Coyote/99abf1c724482489ae21350a5adfedf780e0fd19";
-      flake = false;
-    };
-
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/5ba39f0680536e24ea481df362b4ae9c141b7244";
+      url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
+    coyote.follows = "coyote-nix/coyote";
 
     xdb = {
       url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";

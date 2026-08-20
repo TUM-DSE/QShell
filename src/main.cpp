@@ -3,6 +3,9 @@
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
 
+#include <coyote/cCoprocessor.hpp>
+#include <coyote/cResidentServiceControl.hpp>
+
 #include <boost/program_options.hpp>
 
 #include <algorithm>
@@ -385,6 +388,140 @@ int control_status(int argc, char **argv) {
   return 0;
 }
 
+int coprocessor_control(int argc, char **argv) {
+  namespace po = boost::program_options;
+  std::string operation;
+  std::string name = "v80-r5-0";
+  std::string processor_class = "r5";
+  std::string runtime_abi = "baremetal";
+  std::string firmware_abi = "coyote-r5-provider-mmio-v1";
+  std::uint32_t device = 0;
+  std::uint32_t window_offset = 0x2000;
+  std::uint32_t port = 0;
+  std::uint32_t endpoint = 1;
+  std::uint32_t endpoint_generation = 0;
+  std::uint32_t binding_generation = 0;
+  std::uint32_t stream_abi = 1;
+  std::uint32_t mmio_abi = 1;
+  std::uint32_t maximum_packet_beats = 4;
+  std::uint32_t poll_limit = 64;
+
+  po::options_description opts("qshell coprocessor-control options");
+  opts.add_options()("help,h", "show help")(
+      "operation", po::value<std::string>(&operation)->required(),
+      "info, provider, binding, bind, quiesce, unbind, or recover")(
+      "device", po::value<std::uint32_t>(&device)->default_value(0),
+      "physical FPGA device")(
+      "window-offset",
+      po::value<std::uint32_t>(&window_offset)->default_value(0x2000),
+      "co-processor control offset in the resident aperture")(
+      "port", po::value<std::uint32_t>(&port)->default_value(0),
+      "logical co-processor port")(
+      "endpoint", po::value<std::uint32_t>(&endpoint)->default_value(1),
+      "provider endpoint ID")(
+      "endpoint-generation",
+      po::value<std::uint32_t>(&endpoint_generation)->default_value(0),
+      "expected endpoint generation for bind")(
+      "binding-generation",
+      po::value<std::uint32_t>(&binding_generation)->default_value(0),
+      "expected binding generation for lifecycle commands")(
+      "name", po::value<std::string>(&name)->default_value(name),
+      "provider name from shell metadata")(
+      "processor-class",
+      po::value<std::string>(&processor_class)->default_value(processor_class),
+      "provider processor class from shell metadata")(
+      "runtime-abi",
+      po::value<std::string>(&runtime_abi)->default_value(runtime_abi),
+      "provider runtime ABI from shell metadata")(
+      "firmware-abi",
+      po::value<std::string>(&firmware_abi)->default_value(firmware_abi),
+      "provider firmware ABI from shell metadata")(
+      "stream-abi", po::value<std::uint32_t>(&stream_abi)->default_value(1),
+      "logical stream ABI")(
+      "mmio-abi", po::value<std::uint32_t>(&mmio_abi)->default_value(1),
+      "logical MMIO ABI")(
+      "maximum-packet-beats",
+      po::value<std::uint32_t>(&maximum_packet_beats)->default_value(4),
+      "provider packet capacity")(
+      "poll-limit", po::value<std::uint32_t>(&poll_limit)->default_value(64),
+      "bounded command completion polls");
+
+  po::variables_map vm;
+  po::store(po::parse_command_line(argc, argv, opts), vm);
+  if (vm.count("help")) {
+    std::cout << opts << '\n';
+    return 0;
+  }
+  po::notify(vm);
+  if (port > std::numeric_limits<std::uint16_t>::max() ||
+      endpoint > std::numeric_limits<std::uint16_t>::max()) {
+    throw std::runtime_error("co-processor port or endpoint exceeds 16 bits");
+  }
+
+  coyote::CoprocessorProvider descriptor;
+  descriptor.endpoint_id = static_cast<std::uint16_t>(endpoint);
+  descriptor.name = name;
+  descriptor.processor_class = processor_class;
+  descriptor.stream_abi = stream_abi;
+  descriptor.mmio_abi = mmio_abi;
+  descriptor.runtime_abi = runtime_abi;
+  descriptor.firmware_abi = firmware_abi;
+  descriptor.maximum_packet_beats = maximum_packet_beats;
+  coyote::cResidentServiceControl resident(device);
+  coyote::ResidentServiceCoprocessorRegisterIo registers(resident,
+                                                         window_offset);
+  coyote::RegisterCoprocessorControlIo io(registers, descriptor, poll_limit);
+  coyote::cCoprocessorControl control(io);
+  coyote::CoprocessorControlResponse response;
+  if (operation == "info") {
+    response = control.info();
+  } else if (operation == "provider") {
+    response = control.provider(0);
+  } else if (operation == "binding") {
+    response = control.binding(static_cast<std::uint16_t>(port));
+  } else if (operation == "bind") {
+    response =
+        control.bind(static_cast<std::uint16_t>(port),
+                     static_cast<std::uint16_t>(endpoint), endpoint_generation);
+  } else if (operation == "quiesce") {
+    response =
+        control.quiesce(static_cast<std::uint16_t>(port), binding_generation);
+  } else if (operation == "unbind") {
+    response =
+        control.unbind(static_cast<std::uint16_t>(port), binding_generation);
+  } else if (operation == "recover") {
+    response =
+        control.recover(static_cast<std::uint16_t>(port), binding_generation);
+  } else {
+    throw std::runtime_error("unknown co-processor operation: " + operation);
+  }
+
+  std::cout << "result=" << static_cast<unsigned>(response.result)
+            << " port_count=" << response.port_count
+            << " provider_count=" << response.provider_count;
+  if (response.provider.has_value()) {
+    const auto &provider = *response.provider;
+    std::cout << " endpoint=" << provider.endpoint_id
+              << " endpoint_generation=" << provider.generation
+              << " available=" << provider.available
+              << " healthy=" << provider.healthy << " fault=" << provider.fault
+              << " live_runtime_abi=" << provider.live_runtime_abi
+              << " live_firmware_abi=" << provider.live_firmware_abi
+              << " image_identity=" << provider.image_identity;
+  }
+  std::cout << " binding_state="
+            << static_cast<unsigned>(response.binding.state)
+            << " binding_generation=" << response.binding.binding_generation
+            << " binding_endpoint=" << response.binding.endpoint_id.value_or(0)
+            << " binding_endpoint_generation="
+            << response.binding.endpoint_generation
+            << " decoupled=" << response.binding.application_decoupled
+            << " streams_idle=" << response.binding.streams_idle
+            << " mmio_idle=" << response.binding.mmio_idle
+            << " provider_idle=" << response.binding.provider_idle << '\n';
+  return response.result == coyote::CoprocessorResult::ok ? 0 : 1;
+}
+
 void print_top_level_help() {
   std::cout
       << "QShell host CLI\n\n"
@@ -394,6 +531,8 @@ void print_top_level_help() {
       << "  route-stage     stage a decoder owner for round-boundary commit\n"
       << "  route-read      read one committed resident route\n"
       << "  control-status  read coherent resident control status\n"
+      << "  coprocessor-control  inspect or change one logical co-processor "
+         "binding\n"
       << "  help            show this help\n";
 }
 
@@ -422,6 +561,9 @@ int main(int argc, char **argv) {
     }
     if (command == "control-status") {
       return control_status(argc - 1, argv + 1);
+    }
+    if (command == "coprocessor-control") {
+      return coprocessor_control(argc - 1, argv + 1);
     }
 
     throw std::runtime_error("unknown command: " + command);

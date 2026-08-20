@@ -3,71 +3,6 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1785511077,
-        "narHash": "sha256-uYbtCyoqjaBYSnwinkYp6h3u+jYWJEZXBWt39gj4BjU=",
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "99abf1c724482489ae21350a5adfedf780e0fd19",
-        "type": "github"
-      },
-      "original": {
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "99abf1c724482489ae21350a5adfedf780e0fd19",
-        "type": "github"
-      }
-    },
-    "coyote-nix": {
-      "inputs": {
-        "flake-utils": [
-          "flake-utils"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1785511097,
-        "narHash": "sha256-qlB9BgyP+o8nKgNTlyksZTQsUznDkHtVcgEfVFoKHIE=",
-        "owner": "TUM-DSE",
-        "repo": "coyote-nix",
-        "rev": "5ba39f0680536e24ea481df362b4ae9c141b7244",
-        "type": "github"
-      },
-      "original": {
-        "owner": "TUM-DSE",
-        "repo": "coyote-nix",
-        "rev": "5ba39f0680536e24ea481df362b4ae9c141b7244",
-        "type": "github"
-      }
-    },
-    "coyote-nix-provider": {
-      "inputs": {
-        "flake-utils": [
-          "flake-utils"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1787039872,
-        "narHash": "sha256-eOHaFhzGJNDYus05/v57KKV1q1wmU7ftVWnodmofHJc=",
-        "owner": "TUM-DSE",
-        "repo": "coyote-nix",
-        "rev": "898a069a95c756b02c2a848b95cd735e1f3a1b63",
-        "type": "github"
-      },
-      "original": {
-        "owner": "TUM-DSE",
-        "repo": "coyote-nix",
-        "rev": "898a069a95c756b02c2a848b95cd735e1f3a1b63",
-        "type": "github"
-      }
-    },
-    "coyote-provider": {
-      "flake": false,
-      "locked": {
         "lastModified": 1787039872,
         "narHash": "sha256-YYELn7UNeezNl0PqCANvesfUhT5sWR0VHrTsSi7iI4U=",
         "owner": "taugoust",
@@ -79,6 +14,31 @@
         "owner": "taugoust",
         "repo": "Coyote",
         "rev": "a576d424eac3cdd8ec2dec78ef737b016b52d533",
+        "type": "github"
+      }
+    },
+    "coyote-nix": {
+      "inputs": {
+        "coyote": "coyote",
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1787219886,
+        "narHash": "sha256-eO0nGD4jnjmWAs6sN8UrFHH2gqNH/XO912pocBj6uRU=",
+        "owner": "TUM-DSE",
+        "repo": "coyote-nix",
+        "rev": "7c9e7374052f030229a605136914dc05fd93df98",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TUM-DSE",
+        "repo": "coyote-nix",
+        "rev": "7c9e7374052f030229a605136914dc05fd93df98",
         "type": "github"
       }
     },
@@ -740,10 +700,11 @@
     },
     "root": {
       "inputs": {
-        "coyote": "coyote",
+        "coyote": [
+          "coyote-nix",
+          "coyote"
+        ],
         "coyote-nix": "coyote-nix",
-        "coyote-nix-provider": "coyote-nix-provider",
-        "coyote-provider": "coyote-provider",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",
         "flake-utils": "flake-utils_2",
         "nixpkgs": "nixpkgs_2",

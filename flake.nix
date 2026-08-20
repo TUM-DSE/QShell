@@ -9,27 +9,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    coyote = {
-      url = "github:taugoust/Coyote/99abf1c724482489ae21350a5adfedf780e0fd19";
-      flake = false;
-    };
-
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/5ba39f0680536e24ea481df362b4ae9c141b7244";
+      url = "github:TUM-DSE/coyote-nix/7c9e7374052f030229a605136914dc05fd93df98";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
-
-    coyote-provider = {
-      url = "github:taugoust/Coyote/a576d424eac3cdd8ec2dec78ef737b016b52d533";
-      flake = false;
-    };
-
-    coyote-nix-provider = {
-      url = "github:TUM-DSE/coyote-nix/898a069a95c756b02c2a848b95cd735e1f3a1b63";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-utils.follows = "flake-utils";
-    };
+    coyote.follows = "coyote-nix/coyote";
 
     xdb = {
       url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
@@ -63,8 +48,6 @@
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
         coyoteRoot = coyote;
-        providerCoyoteRoot = inputs."coyote-provider";
-        providerCoyoteNix = inputs."coyote-nix-provider";
         qshellRevision =
           if inputs.self ? rev then
             inputs.self.rev
@@ -77,11 +60,6 @@
         xilinxShareRoot = doctor.xilinxShareRoot;
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
-          platforms = linuxSystems;
-        };
-        providerTools = providerCoyoteNix.lib.mkTools {
-          inherit pkgs xilinxShareRoot;
-          coyoteRoot = providerCoyoteRoot;
           platforms = linuxSystems;
         };
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
@@ -317,10 +295,14 @@
           v80 = mkQshellShellPackage "v80";
         };
 
-        qshellV80CoprocessorProjectPreflight = providerCoyoteNix.lib.mkCoyoteHwStagePackage {
-          inherit pkgs xilinxShareRoot;
-          tools = providerTools;
-          coyoteRoot = providerCoyoteRoot;
+        qshellV80CoprocessorPcieGeneration = 5;
+        qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-v80-coprocessor-project-preflight";
@@ -328,7 +310,7 @@
           coyotePlatform = "versal";
           xilinxVersion = qshellBoards.v80.xilinxVersion;
           cmakeFlags = [
-            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DCYT_DIR:PATH=${coyoteRoot}"
             "-DBUILD_APP:STRING=0"
             "-DBUILD_STATIC:STRING=1"
             "-DBUILD_SHELL:STRING=0"
@@ -337,7 +319,7 @@
             "-DSCLK_F:STRING=333"
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
-            "-DPCIE_GEN:STRING=5"
+            "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           buildCommands = [
             "make project"
@@ -367,10 +349,13 @@
           description = "QShell V80 co-processor static, shell, and application project preflight";
         };
 
-        qshellV80CoprocessorStaticPackages = providerCoyoteNix.lib.mkCoyoteBoardPackages {
-          inherit pkgs xilinxShareRoot;
-          tools = providerTools;
-          coyoteRoot = providerCoyoteRoot;
+        qshellV80CoprocessorStaticPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pnamePrefix = "qshell-v80-coprocessor-static";
@@ -379,7 +364,7 @@
             xilinxVersion = qshellBoards.v80.xilinxVersion;
             finalPname = "qshell-v80-coprocessor-static-build";
             cmakeFlags = [
-              "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+              "-DCYT_DIR:PATH=${coyoteRoot}"
               "-DBUILD_APP:STRING=0"
               "-DBUILD_STATIC:STRING=1"
               "-DBUILD_SHELL:STRING=0"
@@ -388,24 +373,25 @@
               "-DSCLK_F:STRING=333"
               "-DEN_V80_R5_PLATFORM:STRING=1"
               "-DEN_V80_R5_PROVIDER:STRING=1"
-              "-DPCIE_GEN:STRING=5"
+              "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
           };
         };
         qshellV80CoprocessorStaticBuild =
           qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-build;
-        qshellV80CoprocessorStatic = pkgs.runCommand "qshell-v80-coprocessor-static" { } ''
-          mkdir -p "$out"
-          cp -r ${qshellV80CoprocessorStaticBuild}/. "$out/"
-          chmod -R u+w "$out"
-          test -f "$out/checkpoints/static_routed_locked.dcp"
-          cp "$out/checkpoints/static_routed_locked.dcp" \
-            "$out/checkpoints/static_routed_locked_v80.dcp"
-        '';
-        qshellV80CoprocessorShell = providerCoyoteNix.lib.mkCoyoteShellPackage {
-          inherit pkgs xilinxShareRoot;
-          tools = providerTools;
-          coyoteRoot = providerCoyoteRoot;
+        qshellV80CoprocessorStatic = coyoteNix.lib.mkCoyoteV80StaticCheckpointPackage {
+          inherit pkgs;
+          staticPackage = qshellV80CoprocessorStaticBuild;
+          pcieGeneration = qshellV80CoprocessorPcieGeneration;
+          pname = "qshell-v80-coprocessor-static";
+        };
+        qshellV80CoprocessorShell = coyoteNix.lib.mkCoyoteShellPackage {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-v80-coprocessor-shell";
@@ -413,11 +399,11 @@
           xilinxVersion = qshellBoards.v80.xilinxVersion;
           staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
           cmakeFlags = [
-            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DCYT_DIR:PATH=${coyoteRoot}"
             "-DSCLK_F:STRING=333"
             "-DEN_V80_R5_PROVIDER:STRING=1"
             "-DEN_V80_R5_PLATFORM:STRING=0"
-            "-DPCIE_GEN:STRING=5"
+            "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           provenance = {
             inherit qshellRevision;
@@ -445,26 +431,29 @@
               ];
             };
             providerCoyoteRevision = "a576d424eac3cdd8ec2dec78ef737b016b52d533";
-            providerCoyoteNixRevision = "898a069a95c756b02c2a848b95cd735e1f3a1b63";
+            providerCoyoteNixRevision = "7c9e7374052f030229a605136914dc05fd93df98";
             staticPackage = toString qshellV80CoprocessorStatic;
           };
         };
 
-        qshellV80CoprocessorApp = providerCoyoteNix.lib.mkCoyoteAppPackage {
-          inherit pkgs xilinxShareRoot;
-          tools = providerTools;
-          coyoteRoot = providerCoyoteRoot;
+        qshellV80CoprocessorApp = coyoteNix.lib.mkCoyoteAppPackage {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-coprocessor-loopback-v80-app";
           board = "v80";
           shellPackage = qshellV80CoprocessorShell;
           cmakeFlags = [
-            "-DCYT_DIR:PATH=${providerCoyoteRoot}"
+            "-DCYT_DIR:PATH=${coyoteRoot}"
             "-DSCLK_F:STRING=333"
             "-DN_COPROCESSOR_PORTS:STRING=1"
             "-DEN_V80_R5_PLATFORM:STRING=0"
-            "-DPCIE_GEN:STRING=5"
+            "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           provenance = {
             inherit qshellRevision;
@@ -1227,6 +1216,8 @@
             '';
 
         twoStagePackageApiCheck =
+          assert toString coyoteRoot == toString coyoteNix.lib.defaultCoyote;
+          assert coyoteNix.lib.defaultCoyoteRevision == "a576d424eac3cdd8ec2dec78ef737b016b52d533";
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
@@ -1235,6 +1226,13 @@
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
+          assert
+            qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.synthesizedCheckpoint
+            == "checkpoints/static_synthed_v80_gen5.dcp";
+          assert
+            qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.routedCheckpoint
+            == "checkpoints/static_routed_locked_v80_gen5.dcp";
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
           assert qshellV80CoprocessorApp.coyoteTwoStage.kind == "app";

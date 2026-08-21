@@ -133,6 +133,8 @@ inline constexpr std::uint32_t schema_helios_sparse_correction = 0x00010002u;
 inline constexpr std::uint32_t schema_microblossom_command = 0x00020001u;
 inline constexpr std::uint32_t schema_microblossom_response = 0x00020002u;
 inline constexpr std::uint32_t schema_pauli_frame_xor = 0x00030001u;
+inline constexpr std::uint32_t schema_quekuf_d3_syndrome = 0x00050001u;
+inline constexpr std::uint32_t schema_quekuf_d3_correction = 0x00050002u;
 inline constexpr std::uint32_t schema_control = 0xffff0001u;
 inline constexpr std::uint32_t schema_error = 0xffff0002u;
 

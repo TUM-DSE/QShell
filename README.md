@@ -24,3 +24,13 @@ nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
 ```
+
+## V80 R5 deployment shell
+
+Build and retain the CPU-enabled QShell shell once:
+
+```sh
+nix build -L .#qshell-v80-r5-shell -o result-v80-r5-shell
+```
+
+Decoder repositories then route their own `*-app` output against this exact locked shell. They do not synthesize or route QShell again. Explicit `qshell-v80-r5-static`, `qshell-v80-r5-shell-synth`, and `qshell-v80-r5-shell-dynamic` outputs are available when each expensive stage needs its own persistent Nix GC root.

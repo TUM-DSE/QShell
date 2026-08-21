@@ -1274,6 +1274,11 @@
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static = qshellV80CoprocessorStatic;
             qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
+            qshell-v80-r5-project-preflight = qshellV80CoprocessorProjectPreflight;
+            qshell-v80-r5-static = qshellV80CoprocessorStatic;
+            qshell-v80-r5-shell-synth = qshellV80CoprocessorShell.coyoteTwoStage.stages.synth;
+            qshell-v80-r5-shell-dynamic = qshellV80CoprocessorShell.coyoteTwoStage.stages.dynamic;
+            qshell-v80-r5-shell = qshellV80CoprocessorShell;
             qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;

@@ -28,6 +28,7 @@ else()
     set(EN_PR 1)
 endif()
 set(BUILD_OPT 1)
+set(EN_TIMING_CHECK 1)
 
 if(EN_V80_R5_PROVIDER)
     set(N_COPROCESSOR_PORTS 1)
@@ -73,6 +74,8 @@ if(NOT BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
@@ -87,15 +90,28 @@ if(NOT BUILD_APP)
 endif()
 
 # Keep registration before validation: validation verifies service ownership and
-# service-aware simulation constraints. Config 0 is the stable loopback seed.
-validation_checks_hw()
+# service-aware simulation constraints. Config 0 is the stable loopback seed by
+# default. Simulation packages may point this cache variable at a downstream
+# application's source directories in a composed, immutable source tree.
 if(N_COPROCESSOR_PORTS GREATER 0)
-    load_apps(
-        VFPGA_C0_0 "src/app/coprocessor-loopback src/app/service src/abi"
+    set(
+        QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS
+        "src/app/coprocessor-loopback src/app/service src/abi"
     )
 else()
-    load_apps(
-        VFPGA_C0_0 "src/app/service src/abi"
+    set(
+        QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS
+        "src/app/service src/abi"
     )
 endif()
+set(
+    QSHELL_APPLICATION_SOURCE_DIRS
+    "${QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS}"
+    CACHE STRING
+    "Space-separated Coyote application source directories for config 0"
+)
+validation_checks_hw()
+load_apps(
+    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
+)
 create_hw()

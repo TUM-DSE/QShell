@@ -41,6 +41,8 @@
     "microblossom_decode_request": 131075,
     "microblossom_decode_result": 131076,
     "pauli_frame_xor": 196609,
+    "quekuf_d3_syndrome": 327681,
+    "quekuf_d3_correction": 327682,
     "control": 4294901761,
     "error": 4294901762
   },

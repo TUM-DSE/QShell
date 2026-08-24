@@ -213,6 +213,15 @@ module qshell_route_dispatcher #(
     logic [31:0] active_service_slot;
     logic [31:0] first_total_beats;
 
+    logic telemetry_clear;
+    logic rejection_event_valid;
+    logic [15:0] rejection_event_code;
+    logic route_change_event_valid;
+    logic [7:0] route_change_event_reason;
+    logic dispatch_latency_event_valid;
+    logic [ROUTE_INDEX_W-1:0] dispatch_latency_event_route;
+    logic [63:0] dispatch_latency_event_value;
+
     qshell_record_first_beat inst_first_beat_checker (
         .data(s_tdata),
         .keep(s_tkeep),
@@ -240,13 +249,48 @@ module qshell_route_dispatcher #(
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
 
-    function automatic logic [63:0] saturating_add(
-        input logic [63:0] value,
-        input logic [63:0] delta
+    qshell_event_counter_bank #(
+        .COUNTERS(ERROR_CODE_COUNT),
+        .INDEX_W(16),
+        .COUNTER_W(64)
+    ) inst_ingress_rejection_counters (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(telemetry_clear),
+        .event_valid(rejection_event_valid),
+        .event_index(rejection_event_code),
+        .counters(ingress_rejection_reasons)
     );
-        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
-                         64'hffff_ffff_ffff_ffff : value + delta;
-    endfunction
+
+    qshell_event_counter_bank #(
+        .COUNTERS(QSHELL_ROUTE_CHANGE_REASON_COUNT),
+        .INDEX_W(8),
+        .COUNTER_W(64)
+    ) inst_route_change_counters (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(telemetry_clear),
+        .event_valid(route_change_event_valid),
+        .event_index(route_change_event_reason),
+        .counters(route_change_reason_commits)
+    );
+
+    qshell_latency_statistics #(
+        .SLOTS(ROUTE_SLOTS),
+        .INDEX_W(ROUTE_INDEX_W),
+        .VALUE_W(64)
+    ) inst_dispatch_latency_statistics (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(telemetry_clear),
+        .event_valid(dispatch_latency_event_valid),
+        .event_index(dispatch_latency_event_route),
+        .event_value(dispatch_latency_event_value),
+        .samples(telemetry_dispatch_latency_samples),
+        .minimum(telemetry_dispatch_latency_minimum),
+        .maximum(telemetry_dispatch_latency_maximum),
+        .total(telemetry_dispatch_latency_total)
+    );
 
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
@@ -284,9 +328,8 @@ module qshell_route_dispatcher #(
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
             ingress_rejected <= saturating_increment(ingress_rejected);
-            if (int'(code) < ERROR_CODE_COUNT)
-                ingress_rejection_reasons[code] <=
-                    saturating_increment(ingress_rejection_reasons[code]);
+            rejection_event_valid <= int'(code) < ERROR_CODE_COUNT;
+            rejection_event_code <= code;
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -358,10 +401,10 @@ module qshell_route_dispatcher #(
             route_pending_service_generation[index] <= '0;
             route_pending_reason[index] <= QSHELL_ROUTE_CHANGE_REASON_NONE;
             route_commits <= saturating_increment(route_commits);
-            if (reason > QSHELL_ROUTE_CHANGE_REASON_NONE &&
-                int'(reason) < QSHELL_ROUTE_CHANGE_REASON_COUNT)
-                route_change_reason_commits[reason] <=
-                    saturating_increment(route_change_reason_commits[reason]);
+            route_change_event_valid <=
+                reason > QSHELL_ROUTE_CHANGE_REASON_NONE &&
+                int'(reason) < QSHELL_ROUTE_CHANGE_REASON_COUNT;
+            route_change_event_reason <= reason;
         end
     endtask
 
@@ -716,18 +759,20 @@ module qshell_route_dispatcher #(
             error_expected <= '0;
             ingress_accepted <= '0;
             ingress_rejected <= '0;
-            ingress_rejection_reasons <= '0;
             route_installs <= '0;
             route_commits <= '0;
             route_removals <= '0;
             threshold_crossings <= '0;
-            route_change_reason_commits <= '0;
+            telemetry_clear <= 1'b1;
+            rejection_event_valid <= 1'b0;
+            rejection_event_code <= '0;
+            route_change_event_valid <= 1'b0;
+            route_change_event_reason <= '0;
+            dispatch_latency_event_valid <= 1'b0;
+            dispatch_latency_event_route <= '0;
+            dispatch_latency_event_value <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 telemetry_route_overflow_attempts[index] <= '0;
-                telemetry_dispatch_latency_samples[index] <= '0;
-                telemetry_dispatch_latency_minimum[index] <= '0;
-                telemetry_dispatch_latency_maximum[index] <= '0;
-                telemetry_dispatch_latency_total[index] <= '0;
                 route_valid[index] <= 1'b0;
                 route_enabled[index] <= 1'b0;
                 route_capability[index] <= '0;
@@ -783,33 +828,27 @@ module qshell_route_dispatcher #(
                 end
             end
         end else begin
-            if (dispatch_latency_pending && m_tvalid) begin : record_dispatch_latency
-                logic [63:0] latency;
-                latency = telemetry_cycle - dispatch_latency_start_cycle;
+            telemetry_clear <= 1'b0;
+            rejection_event_valid <= 1'b0;
+            route_change_event_valid <= 1'b0;
+            dispatch_latency_event_valid <= 1'b0;
+
+            if (dispatch_latency_pending && m_tvalid) begin
                 dispatch_latency_pending <= 1'b0;
                 if (telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
                     dispatch_latency_start_cycle != 64'hffff_ffff_ffff_ffff) begin
-                    if (telemetry_dispatch_latency_samples[dispatch_latency_route] == 0 ||
-                        latency < telemetry_dispatch_latency_minimum[dispatch_latency_route])
-                        telemetry_dispatch_latency_minimum[dispatch_latency_route] <= latency;
-                    if (telemetry_dispatch_latency_samples[dispatch_latency_route] == 0 ||
-                        latency > telemetry_dispatch_latency_maximum[dispatch_latency_route])
-                        telemetry_dispatch_latency_maximum[dispatch_latency_route] <= latency;
-                    telemetry_dispatch_latency_samples[dispatch_latency_route] <=
-                        saturating_increment(
-                            telemetry_dispatch_latency_samples[dispatch_latency_route]);
-                    telemetry_dispatch_latency_total[dispatch_latency_route] <=
-                        saturating_add(
-                            telemetry_dispatch_latency_total[dispatch_latency_route],
-                            latency);
+                    dispatch_latency_event_valid <= 1'b1;
+                    dispatch_latency_event_route <= dispatch_latency_route;
+                    dispatch_latency_event_value <=
+                        telemetry_cycle - dispatch_latency_start_cycle;
                 end
             end
 
-            if (round_trip_event_valid &&
-                round_trip_event_route_slot < ROUTE_SLOTS) begin : qualify_health_event
-                int event_route;
-                event_route = round_trip_event_route_slot;
-                if (route_valid[event_route] && route_enabled[event_route] &&
+            for (int event_route = 0; event_route < ROUTE_SLOTS;
+                 event_route++) begin
+                if (round_trip_event_valid &&
+                    round_trip_event_route_slot == event_route &&
+                    route_valid[event_route] && route_enabled[event_route] &&
                     route_threshold_enabled[event_route] &&
                     round_trip_event_route_version ==
                         route_active_version[event_route] &&
@@ -868,19 +907,21 @@ module qshell_route_dispatcher #(
 
             if (correction_ownership.accept_valid &&
                 correction_ownership.accept_ready) begin
-                if (correction_ownership.accept_route_slot < ROUTE_SLOTS &&
-                    correction_ownership.accept_owner_slot <
-                        OWNERSHIP_SLOTS_PER_ROUTE) begin
-                    ownership_expected_sequence[
-                        correction_ownership.accept_route_slot][
-                        correction_ownership.accept_owner_slot] <=
-                        ownership_expected_sequence[
-                            correction_ownership.accept_route_slot][
-                            correction_ownership.accept_owner_slot] + 1'b1;
-                    if (correction_ownership.accept_end_of_round)
-                        ownership_correction_closed[
-                            correction_ownership.accept_route_slot][
-                            correction_ownership.accept_owner_slot] <= 1'b1;
+                for (int accept_route = 0; accept_route < ROUTE_SLOTS;
+                     accept_route++) begin
+                    for (int accept_owner = 0;
+                         accept_owner < OWNERSHIP_SLOTS_PER_ROUTE;
+                         accept_owner++) begin
+                        if (correction_ownership.accept_route_slot == accept_route &&
+                            correction_ownership.accept_owner_slot == accept_owner) begin
+                            ownership_expected_sequence[accept_route][accept_owner] <=
+                                ownership_expected_sequence[accept_route][accept_owner] +
+                                1'b1;
+                            if (correction_ownership.accept_end_of_round)
+                                ownership_correction_closed[accept_route][accept_owner] <=
+                                    1'b1;
+                        end
+                    end
                 end
             end
 
@@ -1436,19 +1477,17 @@ module qshell_route_dispatcher #(
                         enforcement_active <= 1'b0;
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
-                        ingress_rejection_reasons <= '0;
                         route_installs <= '0;
                         route_commits <= '0;
                         route_removals <= '0;
                         threshold_crossings <= '0;
-                        route_change_reason_commits <= '0;
+                        telemetry_clear <= 1'b1;
+                        rejection_event_valid <= 1'b0;
+                        route_change_event_valid <= 1'b0;
                         dispatch_latency_pending <= 1'b0;
+                        dispatch_latency_event_valid <= 1'b0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
                             telemetry_route_overflow_attempts[index] <= '0;
-                            telemetry_dispatch_latency_samples[index] <= '0;
-                            telemetry_dispatch_latency_minimum[index] <= '0;
-                            telemetry_dispatch_latency_maximum[index] <= '0;
-                            telemetry_dispatch_latency_total[index] <= '0;
                             route_valid[index] <= 1'b0;
                             route_enabled[index] <= 1'b0;
                             route_pending_valid[index] <= 1'b0;

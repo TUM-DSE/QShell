@@ -1,8 +1,9 @@
 # QShell Coyote build and simulation
 
-The MVP is one resident, combinational pass-through dynamic service and one
-reconfigurable loopback application. It has no service MMIO, peer streams,
-routing table, scheduler, or admission logic.
+QShell is packaged as a resident dynamic service with an independently
+reconfigurable application. The loopback application remains the default seed
+and simulation fixture; downstream decoders can replace it without changing
+the resident-service source boundary.
 
 ## Source and package split
 
@@ -33,6 +34,15 @@ Each app derivation is created by `mkCoyoteAppPackage` with the exact matching
 `mkCoyoteShellPackage` derivation as `SHELL_PATH`. A downstream decoder can use
 `lib.${system}.mkQshellAppPackage` with its own Coyote app hardware source; the
 helper selects the corresponding QShell shell package by `board`.
+
+Device-free consumers can use `lib.${system}.mkQshellSimulationPackage` with
+that same immutable application hardware source. The helper composes the
+resident QShell sources and the downstream application into a Coyote
+service-aware behavioral runtime without depending on either shell or
+application synthesis outputs. `applicationSourceDirs` names the downstream
+Coyote source directories relative to its hardware-source root and defaults to
+`[ "src" ]`. Every runtime includes `qshell-simulation.json` with exact QShell,
+Coyote, XDB, board, application-source selection, and caller provenance.
 
 ## Cheap validation
 
@@ -65,6 +75,12 @@ qshell-xdb-u280 sim provenance --summary
 # Persistent XSim starts at 0 fs; advance past the 80 ns testbench reset.
 qshell-xdb-u280 sim run 100 ns
 qshell-xdb-u280 sim assert-signal /tb_user/aresetn 1
+
+# Resident-service CSR space is distinct from application `csr` operations.
+# QShell's read-only magic is "QSC1"; command staging is readable/writable.
+qshell-xdb-u280 sim service-csr read 0x000
+qshell-xdb-u280 sim service-csr write 0x100 0x123456789abcdef0
+qshell-xdb-u280 sim service-csr read 0x100
 
 # One 64-byte record. Byte 8 is flags (01); loopback returns it as 03.
 qshell-xdb-u280 sim mem write host 0x1000 --hex \

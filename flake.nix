@@ -1441,7 +1441,7 @@
                 .kind == "qshell-custom-application-simulation"
                 and .board == "u280"
                 and .applicationSourceDirs == ["src/app/service"]
-                and .revisions.coyote == "bbb08a18a4e69a8be6fdec74979677fa9127e071"
+                and .revisions.coyote == "c30aed6aac90c90daf0c5aa335d0cc38d128702f"
                 and .revisions.xdb == "810f97d45525edfec34272939e947abb46baf640"
               ' "$out/qshell-simulation.json" >/dev/null
 

@@ -47,13 +47,25 @@ target_compile_features(qshell_host PUBLIC cxx_std_17)
 target_link_libraries(qshell_host PUBLIC Coyote PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(qshell_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(qshell_evaluation STATIC
+  src/evaluation.cpp
+  src/evaluation_io.cpp)
+target_include_directories(qshell_evaluation PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_compile_features(qshell_evaluation PUBLIC cxx_std_17)
+target_link_libraries(qshell_evaluation PUBLIC qshell_host PRIVATE nlohmann_json::nlohmann_json)
+set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 if(QSHELL_BUILD_CLI)
   add_executable(qshell src/main.cpp)
   target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
-  install(TARGETS qshell RUNTIME DESTINATION bin)
+  add_executable(qshell-evaluate src/evaluate.cpp)
+  target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)
+  install(TARGETS qshell qshell-evaluate RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS qshell_host ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+install(TARGETS qshell_host qshell_evaluation ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
 
 include(CTest)
@@ -101,6 +113,12 @@ if(BUILD_TESTING)
   target_link_libraries(qshell-control-plane-driver-test PRIVATE qshell_host)
   add_test(NAME qshell-control-plane-driver-test COMMAND qshell-control-plane-driver-test)
 
+  add_executable(qshell-evaluation-test tests/evaluation_test.cpp)
+  target_compile_definitions(qshell-evaluation-test PRIVATE
+    QSHELL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(qshell-evaluation-test PRIVATE qshell_evaluation)
+  add_test(NAME qshell-evaluation-test COMMAND qshell-evaluation-test)
+
   foreach(test_target IN ITEMS
       qshell-host-test
       qshell-abi-test
@@ -111,7 +129,8 @@ if(BUILD_TESTING)
       qshell-decoder-catalog-test
       qshell-registry-test
       qshell-admission-executor-test
-      qshell-control-plane-driver-test)
+      qshell-control-plane-driver-test
+      qshell-evaluation-test)
     target_compile_options(${test_target} PRIVATE -UNDEBUG)
   endforeach()
 endif()

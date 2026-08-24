@@ -151,6 +151,7 @@
           postInstall = ''
             mkdir -p $out/lib $out/libexec
             mv $out/bin/qshell $out/libexec/qshell
+            mv $out/bin/qshell-evaluate $out/libexec/qshell-evaluate
 
             copied=0
             while IFS= read -r -d $'\0' lib_file; do
@@ -170,6 +171,7 @@
               ]
             }"
             patchelf --set-rpath "$lib_path" $out/libexec/qshell
+            patchelf --set-rpath "$lib_path" $out/libexec/qshell-evaluate
 
             for so in $out/lib/*.so*; do
               [ -e "$so" ] || continue
@@ -178,13 +180,15 @@
               fi
             done
 
-            cat > $out/bin/qshell <<EOF
+            for program in qshell qshell-evaluate; do
+              cat > $out/bin/$program <<EOF
             #!${pkgs.runtimeShell}
             set -euo pipefail
             export LD_LIBRARY_PATH="$out/lib:\''${LD_LIBRARY_PATH:-}"
-            exec $out/libexec/qshell "\$@"
+            exec $out/libexec/$program "\$@"
             EOF
-            chmod +x $out/bin/qshell
+              chmod +x $out/bin/$program
+            done
           '';
 
           meta = {
@@ -563,6 +567,7 @@
               "$root/include/qshell/control.hpp" \
               "$root/include/qshell/control_plane_driver.hpp" \
               "$root/include/qshell/decoder_catalog.hpp" \
+              "$root/include/qshell/evaluation.hpp" \
               "$root/include/qshell/host_os.hpp" \
               "$root/include/qshell/reference_model.hpp" \
               "$root/include/qshell/registry.hpp" \
@@ -571,6 +576,9 @@
               "$root/src/control.cpp" \
               "$root/src/control_plane_driver.cpp" \
               "$root/src/decoder_catalog.cpp" \
+              "$root/src/evaluate.cpp" \
+              "$root/src/evaluation.cpp" \
+              "$root/src/evaluation_io.cpp" \
               "$root/src/host_os.cpp" \
               "$root/src/reference_model.cpp" \
               "$root/src/registry.cpp" \
@@ -579,6 +587,7 @@
               "$root/tests/control_test.cpp" \
               "$root/tests/control_plane_driver_test.cpp" \
               "$root/tests/decoder_catalog_test.cpp" \
+              "$root/tests/evaluation_test.cpp" \
               "$root/tests/host_os_test.cpp" \
               "$root/tests/reference_model_test.cpp" \
               "$root/tests/registry_test.cpp"
@@ -1100,6 +1109,7 @@
                   ./include/qshell/control.hpp
                   ./include/qshell/control_plane_driver.hpp
                   ./include/qshell/decoder_catalog.hpp
+                  ./include/qshell/evaluation.hpp
                   ./include/qshell/host_os.hpp
                   ./include/qshell/registry.hpp
                   ./src/abi.cpp
@@ -1107,6 +1117,9 @@
                   ./src/control.cpp
                   ./src/control_plane_driver.cpp
                   ./src/decoder_catalog.cpp
+                  ./src/evaluate.cpp
+                  ./src/evaluation.cpp
+                  ./src/evaluation_io.cpp
                   ./src/host_os.cpp
                   ./src/reference_model.cpp
                   ./src/registry.cpp
@@ -1115,6 +1128,7 @@
                   ./tests/control_test.cpp
                   ./tests/control_plane_driver_test.cpp
                   ./tests/decoder_catalog_test.cpp
+                  ./tests/evaluation_test.cpp
                   ./tests/host_os_test.cpp
                   ./tests/reference_model_test.cpp
                   ./tests/registry_test.cpp

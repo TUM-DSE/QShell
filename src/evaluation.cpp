@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <map>
 #include <optional>
@@ -59,10 +60,12 @@ struct later_event {
 
 struct admitted_context {
   std::uint32_t capability_id = 0;
+  std::uint32_t decoder_endpoint_id = 0;
   std::uint32_t correction_endpoint_id = 0;
   std::uint32_t correction_schema_id = 0;
   std::uint64_t deadline_ns = 0;
   os::timing_composition timing;
+  bool baseline = false;
 };
 
 struct service_runtime {
@@ -70,6 +73,9 @@ struct service_runtime {
   std::uint64_t decoder_latency_ns = 0;
   std::uint64_t service_interval_ns = 0;
   bool busy = false;
+  bool baseline = false;
+  std::size_t queue_limit_records = 1;
+  std::deque<abi::record> baseline_queue;
 };
 
 std::uint64_t checked_add(std::uint64_t left, std::uint64_t right,
@@ -102,6 +108,49 @@ std::uint64_t cycles_to_ns(std::uint64_t cycles, std::uint64_t clock_hz) {
   return result;
 }
 
+bool contains(const std::vector<std::string> &values,
+              const std::string &value) {
+  return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+bool contains(const std::vector<std::uint32_t> &values, std::uint32_t value) {
+  return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+bool resources_fit(const os::resource_vector &required,
+                   const os::resource_vector &capacity) {
+  return required.luts <= capacity.luts &&
+         required.registers <= capacity.registers &&
+         required.bram36 <= capacity.bram36 && required.uram <= capacity.uram &&
+         required.dsps <= capacity.dsps;
+}
+
+bool baseline_matches(const os::decoder_contract &artifact,
+                      const os::decoder_request &request,
+                      const std::string &target) {
+  return artifact.code_family == request.code_family &&
+         contains(artifact.problem_sizes, request.problem_size) &&
+         artifact.decoder_class == request.decoder_class &&
+         (request.quality_classes.empty() ||
+          contains(request.quality_classes, artifact.quality_class)) &&
+         artifact.syndrome.schema_id == request.syndrome_schema_id &&
+         artifact.correction.schema_id == request.correction_schema_id &&
+         contains(artifact.targets, target);
+}
+
+const os::endpoint_state &endpoint_for(const os::fleet_snapshot &fleet,
+                                       std::uint32_t endpoint_id) {
+  const auto found =
+      std::find_if(fleet.endpoints.begin(), fleet.endpoints.end(),
+                   [&](const auto &endpoint) {
+                     return endpoint.endpoint_id == endpoint_id;
+                   });
+  if (found == fleet.endpoints.end()) {
+    throw simulation_error("baseline request references an unknown endpoint");
+  }
+  return *found;
+}
+
 const os::decoder_contract &artifact_for(const os::fleet_snapshot &fleet,
                                          const std::string &artifact_id) {
   const auto found =
@@ -129,6 +178,15 @@ model::service_state model_service(const os::loaded_service_state &service) {
       service.scheduler.service_interval_cycles,
       service.generation,
   };
+}
+
+std::uint64_t service_interval_cycles(std::uint64_t clock_hz,
+                                      std::uint64_t records_per_second) {
+  if (clock_hz == 0 || records_per_second == 0) {
+    throw simulation_error("baseline service timing is unbounded");
+  }
+  return clock_hz / records_per_second +
+         (clock_hz % records_per_second != 0 ? 1 : 0);
 }
 
 std::uint64_t percentile_99(std::vector<std::uint64_t> values) {
@@ -164,18 +222,26 @@ simulation_result simulator::run(const scenario &input) const {
     throw simulation_error(
         "scenario identity, format, or contexts are invalid");
   }
-  if (input.policy == deployment_policy::static_full_device ||
-      input.policy == deployment_policy::generic_first_fit) {
-    throw simulation_error("selected baseline policy is not implemented yet");
-  }
   if (input.policy == deployment_policy::qshell_fallback) {
     throw simulation_error("fallback events are not implemented yet");
   }
 
+  if (input.contexts.size() > std::numeric_limits<std::uint32_t>::max()) {
+    throw simulation_error("scenario has too many contexts");
+  }
+
   os::fleet_snapshot fleet = input.fleet;
+  const bool baseline_policy =
+      input.policy == deployment_policy::static_full_device ||
+      input.policy == deployment_policy::generic_first_fit;
+  if (baseline_policy && !fleet.services.empty()) {
+    throw simulation_error(
+        "baseline format 1 requires an initially empty fleet");
+  }
   model::reference_model datapath;
   std::map<std::uint32_t, service_runtime> services;
   std::set<std::uint32_t> model_endpoints;
+  std::set<std::uint32_t> baseline_endpoints;
 
   auto add_service = [&](const os::loaded_service_state &service) {
     if (model_endpoints.insert(service.endpoint_id).second) {
@@ -193,6 +259,9 @@ simulation_result simulator::run(const scenario &input) const {
               cycles_to_ns(service.scheduler.service_interval_cycles,
                            fleet.shell.clock_hz),
               false,
+              baseline_endpoints.count(service.endpoint_id) != 0,
+              service.scheduler.maximum_records_per_stream,
+              {},
           });
     }
   };
@@ -238,7 +307,6 @@ simulation_result simulator::run(const scenario &input) const {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> arrivals;
   std::uint32_t next_capability = 1;
   std::uint32_t next_service = 1;
-  std::uint64_t backlog = 0;
 
   auto materialize = [&](const os::service_plan &plan) {
     auto existing = std::find_if(
@@ -276,7 +344,15 @@ simulation_result simulator::run(const scenario &input) const {
     if (runtime.busy) {
       return;
     }
-    auto record = datapath.schedule_next(endpoint);
+    std::optional<abi::record> record;
+    if (runtime.baseline) {
+      if (!runtime.baseline_queue.empty()) {
+        record = std::move(runtime.baseline_queue.front());
+        runtime.baseline_queue.pop_front();
+      }
+    } else {
+      record = datapath.schedule_next(endpoint);
+    }
     if (!record.has_value()) {
       return;
     }
@@ -287,6 +363,16 @@ simulation_result simulator::run(const scenario &input) const {
               event_kind::service_release, 0, endpoint});
   };
 
+  auto update_maximum_backlog = [&]() {
+    std::uint64_t queued = 0;
+    for (const auto &[endpoint, runtime] : services) {
+      const auto count = runtime.baseline ? runtime.baseline_queue.size()
+                                          : datapath.queued_records(endpoint);
+      queued = checked_add(queued, count, "queue backlog");
+    }
+    result.maximum_backlog = std::max(result.maximum_backlog, queued);
+  };
+
   while (!events.empty()) {
     auto current = events.top();
     events.pop();
@@ -294,22 +380,136 @@ simulation_result simulator::run(const scenario &input) const {
     switch (current.kind) {
     case event_kind::admit: {
       auto request = input.contexts[current.context_index].request;
-      request.allow_time_sharing =
-          input.policy == deployment_policy::qshell_time_share ||
-          input.policy == deployment_policy::qshell_fallback;
-      if (input.policy != deployment_policy::qshell_fallback) {
+      std::optional<os::admission_plan> selected;
+      std::string rejection;
+      if (input.policy == deployment_policy::qshell ||
+          input.policy == deployment_policy::qshell_time_share) {
+        request.allow_time_sharing =
+            input.policy == deployment_policy::qshell_time_share;
         request.fallback.required = false;
+        const auto decision = planner.plan(fleet, request);
+        if (decision.accepted()) {
+          selected = *decision.plan;
+        } else {
+          rejection = os::to_string(decision.failure.reason);
+        }
+      } else {
+        request.allow_time_sharing = false;
+        request.fallback.required = false;
+        const os::decoder_contract *artifact = nullptr;
+        const os::slot_state *slot = nullptr;
+        if (input.policy == deployment_policy::static_full_device) {
+          if (fleet.artifacts.empty() ||
+              !baseline_matches(fleet.artifacts.front(), request,
+                                fleet.shell.target)) {
+            rejection = "static_decoder_mismatch";
+          } else if (fleet.slots.empty()) {
+            rejection = "static_device_unavailable";
+          } else {
+            const auto &candidate_artifact = fleet.artifacts.front();
+            const auto &candidate_slot = fleet.slots.front();
+            if (!candidate_slot.available ||
+                candidate_slot.service_endpoint_id == 0 ||
+                candidate_slot.fpga_id != fleet.shell.fpga_id ||
+                candidate_artifact.shell_compatibility_id !=
+                    fleet.shell.compatibility_id ||
+                !contains(candidate_artifact.slot_classes,
+                          candidate_slot.slot_class) ||
+                !resources_fit(candidate_artifact.resources,
+                               candidate_slot.capacity)) {
+              rejection = "static_device_incompatible";
+            } else {
+              artifact = &candidate_artifact;
+              slot = &candidate_slot;
+            }
+          }
+        } else {
+          for (const auto &candidate_slot : fleet.slots) {
+            if (!candidate_slot.available ||
+                candidate_slot.loaded_service_id.has_value() ||
+                candidate_slot.service_endpoint_id == 0 ||
+                candidate_slot.fpga_id != fleet.shell.fpga_id) {
+              continue;
+            }
+            const auto found = std::find_if(
+                fleet.artifacts.begin(), fleet.artifacts.end(),
+                [&](const auto &candidate_artifact) {
+                  return baseline_matches(candidate_artifact, request,
+                                          fleet.shell.target) &&
+                         candidate_artifact.shell_compatibility_id ==
+                             fleet.shell.compatibility_id &&
+                         contains(candidate_artifact.slot_classes,
+                                  candidate_slot.slot_class) &&
+                         resources_fit(candidate_artifact.resources,
+                                       candidate_slot.capacity);
+                });
+            if (found != fleet.artifacts.end()) {
+              artifact = &*found;
+              slot = &candidate_slot;
+              break;
+            }
+          }
+          if (artifact == nullptr) {
+            rejection = "generic_slot_unavailable";
+          }
+        }
+
+        if (artifact != nullptr && slot != nullptr) {
+          if (artifact->timing.decoder_latency_ns == 0) {
+            throw simulation_error("baseline decoder timing is unbounded");
+          }
+          os::service_plan plan;
+          plan.kind = slot->loaded_service_id.has_value()
+                          ? os::candidate_kind::loaded_shared
+                          : os::candidate_kind::cached_placement;
+          plan.artifact_id = artifact->artifact_id;
+          plan.slot_id = slot->slot_id;
+          plan.physical_slot = slot->physical_slot;
+          plan.endpoint_id = slot->service_endpoint_id;
+          plan.output_window_rounds = artifact->timing.output_window_rounds;
+          plan.scheduler.kind = os::queue_kind::exclusive;
+          plan.scheduler.maximum_streams = 1;
+          plan.scheduler.maximum_records_per_stream =
+              artifact->queue.maximum_records_per_stream;
+          plan.scheduler.maximum_record_beats = 1;
+          plan.scheduler.service_interval_cycles = service_interval_cycles(
+              fleet.shell.clock_hz,
+              artifact->timing.service_rate_records_per_second);
+          const auto &source = endpoint_for(fleet, request.source_endpoint_id);
+          const auto &correction =
+              endpoint_for(fleet, request.correction_endpoint_id);
+          plan.timing.peer_ns = source.transport_bound_ns;
+          plan.timing.decoder_ns = artifact->timing.decoder_latency_ns;
+          plan.timing.return_ns = correction.transport_bound_ns;
+          plan.timing.total_ns =
+              checked_add(checked_add(plan.timing.peer_ns,
+                                      plan.timing.decoder_ns, "baseline path"),
+                          plan.timing.return_ns, "baseline path");
+          plan.timing.slack_ns =
+              request.deadline_ns > plan.timing.total_ns
+                  ? request.deadline_ns - plan.timing.total_ns
+                  : 0;
+          selected =
+              os::admission_plan{plan, std::nullopt, plan.output_window_rounds};
+        }
       }
-      const auto decision = planner.plan(fleet, request);
-      if (!decision.accepted()) {
+
+      if (!selected.has_value()) {
         ++result.requests_rejected;
-        result.rounds_rejected +=
+        const auto rejected_rounds =
             input.contexts[current.context_index].syndrome_arrivals_ns.size();
-        result.request_rejections.push_back(
-            os::to_string(decision.failure.reason));
+        result.rounds_rejected = checked_add(
+            result.rounds_rejected, rejected_rounds, "rejected round count");
+        result.deadline_misses = checked_add(
+            result.deadline_misses, rejected_rounds, "deadline miss count");
+        result.request_rejections.push_back(std::move(rejection));
         break;
       }
-      materialize(decision.plan->primary);
+      const auto &decision = *selected;
+      if (baseline_policy) {
+        baseline_endpoints.insert(decision.primary.endpoint_id);
+      }
+      materialize(decision.primary);
       if (next_capability == std::numeric_limits<std::uint32_t>::max()) {
         throw simulation_error("route capability identifiers exhausted");
       }
@@ -318,24 +518,24 @@ simulation_result simulator::run(const scenario &input) const {
           capability,
           request.context_id,
           request.source_endpoint_id,
-          decision.plan->primary.endpoint_id,
+          decision.primary.endpoint_id,
           request.correction_endpoint_id,
           request.syndrome_schema_id,
           request.correction_schema_id,
           request.initial_round_id,
           request.initial_route_version,
-          decision.plan->route_output_window_rounds,
+          decision.route_output_window_rounds,
           request.queue_limit_records,
       };
       model::failure failure;
-      if (!datapath.install_route(route, &failure)) {
+      if (!baseline_policy && !datapath.install_route(route, &failure)) {
         throw simulation_error(
             "admitted route failed reference-model installation");
       }
-      if (decision.plan->fallback.has_value()) {
-        materialize(*decision.plan->fallback);
+      if (decision.fallback.has_value()) {
+        materialize(*decision.fallback);
         if (!datapath.install_fallback(
-                capability, decision.plan->fallback->endpoint_id, &failure)) {
+                capability, decision.fallback->endpoint_id, &failure)) {
           throw simulation_error(
               "admitted fallback failed reference-model installation");
         }
@@ -343,19 +543,26 @@ simulation_result simulator::run(const scenario &input) const {
       auto primary = std::find_if(fleet.services.begin(), fleet.services.end(),
                                   [&](const auto &service) {
                                     return service.endpoint_id ==
-                                           decision.plan->primary.endpoint_id;
+                                           decision.primary.endpoint_id;
                                   });
       if (primary == fleet.services.end()) {
         throw simulation_error("primary service disappeared during admission");
       }
-      primary->admitted_routes.push_back(
-          {capability, request.source_endpoint_id,
-           request.correction_endpoint_id, request.deadline_ns,
-           request.queue_limit_records});
-      admitted[current.context_index] =
-          admitted_context{capability, request.correction_endpoint_id,
-                           request.correction_schema_id, request.deadline_ns,
-                           decision.plan->primary.timing};
+      if (!baseline_policy) {
+        primary->admitted_routes.push_back(
+            {capability, request.source_endpoint_id,
+             request.correction_endpoint_id, request.deadline_ns,
+             request.queue_limit_records});
+      }
+      admitted[current.context_index] = admitted_context{
+          capability,
+          decision.primary.endpoint_id,
+          request.correction_endpoint_id,
+          request.correction_schema_id,
+          request.deadline_ns,
+          decision.primary.timing,
+          baseline_policy,
+      };
       ++result.requests_admitted;
       const auto &trace = input.contexts[current.context_index];
       for (std::size_t round = 0; round < trace.syndrome_arrivals_ns.size();
@@ -377,31 +584,42 @@ simulation_result simulator::run(const scenario &input) const {
         arrivals.emplace(std::make_pair(capability, syndrome.header.round_id),
                          arrival);
         const auto peer_done =
-            checked_add(arrival, decision.plan->primary.timing.peer_ns, "peer");
-        schedule(
-            {checked_add(peer_done, decision.plan->primary.timing.dispatch_ns,
-                         "dispatch"),
-             0, event_kind::syndrome, current.context_index, 0,
-             std::move(syndrome)});
+            checked_add(arrival, decision.primary.timing.peer_ns, "peer");
+        schedule({checked_add(peer_done, decision.primary.timing.dispatch_ns,
+                              "dispatch"),
+                  0, event_kind::syndrome, current.context_index, 0,
+                  std::move(syndrome)});
       }
       break;
     }
     case event_kind::syndrome: {
-      if (backlog == std::numeric_limits<std::uint64_t>::max()) {
-        throw simulation_error("backlog counter overflow");
+      const auto &context = admitted.at(current.context_index);
+      if (!context.has_value()) {
+        throw simulation_error("syndrome has no admitted context");
       }
-      ++backlog;
-      result.maximum_backlog = std::max(result.maximum_backlog, backlog);
-      const auto dispatch = datapath.accept_syndrome(current.record);
-      if (!dispatch.accepted) {
-        ++result.rounds_rejected;
-        if (backlog != 0) {
-          --backlog;
+      if (context->baseline) {
+        auto &runtime = services.at(context->decoder_endpoint_id);
+        if (runtime.baseline_queue.size() >= runtime.queue_limit_records) {
+          ++result.rounds_rejected;
+          ++result.deadline_misses;
+          break;
         }
-        break;
+        current.record.header.destination_endpoint_id =
+            context->decoder_endpoint_id;
+        current.record.header.route_version = 1;
+        runtime.baseline_queue.push_back(std::move(current.record));
+        start_service(current.time_ns, context->decoder_endpoint_id);
+      } else {
+        const auto dispatch = datapath.accept_syndrome(current.record);
+        if (!dispatch.accepted) {
+          ++result.rounds_rejected;
+          ++result.deadline_misses;
+          break;
+        }
+        start_service(current.time_ns,
+                      dispatch.forwarded.header.destination_endpoint_id);
       }
-      start_service(current.time_ns,
-                    dispatch.forwarded.header.destination_endpoint_id);
+      update_maximum_backlog();
       break;
     }
     case event_kind::decoder_done: {
@@ -436,9 +654,20 @@ simulation_result simulator::run(const scenario &input) const {
       start_service(current.time_ns, current.endpoint_id);
       break;
     case event_kind::correction_return: {
-      const auto accepted = datapath.accept_correction(current.record);
-      if (!accepted.accepted) {
+      const auto context = std::find_if(
+          admitted.begin(), admitted.end(), [&](const auto &candidate) {
+            return candidate.has_value() &&
+                   candidate->capability_id ==
+                       current.record.header.route_capability_id;
+          });
+      if (context == admitted.end()) {
+        throw simulation_error("correction has no admitted context");
+      }
+      const bool accepted = (*context)->baseline ||
+                            datapath.accept_correction(current.record).accepted;
+      if (!accepted) {
         ++result.rounds_rejected;
+        ++result.deadline_misses;
       } else {
         const auto key =
             std::make_pair(current.record.header.route_capability_id,
@@ -450,21 +679,9 @@ simulation_result simulator::run(const scenario &input) const {
         const auto latency = current.time_ns - arrival->second;
         result.latencies_ns.push_back(latency);
         ++result.rounds_completed;
-        const auto context = std::find_if(
-            admitted.begin(), admitted.end(), [&](const auto &candidate) {
-              return candidate.has_value() &&
-                     candidate->capability_id ==
-                         current.record.header.route_capability_id;
-            });
-        if (context == admitted.end()) {
-          throw simulation_error("correction has no admitted deadline");
-        }
         if (latency >= (*context)->deadline_ns) {
           ++result.deadline_misses;
         }
-      }
-      if (backlog != 0) {
-        --backlog;
       }
       break;
     }

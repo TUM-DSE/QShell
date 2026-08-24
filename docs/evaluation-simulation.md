@@ -20,13 +20,17 @@ result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
 ```
 
 The policy vocabulary reserves `static`, `generic`, `qshell`,
-`qshell-timeshare`, and `qshell-fallback`. The initial engine executes only
-`qshell` and `qshell-timeshare`; it rejects the baseline policies rather than
-mislabeling QShell admission as a baseline. The compact format also rejects
-`qshell-fallback` because it does not yet describe an independent fallback
-artifact and trigger trace. Baseline mechanics, fallback triggers,
-heterogeneous traces, seeded workload generation, and paper result bundles are
-subsequent evaluation slices.
+`qshell-timeshare`, and `qshell-fallback`. `static` fixes the explicitly
+configured first decoder and slot to one whole device and sends all contexts
+through that decoder without
+QShell timing admission. `generic` places one exclusive decoder instance per
+compatible slot using deterministic first fit and rejects requests after slots
+are exhausted. Both baselines use the same event and decoder timing engine but
+exclude QShell dispatch and return overhead. `qshell` and `qshell-timeshare`
+use the authoritative admission planner and datapath model. The compact format
+still rejects `qshell-fallback` because it does not yet describe an independent
+fallback artifact and trigger trace. Fallback triggers, heterogeneous traces,
+seeded workload generation, and paper result bundles are subsequent slices.
 
 The simulator uses integer nanoseconds and orders simultaneous events by stable
 insertion sequence. Scenario parsing rejects unknown fields and invalid or

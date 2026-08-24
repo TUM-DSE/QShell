@@ -35,7 +35,7 @@ int main() {
   assert(first.mean_latency_ns == 202);
   assert(first.p99_latency_ns == 252);
   assert(first.deadline_misses == 2);
-  assert(first.maximum_backlog == 3);
+  assert(first.maximum_backlog == 1);
 
   std::ostringstream encoded;
   write_result_json(first, encoded);
@@ -95,15 +95,53 @@ int main() {
          blocked_result.rounds_offered);
   assert(blocked_result.request_rejections.size() == 1);
 
-  auto baseline = input;
-  baseline.policy = deployment_policy::static_full_device;
-  bool baseline_rejected = false;
-  try {
-    (void)simulator{}.run(baseline);
-  } catch (const simulation_error &) {
-    baseline_rejected = true;
-  }
-  assert(baseline_rejected);
+  auto static_baseline = input;
+  static_baseline.policy = deployment_policy::static_full_device;
+  const auto static_result = simulator{}.run(static_baseline);
+  assert(static_result.requests_admitted == 1);
+  assert(static_result.rounds_completed == 3);
+  assert(static_result.latencies_ns ==
+         std::vector<std::uint64_t>({120, 170, 220}));
+  assert(static_result.deadline_misses == 1);
+
+  auto generic_baseline = blocked;
+  generic_baseline.policy = deployment_policy::generic_first_fit;
+  const auto generic_result = simulator{}.run(generic_baseline);
+  assert(generic_result.requests_admitted == 1);
+  assert(generic_result.requests_rejected == 1);
+  assert(generic_result.rounds_completed == 3);
+  assert(generic_result.rounds_rejected == 3);
+  assert(generic_result.latencies_ns ==
+         std::vector<std::uint64_t>({120, 170, 220}));
+  assert(generic_result.deadline_misses == 4);
+  assert(generic_result.maximum_backlog == 1);
+  assert(generic_result.rounds_completed + generic_result.rounds_rejected ==
+         generic_result.rounds_offered);
+
+  auto generic_first_fit = input;
+  generic_first_fit.policy = deployment_policy::generic_first_fit;
+  auto oversized = generic_first_fit.fleet.artifacts.front();
+  oversized.artifact_id = "oversized";
+  oversized.resources.luts = 2;
+  generic_first_fit.fleet.artifacts.insert(
+      generic_first_fit.fleet.artifacts.begin(), oversized);
+  auto second_slot = generic_first_fit.fleet.slots.front();
+  second_slot.slot_id = "slot-1";
+  second_slot.physical_slot = 1;
+  second_slot.service_endpoint_id = 101;
+  generic_first_fit.fleet.slots.front().capacity.luts = 0;
+  generic_first_fit.fleet.slots.push_back(second_slot);
+  const auto first_fit_result = simulator{}.run(generic_first_fit);
+  assert(first_fit_result.requests_admitted == 1);
+  assert(first_fit_result.rounds_completed == 3);
+
+  auto saturated = input;
+  saturated.policy = deployment_policy::static_full_device;
+  saturated.contexts[0].syndrome_arrivals_ns = {0, 0, 0, 0, 0, 0};
+  const auto saturated_result = simulator{}.run(saturated);
+  assert(saturated_result.rounds_completed == 5);
+  assert(saturated_result.rounds_rejected == 1);
+  assert(saturated_result.maximum_backlog == 4);
 
   auto malformed = input;
   malformed.contexts[0].syndrome_arrivals_ns = {10, 5};

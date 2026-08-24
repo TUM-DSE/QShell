@@ -18,6 +18,7 @@ enum class rejection_reason {
   invalid_request,
   source_endpoint_not_found,
   correction_endpoint_not_found,
+  endpoint_unavailable,
   endpoint_unauthorized,
   endpoint_schema_mismatch,
   endpoint_timing_unbounded,
@@ -136,6 +137,10 @@ struct endpoint_state {
   std::vector<std::uint32_t> correction_schema_ids;
   bool requires_resident_frame = false;
   std::uint16_t maximum_frame_qubits = 0;
+  std::string transport = "host";
+  std::string backend;
+  std::uint32_t transport_generation = 1;
+  bool operational = true;
 };
 
 struct shell_state {
@@ -169,6 +174,8 @@ struct admitted_route_state {
   std::uint32_t correction_endpoint_id = 0;
   std::uint64_t deadline_ns = 0;
   std::uint32_t queue_limit_records = 1;
+  std::uint32_t source_transport_generation = 1;
+  std::uint32_t correction_transport_generation = 1;
 };
 
 struct scheduler_policy_state {
@@ -260,6 +267,8 @@ struct admission_plan {
   service_plan primary;
   std::optional<service_plan> fallback;
   std::uint32_t route_output_window_rounds = 0;
+  std::uint32_t source_transport_generation = 1;
+  std::uint32_t correction_transport_generation = 1;
 };
 
 struct admission_failure {

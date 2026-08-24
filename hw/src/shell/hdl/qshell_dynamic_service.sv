@@ -2,12 +2,20 @@
 
 import lynxTypes::*;
 
-module qshell_dynamic_service (
+module qshell_dynamic_service #(
+    parameter logic [31:0] PEER_ENDPOINT_ID = 32'h8000_0001
+) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
     AXI4S.m     m_axis_host_in  [N_REGIONS],
     AXI4S.s     s_axis_host_out [N_REGIONS],
     AXI4S.m     m_axis_host_out [N_REGIONS],
+`ifdef EN_PEER
+    AXI4SR.s    s_axis_peer_recv [N_PEER_AXI],
+    AXI4SR.m    m_axis_peer_send [N_PEER_AXI],
+    input logic [N_PEER_LINKS-1:0] peer_link_up,
+    input logic [(4*N_PEER_LINKS)-1:0] peer_lane_up,
+`endif
     input logic [N_REGIONS-1:0] s_slot_decoupled,
     input logic aclk,
     input logic aresetn
@@ -36,6 +44,11 @@ module qshell_dynamic_service (
     logic passthrough_correction_active;
     logic configuration_safe;
     logic dispatcher_s_ready;
+    logic [511:0] ingress_data;
+    logic [63:0] ingress_keep;
+    logic ingress_last;
+    logic ingress_valid;
+    logic host_ingress_ready;
     logic [511:0] dispatcher_m_data;
     logic [63:0] dispatcher_m_keep;
     logic dispatcher_m_last;
@@ -127,6 +140,23 @@ module qshell_dynamic_service (
     logic [63:0] frame_m_keep;
     logic frame_m_last;
     logic frame_m_valid;
+    logic frame_m_ready;
+    logic [511:0] frame_host_data;
+    logic [63:0] frame_host_keep;
+    logic frame_host_last;
+    logic frame_host_valid;
+    logic frame_host_ready;
+`ifdef EN_PEER
+    logic [511:0] peer_ingress_data;
+    logic [63:0] peer_ingress_keep;
+    logic peer_ingress_last;
+    logic peer_ingress_valid;
+    logic peer_ingress_ready;
+    logic [511:0] peer_egress_data;
+    logic [63:0] peer_egress_keep;
+    logic peer_egress_last;
+    logic peer_egress_valid;
+`endif
     logic frame_error_valid;
     logic [15:0] frame_error_code;
     logic [31:0] frame_error_context;
@@ -262,6 +292,62 @@ module qshell_dynamic_service (
         .aresetn(aresetn)
     );
 
+`ifdef EN_PEER
+    qshell_peer_ingress #(
+        .ENDPOINT_ID(PEER_ENDPOINT_ID)
+    ) inst_peer_ingress (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .link_up(peer_link_up[0]),
+        .s_tdata(s_axis_peer_recv[0].tdata),
+        .s_tkeep(s_axis_peer_recv[0].tkeep),
+        .s_tlast(s_axis_peer_recv[0].tlast),
+        .s_tvalid(s_axis_peer_recv[0].tvalid),
+        .s_tready(s_axis_peer_recv[0].tready),
+        .m_tdata(peer_ingress_data),
+        .m_tkeep(peer_ingress_keep),
+        .m_tlast(peer_ingress_last),
+        .m_tvalid(peer_ingress_valid),
+        .m_tready(peer_ingress_ready &&
+                  correction_ownership.validation_active)
+    );
+
+    qshell_record_arbiter inst_ingress_arbiter (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .s_host_tdata(s_axis_host_in[0].tdata),
+        .s_host_tkeep(s_axis_host_in[0].tkeep),
+        .s_host_tlast(s_axis_host_in[0].tlast),
+        .s_host_tvalid(s_axis_host_in[0].tvalid &&
+                       correction_ownership.validation_active),
+        .s_host_tready(host_ingress_ready),
+        .s_peer_tdata(peer_ingress_data),
+        .s_peer_tkeep(peer_ingress_keep),
+        .s_peer_tlast(peer_ingress_last),
+        .s_peer_tvalid(peer_ingress_valid &&
+                       correction_ownership.validation_active),
+        .s_peer_tready(peer_ingress_ready),
+        .m_tdata(ingress_data),
+        .m_tkeep(ingress_keep),
+        .m_tlast(ingress_last),
+        .m_tvalid(ingress_valid),
+        .m_tready(dispatcher_s_ready)
+    );
+
+`else
+    assign ingress_data = s_axis_host_in[0].tdata;
+    assign ingress_keep = s_axis_host_in[0].tkeep;
+    assign ingress_last = s_axis_host_in[0].tlast;
+    assign ingress_valid = s_axis_host_in[0].tvalid &&
+                           correction_ownership.validation_active;
+    assign host_ingress_ready = dispatcher_s_ready;
+`endif
+
+    // Unadmitted peer traffic is held at the endpoint boundary and cannot make
+    // the internal configuration state unsafe. This also prevents an external
+    // sender from blocking the first route installation.
     assign configuration_safe = correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
                                  !s_axis_host_in[0].tvalid &&
@@ -310,11 +396,10 @@ module qshell_dynamic_service (
         .route_health_event_cycle(route_health_event_cycle),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
-        .s_tdata(s_axis_host_in[0].tdata),
-        .s_tkeep(s_axis_host_in[0].tkeep),
-        .s_tlast(s_axis_host_in[0].tlast),
-        .s_tvalid(s_axis_host_in[0].tvalid &&
-                  correction_ownership.validation_active),
+        .s_tdata(ingress_data),
+        .s_tkeep(ingress_keep),
+        .s_tlast(ingress_last),
+        .s_tvalid(ingress_valid),
         .s_tready(dispatcher_s_ready),
         .m_tdata(dispatcher_m_data),
         .m_tkeep(dispatcher_m_keep),
@@ -405,7 +490,7 @@ module qshell_dynamic_service (
         end
 
         if (correction_ownership.validation_active) begin
-            host_in_s_ready[0] = dispatcher_s_ready;
+            host_in_s_ready[0] = host_ingress_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
                 host_in_m_data[slot] = scheduler_m_data[slot];
                 host_in_m_keep[slot] = scheduler_m_keep[slot];
@@ -500,7 +585,7 @@ module qshell_dynamic_service (
         .m_tkeep(frame_m_keep),
         .m_tlast(frame_m_last),
         .m_tvalid(frame_m_valid),
-        .m_tready(m_axis_host_out[0].tready),
+        .m_tready(frame_m_ready),
         .s_return_route_slot(correction_return_route_slot),
         .s_input_complete_cycle(correction_input_complete_cycle),
         .return_presented_valid(frame_return_presented_valid),
@@ -514,6 +599,45 @@ module qshell_dynamic_service (
         .rejected_records(frame_rejected_records),
         .idle(frame_idle)
     );
+
+    assign frame_host_ready = host_out_m_ready[0];
+`ifdef EN_PEER
+    qshell_peer_egress #(
+        .ENDPOINT_ID(PEER_ENDPOINT_ID)
+    ) inst_peer_egress (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .link_up(peer_link_up[0]),
+        .s_tdata(frame_m_data),
+        .s_tkeep(frame_m_keep),
+        .s_tlast(frame_m_last),
+        .s_tvalid(frame_m_valid),
+        .s_tready(frame_m_ready),
+        .m_host_tdata(frame_host_data),
+        .m_host_tkeep(frame_host_keep),
+        .m_host_tlast(frame_host_last),
+        .m_host_tvalid(frame_host_valid),
+        .m_host_tready(frame_host_ready),
+        .m_peer_tdata(peer_egress_data),
+        .m_peer_tkeep(peer_egress_keep),
+        .m_peer_tlast(peer_egress_last),
+        .m_peer_tvalid(peer_egress_valid),
+        .m_peer_tready(m_axis_peer_send[0].tready)
+    );
+
+    assign m_axis_peer_send[0].tdata = peer_egress_data;
+    assign m_axis_peer_send[0].tkeep = peer_egress_keep;
+    assign m_axis_peer_send[0].tlast = peer_egress_last;
+    assign m_axis_peer_send[0].tvalid = peer_egress_valid;
+    assign m_axis_peer_send[0].tid = '0;
+`else
+    assign frame_m_ready = frame_host_ready;
+    assign frame_host_data = frame_m_data;
+    assign frame_host_keep = frame_m_keep;
+    assign frame_host_last = frame_m_last;
+    assign frame_host_valid = frame_m_valid;
+`endif
 
     always_comb begin : correction_slot_arbitration
         correction_selected_slot = correction_source_slot;
@@ -554,10 +678,10 @@ module qshell_dynamic_service (
         end
 
         if (correction_ownership.validation_active) begin
-            host_out_m_data[0] = frame_m_data;
-            host_out_m_keep[0] = frame_m_keep;
-            host_out_m_last[0] = frame_m_last;
-            host_out_m_valid[0] = frame_m_valid;
+            host_out_m_data[0] = frame_host_data;
+            host_out_m_keep[0] = frame_host_keep;
+            host_out_m_last[0] = frame_host_last;
+            host_out_m_valid[0] = frame_host_valid;
         end else begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = host_out_s_data[0];
@@ -594,10 +718,18 @@ module qshell_dynamic_service (
         end
     end
 
+`ifdef EN_PEER
+    wire _unused_peer_lane_status = &{1'b0, peer_lane_up};
+`endif
+
     initial begin
         if (N_REGIONS < 1)
             $fatal(1, "QShell requires at least one application region");
         if (AXI_DATA_BITS != 512)
             $fatal(1, "QShell requires a 512-bit stream");
+`ifdef EN_PEER
+        if (N_PEER_AXI != 1 || N_PEER_LINKS != 1)
+            $fatal(1, "QShell currently supports exactly one peer endpoint");
+`endif
     end
 endmodule

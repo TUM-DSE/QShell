@@ -1,8 +1,9 @@
 # QShell Coyote build and simulation
 
-The MVP is one resident, combinational pass-through dynamic service and one
-reconfigurable loopback application. It has no service MMIO, peer streams,
-routing table, scheduler, or admission logic.
+QShell is a resident dynamic service with canonical QSH2 routing, bounded
+scheduling, correction validation, frame commit, service MMIO, and one
+reconfigurable loopback seed application. U280 additionally terminates one
+Coyote peer endpoint backed by QSFP1 Aurora; V80 remains peer-disabled.
 
 ## Source and package split
 
@@ -13,14 +14,23 @@ routing table, scheduler, or admission logic.
   again with `BUILD_APP=1`.
 - `hw/floorplans`: one application RP for U280 and V80.
 
-The service implements Coyote external-service ABI 1 exactly:
+The service implements QShell service ABI 2 over Coyote's resident-service
+host streams, privileged AXI-Lite control, slot status, and optional peer
+endpoint contract. On U280 the additional ports are:
 
 ```systemverilog
-AXI4S.s s_axis_host_in  [N_REGIONS];
-AXI4S.m m_axis_host_in  [N_REGIONS];
-AXI4S.s s_axis_host_out [N_REGIONS];
-AXI4S.m m_axis_host_out [N_REGIONS];
+AXI4SR.s s_axis_peer_recv [N_PEER_AXI];
+AXI4SR.m m_axis_peer_send [N_PEER_AXI];
+logic [N_PEER_LINKS-1:0] peer_link_up;
+logic [(4*N_PEER_LINKS)-1:0] peer_lane_up;
 ```
+
+Peer port zero is bound to QShell endpoint `0x80000001`. Peer ingress stamps
+that trusted identity before entering the same dispatcher as host/debug
+traffic; applied records whose validated destination matches the endpoint
+return through peer egress. The Aurora RX path uses a finite CDC FIFO and does
+not yet claim arbitrary-backpressure tolerance; this is tracked as a separate
+transport-hardening issue.
 
 The flake exposes these two-stage packages:
 
@@ -52,35 +62,33 @@ These commands evaluate the two-stage graphs; they do not route either shell.
 ## Service-aware packaged simulation
 
 `qshell-u280-service-sim` and `qshell-v80-service-sim` set
-`SIM_EXTERNAL_DYNAMIC_SERVICE=1`. The flake pins `xdb` and provides board-aware
-wrappers in the Xilinx development shells. The smallest smoke test is U280:
+`SIM_EXTERNAL_DYNAMIC_SERVICE=1`. U280 simulation uses the Coyote
+`host_stream` backend: stream zero remains the host/debug path and stream one
+models the resident peer endpoint. V80 keeps its peer path disabled.
+
+The focused peer-path regression covers endpoint stamping, record-boundary
+host/peer arbitration, applied-record egress selection, output backpressure,
+and link-down gating:
+
+```sh
+nix build .#checks.x86_64-linux.qshell-peer-path
+```
+
+The packaged XSim compile/elaboration smoke is:
 
 ```sh
 sim_package="$(nix build .#qshell-u280-service-sim --no-link --print-out-paths)"
-nix develop .#ultrascale
-
-qshell-xdb-u280 sim launch "$sim_package"
-qshell-xdb-u280 sim provenance --summary
-
-# Persistent XSim starts at 0 fs; advance past the 80 ns testbench reset.
-qshell-xdb-u280 sim run 100 ns
-qshell-xdb-u280 sim assert-signal /tb_user/aresetn 1
-
-# One 64-byte record. Byte 8 is flags (01); loopback returns it as 03.
-qshell-xdb-u280 sim mem write host 0x1000 --hex \
-  3412efcdab89674501777701deadbeef000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-qshell-xdb-u280 sim mem write host 0x2000 --hex \
-  00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-qshell-xdb-u280 sim with-trace --transactions --for 2 us -- \
-  xdb sim invoke local-transfer --src-addr 0x1000 --dst-addr 0x2000 --len 64
-qshell-xdb-u280 sim completed local-transfer --count 1 --timeout 10
-qshell-xdb-u280 sim mem read host 0x2000 64
-qshell-xdb-u280 sim close
+export XDB_SIM_PACKAGE_RUNTIME="$sim_package/project/sim"
+nix develop .#ultrascale --command bash -c '
+  qshell-xdb-u280 sim relaunch --fresh
+  qshell-xdb-u280 sim run 100 ns
+  qshell-xdb-u280 sim close
+'
 ```
 
-The returned prefix must be
-`34 12 ef cd ab 89 67 45 03 77 77 01 de ad be ef`: the resident service preserves
-both directions, while the loopback vFPGA sets the correction flag.
+A functional peer-to-decoder trace additionally requires installing QSH2
+service, frame, and route state through the resident control ABI; an empty route
+table intentionally does not authorize peer records.
 
 ## Full two-stage builds
 

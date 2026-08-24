@@ -10,7 +10,7 @@
     };
 
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
+      url = "github:TUM-DSE/coyote-nix/19a2c2335685e93c89796593c87061f382ed9e4c";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -257,8 +257,25 @@
             version = "0.1.0";
             provenance = {
               inherit qshellRevision;
-              service = "qshell-pass-through";
-              serviceAbi = "1";
+              service = "qshell";
+              serviceAbi = "2";
+              recordAbi = 2;
+              peerEndpoints =
+                if board == "u280" then
+                  [
+                    {
+                      endpointId = 2147483649;
+                      backend = "aurora_qsfp1";
+                      connector = "QSFP1";
+                      streamBits = 512;
+                      links = 1;
+                      backpressure = "finite-rx-fifo";
+                      timingBounded = false;
+                      timingProvenance = "unmeasured";
+                    }
+                  ]
+                else
+                  [ ];
               seedApplication = "qshell-loopback";
               slotTopology = {
                 gatewayRegion = 0;
@@ -307,8 +324,8 @@
             shellPackage = qshellShells.${board};
             provenance = {
               inherit qshellRevision;
-              qshellService = "qshell-pass-through";
-              qshellServiceAbi = "1";
+              qshellService = "qshell";
+              qshellServiceAbi = "2";
               caller = provenance;
             };
           };
@@ -846,6 +863,37 @@
               touch "$out"
             '';
 
+        peerPathSystemVerilogCheck =
+          pkgs.runCommand "qshell-peer-path-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/shell/hdl/qshell_peer_ingress.sv
+                  ./hw/src/shell/hdl/qshell_record_arbiter.sv
+                  ./hw/src/shell/hdl/qshell_peer_egress.sv
+                  ./hw/tests/qshell_peer_path_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module qshell_peer_path_tb -Wall -Wno-fatal \
+                -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/src/shell/hdl/qshell_peer_ingress.sv" \
+                "$src/hw/src/shell/hdl/qshell_record_arbiter.sv" \
+                "$src/hw/src/shell/hdl/qshell_peer_egress.sv" \
+                "$src/hw/tests/qshell_peer_path_tb.sv"
+              ./obj_dir/Vqshell_peer_path_tb
+              touch "$out"
+            '';
+
         serviceLifecycleSystemVerilogCheck =
           pkgs.runCommand "qshell-service-lifecycle-systemverilog-check"
             {
@@ -1167,6 +1215,7 @@
             qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
+            qshell-peer-path = peerPathSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             architecture-diagram = architectureDiagram;
@@ -1187,15 +1236,32 @@
               ;
             boards = qshellBoards;
             applicationContract = {
-              serviceName = "qshell-pass-through";
-              serviceAbi = "1";
-              recordAbi = 1;
+              serviceName = "qshell";
+              serviceAbi = "2";
+              recordAbi = 2;
               controlPayloadAbi = 2;
               coyoteExternalServiceInterface = 1;
               coyoteResidentControlInterface = 1;
               controlAbi = "qshell-control";
               hostStreams = 1;
+              # Peer endpoints terminate in the resident service and are not
+              # application-facing Coyote streams.
               peerStreams = false;
+              residentPeerEndpoints = {
+                u280 = [
+                  {
+                    endpointId = 2147483649;
+                    owner = "resident-service";
+                    backend = "aurora_qsfp1";
+                    connector = "QSFP1";
+                    streamBits = 512;
+                    backpressure = "finite-rx-fifo";
+                    timingBounded = false;
+                    timingProvenance = "unmeasured";
+                  }
+                ];
+                v80 = [ ];
+              };
               serviceMmio = true;
             };
             shellPackages = qshellShells;

@@ -415,6 +415,14 @@ bool evaluate_loaded(const fleet_snapshot &fleet,
                       service.service_id);
       return false;
     }
+    if (!old_source->operational || !old_correction->operational ||
+        old_source->transport_generation != route.source_transport_generation ||
+        old_correction->transport_generation !=
+            route.correction_transport_generation) {
+      failures.record(rejection_reason::endpoint_unavailable,
+                      service.service_id);
+      return false;
+    }
     timing_composition old_timing;
     if (!compose_timing(fleet, artifact, service.scheduler, resulting_streams,
                         maximum_queue_records, *old_source, *old_correction,
@@ -667,6 +675,8 @@ const char *to_string(rejection_reason reason) noexcept {
     return "source_endpoint_not_found";
   case rejection_reason::correction_endpoint_not_found:
     return "correction_endpoint_not_found";
+  case rejection_reason::endpoint_unavailable:
+    return "endpoint_unavailable";
   case rejection_reason::endpoint_unauthorized:
     return "endpoint_unauthorized";
   case rejection_reason::endpoint_schema_mismatch:
@@ -746,6 +756,15 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
             {rejection_reason::correction_endpoint_not_found,
              std::to_string(request.correction_endpoint_id)}};
   }
+  if (!source->operational || !correction->operational ||
+      source->transport_generation == 0 ||
+      correction->transport_generation == 0) {
+    return {std::nullopt,
+            {rejection_reason::endpoint_unavailable,
+             !source->operational || source->transport_generation == 0
+                 ? std::to_string(source->endpoint_id)
+                 : std::to_string(correction->endpoint_id)}};
+  }
   if (!source->may_source_syndromes || !correction->may_receive_corrections) {
     return {std::nullopt,
             {rejection_reason::endpoint_unauthorized,
@@ -797,8 +816,9 @@ admission_result admission_planner::plan(const fleet_snapshot &fleet,
   }
 
   for (const auto &primary : primary_candidates) {
-    admission_plan accepted{primary.plan, std::nullopt,
-                            primary.plan.output_window_rounds};
+    admission_plan accepted{
+        primary.plan, std::nullopt, primary.plan.output_window_rounds,
+        source->transport_generation, correction->transport_generation};
     if (!request.fallback.required) {
       return {accepted, {}};
     }

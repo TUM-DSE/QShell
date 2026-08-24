@@ -10,13 +10,26 @@ list(APPEND CMAKE_MODULE_PATH "${CYT_DIR}/cmake")
 find_package(CoyoteHW REQUIRED)
 
 project(qshell-fpga)
-message("*** QShell resident pass-through service with loopback vFPGA ***")
+message("*** QShell resident service with loopback vFPGA ***")
 
 # The resident service uses one aggregate host stream, one privileged control
-# target, and one reconfigurable application. Card memory and networking
-# (including peer streams) remain absent.
+# target, and one reconfigurable application. U280 additionally terminates the
+# proven QSFP1 peer endpoint in the resident service; V80 remains peer-disabled.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
+set(EN_PEER 0)
+set(PEER_BACKEND "none")
+set(QSHELL_SERVICE_PEER_ARGUMENTS "")
+if(FDEV_NAME STREQUAL "u280")
+    set(EN_PEER 1)
+    list(APPEND QSHELL_SERVICE_PEER_ARGUMENTS PEER_ENDPOINTS)
+    if(SIM_EXTERNAL_DYNAMIC_SERVICE)
+        set(PEER_BACKEND "host_stream")
+        set(N_STRM_AXI 2)
+    else()
+        set(PEER_BACKEND "aurora_qsfp1")
+    endif()
+endif()
 set(EN_MEM 0)
 set(EN_RDMA 0)
 set(EN_TCP 0)
@@ -41,17 +54,21 @@ endif()
 # package. Only shell/static builds own and register the implementation sources.
 if(NOT BUILD_APP)
     register_dynamic_service(
-        NAME qshell-pass-through
+        NAME qshell
         TOP qshell_dynamic_service
-        ABI 1
+        ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
+        ${QSHELL_SERVICE_PEER_ARGUMENTS}
         SOURCES
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/00_qshell_pkg.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_ingress.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_arbiter.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_egress.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"

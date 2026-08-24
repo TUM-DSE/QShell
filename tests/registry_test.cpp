@@ -121,6 +121,9 @@ int main() {
     assert(reservation.plan.primary.kind == candidate_kind::cached_placement);
     expect_registry_error([&] { registry.reserve(request()); },
                           registry_result::busy);
+    expect_registry_error(
+        [&] { registry.update_endpoint_transport_state(10, 1, false, 1); },
+        registry_result::busy);
 
     auto service = loaded(reservation.plan.primary, "service-primary", 7);
     registry.register_loaded_service(service);
@@ -150,6 +153,8 @@ int main() {
     assert(view.primary_service_id == "service-primary");
     assert(!view.fallback_service_id.has_value());
     assert(view.plan.primary.service_generation == 7);
+    assert(view.plan.source_transport_generation == 1);
+    assert(view.plan.correction_transport_generation == 1);
 
     const auto state = registry.snapshot();
     assert(state.services.size() == 1);
@@ -164,6 +169,11 @@ int main() {
                                         service_health::healthy, 8);
         },
         registry_result::conflict);
+    expect_registry_error(
+        [&] { registry.update_endpoint_transport_state(10, 1, true, 2); },
+        registry_result::conflict);
+    registry.update_endpoint_transport_state(10, 1, false, 1);
+    assert(!registry.snapshot().endpoints[0].operational);
 
     host_registry foreign_registry(fleet(), 0x5678);
     expect_registry_error([&] { foreign_registry.lookup(handle); },
@@ -172,6 +182,11 @@ int main() {
     registry.release(handle);
     expect_registry_error([&] { registry.lookup(handle); },
                           registry_result::not_found);
+    expect_registry_error(
+        [&] { registry.update_endpoint_transport_state(10, 1, true, 1); },
+        registry_result::invalid_state);
+    registry.update_endpoint_transport_state(10, 1, true, 2);
+    assert(registry.snapshot().endpoints[0].transport_generation == 2);
     registry.update_service_state("service-primary", 7, service_health::healthy,
                                   8);
     expect_registry_error(
@@ -182,6 +197,7 @@ int main() {
 
     const auto reused = registry.reserve(request());
     assert(reused.hardware_capability_id == 1);
+    assert(reused.plan.source_transport_generation == 2);
     registry.cancel(reused.handle);
     expect_registry_error([&] { registry.cancel(reused.handle); },
                           registry_result::not_found);

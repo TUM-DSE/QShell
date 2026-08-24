@@ -63,10 +63,11 @@ void host_registry::validate_initial_state() const {
 
   std::set<std::uint32_t> endpoint_ids;
   for (const auto &endpoint : state_.endpoints) {
-    if (endpoint.endpoint_id == 0 ||
+    if (endpoint.endpoint_id == 0 || endpoint.transport_generation == 0 ||
+        endpoint.transport.empty() ||
         !endpoint_ids.insert(endpoint.endpoint_id).second) {
       throw registry_error(registry_result::invalid_state,
-                           "endpoint identity is zero or duplicated");
+                           "endpoint identity or transport state is invalid");
     }
   }
 
@@ -157,6 +158,35 @@ host_registry::find_service(const std::string &service_id) const {
   if (found == state_.services.end()) {
     throw registry_error(registry_result::not_found,
                          "loaded service was not found: " + service_id);
+  }
+  return *found;
+}
+
+endpoint_state &host_registry::find_endpoint(std::uint32_t endpoint_id) {
+  const auto found =
+      std::find_if(state_.endpoints.begin(), state_.endpoints.end(),
+                   [&](const auto &endpoint) {
+                     return endpoint.endpoint_id == endpoint_id;
+                   });
+  if (found == state_.endpoints.end()) {
+    throw registry_error(registry_result::not_found,
+                         "endpoint was not found: " +
+                             std::to_string(endpoint_id));
+  }
+  return *found;
+}
+
+const endpoint_state &
+host_registry::find_endpoint(std::uint32_t endpoint_id) const {
+  const auto found =
+      std::find_if(state_.endpoints.begin(), state_.endpoints.end(),
+                   [&](const auto &endpoint) {
+                     return endpoint.endpoint_id == endpoint_id;
+                   });
+  if (found == state_.endpoints.end()) {
+    throw registry_error(registry_result::not_found,
+                         "endpoint was not found: " +
+                             std::to_string(endpoint_id));
   }
   return *found;
 }
@@ -252,6 +282,47 @@ void host_registry::update_service_state(const std::string &service_id,
   }
   service.health = health;
   service.generation = new_generation;
+}
+
+void host_registry::update_endpoint_transport_state(
+    std::uint32_t endpoint_id, std::uint32_t expected_generation,
+    bool operational, std::uint32_t new_generation) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (pending_.has_value()) {
+    throw registry_error(registry_result::busy,
+                         "endpoint state cannot change during admission");
+  }
+  auto &endpoint = find_endpoint(endpoint_id);
+  if (endpoint.transport_generation != expected_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "endpoint transport generation is stale");
+  }
+  if (new_generation == 0 || new_generation < expected_generation ||
+      (!endpoint.operational && operational &&
+       new_generation == expected_generation)) {
+    throw registry_error(registry_result::invalid_state,
+                         "new endpoint transport generation is invalid");
+  }
+  const auto route_uses_endpoint = [&](const admitted_route_state &route) {
+    return route.source_endpoint_id == endpoint_id ||
+           route.correction_endpoint_id == endpoint_id;
+  };
+  if (new_generation != expected_generation &&
+      std::any_of(state_.services.begin(), state_.services.end(),
+                  [&](const loaded_service_state &service) {
+                    return std::any_of(service.admitted_routes.begin(),
+                                       service.admitted_routes.end(),
+                                       route_uses_endpoint) ||
+                           std::any_of(service.fallback_reservations.begin(),
+                                       service.fallback_reservations.end(),
+                                       route_uses_endpoint);
+                  })) {
+    throw registry_error(
+        registry_result::conflict,
+        "endpoint generation cannot change while routes are published");
+  }
+  endpoint.operational = operational;
+  endpoint.transport_generation = new_generation;
 }
 
 void host_registry::remove_loaded_service(const std::string &service_id,
@@ -392,6 +463,17 @@ host_registry::commit(const reservation_handle &reservation,
                       std::optional<resident_frame_binding> resident_frame) {
   std::lock_guard<std::mutex> lock(mutex_);
   validate_reservation(reservation);
+  const auto &source = find_endpoint(pending_->request.source_endpoint_id);
+  const auto &correction =
+      find_endpoint(pending_->request.correction_endpoint_id);
+  if (!source.operational || !correction.operational ||
+      source.transport_generation !=
+          pending_->plan.source_transport_generation ||
+      correction.transport_generation !=
+          pending_->plan.correction_transport_generation) {
+    throw registry_error(registry_result::stale_generation,
+                         "endpoint transport changed during admission");
+  }
   auto &primary = find_service(primary_service_id);
   validate_service_for_plan(primary, pending_->plan.primary);
 
@@ -416,6 +498,8 @@ host_registry::commit(const reservation_handle &reservation,
       pending_->request.correction_endpoint_id,
       pending_->request.deadline_ns,
       pending_->request.queue_limit_records,
+      pending_->plan.source_transport_generation,
+      pending_->plan.correction_transport_generation,
   };
 
   ++sequence_;

@@ -93,6 +93,10 @@ public:
                             std::uint32_t expected_generation,
                             service_health health,
                             std::uint32_t new_generation);
+  void update_endpoint_transport_state(std::uint32_t endpoint_id,
+                                       std::uint32_t expected_generation,
+                                       bool operational,
+                                       std::uint32_t new_generation);
   void remove_loaded_service(const std::string &service_id,
                              std::uint32_t expected_generation);
 
@@ -128,6 +132,8 @@ private:
   void validate_initial_state() const;
   loaded_service_state &find_service(const std::string &service_id);
   const loaded_service_state &find_service(const std::string &service_id) const;
+  endpoint_state &find_endpoint(std::uint32_t endpoint_id);
+  const endpoint_state &find_endpoint(std::uint32_t endpoint_id) const;
   const slot_state &find_slot(const std::string &slot_id) const;
   void validate_service_for_plan(const loaded_service_state &service,
                                  const service_plan &plan) const;

@@ -308,6 +308,29 @@ int main() {
 
   {
     auto fleet = make_fleet();
+    fleet.endpoints[0].transport = "peer";
+    fleet.endpoints[0].backend = "aurora_qsfp1";
+    fleet.endpoints[0].operational = false;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::endpoint_unavailable);
+    fleet.endpoints[0].operational = true;
+    fleet.endpoints[0].transport_generation = 0;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::endpoint_unavailable);
+  }
+
+  {
+    auto fleet = make_fleet();
+    load_primary(fleet, queue_kind::bounded, true);
+    fleet.slots.resize(1);
+    fleet.endpoints[2].transport_generation = 2;
+    auto request = make_request();
+    request.allow_time_sharing = true;
+    assert(!planner.plan(fleet, request).accepted());
+  }
+
+  {
+    auto fleet = make_fleet();
     fleet.endpoints[0].timing_bounded = false;
     expect_failure(planner.plan(fleet, make_request()),
                    rejection_reason::endpoint_timing_unbounded);

@@ -198,6 +198,39 @@
           };
         };
 
+        evaluationFixtureResults = pkgs.runCommand "qshell-evaluation-fixture-results"
+          {
+            nativeBuildInputs = [
+              pkgs.jq
+              qshellHost
+            ];
+          }
+          ''
+            mkdir -p "$out/scenarios" "$out/results"
+            for policy in static generic qshell qshell-timeshare; do
+              jq --arg policy "$policy" '.policy = $policy' \
+                ${./tests/fixtures/evaluation/comparison.json} \
+                > "$out/scenarios/$policy.json"
+              qshell-evaluate "$out/scenarios/$policy.json" \
+                "$out/results/$policy.json"
+            done
+            cp ${./tests/fixtures/evaluation/fallback.json} \
+              "$out/scenarios/qshell-fallback.json"
+            qshell-evaluate "$out/scenarios/qshell-fallback.json" \
+              "$out/results/qshell-fallback.json"
+
+            for result in "$out"/results/*.json; do
+              jq -e \
+                '.rounds.offered == (.rounds.completed + .rounds.rejected)' \
+                "$result" >/dev/null
+            done
+            jq -e '.fallback_activations == 1' \
+              "$out/results/qshell-fallback.json" >/dev/null
+            jq -s --arg qshell_revision '${qshellRevision}' \
+              '{format: 1, qshell_revision: $qshell_revision, results: .}' \
+              "$out"/results/*.json > "$out/results.json"
+          '';
+
         qshellAbiSource = lib.fileset.toSource {
           root = ./hw;
           fileset = ./hw/src/abi;
@@ -1267,6 +1300,7 @@
           packages = {
             default = qshellHost;
             qshell-host = qshellHost;
+            qshell-evaluation-fixture-results = evaluationFixtureResults;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -1308,6 +1342,12 @@
               type = "app";
               program = "${qshellHost}/bin/qshell";
               meta.description = "Run the QShell host-side CLI";
+            };
+
+            qshell-evaluate = {
+              type = "app";
+              program = "${qshellHost}/bin/qshell-evaluate";
+              meta.description = "Run the QShell trace-driven evaluator";
             };
 
             update-generated-abi = {
@@ -1379,6 +1419,7 @@
 
           checks = {
             cpp-tests = qshellHost;
+            evaluation-fixture-results = evaluationFixtureResults;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             decoder-contracts = decoderContractCheck;

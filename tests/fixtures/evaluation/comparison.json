@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "policy-comparison",
+  "policy": "qshell-timeshare",
+  "platform": {
+    "target": "u280",
+    "slots": 2,
+    "clock_hz": 250000000,
+    "dispatch_cycles": 3,
+    "return_cycles": 5,
+    "peer_ns": 20
+  },
+  "service": {
+    "decoder_latency_ns": 100,
+    "service_rate_records_per_second": 10000000,
+    "max_streams": 2,
+    "queue_records": 4,
+    "output_window_rounds": 4
+  },
+  "workload": {
+    "contexts": 2,
+    "rounds_per_context": 4,
+    "request_spacing_ns": 0,
+    "round_spacing_ns": 50,
+    "deadline_ns": 500
+  }
+}

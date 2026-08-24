@@ -19,6 +19,15 @@ nix build .#qshell-host
 result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
 ```
 
+`qshell-evaluation-fixture-results` runs one common workload through Static,
+Generic, QShell, and QShell+TimeShare, runs the fallback fixture separately,
+and installs normalized scenarios, per-policy raw results, and a provenance-bound
+`results.json` bundle. It is also a normal flake check:
+
+```sh
+nix build .#qshell-evaluation-fixture-results
+```
+
 The policy vocabulary reserves `static`, `generic`, `qshell`,
 `qshell-timeshare`, and `qshell-fallback`. `static` fixes the explicitly
 configured first decoder and slot to one whole device and sends all contexts

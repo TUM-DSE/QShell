@@ -632,9 +632,9 @@ module tb;
             route_commits != 1)
             $fatal(1, "counter mismatch");
         if (route_return_latency_samples[0] != 2 ||
-            route_return_latency_minimum[0] != 2 ||
-            route_return_latency_maximum[0] != 2 ||
-            route_return_latency_total[0] != 4 ||
+            route_return_latency_minimum[0] != 3 ||
+            route_return_latency_maximum[0] != 3 ||
+            route_return_latency_total[0] != 6 ||
             route_return_latency_samples[1] != 0)
             $fatal(1, "return latency summary mismatch");
         if (round_trip_event_count != 2)
@@ -647,10 +647,10 @@ module tb;
                 service_round_trip_latency_maximum[0])
             $fatal(1, "service round-trip latency summary mismatch");
 
-        force inst_validator.correction_rejection_reasons[
+        force inst_validator.inst_rejection_counters.counters[
             QSHELL_ERROR_UNKNOWN_RECORD_CLASS] = 64'hffff_ffff_ffff_ffff;
         @(posedge aclk);
-        release inst_validator.correction_rejection_reasons[
+        release inst_validator.inst_rejection_counters.counters[
             QSHELL_ERROR_UNKNOWN_RECORD_CLASS];
         value = correction(6, 8, 1);
         value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;

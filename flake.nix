@@ -9,15 +9,15 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    coyote = {
+      url = "github:taugoust/Coyote/bbb08a18a4e69a8be6fdec74979677fa9127e071";
+      flake = false;
+    };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
+      url = "github:TUM-DSE/coyote-nix/23612d574174ef4db7de6b7b67ac46b83b8aa8c5";
+      inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
-      inputs.coyote.follows = "coyote";
-    };
-    coyote = {
-      url = "github:taugoust/Coyote/5becddb5c1796b7fd95906387f975bf0d630c6f3";
-      flake = false;
     };
 
     xdb = {
@@ -259,6 +259,12 @@
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
             version = "0.1.0";
+            timingOracle = {
+              enforce = true;
+              rejectRqaBelow = 3;
+              passRqaAtLeast = 4;
+              maxPaths = 100;
+            };
             provenance = {
               inherit qshellRevision;
               service = "qshell-pass-through";
@@ -697,6 +703,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
                   ./hw/tests/qshell_route_dispatcher_model_top.sv
@@ -715,6 +723,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
@@ -725,6 +735,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_top.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
@@ -832,6 +844,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/tests/qshell_correction_validator_tb.sv
@@ -851,6 +865,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_validator_tb.sv"
@@ -862,6 +878,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_model_top.sv" \
@@ -976,6 +994,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
@@ -998,6 +1018,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
@@ -1026,6 +1048,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
@@ -1049,6 +1073,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
@@ -1104,8 +1130,20 @@
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
+          assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingGate;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
+          assert
+            qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
+              enforce = true;
+              maxPaths = 100;
+              passRqaAtLeast = 4;
+              rejectRqaBelow = 3;
+            };
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingGate;
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
@@ -1187,7 +1225,7 @@
                 .kind == "qshell-custom-application-simulation"
                 and .board == "u280"
                 and .applicationSourceDirs == ["src/app/service"]
-                and .revisions.coyote == "5becddb5c1796b7fd95906387f975bf0d630c6f3"
+                and .revisions.coyote == "bbb08a18a4e69a8be6fdec74979677fa9127e071"
                 and .revisions.xdb == "810f97d45525edfec34272939e947abb46baf640"
               ' "$out/qshell-simulation.json" >/dev/null
 
@@ -1224,7 +1262,15 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
+            qshell-u280-shell-timing-oracle = qshellShells.u280.coyoteTwoStage.stages.timingOracle;
+            qshell-u280-shell-timing-check = qshellShells.u280.coyoteTwoStage.stages.timingGate;
+            qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
+            qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
+            qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
+            qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
+            qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;

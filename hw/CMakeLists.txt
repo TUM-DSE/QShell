@@ -67,9 +67,17 @@ if(NOT BUILD_APP)
 endif()
 
 # Keep registration before validation: validation verifies service ownership and
-# service-aware simulation constraints. Config 0 is the stable loopback seed.
+# service-aware simulation constraints. Config 0 is the stable loopback seed by
+# default. Simulation packages may point this cache variable at a downstream
+# application's source directories in a composed, immutable source tree.
+set(
+    QSHELL_APPLICATION_SOURCE_DIRS
+    "src/app/service src/abi"
+    CACHE STRING
+    "Space-separated Coyote application source directories for config 0"
+)
 validation_checks_hw()
 load_apps(
-    VFPGA_C0_0 "src/app/service src/abi"
+    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
 )
 create_hw()

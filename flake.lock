@@ -3,23 +3,25 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1785511077,
-        "narHash": "sha256-uYbtCyoqjaBYSnwinkYp6h3u+jYWJEZXBWt39gj4BjU=",
+        "lastModified": 1787562666,
+        "narHash": "sha256-xhoOUG1G9UPP8AT1qmoPNwIaKNNpMB3sXOlsMLlITcw=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "99abf1c724482489ae21350a5adfedf780e0fd19",
+        "rev": "025fd33e1a17f5b24e18899542c13ff5a73060df",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "99abf1c724482489ae21350a5adfedf780e0fd19",
+        "rev": "025fd33e1a17f5b24e18899542c13ff5a73060df",
         "type": "github"
       }
     },
     "coyote-nix": {
       "inputs": {
-        "coyote": "coyote",
+        "coyote": [
+          "coyote"
+        ],
         "flake-utils": [
           "flake-utils"
         ],
@@ -700,10 +702,7 @@
     },
     "root": {
       "inputs": {
-        "coyote": [
-          "coyote-nix",
-          "coyote"
-        ],
+        "coyote": "coyote",
         "coyote-nix": "coyote-nix",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",
         "flake-utils": "flake-utils_2",

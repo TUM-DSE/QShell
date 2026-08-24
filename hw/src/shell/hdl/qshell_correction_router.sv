@@ -63,12 +63,15 @@ module qshell_correction_router #(
 
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int BEAT_COUNT_W = $clog2(MAX_RECORD_BEATS + 1);
+    localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
     typedef enum logic [2:0] {
         ST_IDLE,
         ST_CAPTURE,
         ST_DISCARD,
+        ST_LOOKUP,
         ST_VALIDATE,
         ST_OUTPUT
     } state_t;
@@ -107,9 +110,36 @@ module qshell_correction_router #(
     logic [31:0] semantic_observed;
     logic [31:0] semantic_expected;
 
-    assign parser_data = state == ST_VALIDATE ? beat_data[0] : s_tdata;
-    assign parser_keep = state == ST_VALIDATE ? beat_keep[0] : s_tkeep;
-    assign parser_last = state == ST_VALIDATE ? beat_last[0] : s_tlast;
+    logic lookup_route_found;
+    logic lookup_owner_found;
+    logic [31:0] lookup_route_slot;
+    logic [31:0] lookup_owner_slot;
+    logic [31:0] lookup_context_id;
+    logic [31:0] lookup_producer_endpoint_id;
+    logic [31:0] lookup_destination_endpoint_id;
+    logic [31:0] lookup_correction_schema_id;
+    logic [31:0] lookup_route_version;
+    logic [31:0] lookup_service_generation;
+    logic [31:0] lookup_service_slot;
+    logic [63:0] lookup_request_start_cycle;
+    logic [31:0] lookup_expected_sequence;
+    logic lookup_correction_closed;
+
+    logic rejection_event_valid;
+    logic [15:0] rejection_event_code;
+    logic route_latency_event_valid;
+    logic [ROUTE_INDEX_W-1:0] route_latency_event_slot;
+    logic [63:0] route_latency_event_value;
+    logic service_latency_event_valid;
+    logic [SERVICE_INDEX_W-1:0] service_latency_event_slot;
+    logic [63:0] service_latency_event_value;
+
+    assign parser_data = (state == ST_LOOKUP || state == ST_VALIDATE) ?
+                         beat_data[0] : s_tdata;
+    assign parser_keep = (state == ST_LOOKUP || state == ST_VALIDATE) ?
+                         beat_keep[0] : s_tkeep;
+    assign parser_last = (state == ST_LOOKUP || state == ST_VALIDATE) ?
+                         beat_last[0] : s_tlast;
 
     qshell_record_first_beat inst_first_beat_checker (
         .data(parser_data),
@@ -138,50 +168,52 @@ module qshell_correction_router #(
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
 
-    function automatic logic [63:0] saturating_add(
-        input logic [63:0] value,
-        input logic [63:0] delta
+    qshell_event_counter_bank #(
+        .COUNTERS(ERROR_CODE_COUNT),
+        .INDEX_W(16),
+        .COUNTER_W(64)
+    ) inst_rejection_counters (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(flush),
+        .event_valid(rejection_event_valid),
+        .event_index(rejection_event_code),
+        .counters(correction_rejection_reasons)
     );
-        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
-                         64'hffff_ffff_ffff_ffff : value + delta;
-    endfunction
 
-    task automatic record_route_return_latency(
-        input logic [31:0] route,
-        input logic [63:0] latency
+    qshell_latency_statistics #(
+        .SLOTS(ROUTE_SLOTS),
+        .INDEX_W(ROUTE_INDEX_W),
+        .VALUE_W(64)
+    ) inst_route_return_statistics (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(flush),
+        .event_valid(route_latency_event_valid),
+        .event_index(route_latency_event_slot),
+        .event_value(route_latency_event_value),
+        .samples(route_return_latency_samples),
+        .minimum(route_return_latency_minimum),
+        .maximum(route_return_latency_maximum),
+        .total(route_return_latency_total)
     );
-        begin
-            if (route_return_latency_samples[route] == 0 ||
-                latency < route_return_latency_minimum[route])
-                route_return_latency_minimum[route] <= latency;
-            if (route_return_latency_samples[route] == 0 ||
-                latency > route_return_latency_maximum[route])
-                route_return_latency_maximum[route] <= latency;
-            route_return_latency_samples[route] <= saturating_increment(
-                route_return_latency_samples[route]);
-            route_return_latency_total[route] <= saturating_add(
-                route_return_latency_total[route], latency);
-        end
-    endtask
 
-    task automatic record_service_round_trip_latency(
-        input logic [31:0] service_slot,
-        input logic [63:0] latency
+    qshell_latency_statistics #(
+        .SLOTS(SERVICE_SLOTS),
+        .INDEX_W(SERVICE_INDEX_W),
+        .VALUE_W(64)
+    ) inst_service_round_trip_statistics (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .clear(flush),
+        .event_valid(service_latency_event_valid),
+        .event_index(service_latency_event_slot),
+        .event_value(service_latency_event_value),
+        .samples(service_round_trip_latency_samples),
+        .minimum(service_round_trip_latency_minimum),
+        .maximum(service_round_trip_latency_maximum),
+        .total(service_round_trip_latency_total)
     );
-        begin
-            if (service_round_trip_latency_samples[service_slot] == 0 ||
-                latency < service_round_trip_latency_minimum[service_slot])
-                service_round_trip_latency_minimum[service_slot] <= latency;
-            if (service_round_trip_latency_samples[service_slot] == 0 ||
-                latency > service_round_trip_latency_maximum[service_slot])
-                service_round_trip_latency_maximum[service_slot] <= latency;
-            service_round_trip_latency_samples[service_slot] <=
-                saturating_increment(
-                    service_round_trip_latency_samples[service_slot]);
-            service_round_trip_latency_total[service_slot] <= saturating_add(
-                service_round_trip_latency_total[service_slot], latency);
-        end
-    endtask
 
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         int count;
@@ -219,9 +251,8 @@ module qshell_correction_router #(
             error_observed <= {32'd0, observed};
             error_expected <= {32'd0, expected};
             corrections_rejected <= saturating_increment(corrections_rejected);
-            if (int'(code) < ERROR_CODE_COUNT)
-                correction_rejection_reasons[code] <=
-                    saturating_increment(correction_rejection_reasons[code]);
+            rejection_event_valid <= int'(code) < ERROR_CODE_COUNT;
+            rejection_event_code <= code;
             capture_index <= '0;
             remaining_payload <= '0;
             state <= ended ? ST_IDLE : ST_DISCARD;
@@ -229,7 +260,7 @@ module qshell_correction_router #(
     endtask
 
     always_comb begin
-        correction_ownership.query_valid = state == ST_VALIDATE;
+        correction_ownership.query_valid = state == ST_LOOKUP;
         correction_ownership.query_capability_id = first_route_capability_id;
         correction_ownership.query_round_id = first_round_id;
         correction_ownership.validator_idle = state == ST_IDLE &&
@@ -242,80 +273,63 @@ module qshell_correction_router #(
             semantic_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
             semantic_observed = {24'd0, first_record_class};
             semantic_expected = {24'd0, QSHELL_CLASS_CORRECTION};
-        end else if (!correction_ownership.route_found) begin
+        end else if (!lookup_route_found) begin
             semantic_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
             semantic_observed = first_route_capability_id;
-        end else if (!correction_ownership.owner_found) begin
+        end else if (!lookup_owner_found) begin
             semantic_error_code = QSHELL_ERROR_STALE_CORRECTION;
             semantic_observed = first_round_id;
             semantic_expected = first_route_version;
-        end else if (first_route_version != correction_ownership.route_version) begin
+        end else if (first_route_version != lookup_route_version) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_VERSION_MISMATCH;
             semantic_observed = first_route_version;
-            semantic_expected = correction_ownership.route_version;
-        end else if (correction_ownership.correction_closed) begin
+            semantic_expected = lookup_route_version;
+        end else if (lookup_correction_closed) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_DUPLICATE;
             semantic_observed = first_record_sequence;
-            semantic_expected = correction_ownership.expected_sequence;
-        end else if (first_context_id != correction_ownership.context_id) begin
+            semantic_expected = lookup_expected_sequence;
+        end else if (first_context_id != lookup_context_id) begin
             semantic_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
             semantic_observed = first_context_id;
-            semantic_expected = correction_ownership.context_id;
+            semantic_expected = lookup_context_id;
         end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             semantic_observed = first_source_endpoint_id;
             semantic_expected = physical_producer_endpoint_id;
-        end else if (first_source_endpoint_id !=
-                     correction_ownership.producer_endpoint_id) begin
+        end else if (first_source_endpoint_id != lookup_producer_endpoint_id) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             semantic_observed = first_source_endpoint_id;
-            semantic_expected = correction_ownership.producer_endpoint_id;
-        end else if (correction_ownership.service_generation != service_generation) begin
+            semantic_expected = lookup_producer_endpoint_id;
+        end else if (lookup_service_generation != service_generation) begin
             semantic_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
             semantic_observed = service_generation;
-            semantic_expected = correction_ownership.service_generation;
-        end else if (first_destination_endpoint_id !=
-                     correction_ownership.destination_endpoint_id) begin
+            semantic_expected = lookup_service_generation;
+        end else if (first_destination_endpoint_id != lookup_destination_endpoint_id) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
             semantic_observed = first_destination_endpoint_id;
-            semantic_expected = correction_ownership.destination_endpoint_id;
-        end else if (first_schema_id != correction_ownership.correction_schema_id) begin
+            semantic_expected = lookup_destination_endpoint_id;
+        end else if (first_schema_id != lookup_correction_schema_id) begin
             semantic_error_code = QSHELL_ERROR_CORRECTION_SCHEMA_MISMATCH;
             semantic_observed = first_schema_id;
-            semantic_expected = correction_ownership.correction_schema_id;
-        end else if (first_record_sequence != correction_ownership.expected_sequence) begin
+            semantic_expected = lookup_correction_schema_id;
+        end else if (first_record_sequence != lookup_expected_sequence) begin
             semantic_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
             semantic_observed = first_record_sequence;
-            semantic_expected = correction_ownership.expected_sequence;
+            semantic_expected = lookup_expected_sequence;
         end
 
         correction_ownership.accept_valid = state == ST_VALIDATE &&
                                             semantic_error_code == 0 &&
                                             !error_valid;
-        correction_ownership.accept_route_slot = correction_ownership.route_slot;
-        correction_ownership.accept_owner_slot = correction_ownership.owner_slot;
+        correction_ownership.accept_route_slot = lookup_route_slot;
+        correction_ownership.accept_owner_slot = lookup_owner_slot;
         correction_ownership.accept_end_of_round =
             (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
     end
 
     always_comb begin
-        round_trip_event_valid = correction_ownership.accept_valid &&
-                                 correction_ownership.accept_ready &&
-                                 correction_ownership.accept_end_of_round &&
-                                 telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                                 correction_ownership.request_start_cycle !=
-                                     64'hffff_ffff_ffff_ffff;
-        round_trip_event_route_slot = correction_ownership.route_slot;
-        round_trip_event_route_version = correction_ownership.route_version;
-        round_trip_event_service_generation =
-            correction_ownership.service_generation;
-        round_trip_event_latency =
-            telemetry_cycle - correction_ownership.request_start_cycle;
-    end
-
-    always_comb begin
-        s_tready = state != ST_VALIDATE && state != ST_OUTPUT &&
-                   (!error_valid || error_ready);
+        s_tready = state != ST_LOOKUP && state != ST_VALIDATE &&
+                   state != ST_OUTPUT && (!error_valid || error_ready);
         m_tvalid = state == ST_OUTPUT;
         m_tdata = beat_data[output_index];
         m_tkeep = beat_keep[output_index];
@@ -340,23 +354,74 @@ module qshell_correction_router #(
             error_expected <= '0;
             corrections_accepted <= '0;
             corrections_rejected <= '0;
-            correction_rejection_reasons <= '0;
-            route_return_latency_samples <= '0;
-            route_return_latency_minimum <= '0;
-            route_return_latency_maximum <= '0;
-            route_return_latency_total <= '0;
-            service_round_trip_latency_samples <= '0;
-            service_round_trip_latency_minimum <= '0;
-            service_round_trip_latency_maximum <= '0;
-            service_round_trip_latency_total <= '0;
+            lookup_route_found <= 1'b0;
+            lookup_owner_found <= 1'b0;
+            lookup_route_slot <= '0;
+            lookup_owner_slot <= '0;
+            lookup_context_id <= '0;
+            lookup_producer_endpoint_id <= '0;
+            lookup_destination_endpoint_id <= '0;
+            lookup_correction_schema_id <= '0;
+            lookup_route_version <= '0;
+            lookup_service_generation <= '0;
+            lookup_service_slot <= '0;
+            lookup_request_start_cycle <= '0;
+            lookup_expected_sequence <= '0;
+            lookup_correction_closed <= 1'b0;
+            rejection_event_valid <= 1'b0;
+            rejection_event_code <= '0;
+            route_latency_event_valid <= 1'b0;
+            route_latency_event_slot <= '0;
+            route_latency_event_value <= '0;
+            service_latency_event_valid <= 1'b0;
+            service_latency_event_slot <= '0;
+            service_latency_event_value <= '0;
+            round_trip_event_valid <= 1'b0;
+            round_trip_event_route_slot <= '0;
+            round_trip_event_route_version <= '0;
+            round_trip_event_service_generation <= '0;
+            round_trip_event_latency <= '0;
         end else begin
+            rejection_event_valid <= 1'b0;
+            route_latency_event_valid <= 1'b0;
+            service_latency_event_valid <= 1'b0;
+            round_trip_event_valid <= 1'b0;
+
             if (return_presented_valid &&
                 return_presented_route_slot < ROUTE_SLOTS &&
                 telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff)
-                record_route_return_latency(
-                    return_presented_route_slot,
-                    telemetry_cycle - return_presented_input_cycle);
+                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff) begin
+                route_latency_event_valid <= 1'b1;
+                route_latency_event_slot <=
+                    return_presented_route_slot[ROUTE_INDEX_W-1:0];
+                route_latency_event_value <=
+                    telemetry_cycle - return_presented_input_cycle;
+            end
+
+            if (state == ST_LOOKUP) begin
+                lookup_route_found <= correction_ownership.route_found;
+                lookup_owner_found <= correction_ownership.owner_found;
+                lookup_route_slot <= correction_ownership.route_slot;
+                lookup_owner_slot <= correction_ownership.owner_slot;
+                lookup_context_id <= correction_ownership.context_id;
+                lookup_producer_endpoint_id <=
+                    correction_ownership.producer_endpoint_id;
+                lookup_destination_endpoint_id <=
+                    correction_ownership.destination_endpoint_id;
+                lookup_correction_schema_id <=
+                    correction_ownership.correction_schema_id;
+                lookup_route_version <= correction_ownership.route_version;
+                lookup_service_generation <=
+                    correction_ownership.service_generation;
+                lookup_service_slot <= correction_ownership.service_slot;
+                lookup_request_start_cycle <=
+                    correction_ownership.request_start_cycle;
+                lookup_expected_sequence <=
+                    correction_ownership.expected_sequence;
+                lookup_correction_closed <=
+                    correction_ownership.correction_closed;
+                state <= ST_VALIDATE;
+            end
 
             if (error_valid && error_ready)
                 error_valid <= 1'b0;
@@ -383,7 +448,7 @@ module qshell_correction_router #(
                             if (first_record_complete) begin
                                 record_beats <= 1;
                                 correction_input_complete_cycle <= telemetry_cycle;
-                                state <= ST_VALIDATE;
+                                state <= ST_LOOKUP;
                             end else begin
                                 remaining_payload <= first_remaining_payload;
                                 state <= ST_CAPTURE;
@@ -416,7 +481,7 @@ module qshell_correction_router #(
                                      capture_index} + 1'b1;
                                 remaining_payload <= '0;
                                 correction_input_complete_cycle <= telemetry_cycle;
-                                state <= ST_VALIDATE;
+                                state <= ST_LOOKUP;
                             end
                         end else if (valid_bytes != 64) begin
                             reject_record(QSHELL_ERROR_INVALID_KEEP,
@@ -453,16 +518,25 @@ module qshell_correction_router #(
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);
-                    return_latency_route <= correction_ownership.route_slot;
+                    return_latency_route <= lookup_route_slot;
                     if (correction_ownership.accept_end_of_round &&
-                        correction_ownership.service_slot < SERVICE_SLOTS &&
+                        lookup_service_slot < SERVICE_SLOTS &&
                         telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                        correction_ownership.request_start_cycle !=
-                            64'hffff_ffff_ffff_ffff)
-                        record_service_round_trip_latency(
-                            correction_ownership.service_slot,
-                            telemetry_cycle -
-                                correction_ownership.request_start_cycle);
+                        lookup_request_start_cycle !=
+                            64'hffff_ffff_ffff_ffff) begin
+                        service_latency_event_valid <= 1'b1;
+                        service_latency_event_slot <=
+                            lookup_service_slot[SERVICE_INDEX_W-1:0];
+                        service_latency_event_value <=
+                            telemetry_cycle - lookup_request_start_cycle;
+                        round_trip_event_valid <= 1'b1;
+                        round_trip_event_route_slot <= lookup_route_slot;
+                        round_trip_event_route_version <= lookup_route_version;
+                        round_trip_event_service_generation <=
+                            lookup_service_generation;
+                        round_trip_event_latency <=
+                            telemetry_cycle - lookup_request_start_cycle;
+                    end
                     output_index <= '0;
                     state <= ST_OUTPUT;
                 end

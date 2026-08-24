@@ -24,6 +24,7 @@ set(N_REGIONS 1)
 set(N_CONFIG 1)
 set(EN_PR 1)
 set(BUILD_OPT 1)
+set(EN_TIMING_CHECK 1)
 
 # Application DFX needs a board-specific RP. Versal does not support Coyote's
 # nested shell/application DFX mode, so only the application remains an RP.
@@ -53,6 +54,8 @@ if(NOT BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"

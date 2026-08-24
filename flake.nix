@@ -9,12 +9,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    coyote = {
+      url = "github:taugoust/Coyote/025fd33e1a17f5b24e18899542c13ff5a73060df";
+      flake = false;
+    };
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
+      inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
-    coyote.follows = "coyote-nix/coyote";
 
     xdb = {
       url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
@@ -618,6 +622,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
                   ./hw/tests/qshell_route_dispatcher_model_top.sv
@@ -636,6 +642,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
@@ -646,6 +654,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_top.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
@@ -753,6 +763,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/tests/qshell_correction_validator_tb.sv
@@ -772,6 +784,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_validator_tb.sv"
@@ -783,6 +797,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_model_top.sv" \
@@ -897,6 +913,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
@@ -919,6 +937,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
@@ -947,6 +967,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
@@ -970,6 +992,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
@@ -1058,7 +1082,11 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
+            qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
+            qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
+            qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;

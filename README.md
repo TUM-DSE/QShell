@@ -24,3 +24,20 @@ nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
 ```
+
+## Reusable shell builds
+
+The routed QShell shell is built once per board. Keep explicit roots for the
+expensive synthesis and dynamic implementation stages as well as the final
+image:
+
+```sh
+nix build -L .#qshell-v80-shell-synth -o result-v80-shell-synth
+nix build -L .#qshell-v80-shell-dynamic -o result-v80-shell-dynamic
+nix build -L .#qshell-v80-shell -o result-v80-shell
+```
+
+Equivalent `qshell-u280-shell-*` outputs are available for U280. Sign-off shell
+builds reject bitstream-check DRC errors and negative setup or hold slack. A
+same-board decoder application is then built separately against the exported
+shell rather than rebuilding resident QShell.

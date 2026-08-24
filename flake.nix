@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/025fd33e1a17f5b24e18899542c13ff5a73060df";
+      url = "github:taugoust/Coyote/3611e7319cf804fa6ec073dd0e89ec0fb22df246";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/20cba063cb31a92fabc31b81391bd9504a97d733";
+      url = "github:TUM-DSE/coyote-nix/3bbce83ffe3e1b26f1d9020c9b6896a452dca002";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -259,6 +259,12 @@
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
             version = "0.1.0";
+            timingOracle = {
+              enforce = true;
+              rejectRqaBelow = 3;
+              passRqaAtLeast = 4;
+              maxPaths = 100;
+            };
             provenance = {
               inherit qshellRevision;
               service = "qshell-pass-through";
@@ -1049,8 +1055,20 @@
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
+          assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingGate;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
+          assert
+            qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
+              enforce = true;
+              maxPaths = 100;
+              passRqaAtLeast = 4;
+              rejectRqaBelow = 3;
+            };
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingGate;
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
@@ -1083,9 +1101,13 @@
           }
           // lib.optionalAttrs isX86_64 {
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
+            qshell-u280-shell-timing-oracle = qshellShells.u280.coyoteTwoStage.stages.timingOracle;
+            qshell-u280-shell-timing-check = qshellShells.u280.coyoteTwoStage.stages.timingGate;
             qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
             qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
+            qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
+            qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;

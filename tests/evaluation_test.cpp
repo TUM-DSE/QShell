@@ -71,6 +71,35 @@ int main() {
   assert(shared_result.rounds_completed == 4);
   assert(shared_result.rounds_rejected == 0);
 
+  const auto fallback_fixture = std::string(QSHELL_SOURCE_DIR) +
+                                "/tests/fixtures/evaluation/fallback.json";
+  const auto fallback = load_scenario(fallback_fixture);
+  assert(fallback.contexts[0].fallback_trigger_rounds ==
+         std::vector<std::uint32_t>({1}));
+  const auto fallback_result = simulator{}.run(fallback);
+  assert(fallback_result.requests_admitted == 1);
+  assert(fallback_result.rounds_completed == 3);
+  assert(fallback_result.fallback_activations == 1);
+  assert(fallback_result.latencies_ns ==
+         std::vector<std::uint64_t>({152, 102, 102}));
+  assert(fallback_result.deadline_misses == 0);
+
+  auto overlapping_fallback = fallback;
+  overlapping_fallback.contexts[0].syndrome_arrivals_ns = {0, 10};
+  const auto overlapping_result = simulator{}.run(overlapping_fallback);
+  assert(overlapping_result.rounds_completed == 2);
+  assert(overlapping_result.latencies_ns ==
+         std::vector<std::uint64_t>({102, 152}));
+
+  auto queued_fallback = fallback;
+  queued_fallback.contexts[0].syndrome_arrivals_ns = {0, 10, 20};
+  queued_fallback.contexts[0].fallback_trigger_rounds = {2};
+  const auto queued_fallback_result = simulator{}.run(queued_fallback);
+  assert(queued_fallback_result.rounds_completed == 3);
+  assert(queued_fallback_result.rounds_rejected == 0);
+  assert(queued_fallback_result.latencies_ns ==
+         std::vector<std::uint64_t>({152, 182, 242}));
+
   auto pipelined = input;
   pipelined.name = "pipelined-service";
   pipelined.fleet.artifacts[0].timing.decoder_latency_ns = 500;

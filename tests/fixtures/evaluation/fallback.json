@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "name": "round-boundary-fallback",
+  "policy": "qshell-fallback",
+  "platform": {
+    "target": "u280",
+    "slots": 2,
+    "clock_hz": 250000000,
+    "dispatch_cycles": 3,
+    "return_cycles": 5,
+    "peer_ns": 20
+  },
+  "service": {
+    "decoder_latency_ns": 100,
+    "service_rate_records_per_second": 10000000,
+    "max_streams": 1,
+    "queue_records": 4,
+    "output_window_rounds": 4
+  },
+  "fallback_service": {
+    "decoder_class": "union-find",
+    "quality_class": "bounded",
+    "decoder_latency_ns": 50,
+    "service_rate_records_per_second": 10000000,
+    "max_streams": 1,
+    "queue_records": 4,
+    "output_window_rounds": 4
+  },
+  "workload": {
+    "contexts": 1,
+    "rounds_per_context": 3,
+    "request_spacing_ns": 0,
+    "round_spacing_ns": 200,
+    "deadline_ns": 200,
+    "fallback_trigger_round": 1
+  }
+}

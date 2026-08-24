@@ -27,10 +27,15 @@ QShell timing admission. `generic` places one exclusive decoder instance per
 compatible slot using deterministic first fit and rejects requests after slots
 are exhausted. Both baselines use the same event and decoder timing engine but
 exclude QShell dispatch and return overhead. `qshell` and `qshell-timeshare`
-use the authoritative admission planner and datapath model. The compact format
-still rejects `qshell-fallback` because it does not yet describe an independent
-fallback artifact and trigger trace. Fallback triggers, heterogeneous traces,
-seeded workload generation, and paper result bundles are subsequent slices.
+use the authoritative admission planner and datapath model. A
+`qshell-fallback` scenario supplies an independent `fallback_service` contract
+and one workload-level `fallback_trigger_round`; the compact generator applies
+that boundary to every generated context. The engine pre-admits the fallback
+and activates it through the reference model after the preceding end-of-round
+has been accepted, independent of overlapping peer transit. Programmatic traces
+may select a different single boundary per context. Heterogeneous traces,
+health-derived triggers, seeded
+workload generation, and paper result bundles are subsequent slices.
 
 The simulator uses integer nanoseconds and orders simultaneous events by stable
 insertion sequence. Scenario parsing rejects unknown fields and invalid or

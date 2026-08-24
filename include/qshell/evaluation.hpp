@@ -24,6 +24,7 @@ struct context_trace {
   os::decoder_request request;
   std::uint64_t request_time_ns = 0;
   std::vector<std::uint64_t> syndrome_arrivals_ns;
+  std::vector<std::uint32_t> fallback_trigger_rounds;
 };
 
 struct scenario {
@@ -44,6 +45,7 @@ struct simulation_result {
   std::uint64_t rounds_completed = 0;
   std::uint64_t rounds_rejected = 0;
   std::uint64_t deadline_misses = 0;
+  std::uint64_t fallback_activations = 0;
   std::uint64_t maximum_backlog = 0;
   std::uint64_t mean_latency_ns = 0;
   std::uint64_t p99_latency_ns = 0;

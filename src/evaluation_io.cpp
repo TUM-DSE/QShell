@@ -109,9 +109,17 @@ scenario load_scenario(const std::string &path) {
     throw simulation_error("invalid scenario JSON: " +
                            std::string(error.what()));
   }
-  require_keys(root,
-               {"format", "name", "policy", "platform", "service", "workload"},
-               "scenario");
+  const bool has_fallback_service = root.contains("fallback_service");
+  if (has_fallback_service) {
+    require_keys(root,
+                 {"format", "name", "policy", "platform", "service",
+                  "fallback_service", "workload"},
+                 "scenario");
+  } else {
+    require_keys(
+        root, {"format", "name", "policy", "platform", "service", "workload"},
+        "scenario");
+  }
   const auto format =
       unsigned_value<std::uint32_t>(root.at("format"), "format", 1);
   if (format != 1) {
@@ -119,9 +127,9 @@ scenario load_scenario(const std::string &path) {
   }
   const auto name = string_value(root.at("name"), "name");
   const auto policy = parse_policy(string_value(root.at("policy"), "policy"));
-  if (policy == deployment_policy::qshell_fallback) {
+  if ((policy == deployment_policy::qshell_fallback) != has_fallback_service) {
     throw simulation_error(
-        "compact format 1 does not yet describe a fallback service");
+        "fallback policy and fallback_service must be specified together");
   }
 
   const auto &platform = root.at("platform");
@@ -135,6 +143,9 @@ scenario load_scenario(const std::string &path) {
   if (slot_count > std::numeric_limits<std::uint16_t>::max() ||
       slot_count > std::numeric_limits<std::uint32_t>::max() - 100) {
     throw simulation_error("platform.slots is out of range");
+  }
+  if (has_fallback_service && slot_count < 2) {
+    throw simulation_error("fallback scenarios require at least two slots");
   }
   const auto clock_hz = unsigned_value<std::uint64_t>(platform.at("clock_hz"),
                                                       "platform.clock_hz", 1);
@@ -162,11 +173,57 @@ scenario load_scenario(const std::string &path) {
   const auto output_window_rounds = unsigned_value<std::uint32_t>(
       service.at("output_window_rounds"), "service.output_window_rounds");
 
+  std::string fallback_decoder_class;
+  std::string fallback_quality_class;
+  std::uint64_t fallback_decoder_latency_ns = 0;
+  std::uint64_t fallback_service_rate = 0;
+  std::uint32_t fallback_maximum_streams = 0;
+  std::uint32_t fallback_queue_records = 0;
+  std::uint32_t fallback_output_window_rounds = 0;
+  if (has_fallback_service) {
+    const auto &fallback = root.at("fallback_service");
+    require_keys(fallback,
+                 {"decoder_class", "quality_class", "decoder_latency_ns",
+                  "service_rate_records_per_second", "max_streams",
+                  "queue_records", "output_window_rounds"},
+                 "fallback_service");
+    fallback_decoder_class = string_value(fallback.at("decoder_class"),
+                                          "fallback_service.decoder_class");
+    fallback_quality_class = string_value(fallback.at("quality_class"),
+                                          "fallback_service.quality_class");
+    fallback_decoder_latency_ns =
+        unsigned_value<std::uint64_t>(fallback.at("decoder_latency_ns"),
+                                      "fallback_service.decoder_latency_ns", 1);
+    fallback_service_rate = unsigned_value<std::uint64_t>(
+        fallback.at("service_rate_records_per_second"),
+        "fallback_service.service_rate_records_per_second", 1);
+    fallback_maximum_streams = unsigned_value<std::uint32_t>(
+        fallback.at("max_streams"), "fallback_service.max_streams", 1);
+    fallback_queue_records = unsigned_value<std::uint32_t>(
+        fallback.at("queue_records"), "fallback_service.queue_records", 1);
+    fallback_output_window_rounds =
+        unsigned_value<std::uint32_t>(fallback.at("output_window_rounds"),
+                                      "fallback_service.output_window_rounds");
+  }
+
   const auto &workload = root.at("workload");
-  require_keys(workload,
-               {"contexts", "rounds_per_context", "request_spacing_ns",
-                "round_spacing_ns", "deadline_ns"},
-               "workload");
+  const bool has_fallback_trigger_round =
+      workload.contains("fallback_trigger_round");
+  if (has_fallback_trigger_round) {
+    require_keys(workload,
+                 {"contexts", "rounds_per_context", "request_spacing_ns",
+                  "round_spacing_ns", "deadline_ns", "fallback_trigger_round"},
+                 "workload");
+  } else {
+    require_keys(workload,
+                 {"contexts", "rounds_per_context", "request_spacing_ns",
+                  "round_spacing_ns", "deadline_ns"},
+                 "workload");
+  }
+  if (has_fallback_service != has_fallback_trigger_round) {
+    throw simulation_error(
+        "fallback_service and fallback_trigger_round must appear together");
+  }
   const auto context_count = unsigned_value<std::uint32_t>(
       workload.at("contexts"), "workload.contexts", 1);
   const auto rounds = unsigned_value<std::uint32_t>(
@@ -177,6 +234,17 @@ scenario load_scenario(const std::string &path) {
       workload.at("round_spacing_ns"), "workload.round_spacing_ns", 1);
   const auto deadline = unsigned_value<std::uint64_t>(
       workload.at("deadline_ns"), "workload.deadline_ns", 1);
+  std::vector<std::uint32_t> fallback_trigger_rounds;
+  if (has_fallback_trigger_round) {
+    fallback_trigger_rounds.push_back(
+        unsigned_value<std::uint32_t>(workload.at("fallback_trigger_round"),
+                                      "workload.fallback_trigger_round"));
+  }
+
+  const auto capacity_streams =
+      std::max(maximum_streams, fallback_maximum_streams);
+  const auto capacity_queue_records =
+      std::max(queue_records, fallback_queue_records);
 
   scenario result;
   result.name = name;
@@ -189,8 +257,9 @@ scenario load_scenario(const std::string &path) {
       clock_hz,
       dispatch_cycles,
       return_cycles,
-      checked_product_u32(slot_count, maximum_streams, "route capacity"),
-      checked_product_u32(queue_records, maximum_streams, "queue capacity"),
+      checked_product_u32(slot_count, capacity_streams, "route capacity"),
+      checked_product_u32(capacity_queue_records, capacity_streams,
+                          "queue capacity"),
       1};
   result.fleet.endpoints = {
       {10, true, false, true, peer_ns, {0x10001}, {}},
@@ -230,6 +299,30 @@ scenario load_scenario(const std::string &path) {
   artifact.record_abi = 2;
   artifact.control_abi = 1;
   result.fleet.artifacts.push_back(artifact);
+  if (has_fallback_service) {
+    auto fallback_artifact = artifact;
+    fallback_artifact.artifact_id = "evaluation-fallback-decoder";
+    fallback_artifact.service_name = "evaluation-fallback-decoder";
+    fallback_artifact.quality_class = fallback_quality_class;
+    fallback_artifact.decoder_class = fallback_decoder_class;
+    fallback_artifact.contexts = {fallback_maximum_streams > 1
+                                      ? os::context_kind::banked
+                                      : os::context_kind::single,
+                                  fallback_maximum_streams, true};
+    fallback_artifact.queue = {
+        fallback_maximum_streams > 1 ? os::queue_kind::bounded
+                                     : os::queue_kind::exclusive,
+        fallback_maximum_streams, fallback_queue_records,
+        fallback_maximum_streams > 1 ? "record_round_robin" : "none",
+        fallback_maximum_streams > 1 ? "qshell-conservative" : ""};
+    fallback_artifact.timing = {true,
+                                clock_hz,
+                                fallback_decoder_latency_ns,
+                                fallback_service_rate,
+                                fallback_output_window_rounds,
+                                "scenario-bound"};
+    result.fleet.artifacts.push_back(std::move(fallback_artifact));
+  }
 
   for (std::uint32_t index = 0; index < slot_count; ++index) {
     os::slot_state slot;
@@ -260,7 +353,14 @@ scenario load_scenario(const std::string &path) {
     trace.request.initial_round_id = 0;
     trace.request.initial_route_version = 1;
     trace.request.allow_time_sharing =
-        policy == deployment_policy::qshell_time_share;
+        policy == deployment_policy::qshell_time_share ||
+        policy == deployment_policy::qshell_fallback;
+    if (has_fallback_service) {
+      trace.request.fallback.required = true;
+      trace.request.fallback.decoder_classes = {fallback_decoder_class};
+      trace.request.fallback.quality_classes = {fallback_quality_class};
+      trace.fallback_trigger_rounds = fallback_trigger_rounds;
+    }
     trace.request_time_ns =
         checked_multiply(static_cast<std::uint64_t>(index), request_spacing,
                          "workload request time");
@@ -291,6 +391,7 @@ void write_result_json(const simulation_result &result, std::ostream &output) {
         {"completed", result.rounds_completed},
         {"rejected", result.rounds_rejected},
         {"deadline_misses", result.deadline_misses}}},
+      {"fallback_activations", result.fallback_activations},
       {"maximum_backlog", result.maximum_backlog},
       {"latency_ns",
        {{"mean", result.mean_latency_ns},

@@ -222,10 +222,6 @@ simulation_result simulator::run(const scenario &input) const {
     throw simulation_error(
         "scenario identity, format, or contexts are invalid");
   }
-  if (input.policy == deployment_policy::qshell_fallback) {
-    throw simulation_error("fallback events are not implemented yet");
-  }
-
   if (input.contexts.size() > std::numeric_limits<std::uint32_t>::max()) {
     throw simulation_error("scenario has too many contexts");
   }
@@ -288,6 +284,23 @@ simulation_result simulator::run(const scenario &input) const {
          context.syndrome_arrivals_ns.front() < context.request_time_ns)) {
       throw simulation_error(
           "context arrivals must be ordered after its request");
+    }
+    if (input.policy == deployment_policy::qshell_fallback &&
+        (!context.request.fallback.required ||
+         context.fallback_trigger_rounds.empty())) {
+      throw simulation_error(
+          "fallback policy requires a fallback request and trigger");
+    }
+    if (!std::is_sorted(context.fallback_trigger_rounds.begin(),
+                        context.fallback_trigger_rounds.end()) ||
+        std::adjacent_find(context.fallback_trigger_rounds.begin(),
+                           context.fallback_trigger_rounds.end()) !=
+            context.fallback_trigger_rounds.end() ||
+        context.fallback_trigger_rounds.size() > 1 ||
+        (!context.fallback_trigger_rounds.empty() &&
+         context.fallback_trigger_rounds.back() >=
+             context.syndrome_arrivals_ns.size())) {
+      throw simulation_error("fallback trigger rounds are invalid");
     }
   }
 
@@ -363,6 +376,62 @@ simulation_result simulator::run(const scenario &input) const {
               event_kind::service_release, 0, endpoint});
   };
 
+  auto start_ready_services = [&](std::uint64_t now) {
+    for (const auto &[endpoint, unused] : services) {
+      (void)unused;
+      start_service(now, endpoint);
+    }
+  };
+
+  std::set<std::uint32_t> activated_fallbacks;
+  auto activate_fallback = [&](std::size_t context_index) {
+    const auto &context = admitted.at(context_index);
+    if (!context.has_value() || context->baseline) {
+      throw simulation_error("fallback trigger has no QShell context");
+    }
+    if (!activated_fallbacks.insert(context->capability_id).second) {
+      throw simulation_error("fallback capability activated twice");
+    }
+    const auto before = datapath.active_endpoint(context->capability_id);
+    model::failure failure;
+    if (!before.has_value() ||
+        !datapath.trigger_fallback(context->capability_id, &failure)) {
+      throw simulation_error("fallback trigger failed");
+    }
+    const auto after = datapath.active_endpoint(context->capability_id);
+    if (!after.has_value() || *after == *before) {
+      throw simulation_error("fallback did not commit at round boundary");
+    }
+
+    auto primary = std::find_if(
+        fleet.services.begin(), fleet.services.end(),
+        [&](const auto &service) { return service.endpoint_id == *before; });
+    auto fallback = std::find_if(
+        fleet.services.begin(), fleet.services.end(),
+        [&](const auto &service) { return service.endpoint_id == *after; });
+    if (primary == fleet.services.end() || fallback == fleet.services.end()) {
+      throw simulation_error("fallback service accounting is incomplete");
+    }
+    const auto reservation = std::find_if(
+        fallback->fallback_reservations.begin(),
+        fallback->fallback_reservations.end(), [&](const auto &route) {
+          return route.hardware_capability_id == context->capability_id;
+        });
+    if (reservation == fallback->fallback_reservations.end()) {
+      throw simulation_error("fallback reservation is missing");
+    }
+    fallback->admitted_routes.push_back(*reservation);
+    fallback->fallback_reservations.erase(reservation);
+    primary->admitted_routes.erase(
+        std::remove_if(
+            primary->admitted_routes.begin(), primary->admitted_routes.end(),
+            [&](const auto &route) {
+              return route.hardware_capability_id == context->capability_id;
+            }),
+        primary->admitted_routes.end());
+    ++result.fallback_activations;
+  };
+
   auto update_maximum_backlog = [&]() {
     std::uint64_t queued = 0;
     for (const auto &[endpoint, runtime] : services) {
@@ -383,10 +452,12 @@ simulation_result simulator::run(const scenario &input) const {
       std::optional<os::admission_plan> selected;
       std::string rejection;
       if (input.policy == deployment_policy::qshell ||
-          input.policy == deployment_policy::qshell_time_share) {
-        request.allow_time_sharing =
-            input.policy == deployment_policy::qshell_time_share;
-        request.fallback.required = false;
+          input.policy == deployment_policy::qshell_time_share ||
+          input.policy == deployment_policy::qshell_fallback) {
+        request.allow_time_sharing = input.policy != deployment_policy::qshell;
+        if (input.policy != deployment_policy::qshell_fallback) {
+          request.fallback.required = false;
+        }
         const auto decision = planner.plan(fleet, request);
         if (decision.accepted()) {
           selected = *decision.plan;
@@ -539,6 +610,19 @@ simulation_result simulator::run(const scenario &input) const {
           throw simulation_error(
               "admitted fallback failed reference-model installation");
         }
+        auto fallback = std::find_if(
+            fleet.services.begin(), fleet.services.end(),
+            [&](const auto &service) {
+              return service.endpoint_id == decision.fallback->endpoint_id;
+            });
+        if (fallback == fleet.services.end()) {
+          throw simulation_error(
+              "fallback service disappeared during admission");
+        }
+        fallback->fallback_reservations.push_back(
+            {capability, request.source_endpoint_id,
+             request.correction_endpoint_id, request.deadline_ns,
+             request.queue_limit_records});
       }
       auto primary = std::find_if(fleet.services.begin(), fleet.services.end(),
                                   [&](const auto &service) {
@@ -597,6 +681,20 @@ simulation_result simulator::run(const scenario &input) const {
       if (!context.has_value()) {
         throw simulation_error("syndrome has no admitted context");
       }
+      const auto &trace = input.contexts[current.context_index];
+      const auto initial_round = trace.request.initial_round_id;
+      if (current.record.header.round_id < initial_round) {
+        throw simulation_error("syndrome round precedes admitted trace");
+      }
+      const auto relative_round =
+          current.record.header.round_id - initial_round;
+      if (!context->baseline &&
+          std::binary_search(trace.fallback_trigger_rounds.begin(),
+                             trace.fallback_trigger_rounds.end(),
+                             relative_round) &&
+          activated_fallbacks.count(context->capability_id) == 0) {
+        activate_fallback(current.context_index);
+      }
       if (context->baseline) {
         auto &runtime = services.at(context->decoder_endpoint_id);
         if (runtime.baseline_queue.size() >= runtime.queue_limit_records) {
@@ -616,8 +714,15 @@ simulation_result simulator::run(const scenario &input) const {
           ++result.deadline_misses;
           break;
         }
-        start_service(current.time_ns,
-                      dispatch.forwarded.header.destination_endpoint_id);
+        start_ready_services(current.time_ns);
+        if (relative_round < std::numeric_limits<std::uint32_t>::max() &&
+            std::binary_search(trace.fallback_trigger_rounds.begin(),
+                               trace.fallback_trigger_rounds.end(),
+                               relative_round + 1) &&
+            activated_fallbacks.count(context->capability_id) == 0) {
+          activate_fallback(current.context_index);
+          start_ready_services(current.time_ns);
+        }
       }
       update_maximum_backlog();
       break;
@@ -651,7 +756,7 @@ simulation_result simulator::run(const scenario &input) const {
     }
     case event_kind::service_release:
       services.at(current.endpoint_id).busy = false;
-      start_service(current.time_ns, current.endpoint_id);
+      start_ready_services(current.time_ns);
       break;
     case event_kind::correction_return: {
       const auto context = std::find_if(

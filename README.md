@@ -28,6 +28,22 @@ nix build .#qshell-v80-service-sim
 
 ## Fast timing iteration
 
+Run the board-specific synthesis preflight before a full implementation:
+
+```sh
+nix run -L .#quick-timecheck-u280
+nix run -L .#quick-timecheck-v80
+nix run -L .#quick-timecheck-v80-r5
+```
+
+Each app runs sequentially, stops at the first failing gate, and retains its
+analysis and gate outputs under `.quick-timecheck/<app-name>/`. Set
+`QSHELL_TIMECHECK_ROOT` to choose another durable root directory. The V80 apps
+run all focused modules before the corresponding complete resident-shell
+synthesis gate; U280 runs its complete-shell gate. These preflights do not
+build the static checkpoint, link DFX partitions, place, route, run DRC, or
+generate an image.
+
 Use focused V80 out-of-context synthesis before synthesizing the complete
 resident shell. Each `*-synthesis-analysis` output retains its synthesized DCP,
 setup/hold and critical-path reports, hierarchical utilization, high-fanout
@@ -99,6 +115,11 @@ Build and retain the CPU-enabled QShell shell once, screening the linked design
 before full implementation:
 
 ```sh
+nix build -L .#qshell-v80-r5-shell-synthesis-analysis \
+  -o result-v80-r5-shell-synthesis-analysis
+jq . result-v80-r5-shell-synthesis-analysis/metadata/synthesis-analysis.json
+nix build -L .#qshell-v80-r5-shell-synthesis-check \
+  -o result-v80-r5-shell-synthesis-check
 nix build -L .#qshell-v80-r5-static -o result-v80-r5-static
 nix build -L .#qshell-v80-r5-shell-synth -o result-v80-r5-shell-synth
 nix build -L .#qshell-v80-r5-shell-timing-oracle -o result-v80-r5-shell-timing-oracle
@@ -108,5 +129,7 @@ nix build -L .#qshell-v80-r5-shell-dynamic -o result-v80-r5-shell-dynamic
 nix build -L .#qshell-v80-r5-shell -o result-v80-r5-shell
 ```
 
-Decoder repositories then route their own `*-app` output against this exact
-locked shell. They do not synthesize or route QShell again.
+The R5 static package has a static-only source closure: resident QShell RTL,
+application, ABI, and floorplan edits do not invalidate a rooted static
+checkpoint. Decoder repositories then route their own `*-app` output against
+this exact locked shell. They do not synthesize or route QShell again.

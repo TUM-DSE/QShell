@@ -69,6 +69,16 @@
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
           inherit pkgs coyoteRoot;
         };
+        qshellFakeXilinxTools = pkgs.runCommand "qshell-fake-xilinx-tools" { } ''
+          mkdir -p "$out/bin"
+          for tool in vivado xsc vitis_hls; do
+            cat > "$out/bin/$tool" <<'EOF'
+          #!${pkgs.runtimeShell}
+          exit 0
+          EOF
+            chmod +x "$out/bin/$tool"
+          done
+        '';
         mkApp = coyoteNix.lib.mkApp;
         diagramTools = import ./nix/generate-diagram.nix { inherit pkgs; };
         inherit (diagramTools) generateDiagram;
@@ -239,6 +249,14 @@
           ];
         };
 
+        qshellV80CoprocessorStaticHwSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = lib.fileset.unions [
+            ./hw/CMakeLists.txt
+            ./hw/static-fixture
+          ];
+        };
+
         qshellLoopbackAppHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
@@ -376,7 +394,7 @@
             xilinxShareRoot
             ;
           xilinxShell = doctor.xilinxShell;
-          hwSource = qshellProviderShellHwSource;
+          hwSource = qshellV80CoprocessorStaticHwSource;
           pnamePrefix = "qshell-v80-coprocessor-static";
           projectName = "qshell-fpga";
           boards.v80 = {
@@ -393,6 +411,7 @@
               "-DEN_V80_R5_PLATFORM:STRING=1"
               "-DEN_V80_R5_PROVIDER:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
+              "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
             ];
           };
         };
@@ -1620,6 +1639,57 @@
               touch "$out"
             '';
 
+        coprocessorStaticSourceRenderCheck =
+          pkgs.runCommand "qshell-v80-coprocessor-static-source-render"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.gnumake
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+                qshellFakeXilinxTools
+              ];
+            }
+            ''
+              set -euo pipefail
+              static_source=${qshellV80CoprocessorStaticHwSource}
+              test -f "$static_source/CMakeLists.txt"
+              test -f "$static_source/static-fixture/vfpga_top.svh"
+              test ! -e "$static_source/floorplans"
+              test ! -e "$static_source/src"
+
+              cmake -S "$static_source" -B "$TMPDIR/static" \
+                -DCYT_DIR:PATH=${coyoteRoot} \
+                -DFDEV_NAME:STRING=v80 \
+                -DBUILD_APP:STRING=0 \
+                -DBUILD_STATIC:STRING=1 \
+                -DBUILD_SHELL:STRING=0 \
+                -DEN_PR:STRING=0 \
+                -DEN_SHELL_PBLOCK:STRING=0 \
+                -DSCLK_F:STRING=333 \
+                -DEN_V80_R5_PLATFORM:STRING=1 \
+                -DEN_V80_R5_PROVIDER:STRING=1 \
+                -DPCIE_GEN:STRING=5 \
+                -DQSHELL_STATIC_ONLY_BUILD:BOOL=ON
+              cmake --build "$TMPDIR/static" --target help \
+                > "$TMPDIR/static-targets.txt"
+              grep -F 'project' "$TMPDIR/static-targets.txt" >/dev/null
+              grep -F 'synth' "$TMPDIR/static-targets.txt" >/dev/null
+              grep -F 'QSHELL_STATIC_ONLY_BUILD:BOOL=ON' \
+                "$TMPDIR/static/CMakeCache.txt" >/dev/null
+
+              if cmake -S "$static_source" -B "$TMPDIR/invalid" \
+                -DCYT_DIR:PATH=${coyoteRoot} \
+                -DFDEV_NAME:STRING=v80 \
+                -DBUILD_STATIC:STRING=0 \
+                -DQSHELL_STATIC_ONLY_BUILD:BOOL=ON; then
+                echo 'static-only source accepted BUILD_STATIC=0' >&2
+                exit 1
+              fi
+              touch "$out"
+            '';
+
         twoStagePackageApiCheck =
           assert toString coyoteRoot == toString coyoteNix.lib.defaultCoyote;
           assert coyoteNix.lib.defaultCoyoteRevision == "ee14fa0c5fd1f25c747d600429f80730eeb58abc";
@@ -1659,6 +1729,7 @@
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert toString qshellV80CoprocessorStaticBuild.src == toString qshellV80CoprocessorStaticHwSource;
           assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
           assert
             qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.synthesizedCheckpoint
@@ -1906,6 +1977,99 @@
               cleanup
               trap - EXIT
             '';
+
+        mkQuickTimecheck =
+          {
+            name,
+            outputs,
+            finalOutput,
+          }:
+          pkgs.writeShellApplication {
+            inherit name;
+            runtimeInputs = [ pkgs.nix ];
+            meta.description = "Run the ${name} predictive synthesis preflight";
+            text = ''
+              flake_ref='path:${inputs.self.outPath}'
+              root_dir="''${QSHELL_TIMECHECK_ROOT:-$PWD/.quick-timecheck/${name}}"
+              mkdir -p "$root_dir"
+
+              outputs=(
+                ${lib.concatMapStringsSep "\n" (output: "'${output}'") outputs}
+              )
+              for output in "''${outputs[@]}"; do
+                printf '\n==> %s\n' "$output"
+                nix build -L --no-write-lock-file \
+                  --out-link "$root_dir/$output" \
+                  "$flake_ref#$output"
+              done
+
+              printf '\nPASS: ${name}\n'
+              printf 'Evidence roots: %s\n' "$root_dir"
+              printf 'Full build: nix build -L .#${finalOutput}\n'
+            '';
+          };
+
+        quickTimecheckScripts = {
+          u280 = mkQuickTimecheck {
+            name = "quick-timecheck-u280";
+            outputs = [
+              "qshell-u280-shell-synthesis-analysis"
+              "qshell-u280-shell-synthesis-check"
+            ];
+            finalOutput = "qshell-u280-shell";
+          };
+          v80 = mkQuickTimecheck {
+            name = "quick-timecheck-v80";
+            outputs = [
+              "qshell-v80-correction-router-synthesis-analysis"
+              "qshell-v80-correction-router-synthesis-check"
+              "qshell-v80-latency-statistics-synthesis-analysis"
+              "qshell-v80-latency-statistics-synthesis-check"
+              "qshell-v80-route-dispatcher-synthesis-analysis"
+              "qshell-v80-route-dispatcher-synthesis-check"
+              "qshell-v80-record-scheduler-synthesis-analysis"
+              "qshell-v80-record-scheduler-synthesis-check"
+              "qshell-v80-shell-synthesis-analysis"
+              "qshell-v80-shell-synthesis-check"
+            ];
+            finalOutput = "qshell-v80-shell";
+          };
+          v80-r5 = mkQuickTimecheck {
+            name = "quick-timecheck-v80-r5";
+            outputs = [
+              "qshell-v80-correction-router-synthesis-analysis"
+              "qshell-v80-correction-router-synthesis-check"
+              "qshell-v80-latency-statistics-synthesis-analysis"
+              "qshell-v80-latency-statistics-synthesis-check"
+              "qshell-v80-route-dispatcher-synthesis-analysis"
+              "qshell-v80-route-dispatcher-synthesis-check"
+              "qshell-v80-record-scheduler-synthesis-analysis"
+              "qshell-v80-record-scheduler-synthesis-check"
+              "qshell-v80-r5-shell-synthesis-analysis"
+              "qshell-v80-r5-shell-synthesis-check"
+            ];
+            finalOutput = "qshell-v80-r5-shell";
+          };
+        };
+
+        quickTimecheckAppContractCheck = pkgs.runCommand "qshell-quick-timecheck-app-contract" { } ''
+          set -euo pipefail
+          u280=${quickTimecheckScripts.u280}/bin/quick-timecheck-u280
+          v80=${quickTimecheckScripts.v80}/bin/quick-timecheck-v80
+          v80_r5=${quickTimecheckScripts.v80-r5}/bin/quick-timecheck-v80-r5
+
+          grep -F 'qshell-u280-shell-synthesis-check' "$u280" >/dev/null
+          grep -F 'qshell-v80-correction-router-synthesis-check' "$v80" >/dev/null
+          grep -F 'qshell-v80-shell-synthesis-check' "$v80" >/dev/null
+          grep -F 'qshell-v80-r5-shell-synthesis-check' "$v80_r5" >/dev/null
+          for script in "$u280" "$v80" "$v80_r5"; do
+            if grep -E 'timing-oracle|timing-check|shell-dynamic' "$script" >/dev/null; then
+              echo "quick timecheck must stop before linked implementation" >&2
+              exit 1
+            fi
+          done
+          touch "$out"
+        '';
       in
       if pkgs.stdenv.isDarwin then
         import ./nix/diagram-outputs.nix {
@@ -2019,6 +2183,9 @@
             vitis_hls = mkApp tools.vitis_hls "vitis_hls";
           }
           // lib.optionalAttrs isX86_64 {
+            quick-timecheck-u280 = mkApp quickTimecheckScripts.u280 "quick-timecheck-u280";
+            quick-timecheck-v80 = mkApp quickTimecheckScripts.v80 "quick-timecheck-v80";
+            quick-timecheck-v80-r5 = mkApp quickTimecheckScripts.v80-r5 "quick-timecheck-v80-r5";
             xdb = mkApp qshellXdbU280 "qshell-xdb-u280";
             xdb-u280 = mkApp qshellXdbU280 "qshell-xdb-u280";
             xdb-v80 = mkApp qshellXdbV80 "qshell-xdb-v80";
@@ -2081,6 +2248,8 @@
           }
           // lib.optionalAttrs isX86_64 {
             qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
+            qshell-coprocessor-static-source-render = coprocessorStaticSourceRenderCheck;
+            qshell-quick-timecheck-app-contract = quickTimecheckAppContractCheck;
             qshell-module-timing-package-api = moduleTimingPackageApiCheck;
             qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;
             two-stage-package-api = twoStagePackageApiCheck;

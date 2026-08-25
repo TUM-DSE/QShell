@@ -10,18 +10,18 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/ee14fa0c5fd1f25c747d600429f80730eeb58abc";
+      url = "github:taugoust/Coyote/r5-coprocessor-provider";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/73ddec0ed28add307e88a0279428b7fa34d20fc0";
+      url = "github:TUM-DSE/coyote-nix/master";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
 
     xdb = {
-      url = "github:taugoust/xdb/810f97d45525edfec34272939e947abb46baf640";
+      url = "github:taugoust/xdb/resident-service-simulation-control";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -51,14 +51,19 @@
         pkgs = nixpkgs.legacyPackages.${system};
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
-        coyoteRoot = coyote;
-        qshellRevision =
-          if inputs.self ? rev then
-            inputs.self.rev
-          else if inputs.self ? dirtyRev then
-            inputs.self.dirtyRev
+        inputRevision =
+          input:
+          if input ? rev then
+            input.rev
+          else if input ? dirtyRev then
+            input.dirtyRev
           else
             "dirty";
+        coyoteRoot = coyote;
+        qshellRevision = inputRevision inputs.self;
+        coyoteRevision = inputRevision coyote;
+        coyoteNixRevision = inputRevision coyoteNix;
+        xdbRevision = inputRevision xdb;
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
@@ -464,8 +469,8 @@
                 }
               ];
             };
-            providerCoyoteRevision = "ee14fa0c5fd1f25c747d600429f80730eeb58abc";
-            providerCoyoteNixRevision = "73ddec0ed28add307e88a0279428b7fa34d20fc0";
+            providerCoyoteRevision = coyoteRevision;
+            providerCoyoteNixRevision = coyoteNixRevision;
             staticPackage = toString qshellV80CoprocessorStatic;
           };
         };
@@ -887,8 +892,8 @@
                 ;
               revisions = {
                 qshell = qshellRevision;
-                coyote = inputs.coyote.rev;
-                xdb = inputs.xdb.rev;
+                coyote = coyoteRevision;
+                xdb = xdbRevision;
               };
               residentService = "qshell-pass-through";
               residentServiceControlAbi = "qshell-control";
@@ -1620,18 +1625,34 @@
               touch "$out"
             '';
 
+        requiredImmutableShellStages = [
+          "synthesisAnalysis"
+          "synthesisGate"
+          "timingOracle"
+          "timingGate"
+          "link"
+          "opt"
+          "place"
+          "route"
+          "validate"
+          "validationGate"
+          "finalize"
+        ];
+        hasRequiredImmutableShellStages =
+          package:
+          builtins.all (
+            stage: builtins.hasAttr stage package.coyoteTwoStage.stages
+          ) requiredImmutableShellStages;
+
         twoStagePackageApiCheck =
           assert toString coyoteRoot == toString coyoteNix.lib.defaultCoyote;
-          assert coyoteNix.lib.defaultCoyoteRevision == "ee14fa0c5fd1f25c747d600429f80730eeb58abc";
+          assert coyoteNix.lib.defaultCoyoteRevision == coyoteRevision;
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
           assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
           assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enable;
           assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
-          assert qshellShells.u280.coyoteTwoStage.stages ? synthesisAnalysis;
-          assert qshellShells.u280.coyoteTwoStage.stages ? synthesisGate;
-          assert qshellShells.u280.coyoteTwoStage.stages ? timingOracle;
-          assert qshellShells.u280.coyoteTwoStage.stages ? timingGate;
+          assert hasRequiredImmutableShellStages qshellShells.u280;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
           assert
@@ -1651,10 +1672,7 @@
               passSetupWnsAtLeast = 0.5;
               rejectSetupWnsBelow = 0.0;
             };
-          assert qshellShells.v80.coyoteTwoStage.stages ? synthesisAnalysis;
-          assert qshellShells.v80.coyoteTwoStage.stages ? synthesisGate;
-          assert qshellShells.v80.coyoteTwoStage.stages ? timingOracle;
-          assert qshellShells.v80.coyoteTwoStage.stages ? timingGate;
+          assert hasRequiredImmutableShellStages qshellShells.v80;
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
@@ -1672,10 +1690,7 @@
           assert
             qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.policy
             == qshellShells.v80.coyoteTwoStage.synthesisAnalysis.policy;
-          assert qshellV80CoprocessorShell.coyoteTwoStage.stages ? synthesisAnalysis;
-          assert qshellV80CoprocessorShell.coyoteTwoStage.stages ? synthesisGate;
-          assert qshellV80CoprocessorShell.coyoteTwoStage.stages ? timingOracle;
-          assert qshellV80CoprocessorShell.coyoteTwoStage.stages ? timingGate;
+          assert hasRequiredImmutableShellStages qshellV80CoprocessorShell;
           assert qshellV80CoprocessorApp.coyoteTwoStage.kind == "app";
           assert qshellV80CoprocessorApp.coyoteTwoStage.shellPackage == qshellV80CoprocessorShell;
           assert qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.board == "u280";
@@ -1889,8 +1904,8 @@
                 .kind == "qshell-custom-application-simulation"
                 and .board == "u280"
                 and .applicationSourceDirs == ["src/app/service"]
-                and .revisions.coyote == "ee14fa0c5fd1f25c747d600429f80730eeb58abc"
-                and .revisions.xdb == "810f97d45525edfec34272939e947abb46baf640"
+                and .revisions.coyote == "${coyoteRevision}"
+                and .revisions.xdb == "${xdbRevision}"
               ' "$out/qshell-simulation.json" >/dev/null
 
               qshell-xdb-u280 sim coyote-status > "$out/coyote-status.json"

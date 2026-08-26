@@ -110,6 +110,26 @@
           ];
         };
 
+        qshellEvaluationSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./CMakeLists.txt
+            ./include/qshell/abi.hpp
+            ./include/qshell/evaluation.hpp
+            ./include/qshell/host_os.hpp
+            ./include/qshell/qshell_abi_generated.hpp
+            ./include/qshell/reference_model.hpp
+            ./src/abi.cpp
+            ./src/evaluate.cpp
+            ./src/evaluation.cpp
+            ./src/evaluation_io.cpp
+            ./src/host_os.cpp
+            ./src/reference_model.cpp
+            ./tests/evaluation_test.cpp
+            ./tests/fixtures/evaluation
+          ];
+        };
+
         qshellHostSource = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -119,6 +139,38 @@
             ./src
             ./tests
           ];
+        };
+
+        qshellEvaluation = pkgs.stdenv.mkDerivation {
+          pname = "qshell-evaluator";
+          version = "0.1.0";
+          src = qshellEvaluationSource;
+
+          nativeBuildInputs = [
+            pkgs.cmake
+            pkgs.ninja
+          ];
+          buildInputs = [ pkgs.nlohmann_json ];
+
+          cmakeFlags = [
+            "-GNinja"
+            "-DQSHELL_EVALUATION_ONLY=ON"
+            "-DQSHELL_BUILD_CLI=ON"
+            "-DBUILD_TESTING=ON"
+          ];
+
+          doCheck = true;
+          checkPhase = ''
+            runHook preCheck
+            ctest --output-on-failure
+            runHook postCheck
+          '';
+
+          meta = {
+            description = "Portable QShell trace-driven evaluator";
+            mainProgram = "qshell-evaluate";
+            platforms = lib.platforms.unix;
+          };
         };
 
         qshellHost = pkgs.stdenv.mkDerivation {
@@ -207,7 +259,7 @@
             {
               nativeBuildInputs = [
                 pkgs.jq
-                qshellHost
+                qshellEvaluation
               ];
             }
             ''
@@ -249,7 +301,7 @@
             {
               nativeBuildInputs = [
                 pkgs.jq
-                qshellHost
+                qshellEvaluation
               ];
             }
             ''
@@ -2010,15 +2062,46 @@
             '';
       in
       if pkgs.stdenv.isDarwin then
-        import ./nix/diagram-outputs.nix {
-          inherit pkgs;
-          sourceRoot = ./.;
+        let
+          diagramOutputs = import ./nix/diagram-outputs.nix {
+            inherit pkgs;
+            sourceRoot = ./.;
+          };
+        in
+        {
+          packages = diagramOutputs.packages // {
+            default = qshellEvaluation;
+            qshell-evaluator = qshellEvaluation;
+            qshell-evaluation-fixture-results = evaluationFixtureResults;
+            qshell-paper-evaluation-results = paperEvaluationResults;
+            qshell-evaluation-figures = evaluationFigures;
+          };
+
+          apps = diagramOutputs.apps // {
+            qshell-evaluate = {
+              type = "app";
+              program = "${qshellEvaluation}/bin/qshell-evaluate";
+              meta.description = "Run the QShell trace-driven evaluator";
+            };
+          };
+
+          checks = diagramOutputs.checks // {
+            portable-evaluator = qshellEvaluation;
+            evaluation-fixture-results = evaluationFixtureResults;
+            paper-evaluation-results = paperEvaluationResults;
+            evaluation-figures = evaluationFigures;
+            formatting = treefmtEval.config.build.check inputs.self;
+          };
+
+          formatter = treefmtEval.config.build.wrapper;
+          lib = diagramOutputs.lib;
         }
       else
         {
           packages = {
             default = qshellHost;
             qshell-host = qshellHost;
+            qshell-evaluator = qshellEvaluation;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
@@ -2097,7 +2180,7 @@
 
             qshell-evaluate = {
               type = "app";
-              program = "${qshellHost}/bin/qshell-evaluate";
+              program = "${qshellEvaluation}/bin/qshell-evaluate";
               meta.description = "Run the QShell trace-driven evaluator";
             };
 
@@ -2170,6 +2253,7 @@
 
           checks = {
             cpp-tests = qshellHost;
+            portable-evaluator = qshellEvaluation;
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;

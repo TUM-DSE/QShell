@@ -6,11 +6,56 @@ if(POLICY CMP0167)
 endif()
 
 option(QSHELL_BUILD_CLI "Build the qshell command-line tool" ON)
+option(QSHELL_EVALUATION_ONLY "Build only the portable evaluation simulator" OFF)
 option(EN_SIM "Enable simulation mode for Coyote" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release MinSizeRel RelWithDebInfo)
+endif()
+
+if(QSHELL_EVALUATION_ONLY)
+  find_package(nlohmann_json CONFIG REQUIRED)
+
+  add_library(qshell_evaluation STATIC
+    src/abi.cpp
+    src/reference_model.cpp
+    src/host_os.cpp
+    src/evaluation.cpp
+    src/evaluation_io.cpp)
+  target_include_directories(qshell_evaluation PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+  target_compile_features(qshell_evaluation PUBLIC cxx_std_17)
+  target_link_libraries(qshell_evaluation PRIVATE nlohmann_json::nlohmann_json)
+  set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  if(QSHELL_BUILD_CLI)
+    add_executable(qshell-evaluate src/evaluate.cpp)
+    target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)
+    install(TARGETS qshell-evaluate RUNTIME DESTINATION bin)
+  endif()
+
+  install(TARGETS qshell_evaluation ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
+  install(FILES
+    include/qshell/abi.hpp
+    include/qshell/evaluation.hpp
+    include/qshell/host_os.hpp
+    include/qshell/qshell_abi_generated.hpp
+    include/qshell/reference_model.hpp
+    DESTINATION include/qshell)
+
+  include(CTest)
+  if(BUILD_TESTING)
+    add_executable(qshell-evaluation-test tests/evaluation_test.cpp)
+    target_compile_definitions(qshell-evaluation-test PRIVATE
+      QSHELL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(qshell-evaluation-test PRIVATE -UNDEBUG)
+    target_link_libraries(qshell-evaluation-test PRIVATE qshell_evaluation)
+    add_test(NAME qshell-evaluation-test COMMAND qshell-evaluation-test)
+  endif()
+
+  return()
 endif()
 
 if(DEFINED ENV{COYOTE_ROOT})

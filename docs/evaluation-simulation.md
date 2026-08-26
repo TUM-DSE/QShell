@@ -88,3 +88,18 @@ nix build .#qshell-evaluation-figures
 The output contains dynamic latency, deadline-miss, stressed-backlog, and
 routing/fallback figures under `figures/`. This plotting path is self-contained
 in QShell and neither reads nor modifies the separate paper repository.
+
+## macOS
+
+The evaluator has a portable build mode that excludes Coyote, drivers, RTL, and
+all Xilinx tooling. On Apple Silicon with Nix installed, the same commands run
+the experiments and render the figures natively:
+
+```sh
+nix build .#qshell-paper-evaluation-results
+nix build .#qshell-evaluation-figures
+```
+
+`nix run .#qshell-evaluate -- scenario.json result.json` runs an individual
+scenario. These evaluation outputs are exposed on `aarch64-darwin`; the rest of
+QShell remains Linux-only.

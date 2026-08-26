@@ -10,18 +10,18 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/882780949952cda257b4c71c779eedd7305f977f";
+      url = "github:taugoust/Coyote/develop";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/73ddec0ed28add307e88a0279428b7fa34d20fc0";
+      url = "github:TUM-DSE/coyote-nix/master";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
 
     xdb = {
-      url = "github:taugoust/xdb/810f97d45525edfec34272939e947abb46baf640";
+      url = "github:taugoust/xdb/resident-service-simulation-control";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -52,13 +52,17 @@
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
         coyoteRoot = coyote;
-        qshellRevision =
-          if inputs.self ? rev then
-            inputs.self.rev
-          else if inputs.self ? dirtyRev then
-            inputs.self.dirtyRev
+        inputRevision =
+          input:
+          if input ? rev then
+            input.rev
+          else if input ? dirtyRev then
+            input.dirtyRev
           else
             "dirty";
+        qshellRevision = inputRevision inputs.self;
+        coyoteRevision = inputRevision inputs.coyote;
+        xdbRevision = inputRevision inputs.xdb;
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
@@ -585,6 +589,7 @@
             version ? "0.1.0",
             cmakeFlags ? [ ],
             provenance ? { },
+            implementation ? { },
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -606,6 +611,7 @@
               qshellServiceAbi = "1";
               caller = provenance;
             };
+            inherit implementation;
           };
 
         qshellLoopbackApps = {
@@ -620,6 +626,55 @@
             hwSource = qshellLoopbackAppHwSource;
             board = "v80";
             provenance.application = "stable-loopback-config-0";
+            implementation.placementPortfolio = {
+              candidates = [
+                {
+                  id = "balanced";
+                  placeDirective = "SSI_BalanceSLRs";
+                  physOptDirective = "AggressiveExplore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "spread";
+                  placeDirective = "SSI_SpreadLogic_high";
+                  physOptDirective = "Explore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "net-delay";
+                  placeDirective = "ExtraNetDelay_high";
+                  physOptDirective = "AggressiveFanoutOpt";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+              ];
+              routeCandidates = [ ];
+              recommendationPolicy = {
+                schemaVersion = 1;
+                api = "coyote-nix.placement-recommendation-policy/v1";
+                maxRouteCandidates = 2;
+                weights = {
+                  rqa = 1000000;
+                  setupSlackPerPs = 1;
+                  logicLevelPenalty = 100;
+                  congestionPenalty = 1000;
+                };
+              };
+            };
           };
         };
 
@@ -687,8 +742,8 @@
                 ;
               revisions = {
                 qshell = qshellRevision;
-                coyote = inputs.coyote.rev;
-                xdb = inputs.xdb.rev;
+                coyote = coyoteRevision;
+                xdb = xdbRevision;
               };
               residentService = "qshell-pass-through";
               residentServiceControlAbi = "qshell-control";
@@ -1449,6 +1504,20 @@
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert
+            qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.api
+            == "coyote-nix.placement-portfolio/v1";
+          assert qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.routeCandidates == [ ];
+          assert
+            builtins.attrNames qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates == [
+              "balanced"
+              "net-delay"
+              "spread"
+            ];
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation != null;
           assert qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.board == "u280";
           assert qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.board == "v80";
           assert
@@ -1655,13 +1724,16 @@
 
               cp ${qshellSimulationPackages.qshell-u280-service-sim}/qshell-simulation.json \
                 "$out/qshell-simulation.json"
-              jq -e '
-                .kind == "qshell-custom-application-simulation"
-                and .board == "u280"
-                and .applicationSourceDirs == ["src/app/service"]
-                and .revisions.coyote == "882780949952cda257b4c71c779eedd7305f977f"
-                and .revisions.xdb == "810f97d45525edfec34272939e947abb46baf640"
-              ' "$out/qshell-simulation.json" >/dev/null
+              jq -e \
+                --arg coyoteRevision '${coyoteRevision}' \
+                --arg xdbRevision '${xdbRevision}' \
+                '
+                  .kind == "qshell-custom-application-simulation"
+                  and .board == "u280"
+                  and .applicationSourceDirs == ["src/app/service"]
+                  and .revisions.coyote == $coyoteRevision
+                  and .revisions.xdb == $xdbRevision
+                ' "$out/qshell-simulation.json" >/dev/null
 
               qshell-xdb-u280 sim coyote-status > "$out/coyote-status.json"
               jq -e '
@@ -1724,6 +1796,20 @@
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
+            qshell-loopback-v80-place-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.place;
+            qshell-loopback-v80-place-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.place;
+            qshell-loopback-v80-place-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".place;
+            qshell-loopback-v80-diagnosis-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.diagnosis;
+            qshell-loopback-v80-diagnosis-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.diagnosis;
+            qshell-loopback-v80-diagnosis-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".diagnosis;
+            qshell-loopback-v80-placement-recommendation =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation;
             inherit (qshellSimulationPackages)
               qshell-u280-service-sim
               qshell-v80-service-sim

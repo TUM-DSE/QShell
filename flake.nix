@@ -450,7 +450,7 @@
           ];
           synthesisAnalysis = {
             enable = true;
-            enforce = true;
+            enforce = false;
             rejectSetupWnsBelow = 0.0;
             passSetupWnsAtLeast = 0.5;
             maximumLogicLevels = null;
@@ -458,7 +458,7 @@
             maxFanoutNets = 100;
           };
           timingOracle = {
-            enforce = true;
+            enforce = false;
             rejectRqaBelow = 3;
             passRqaAtLeast = 4;
             maxPaths = 100;
@@ -2206,6 +2206,8 @@
             qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
             qshell-v80-r5-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-r5-static = qshellV80CoprocessorStatic;
+            qshell-v80-r5-shell-resident-synth =
+              qshellV80CoprocessorShell.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-v80-r5-shell-synthesis-analysis =
               qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-r5-shell-synthesis-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisGate;

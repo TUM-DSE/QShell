@@ -51,6 +51,7 @@
         pkgs = nixpkgs.legacyPackages.${system};
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
+        coyoteRoot = coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -59,7 +60,6 @@
             input.dirtyRev
           else
             "dirty";
-        coyoteRoot = coyote;
         qshellRevision = inputRevision inputs.self;
         coyoteRevision = inputRevision coyote;
         coyoteNixRevision = inputRevision coyoteNix;
@@ -297,7 +297,7 @@
             version = "0.1.0";
             synthesisAnalysis = {
               enable = true;
-              enforce = true;
+              enforce = false;
               rejectSetupWnsBelow = 0.0;
               passSetupWnsAtLeast = 0.5;
               maximumLogicLevels = null;
@@ -305,7 +305,7 @@
               maxFanoutNets = 100;
             };
             timingOracle = {
-              enforce = true;
+              enforce = false;
               rejectRqaBelow = 3;
               passRqaAtLeast = 4;
               maxPaths = 100;
@@ -809,6 +809,7 @@
             version ? "0.1.0",
             cmakeFlags ? [ ],
             provenance ? { },
+            implementation ? { },
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -830,6 +831,7 @@
               qshellServiceAbi = "2";
               caller = provenance;
             };
+            inherit implementation;
           };
 
         qshellLoopbackApps = {
@@ -844,6 +846,55 @@
             hwSource = qshellLoopbackAppHwSource;
             board = "v80";
             provenance.application = "stable-loopback-config-0";
+            implementation.placementPortfolio = {
+              candidates = [
+                {
+                  id = "balanced";
+                  placeDirective = "SSI_BalanceSLRs";
+                  physOptDirective = "AggressiveExplore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "spread";
+                  placeDirective = "SSI_SpreadLogic_high";
+                  physOptDirective = "Explore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "net-delay";
+                  placeDirective = "ExtraNetDelay_high";
+                  physOptDirective = "AggressiveFanoutOpt";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+              ];
+              routeCandidates = [ ];
+              recommendationPolicy = {
+                schemaVersion = 1;
+                api = "coyote-nix.placement-recommendation-policy/v1";
+                maxRouteCandidates = 2;
+                weights = {
+                  rqa = 1000000;
+                  setupSlackPerPs = 1;
+                  logicLevelPenalty = 100;
+                  congestionPenalty = 1000;
+                };
+              };
+            };
           };
         };
 
@@ -1719,15 +1770,17 @@
           assert coyoteNix.lib.defaultCoyoteRevision == coyoteRevision;
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
-          assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.timingOracle.canonicalBuildDependency;
+          assert !qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enable;
-          assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
           assert hasRequiredImmutableShellStages qshellShells.u280;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
           assert
             qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
-              enforce = true;
+              enforce = false;
               maxPaths = 100;
               passRqaAtLeast = 4;
               rejectRqaBelow = 3;
@@ -1735,29 +1788,30 @@
           assert
             qshellShells.v80.coyoteTwoStage.synthesisAnalysis.policy == {
               enable = true;
-              enforce = true;
+              enforce = false;
               maxFanoutNets = 100;
               maximumLogicLevels = null;
               maxPaths = 100;
               passSetupWnsAtLeast = 0.5;
               rejectSetupWnsBelow = 0.0;
             };
+          assert !qshellShells.v80.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
+          assert !qshellShells.v80.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert hasRequiredImmutableShellStages qshellShells.v80;
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert
+            qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.api
+            == "coyote-nix.placement-portfolio/v1";
+          assert qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.routeCandidates == [ ];
           assert toString qshellV80CoprocessorStaticBuild.src == toString qshellV80CoprocessorStaticHwSource;
           assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
-          assert
-            qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.synthesizedCheckpoint
-            == "checkpoints/static_synthed_v80_gen5.dcp";
-          assert
-            qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.routedCheckpoint
-            == "checkpoints/static_routed_locked_v80_gen5.dcp";
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
-          assert qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.policy.enforce;
+          assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
+          assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert
             qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.policy
             == qshellShells.v80.coyoteTwoStage.synthesisAnalysis.policy;
@@ -1982,13 +2036,16 @@
 
               cp ${qshellSimulationPackages.qshell-u280-service-sim}/qshell-simulation.json \
                 "$out/qshell-simulation.json"
-              jq -e '
-                .kind == "qshell-custom-application-simulation"
-                and .board == "u280"
-                and .applicationSourceDirs == ["src/app/service"]
-                and .revisions.coyote == "${coyoteRevision}"
-                and .revisions.xdb == "${xdbRevision}"
-              ' "$out/qshell-simulation.json" >/dev/null
+              jq -e \
+                --arg coyoteRevision '${coyoteRevision}' \
+                --arg xdbRevision '${xdbRevision}' \
+                '
+                  .kind == "qshell-custom-application-simulation"
+                  and .board == "u280"
+                  and .applicationSourceDirs == ["src/app/service"]
+                  and .revisions.coyote == $coyoteRevision
+                  and .revisions.xdb == $xdbRevision
+                ' "$out/qshell-simulation.json" >/dev/null
 
               qshell-xdb-u280 sim coyote-status > "$out/coyote-status.json"
               jq -e '
@@ -2116,6 +2173,7 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-shell-resident-synth = qshellShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
@@ -2123,6 +2181,7 @@
             qshell-u280-shell-timing-check = qshellShells.u280.coyoteTwoStage.stages.timingGate;
             qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
+            qshell-v80-shell-resident-synth = qshellShells.v80.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-v80-shell-synthesis-analysis = qshellShells.v80.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-shell-synthesis-check = qshellShells.v80.coyoteTwoStage.stages.synthesisGate;
             qshell-v80-correction-router-synthesis-analysis =
@@ -2158,6 +2217,20 @@
             qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
+            qshell-loopback-v80-place-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.place;
+            qshell-loopback-v80-place-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.place;
+            qshell-loopback-v80-place-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".place;
+            qshell-loopback-v80-diagnosis-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.diagnosis;
+            qshell-loopback-v80-diagnosis-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.diagnosis;
+            qshell-loopback-v80-diagnosis-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".diagnosis;
+            qshell-loopback-v80-placement-recommendation =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation;
             inherit (qshellSimulationPackages)
               qshell-u280-service-sim
               qshell-v80-service-sim

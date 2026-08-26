@@ -75,5 +75,16 @@ experiment inputs, not values fitted to the prior paper plots.
 The package also produces the routed-context and paired with/without-fallback
 sweeps. Nix checks enforce round conservation, nonempty backlog and latency
 fields, identical per-policy workload input, the complete 15-cell dynamic
-matrix, five stressed backlog series, and the complete routing matrix. Paper
-figures must consume this bundle rather than embed result arrays.
+matrix, five stressed backlog series, and the complete routing matrix.
+
+`qshell-evaluation-figures` uses the QShell-owned copy of the paper plotting
+style in `tools/evaluation/` to render four PDFs directly from the immutable
+bundle:
+
+```sh
+nix build .#qshell-evaluation-figures
+```
+
+The output contains dynamic latency, deadline-miss, stressed-backlog, and
+routing/fallback figures under `figures/`. This plotting path is self-contained
+in QShell and neither reads nor modifies the separate paper repository.

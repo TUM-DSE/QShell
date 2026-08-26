@@ -236,6 +236,14 @@
                 "$out"/results/*.json > "$out/results.json"
             '';
 
+        evaluationPlotPython = pkgs.python3.withPackages (ps: [
+          ps.matplotlib
+          ps.seaborn
+        ]);
+        evaluationFigureFonts = pkgs.makeFontsConf {
+          fontDirectories = [ pkgs.libertine ];
+        };
+
         paperEvaluationResults =
           pkgs.runCommand "qshell-paper-evaluation-results"
             {
@@ -397,6 +405,36 @@
                 }
               ' "$out/plot-data/dynamic.json" "$out/plot-data/routing.json" \
                 > "$out/results.json"
+            '';
+
+        evaluationFigures =
+          pkgs.runCommand "qshell-evaluation-figures"
+            {
+              nativeBuildInputs = [ evaluationPlotPython ];
+            }
+            ''
+              set -euo pipefail
+              work="$TMPDIR/qshell-evaluation-plots"
+              mkdir -p "$work" "$out/figures"
+              cp ${./tools/evaluation/common.py} "$work/common.py"
+              cp ${./tools/evaluation/plots.py} "$work/plots.py"
+              export SOURCE_DATE_EPOCH=0
+              export HOME=$TMPDIR
+              export FONTCONFIG_FILE=${evaluationFigureFonts}
+              export LIBERTINE_FONT_DIR=${pkgs.libertine}/share/fonts/opentype/public
+              export MPLCONFIGDIR=$TMPDIR/matplotlib
+              export QSHELL_EVALUATION_RESULTS=${paperEvaluationResults}
+              export QSHELL_EVALUATION_OUTPUT="$out/figures"
+              mkdir -p "$MPLCONFIGDIR"
+              cd "$work"
+              python plots.py
+              for figure in \
+                dynamic_workload_latency.pdf \
+                dynamic_workload_deadline_misses.pdf \
+                dynamic_workload_backlog.pdf \
+                routing_fallback.pdf; do
+                test -s "$out/figures/$figure"
+              done
             '';
 
         qshellAbiSource = lib.fileset.toSource {
@@ -1983,6 +2021,7 @@
             qshell-host = qshellHost;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
+            qshell-evaluation-figures = evaluationFigures;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -2133,6 +2172,7 @@
             cpp-tests = qshellHost;
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
+            evaluation-figures = evaluationFigures;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             decoder-contracts = decoderContractCheck;

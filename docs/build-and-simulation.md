@@ -116,6 +116,16 @@ qshell-xdb-u280 sim mem read host 0x2000 64
 qshell-xdb-u280 sim close
 ```
 
+For V80 hardware debug, `qshell-xdb-v80` uses the pinned XDB Versal environment and the explicit Doctor `rose.v80` context: ChipScoPy, part `xcv80`, JTAG target `XFL1EZVSAG4SA`, local `hw_server` port `3122`, and local `cs_server` port `3042`. Target discovery is safe to run only when those servers are intentionally available; programming and capture require separate hardware authorization.
+
+```sh
+qshell-xdb-v80 targets
+qshell-xdb-v80 program --bit /path/to/cyt_top.pdi
+qshell-xdb-v80 ilas --ltx /path/to/cyt_top.ltx
+```
+
+Programming does not require an LTX. Program output records the selected backend/server/device identity and the PDI SHA-256. ILA discovery and capture use an LTX when supplied. Matching multiple V80 devices without the declared JTAG target is rejected.
+
 A functional peer-to-decoder trace additionally requires installing QSH2
 service, frame, and route state through the resident control ABI; an empty route
 table intentionally does not authorize peer records.

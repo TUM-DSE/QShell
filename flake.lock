@@ -159,17 +159,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1782811272,
-        "narHash": "sha256-IiamOq9WADvEBsMZmxyt960I8TPEjB4CR5LubXf3jyc=",
-        "ref": "refs/heads/master",
-        "rev": "b60a95c7572f25d3e95bb0dfb2160775e73184ab",
-        "revCount": 7,
-        "type": "git",
-        "url": "ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git"
+        "lastModified": 1787755877,
+        "narHash": "sha256-eHKidRIQtGRvNUNkS1Zk450bAdxAg7uYvsdmp3VqU6E=",
+        "owner": "TUM-DSE",
+        "repo": "doctor-cluster-xilinx",
+        "rev": "70bdce6edc933e9404d79b5b03dec16c1f779837",
+        "type": "github"
       },
       "original": {
-        "type": "git",
-        "url": "ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git"
+        "owner": "TUM-DSE",
+        "repo": "doctor-cluster-xilinx",
+        "type": "github"
       }
     },
     "fast-nix-gc": {
@@ -964,11 +964,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1787566740,
-        "narHash": "sha256-O/NshUgIHwm9CsKuTQRwsb+xr7LkLiH9q4LI+QZToUY=",
+        "lastModified": 1787755865,
+        "narHash": "sha256-8N4xyiYBc732eHQ3daE+mhxvYyR1qItmGORrg/tfcAI=",
         "owner": "taugoust",
         "repo": "xdb",
-        "rev": "810f97d45525edfec34272939e947abb46baf640",
+        "rev": "70903c1fbbab8eabd53f8f52d342af3caa552b71",
         "type": "github"
       },
       "original": {

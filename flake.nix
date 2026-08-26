@@ -26,7 +26,7 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
-    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git";
+    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
   };
 
   outputs =
@@ -65,6 +65,7 @@
         xdbRevision = inputRevision inputs.xdb;
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
+        v80DebugTarget = doctor.getFpga "rose" "v80";
         xilinxShareRoot = doctor.xilinxShareRoot;
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
@@ -809,6 +810,7 @@
             name,
             board,
             package,
+            hardwareContext ? null,
           }:
           pkgs.writeShellApplication {
             inherit name;
@@ -824,8 +826,21 @@
               export XDB_SIM_TOP="''${XDB_SIM_TOP:-tb_user}"
               export XDB_SIM_MODE="''${XDB_SIM_MODE:-behavioral}"
               export XDB_SIM_SESSION="''${XDB_SIM_SESSION:-qshell-${board}}"
+              ${lib.optionalString (hardwareContext != null) ''
+                export XDB_BACKEND=${lib.escapeShellArg hardwareContext.backend}
+                export XDB_DEVICE_FAMILY=${lib.escapeShellArg hardwareContext.deviceFamily}
+                export FDEV_NAME=${lib.escapeShellArg board}
+                export FPGA_BDF=${lib.escapeShellArg hardwareContext.bdf}
+                export FPGA_PART_HINT=${lib.escapeShellArg hardwareContext.partHint}
+                export FPGA_JTAG_TARGET=${lib.escapeShellArg hardwareContext.jtagTarget}
+                export HW_SERVER_URL=${lib.escapeShellArg hardwareContext.hwServerUrl}
+                export CS_SERVER_URL=${lib.escapeShellArg hardwareContext.csServerUrl}
+              ''}
               exec xdb "$@"
             '';
+            passthru = lib.optionalAttrs (hardwareContext != null) {
+              xdbHardwareContext = hardwareContext;
+            };
             meta = {
               description = "Run pinned xdb for QShell ${board} simulation and debug";
               mainProgram = name;
@@ -842,6 +857,13 @@
           name = "qshell-xdb-v80";
           board = "v80";
           package = xdb.packages.${system}.xdb-versal;
+          hardwareContext = {
+            backend = "chipscopy";
+            deviceFamily = v80DebugTarget.family;
+            inherit (v80DebugTarget) bdf partHint jtagTarget;
+            hwServerUrl = "TCP:localhost:${v80DebugTarget.hwServerPort}";
+            csServerUrl = "TCP:localhost:${v80DebugTarget.csServerPort}";
+          };
         };
 
         coyoteDriverPackages = lib.optionalAttrs isX86_64 (
@@ -1516,6 +1538,16 @@
             '';
 
         twoStagePackageApiCheck =
+          assert
+            qshellXdbV80.xdbHardwareContext == {
+              backend = "chipscopy";
+              bdf = "0000:61:00.0";
+              csServerUrl = "TCP:localhost:3042";
+              deviceFamily = "versal";
+              hwServerUrl = "TCP:localhost:3122";
+              jtagTarget = "XFL1EZVSAG4SA";
+              partHint = "xcv80";
+            };
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
           assert qshellShells.u280.coyoteTwoStage.physical.combineOptPlace;

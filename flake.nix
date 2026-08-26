@@ -1554,6 +1554,13 @@
                   puts stderr "module timing Tcl is not syntactically complete"
                   exit 1
               }
+              foreach {valid expected} {true true false false} {
+                  set rendered [expr {$valid ? "true" : "false"}]
+                  if {$rendered ne $expected} {
+                      puts stderr "module timing JSON boolean expression is invalid"
+                      exit 1
+                  }
+              }
               EOF
               tclsh "$helperTest" "$helpers" \
                 | grep -F 'QSHELL_MODULE_SYNTHESIS_HELPERS_PASS' >/dev/null
@@ -1563,6 +1570,10 @@
               grep -F 'report_high_fanout_nets' "$script" >/dev/null
               grep -F 'assessmentScope' "$script" >/dev/null
               grep -F 'module-out-of-context' "$script" >/dev/null
+              if grep -F '? \"true\" : \"false\"' "$script"; then
+                echo 'module timing flow escapes quotes inside a braced Tcl expression' >&2
+                exit 1
+              fi
               if grep -E '^[[:space:]]*(link_design|opt_design|place_design|phys_opt_design|route_design|write_bitstream|write_device_image)([[:space:]]|$)' \
                 "$script"; then
                 echo 'module timing flow contains a forbidden implementation command' >&2

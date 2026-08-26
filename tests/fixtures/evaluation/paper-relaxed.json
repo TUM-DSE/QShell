@@ -22,8 +22,8 @@
     "decoder_class": "union-find",
     "quality_class": "bounded",
     "decoder_latency_ns": 60,
-    "service_rate_records_per_second": 20000000,
-    "max_streams": 8,
+    "service_rate_records_per_second": 100000000,
+    "max_streams": 64,
     "queue_records": 4,
     "output_window_rounds": 4
   },

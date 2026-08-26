@@ -68,7 +68,7 @@ V80 scenario has ten slots, a 1 us deadline, 120 ns decoder latency, 100 ns
 service interval, and the paper's 16 ns peer, 8 ns dispatch, and 6 ns return
 components. Static uses an explicit 2,048-record whole-device input buffer;
 the other policies retain the service contract's four-record queue. The
-fallback service uses a fixed 60 ns decoder latency and 50 ns
+fallback service uses a fixed 60 ns decoder latency and 10 ns
 service interval and activates at the round-16 boundary. These are checked
 experiment inputs, not values fitted to the prior paper plots.
 

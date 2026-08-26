@@ -134,7 +134,7 @@ if {[catch {
     puts $summary_fd "      \"logicLevels\": [json_number_or_null $setup_levels]"
     puts $summary_fd "    }"
     puts $summary_fd "  },"
-    puts $summary_fd "  \"valid\": [expr {$valid ? \"true\" : \"false\"}],"
+    puts $summary_fd "  \"valid\": [expr {$valid ? "true" : "false"}],"
     puts $summary_fd "  \"reasons\": \[[join $reason_json {, }]\]"
     puts $summary_fd "}"
     close $summary_fd

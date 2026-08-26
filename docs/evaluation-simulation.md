@@ -19,10 +19,10 @@ nix build .#qshell-host
 result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
 ```
 
-`qshell-evaluation-fixture-results` runs one common workload through Static,
-Generic, QShell, and QShell+TimeShare, runs the fallback fixture separately,
-and installs normalized scenarios, per-policy raw results, and a provenance-bound
-`results.json` bundle. It is also a normal flake check:
+`qshell-evaluation-fixture-results` runs one compact regression workload through
+Static, Generic, QShell, and QShell+TimeShare, runs the fallback fixture
+separately, and installs normalized scenarios, per-policy raw results, and a
+source-revision-bound `results.json` bundle. It is also a normal flake check:
 
 ```sh
 nix build .#qshell-evaluation-fixture-results
@@ -31,8 +31,7 @@ nix build .#qshell-evaluation-fixture-results
 The policy vocabulary reserves `static`, `generic`, `qshell`,
 `qshell-timeshare`, and `qshell-fallback`. `static` fixes the explicitly
 configured first decoder and slot to one whole device and sends all contexts
-through that decoder without
-QShell timing admission. `generic` places one exclusive decoder instance per
+through that decoder without QShell timing admission. `generic` places one exclusive decoder instance per
 compatible slot using deterministic first fit and rejects requests after slots
 are exhausted. Both baselines use the same event and decoder timing engine but
 exclude QShell dispatch and return overhead. `qshell` and `qshell-timeshare`
@@ -42,11 +41,39 @@ and one workload-level `fallback_trigger_round`; the compact generator applies
 that boundary to every generated context. The engine pre-admits the fallback
 and activates it through the reference model after the preceding end-of-round
 has been accepted, independent of overlapping peer transit. Programmatic traces
-may select a different single boundary per context. Heterogeneous traces,
-health-derived triggers, seeded
-workload generation, and paper result bundles are subsequent slices.
+may select a different single boundary per context. General heterogeneous
+traces, health-derived triggers, and stochastic workload generation are outside
+the narrow paper-evaluation slice.
 
 The simulator uses integer nanoseconds and orders simultaneous events by stable
 insertion sequence. Scenario parsing rejects unknown fields and invalid or
-unordered arrivals. Paper plots must eventually consume generated result
-bundles rather than constants embedded in plotting scripts.
+unordered arrivals. Result JSON distinguishes completed deadline misses from
+the offered-work deadline-miss total, which also counts rejected or unserved
+rounds, and includes a timestamped waiting-record backlog series.
+
+## Paper evaluation bundle
+
+`qshell-paper-evaluation-results` is the deliberately narrow RQ4--RQ6 result
+producer. It replays identical relaxed, standard, and stressed scenarios through
+all five policies, retains every generated scenario and raw result, and emits
+`plot-data/{dynamic,backlog,routing}.json` plus a combined `results.json`:
+
+```sh
+nix build .#qshell-paper-evaluation-results
+```
+
+The workloads use 16, 32, and 64 contexts with request spacing of eight, two,
+and one 1 us rounds respectively. Each context contributes 32 rounds. The fixed
+V80 scenario has ten slots, a 1 us deadline, 120 ns decoder latency, 100 ns
+service interval, and the paper's 16 ns peer, 8 ns dispatch, and 6 ns return
+components. Static uses an explicit 2,048-record whole-device input buffer;
+the other policies retain the service contract's four-record queue. The
+fallback service uses a fixed 60 ns decoder latency and 50 ns
+service interval and activates at the round-16 boundary. These are checked
+experiment inputs, not values fitted to the prior paper plots.
+
+The package also produces the routed-context and paired with/without-fallback
+sweeps. Nix checks enforce round conservation, nonempty backlog and latency
+fields, identical per-policy workload input, the complete 15-cell dynamic
+matrix, five stressed backlog series, and the complete routing matrix. Paper
+figures must consume this bundle rather than embed result arrays.

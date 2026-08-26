@@ -36,6 +36,9 @@ int main() {
   assert(first.p99_latency_ns == 252);
   assert(first.deadline_misses == 2);
   assert(first.maximum_backlog == 1);
+  assert(!first.backlog.empty());
+  assert(first.backlog.back().queued_rounds == 0);
+  assert(first.completed_deadline_misses == 2);
 
   std::ostringstream encoded;
   write_result_json(first, encoded);
@@ -43,6 +46,8 @@ int main() {
   assert(json.find("\"scenario\": \"single-service-burst\"") !=
          std::string::npos);
   assert(json.find("\"p99\": 252") != std::string::npos);
+  assert(json.find("\"completed_deadline_misses\": 2") != std::string::npos);
+  assert(json.find("\"queued_rounds\": 1") != std::string::npos);
 
   auto shared = input;
   shared.name = "shared-service";
@@ -166,11 +171,12 @@ int main() {
 
   auto saturated = input;
   saturated.policy = deployment_policy::static_full_device;
+  saturated.static_queue_records = 6;
   saturated.contexts[0].syndrome_arrivals_ns = {0, 0, 0, 0, 0, 0};
   const auto saturated_result = simulator{}.run(saturated);
-  assert(saturated_result.rounds_completed == 5);
-  assert(saturated_result.rounds_rejected == 1);
-  assert(saturated_result.maximum_backlog == 4);
+  assert(saturated_result.rounds_completed == 6);
+  assert(saturated_result.rounds_rejected == 0);
+  assert(saturated_result.maximum_backlog == 5);
 
   auto malformed = input;
   malformed.contexts[0].syndrome_arrivals_ns = {10, 5};

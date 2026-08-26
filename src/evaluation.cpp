@@ -256,7 +256,9 @@ simulation_result simulator::run(const scenario &input) const {
                            fleet.shell.clock_hz),
               false,
               baseline_endpoints.count(service.endpoint_id) != 0,
-              service.scheduler.maximum_records_per_stream,
+              input.policy == deployment_policy::static_full_device
+                  ? input.static_queue_records
+                  : service.scheduler.maximum_records_per_stream,
               {},
           });
     }
@@ -432,7 +434,7 @@ simulation_result simulator::run(const scenario &input) const {
     ++result.fallback_activations;
   };
 
-  auto update_maximum_backlog = [&]() {
+  auto sample_backlog = [&](std::uint64_t now) {
     std::uint64_t queued = 0;
     for (const auto &[endpoint, runtime] : services) {
       const auto count = runtime.baseline ? runtime.baseline_queue.size()
@@ -440,6 +442,11 @@ simulation_result simulator::run(const scenario &input) const {
       queued = checked_add(queued, count, "queue backlog");
     }
     result.maximum_backlog = std::max(result.maximum_backlog, queued);
+    if (!result.backlog.empty() && result.backlog.back().time_ns == now) {
+      result.backlog.back().queued_rounds = queued;
+    } else {
+      result.backlog.push_back({now, queued});
+    }
   };
 
   while (!events.empty()) {
@@ -688,7 +695,8 @@ simulation_result simulator::run(const scenario &input) const {
       }
       const auto relative_round =
           current.record.header.round_id - initial_round;
-      if (!context->baseline &&
+      if (input.policy == deployment_policy::qshell_fallback &&
+          !context->baseline &&
           std::binary_search(trace.fallback_trigger_rounds.begin(),
                              trace.fallback_trigger_rounds.end(),
                              relative_round) &&
@@ -715,7 +723,8 @@ simulation_result simulator::run(const scenario &input) const {
           break;
         }
         start_ready_services(current.time_ns);
-        if (relative_round < std::numeric_limits<std::uint32_t>::max() &&
+        if (input.policy == deployment_policy::qshell_fallback &&
+            relative_round < std::numeric_limits<std::uint32_t>::max() &&
             std::binary_search(trace.fallback_trigger_rounds.begin(),
                                trace.fallback_trigger_rounds.end(),
                                relative_round + 1) &&
@@ -724,7 +733,6 @@ simulation_result simulator::run(const scenario &input) const {
           start_ready_services(current.time_ns);
         }
       }
-      update_maximum_backlog();
       break;
     }
     case event_kind::decoder_done: {
@@ -786,11 +794,13 @@ simulation_result simulator::run(const scenario &input) const {
         ++result.rounds_completed;
         if (latency >= (*context)->deadline_ns) {
           ++result.deadline_misses;
+          ++result.completed_deadline_misses;
         }
       }
       break;
     }
     }
+    sample_backlog(current.time_ns);
   }
 
   if (!result.latencies_ns.empty()) {

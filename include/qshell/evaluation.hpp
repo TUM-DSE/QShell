@@ -32,7 +32,13 @@ struct scenario {
   std::string name;
   deployment_policy policy = deployment_policy::qshell;
   os::fleet_snapshot fleet;
+  std::uint32_t static_queue_records = 0;
   std::vector<context_trace> contexts;
+};
+
+struct backlog_sample {
+  std::uint64_t time_ns = 0;
+  std::uint64_t queued_rounds = 0;
 };
 
 struct simulation_result {
@@ -45,11 +51,13 @@ struct simulation_result {
   std::uint64_t rounds_completed = 0;
   std::uint64_t rounds_rejected = 0;
   std::uint64_t deadline_misses = 0;
+  std::uint64_t completed_deadline_misses = 0;
   std::uint64_t fallback_activations = 0;
   std::uint64_t maximum_backlog = 0;
   std::uint64_t mean_latency_ns = 0;
   std::uint64_t p99_latency_ns = 0;
   std::vector<std::uint64_t> latencies_ns;
+  std::vector<backlog_sample> backlog;
   std::vector<std::string> request_rejections;
 };
 

@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "paper-relaxed",
+  "policy": "qshell-fallback",
+  "platform": {
+    "target": "v80",
+    "slots": 10,
+    "clock_hz": 500000000,
+    "dispatch_cycles": 4,
+    "return_cycles": 3,
+    "peer_ns": 16
+  },
+  "service": {
+    "decoder_latency_ns": 120,
+    "service_rate_records_per_second": 10000000,
+    "max_streams": 8,
+    "queue_records": 4,
+    "static_queue_records": 2048,
+    "output_window_rounds": 4
+  },
+  "fallback_service": {
+    "decoder_class": "union-find",
+    "quality_class": "bounded",
+    "decoder_latency_ns": 60,
+    "service_rate_records_per_second": 20000000,
+    "max_streams": 8,
+    "queue_records": 4,
+    "output_window_rounds": 4
+  },
+  "workload": {
+    "contexts": 16,
+    "rounds_per_context": 32,
+    "request_spacing_ns": 8000,
+    "round_spacing_ns": 1000,
+    "deadline_ns": 1000,
+    "fallback_trigger_round": 16
+  }
+}

@@ -127,9 +127,9 @@ scenario load_scenario(const std::string &path) {
   }
   const auto name = string_value(root.at("name"), "name");
   const auto policy = parse_policy(string_value(root.at("policy"), "policy"));
-  if ((policy == deployment_policy::qshell_fallback) != has_fallback_service) {
+  if (policy == deployment_policy::qshell_fallback && !has_fallback_service) {
     throw simulation_error(
-        "fallback policy and fallback_service must be specified together");
+        "fallback policy requires fallback_service configuration");
   }
 
   const auto &platform = root.at("platform");
@@ -144,7 +144,7 @@ scenario load_scenario(const std::string &path) {
       slot_count > std::numeric_limits<std::uint32_t>::max() - 100) {
     throw simulation_error("platform.slots is out of range");
   }
-  if (has_fallback_service && slot_count < 2) {
+  if (policy == deployment_policy::qshell_fallback && slot_count < 2) {
     throw simulation_error("fallback scenarios require at least two slots");
   }
   const auto clock_hz = unsigned_value<std::uint64_t>(platform.at("clock_hz"),
@@ -157,10 +157,20 @@ scenario load_scenario(const std::string &path) {
       unsigned_value<std::uint64_t>(platform.at("peer_ns"), "platform.peer_ns");
 
   const auto &service = root.at("service");
-  require_keys(service,
-               {"decoder_latency_ns", "service_rate_records_per_second",
-                "max_streams", "queue_records", "output_window_rounds"},
-               "service");
+  const bool has_static_queue_records =
+      service.contains("static_queue_records");
+  if (has_static_queue_records) {
+    require_keys(service,
+                 {"decoder_latency_ns", "service_rate_records_per_second",
+                  "max_streams", "queue_records", "static_queue_records",
+                  "output_window_rounds"},
+                 "service");
+  } else {
+    require_keys(service,
+                 {"decoder_latency_ns", "service_rate_records_per_second",
+                  "max_streams", "queue_records", "output_window_rounds"},
+                 "service");
+  }
   const auto decoder_latency_ns = unsigned_value<std::uint64_t>(
       service.at("decoder_latency_ns"), "service.decoder_latency_ns", 1);
   const auto service_rate = unsigned_value<std::uint64_t>(
@@ -170,6 +180,11 @@ scenario load_scenario(const std::string &path) {
       service.at("max_streams"), "service.max_streams", 1);
   const auto queue_records = unsigned_value<std::uint32_t>(
       service.at("queue_records"), "service.queue_records", 1);
+  const auto static_queue_records =
+      has_static_queue_records
+          ? unsigned_value<std::uint32_t>(service.at("static_queue_records"),
+                                          "service.static_queue_records", 1)
+          : queue_records;
   const auto output_window_rounds = unsigned_value<std::uint32_t>(
       service.at("output_window_rounds"), "service.output_window_rounds");
 
@@ -249,6 +264,7 @@ scenario load_scenario(const std::string &path) {
   scenario result;
   result.name = name;
   result.policy = policy;
+  result.static_queue_records = static_queue_records;
   result.fleet.shell = {
       "fpga-0",
       target,
@@ -377,6 +393,11 @@ scenario load_scenario(const std::string &path) {
 }
 
 void write_result_json(const simulation_result &result, std::ostream &output) {
+  json backlog = json::array();
+  for (const auto &sample : result.backlog) {
+    backlog.push_back(
+        {{"time_ns", sample.time_ns}, {"queued_rounds", sample.queued_rounds}});
+  }
   const json value = {
       {"format", 1},
       {"scenario", result.scenario_name},
@@ -390,9 +411,11 @@ void write_result_json(const simulation_result &result, std::ostream &output) {
        {{"offered", result.rounds_offered},
         {"completed", result.rounds_completed},
         {"rejected", result.rounds_rejected},
-        {"deadline_misses", result.deadline_misses}}},
+        {"deadline_misses", result.deadline_misses},
+        {"completed_deadline_misses", result.completed_deadline_misses}}},
       {"fallback_activations", result.fallback_activations},
       {"maximum_backlog", result.maximum_backlog},
+      {"backlog", std::move(backlog)},
       {"latency_ns",
        {{"mean", result.mean_latency_ns},
         {"p99", result.p99_latency_ns},

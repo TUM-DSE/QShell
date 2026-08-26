@@ -202,38 +202,202 @@
           };
         };
 
-        evaluationFixtureResults = pkgs.runCommand "qshell-evaluation-fixture-results"
-          {
-            nativeBuildInputs = [
-              pkgs.jq
-              qshellHost
-            ];
-          }
-          ''
-            mkdir -p "$out/scenarios" "$out/results"
-            for policy in static generic qshell qshell-timeshare; do
-              jq --arg policy "$policy" '.policy = $policy' \
-                ${./tests/fixtures/evaluation/comparison.json} \
-                > "$out/scenarios/$policy.json"
-              qshell-evaluate "$out/scenarios/$policy.json" \
-                "$out/results/$policy.json"
-            done
-            cp ${./tests/fixtures/evaluation/fallback.json} \
-              "$out/scenarios/qshell-fallback.json"
-            qshell-evaluate "$out/scenarios/qshell-fallback.json" \
-              "$out/results/qshell-fallback.json"
+        evaluationFixtureResults =
+          pkgs.runCommand "qshell-evaluation-fixture-results"
+            {
+              nativeBuildInputs = [
+                pkgs.jq
+                qshellHost
+              ];
+            }
+            ''
+              mkdir -p "$out/scenarios" "$out/results"
+              for policy in static generic qshell qshell-timeshare; do
+                jq --arg policy "$policy" '.policy = $policy' \
+                  ${./tests/fixtures/evaluation/comparison.json} \
+                  > "$out/scenarios/$policy.json"
+                qshell-evaluate "$out/scenarios/$policy.json" \
+                  "$out/results/$policy.json"
+              done
+              cp ${./tests/fixtures/evaluation/fallback.json} \
+                "$out/scenarios/qshell-fallback.json"
+              qshell-evaluate "$out/scenarios/qshell-fallback.json" \
+                "$out/results/qshell-fallback.json"
 
-            for result in "$out"/results/*.json; do
-              jq -e \
-                '.rounds.offered == (.rounds.completed + .rounds.rejected)' \
-                "$result" >/dev/null
-            done
-            jq -e '.fallback_activations == 1' \
-              "$out/results/qshell-fallback.json" >/dev/null
-            jq -s --arg qshell_revision '${qshellRevision}' \
-              '{format: 1, qshell_revision: $qshell_revision, results: .}' \
-              "$out"/results/*.json > "$out/results.json"
-          '';
+              for result in "$out"/results/*.json; do
+                jq -e \
+                  '.rounds.offered == (.rounds.completed + .rounds.rejected)' \
+                  "$result" >/dev/null
+              done
+              jq -e '.fallback_activations == 1' \
+                "$out/results/qshell-fallback.json" >/dev/null
+              jq -s --arg qshell_revision '${qshellRevision}' \
+                '{format: 1, qshell_revision: $qshell_revision, results: .}' \
+                "$out"/results/*.json > "$out/results.json"
+            '';
+
+        paperEvaluationResults =
+          pkgs.runCommand "qshell-paper-evaluation-results"
+            {
+              nativeBuildInputs = [
+                pkgs.jq
+                qshellHost
+              ];
+            }
+            ''
+              set -euo pipefail
+              mkdir -p "$out/scenarios/dynamic" "$out/results/dynamic" \
+                "$out/scenarios/routing" "$out/results/routing" "$out/plot-data"
+
+              for workload in relaxed standard stressed; do
+                source=${./tests/fixtures/evaluation}/paper-$workload.json
+                for policy in static generic qshell qshell-timeshare qshell-fallback; do
+                  scenario="$out/scenarios/dynamic/$workload-$policy.json"
+                  result="$out/results/dynamic/$workload-$policy.json"
+                  jq --arg policy "$policy" '.policy = $policy' "$source" > "$scenario"
+                  echo "evaluating dynamic $workload $policy" >&2
+                  qshell-evaluate "$scenario" "$result.raw"
+                  jq --arg workload "$workload" '. + {workload: $workload}' \
+                    "$result.raw" > "$result"
+                  rm "$result.raw"
+                  jq -e '
+                    .rounds.offered == (.rounds.completed + .rounds.rejected) and
+                    (.backlog | length) > 0 and
+                    (.latency_ns | has("mean") and has("p99") and has("samples"))
+                  ' "$result" >/dev/null
+                done
+                reference=$(jq -S 'del(.policy)' \
+                  "$out/scenarios/dynamic/$workload-static.json")
+                for scenario in "$out/scenarios/dynamic/$workload-"*.json; do
+                  test "$(jq -S 'del(.policy)' "$scenario")" = "$reference"
+                done
+              done
+
+              for contexts in 1 2 4 8 16 32 64; do
+                for mode in dedicated fallback timeshared; do
+                  case "$mode" in
+                    dedicated)
+                      policy=qshell
+                      slots=$contexts
+                      streams=1
+                      ;;
+                    fallback)
+                      policy=qshell-fallback
+                      slots=2
+                      streams=$contexts
+                      ;;
+                    timeshared)
+                      policy=qshell-timeshare
+                      slots=1
+                      streams=$contexts
+                      ;;
+                  esac
+                  scenario="$out/scenarios/routing/$mode-$contexts.json"
+                  result="$out/results/routing/$mode-$contexts.json"
+                  jq --arg policy "$policy" --arg mode "$mode" \
+                    --argjson contexts "$contexts" --argjson slots "$slots" \
+                    --argjson streams "$streams" '
+                      .name = ("routing-" + $mode + "-" + ($contexts | tostring)) |
+                      .policy = $policy |
+                      .platform.slots = $slots |
+                      .service.max_streams = $streams |
+                      .fallback_service.max_streams = $streams |
+                      .workload.contexts = $contexts |
+                      .workload.rounds_per_context = 16 |
+                      .workload.request_spacing_ns = 0 |
+                      .workload.fallback_trigger_round = 8
+                    ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
+                  echo "evaluating routing $mode $contexts" >&2
+                  qshell-evaluate "$scenario" "$result.raw"
+                  jq --arg experiment "$mode" --argjson contexts "$contexts" \
+                    --argjson slots "$slots" \
+                    '. + {experiment: $experiment, contexts: $contexts, slots: $slots}' \
+                    "$result.raw" > "$result"
+                  rm "$result.raw"
+                done
+              done
+
+              for contexts in 8 16 32 48 64; do
+                for fallback in without with; do
+                  if [ "$fallback" = with ]; then
+                    policy=qshell-fallback
+                  else
+                    policy=qshell-timeshare
+                  fi
+                  scenario="$out/scenarios/routing/$fallback-fallback-$contexts.json"
+                  result="$out/results/routing/$fallback-fallback-$contexts.json"
+                  jq --arg policy "$policy" --arg fallback "$fallback" \
+                    --argjson contexts "$contexts" '
+                      .name = ("routing-" + $fallback + "-fallback-" + ($contexts | tostring)) |
+                      .policy = $policy |
+                      .platform.slots = 2 |
+                      .service.max_streams = $contexts |
+                      .fallback_service.max_streams = $contexts |
+                      .workload.contexts = $contexts |
+                      .workload.rounds_per_context = 16 |
+                      .workload.request_spacing_ns = 0 |
+                      .workload.fallback_trigger_round = 8
+                    ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
+                  echo "evaluating routing $fallback fallback $contexts" >&2
+                  qshell-evaluate "$scenario" "$result.raw"
+                  jq --arg experiment "$fallback-fallback" \
+                    --argjson contexts "$contexts" \
+                    '. + {experiment: $experiment, contexts: $contexts, slots: 2}' \
+                    "$result.raw" > "$result"
+                  rm "$result.raw"
+                done
+              done
+
+              jq -s --arg qshell_revision '${qshellRevision}' '
+                {
+                  format: 1,
+                  qshell_revision: $qshell_revision,
+                  experiment: "dynamic-workloads",
+                  results: .
+                }
+              ' "$out"/results/dynamic/*.json > "$out/plot-data/dynamic.json"
+              jq -s --arg qshell_revision '${qshellRevision}' '
+                {
+                  format: 1,
+                  qshell_revision: $qshell_revision,
+                  experiment: "routing-fallback",
+                  results: .
+                }
+              ' "$out"/results/routing/*.json > "$out/plot-data/routing.json"
+              jq --arg qshell_revision '${qshellRevision}' '
+                {
+                  format: 1,
+                  qshell_revision: $qshell_revision,
+                  experiment: "stressed-backlog",
+                  results: [.results[] | select(.scenario == "paper-stressed")]
+                }
+              ' "$out/plot-data/dynamic.json" > "$out/plot-data/backlog.json"
+              jq -e '
+                (.results | length) == 15 and
+                ([.results[].scenario] | unique | length) == 3 and
+                ([.results[].policy] | unique | length) == 5 and
+                ([.results[] | select(.policy == "qshell-fallback") |
+                  .fallback_activations] | all(. > 0))
+              ' "$out/plot-data/dynamic.json" >/dev/null
+              jq -e '
+                (.results | length) == 31 and
+                ([.results[] | [.experiment, .contexts]] | unique | length) == 31 and
+                ([.results[] |
+                  select(.rounds.offered != (.rounds.completed + .rounds.rejected))] |
+                  length) == 0
+              ' "$out/plot-data/routing.json" >/dev/null
+              jq -e '(.results | length) == 5' \
+                "$out/plot-data/backlog.json" >/dev/null
+              jq -s --arg qshell_revision '${qshellRevision}' '
+                {
+                  format: 1,
+                  qshell_revision: $qshell_revision,
+                  dynamic: .[0].results,
+                  routing: .[1].results
+                }
+              ' "$out/plot-data/dynamic.json" "$out/plot-data/routing.json" \
+                > "$out/results.json"
+            '';
 
         qshellAbiSource = lib.fileset.toSource {
           root = ./hw;
@@ -1818,6 +1982,7 @@
             default = qshellHost;
             qshell-host = qshellHost;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
+            qshell-paper-evaluation-results = paperEvaluationResults;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -1967,6 +2132,7 @@
           checks = {
             cpp-tests = qshellHost;
             evaluation-fixture-results = evaluationFixtureResults;
+            paper-evaluation-results = paperEvaluationResults;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             decoder-contracts = decoderContractCheck;

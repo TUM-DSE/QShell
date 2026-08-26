@@ -1518,6 +1518,9 @@
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
+          assert qshellShells.u280.coyoteTwoStage.physical.combineOptPlace;
+          assert qshellShells.u280.coyoteTwoStage.physical.units.shell.opt == null;
+          assert qshellShells.u280.coyoteTwoStage.physical.units.config_0.opt == null;
           assert !qshellShells.u280.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
           assert !qshellShells.u280.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
@@ -1529,6 +1532,7 @@
           assert qshellShells.u280.coyoteTwoStage.stages ? timingGate;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
+          assert !qshellShells.v80.coyoteTwoStage.physical.combineOptPlace;
           assert
             qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
               enforce = false;
@@ -1837,6 +1841,17 @@
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
             qshell-u280-shell-timing-oracle = qshellShells.u280.coyoteTwoStage.stages.timingOracle;
             qshell-u280-shell-timing-check = qshellShells.u280.coyoteTwoStage.stages.timingGate;
+            qshell-u280-shell-outer-place = qshellShells.u280.coyoteTwoStage.physical.units.shell.place;
+            qshell-u280-shell-outer-route = qshellShells.u280.coyoteTwoStage.physical.units.shell.route;
+            qshell-u280-shell-outer-validation = qshellShells.u280.coyoteTwoStage.physical.units.shell.validate;
+            qshell-u280-shell-outer-validation-check =
+              qshellShells.u280.coyoteTwoStage.physical.units.shell.gate;
+            qshell-u280-shell-config-place = qshellShells.u280.coyoteTwoStage.physical.units.config_0.place;
+            qshell-u280-shell-config-route = qshellShells.u280.coyoteTwoStage.physical.units.config_0.route;
+            qshell-u280-shell-config-validation =
+              qshellShells.u280.coyoteTwoStage.physical.units.config_0.validate;
+            qshell-u280-shell-config-validation-check =
+              qshellShells.u280.coyoteTwoStage.physical.units.config_0.gate;
             qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
             qshell-v80-shell-resident-synth = qshellShells.v80.coyoteTwoStage.stages.residentShellSynthesis;
@@ -1857,6 +1872,13 @@
             qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
             qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
+            qshell-v80-shell-config-opt = qshellShells.v80.coyoteTwoStage.physical.units.config_0.opt;
+            qshell-v80-shell-config-place = qshellShells.v80.coyoteTwoStage.physical.units.config_0.place;
+            qshell-v80-shell-config-route = qshellShells.v80.coyoteTwoStage.physical.units.config_0.route;
+            qshell-v80-shell-config-validation =
+              qshellShells.v80.coyoteTwoStage.physical.units.config_0.validate;
+            qshell-v80-shell-config-validation-check =
+              qshellShells.v80.coyoteTwoStage.physical.units.config_0.gate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;

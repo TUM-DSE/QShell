@@ -76,6 +76,19 @@ nix build -L .#qshell-v80-shell-dynamic -o result-v80-shell-dynamic
 nix build -L .#qshell-v80-shell -o result-v80-shell
 ```
 
+Physical implementation stages are independently rootable. U280/Vivado 2023.2 intentionally combines optimization and placement because that tool crashes when serializing this nested-DFX design immediately after `opt_design`:
+
+```sh
+nix build -L .#qshell-u280-shell-outer-place -o result-u280-outer-place
+nix build -L .#qshell-u280-shell-outer-route -o result-u280-outer-route
+nix build -L .#qshell-u280-shell-outer-validation -o result-u280-outer-validation
+nix build -L .#qshell-u280-shell-config-place -o result-u280-config-place
+nix build -L .#qshell-u280-shell-config-route -o result-u280-config-route
+nix build -L .#qshell-u280-shell-config-validation -o result-u280-config-validation
+```
+
+The explicit `*-validation-check` aliases apply acceptance policy after raw validation evidence is rootable. V80 exposes equivalent `qshell-v80-shell-config-{opt,place,route,validation}` stages because its supported flow retains the post-opt boundary.
+
 The timing oracle links the real V80 configuration 0, runs post-opt Vivado QoR
 Assessment, and conditionally performs `RuntimeOptimized` placement. It retains
 predictive RQA, estimated timing, critical-path, report, CSV, and provenance

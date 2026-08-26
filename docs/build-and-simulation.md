@@ -1,8 +1,10 @@
 # QShell Coyote build and simulation
 
-QShell is a resident dynamic service with canonical QSH2 routing, bounded
-scheduling, correction validation, frame commit, service MMIO, and one
-reconfigurable loopback seed application. U280 additionally terminates one
+QShell is packaged as a resident dynamic service with canonical QSH2 routing,
+bounded scheduling, correction validation, frame commit, service MMIO, and an
+independently reconfigurable application. The loopback application remains the
+default seed and simulation fixture; downstream decoders can replace it without
+changing the resident-service source boundary. U280 additionally terminates one
 Coyote peer endpoint backed by QSFP1 Aurora; V80 remains peer-disabled.
 
 ## Source and package split
@@ -44,6 +46,15 @@ Each app derivation is created by `mkCoyoteAppPackage` with the exact matching
 `lib.${system}.mkQshellAppPackage` with its own Coyote app hardware source; the
 helper selects the corresponding QShell shell package by `board`.
 
+Device-free consumers can use `lib.${system}.mkQshellSimulationPackage` with
+that same immutable application hardware source. The helper composes the
+resident QShell sources and the downstream application into a Coyote
+service-aware behavioral runtime without depending on either shell or
+application synthesis outputs. `applicationSourceDirs` names the downstream
+Coyote source directories relative to its hardware-source root and defaults to
+`[ "src" ]`. Every runtime includes `qshell-simulation.json` with exact QShell,
+Coyote, XDB, board, application-source selection, and caller provenance.
+
 ## Cheap validation
 
 ```sh
@@ -78,12 +89,31 @@ The packaged XSim compile/elaboration smoke is:
 
 ```sh
 sim_package="$(nix build .#qshell-u280-service-sim --no-link --print-out-paths)"
-export XDB_SIM_PACKAGE_RUNTIME="$sim_package/project/sim"
-nix develop .#ultrascale --command bash -c '
-  qshell-xdb-u280 sim relaunch --fresh
-  qshell-xdb-u280 sim run 100 ns
-  qshell-xdb-u280 sim close
-'
+nix develop .#ultrascale
+
+qshell-xdb-u280 sim launch "$sim_package"
+qshell-xdb-u280 sim provenance --summary
+
+# Persistent XSim starts at 0 fs; advance past the 80 ns testbench reset.
+qshell-xdb-u280 sim run 100 ns
+qshell-xdb-u280 sim assert-signal /tb_user/aresetn 1
+
+# Resident-service CSR space is distinct from application `csr` operations.
+# QShell's read-only magic is "QSC1"; command staging is readable/writable.
+qshell-xdb-u280 sim service-csr read 0x000
+qshell-xdb-u280 sim service-csr write 0x100 0x123456789abcdef0
+qshell-xdb-u280 sim service-csr read 0x100
+
+# One 64-byte record. Byte 8 is flags (01); loopback returns it as 03.
+qshell-xdb-u280 sim mem write host 0x1000 --hex \
+  3412efcdab89674501777701deadbeef000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+qshell-xdb-u280 sim mem write host 0x2000 --hex \
+  00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+qshell-xdb-u280 sim with-trace --transactions --for 2 us -- \
+  xdb sim invoke local-transfer --src-addr 0x1000 --dst-addr 0x2000 --len 64
+qshell-xdb-u280 sim completed local-transfer --count 1 --timeout 10
+qshell-xdb-u280 sim mem read host 0x2000 64
+qshell-xdb-u280 sim close
 ```
 
 A functional peer-to-decoder trace additionally requires installing QSH2

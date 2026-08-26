@@ -37,6 +37,7 @@ set(N_REGIONS 1)
 set(N_CONFIG 1)
 set(EN_PR 1)
 set(BUILD_OPT 1)
+set(EN_TIMING_CHECK 1)
 
 # Application DFX needs a board-specific RP. Versal does not support Coyote's
 # nested shell/application DFX mode, so only the application remains an RP.
@@ -70,6 +71,8 @@ if(NOT BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_arbiter.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_egress.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
@@ -84,9 +87,17 @@ if(NOT BUILD_APP)
 endif()
 
 # Keep registration before validation: validation verifies service ownership and
-# service-aware simulation constraints. Config 0 is the stable loopback seed.
+# service-aware simulation constraints. Config 0 is the stable loopback seed by
+# default. Simulation packages may point this cache variable at a downstream
+# application's source directories in a composed, immutable source tree.
+set(
+    QSHELL_APPLICATION_SOURCE_DIRS
+    "src/app/service src/abi"
+    CACHE STRING
+    "Space-separated Coyote application source directories for config 0"
+)
 validation_checks_hw()
 load_apps(
-    VFPGA_C0_0 "src/app/service src/abi"
+    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
 )
 create_hw()

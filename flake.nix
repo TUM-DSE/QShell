@@ -9,15 +9,19 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    coyote = {
+      url = "github:taugoust/Coyote/peer-endpoints";
+      flake = false;
+    };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/19a2c2335685e93c89796593c87061f382ed9e4c";
+      url = "github:TUM-DSE/coyote-nix/peer-metadata";
+      inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
-    coyote.follows = "coyote-nix/coyote";
 
     xdb = {
-      url = "github:taugoust/xdb/2b37bb4c592906a972a21de91b50d08c0c736b2e";
+      url = "github:taugoust/xdb/resident-service-simulation-control";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
@@ -48,13 +52,17 @@
         isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
         coyoteRoot = coyote;
-        qshellRevision =
-          if inputs.self ? rev then
-            inputs.self.rev
-          else if inputs.self ? dirtyRev then
-            inputs.self.dirtyRev
+        inputRevision =
+          input:
+          if input ? rev then
+            input.rev
+          else if input ? dirtyRev then
+            input.dirtyRev
           else
             "dirty";
+        qshellRevision = inputRevision inputs.self;
+        coyoteRevision = inputRevision inputs.coyote;
+        xdbRevision = inputRevision inputs.xdb;
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
@@ -255,6 +263,21 @@
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
             version = "0.1.0";
+            synthesisAnalysis = {
+              enable = true;
+              enforce = true;
+              rejectSetupWnsBelow = 0.0;
+              passSetupWnsAtLeast = 0.5;
+              maximumLogicLevels = null;
+              maxPaths = 100;
+              maxFanoutNets = 100;
+            };
+            timingOracle = {
+              enforce = true;
+              rejectRqaBelow = 3;
+              passRqaAtLeast = 4;
+              maxPaths = 100;
+            };
             provenance = {
               inherit qshellRevision;
               service = "qshell";
@@ -299,6 +322,282 @@
           v80 = mkQshellShellPackage "v80";
         };
 
+        qshellModuleSynthesisPolicy = {
+          rejectSetupWnsBelow = 0.0;
+          passSetupWnsAtLeast = 0.5;
+          maximumLogicLevels = null;
+          maxPaths = 100;
+          maxFanoutNets = 100;
+        };
+
+        mkQshellModuleTimingSource =
+          fileset:
+          lib.fileset.toSource {
+            root = ./hw;
+            fileset = lib.fileset.unions (
+              [
+                ./hw/timing/analyze_module.tcl
+                ./hw/timing/synthesis_analysis_helpers.tcl
+              ]
+              ++ fileset
+            );
+          };
+
+        qshellModuleTimingDefinitions = {
+          correction-router = {
+            top = "qshell_correction_router_timing_top";
+            source = mkQshellModuleTimingSource [
+              ./hw/src/abi/hdl/qshell_abi_generated.svh
+              ./hw/src/abi/hdl/qshell_record_first_beat.sv
+              ./hw/src/shell/hdl/qshell_correction_ownership.sv
+              ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+              ./hw/src/shell/hdl/qshell_latency_statistics.sv
+              ./hw/src/shell/hdl/qshell_correction_router.sv
+              ./hw/timing/qshell_correction_router_timing_top.sv
+            ];
+            manifest = [
+              "src/shell/hdl/qshell_correction_ownership.sv"
+              "src/abi/hdl/qshell_record_first_beat.sv"
+              "src/shell/hdl/qshell_event_counter_bank.sv"
+              "src/shell/hdl/qshell_latency_statistics.sv"
+              "src/shell/hdl/qshell_correction_router.sv"
+              "timing/qshell_correction_router_timing_top.sv"
+            ];
+          };
+          latency-statistics = {
+            top = "qshell_latency_statistics_timing_top";
+            source = mkQshellModuleTimingSource [
+              ./hw/src/shell/hdl/qshell_latency_statistics.sv
+              ./hw/timing/qshell_latency_statistics_timing_top.sv
+            ];
+            manifest = [
+              "src/shell/hdl/qshell_latency_statistics.sv"
+              "timing/qshell_latency_statistics_timing_top.sv"
+            ];
+          };
+          route-dispatcher = {
+            top = "qshell_route_dispatcher_timing_top";
+            source = mkQshellModuleTimingSource [
+              ./hw/src/abi/hdl/qshell_abi_generated.svh
+              ./hw/src/abi/hdl/qshell_record_first_beat.sv
+              ./hw/src/control/hdl/qshell_route_config.sv
+              ./hw/src/shell/hdl/qshell_correction_ownership.sv
+              ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+              ./hw/src/shell/hdl/qshell_latency_statistics.sv
+              ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+              ./hw/timing/qshell_route_dispatcher_timing_top.sv
+            ];
+            manifest = [
+              "src/control/hdl/qshell_route_config.sv"
+              "src/shell/hdl/qshell_correction_ownership.sv"
+              "src/abi/hdl/qshell_record_first_beat.sv"
+              "src/shell/hdl/qshell_event_counter_bank.sv"
+              "src/shell/hdl/qshell_latency_statistics.sv"
+              "src/shell/hdl/qshell_route_dispatcher.sv"
+              "timing/qshell_route_dispatcher_timing_top.sv"
+            ];
+          };
+          record-scheduler = {
+            top = "qshell_record_scheduler";
+            source = mkQshellModuleTimingSource [
+              ./hw/src/shell/hdl/qshell_record_scheduler.sv
+            ];
+            manifest = [
+              "src/shell/hdl/qshell_record_scheduler.sv"
+            ];
+          };
+        };
+
+        mkQshellModuleTimingPackage =
+          moduleName: definition:
+          let
+            inherit (definition) top source manifest;
+            policy = definition.policy or qshellModuleSynthesisPolicy;
+            rawManifest = pkgs.writeText "qshell-${moduleName}-sources.txt" (
+              lib.concatStringsSep "\n" manifest + "\n"
+            );
+            maximumLogicLevelsArg =
+              if policy.maximumLogicLevels == null then "null" else toString policy.maximumLogicLevels;
+            raw = pkgs.stdenvNoCC.mkDerivation {
+              pname = "qshell-v80-${moduleName}-synthesis-analysis-raw";
+              version = "0.1.0";
+              src = source;
+              dontUnpack = true;
+              dontConfigure = true;
+              dontFixup = true;
+              nativeBuildInputs = [
+                doctor.xilinxShell
+                pkgs.jq
+                tools.vivado
+              ];
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+              buildPhase = ''
+                runHook preBuild
+                export HOME="$TMPDIR/home"
+                mkdir -p "$HOME" module-analysis
+                vivado -mode batch \
+                  -source "$src/timing/analyze_module.tcl" \
+                  -tclargs \
+                    "$src" \
+                    ${rawManifest} \
+                    '${top}' \
+                    'xcv80-lsva4737-2MHP-e-S' \
+                    '3.003' \
+                    "$PWD/module-analysis" \
+                    '${toString policy.maxPaths}' \
+                    '${toString policy.maxFanoutNets}'
+                runHook postBuild
+              '';
+              installPhase = ''
+                runHook preInstall
+                mkdir -p "$out" "$out/metadata" "$out/logs"
+                cp -R module-analysis/checkpoints module-analysis/reports "$out/"
+                if [ -f vivado.log ]; then
+                  install -m0644 vivado.log "$out/logs/vivado.log"
+                fi
+                if [ -f vivado.jou ]; then
+                  install -m0644 vivado.jou "$out/logs/vivado.jou"
+                fi
+                install -m0644 ${rawManifest} "$out/metadata/sources.txt"
+                jq --arg source '${toString source}' \
+                   --arg module '${moduleName}' \
+                  '. + {provenance: {hardwareSource: $source, module: $module}}' \
+                  "$out/reports/summary.json" \
+                  > "$out/metadata/raw-analysis.json"
+                runHook postInstall
+              '';
+              passthru.qshellModuleSynthesisAnalysis = {
+                schemaVersion = 1;
+                scope = "module-out-of-context";
+                board = "v80";
+                inherit
+                  moduleName
+                  top
+                  source
+                  policy
+                  ;
+                rawMetadata = "metadata/raw-analysis.json";
+              };
+              meta = {
+                description = "QShell V80 ${moduleName} out-of-context synthesis analysis";
+                platforms = [ "x86_64-linux" ];
+              };
+            };
+            packageMetadata = pkgs.writeText "qshell-${moduleName}-synthesis-package.json" (
+              builtins.toJSON {
+                schemaVersion = 1;
+                api = "qshell.module-synthesis-analysis/v1";
+                kind = "qshell-module-synthesis-assessment-package";
+                predictiveOnly = true;
+                board = "v80";
+                fpgaArchitecture = "versal";
+                fpgaPart = "xcv80-lsva4737-2MHP-e-S";
+                targetClockPeriodNs = 3.003;
+                inherit moduleName top policy;
+                provenance.hardwareSource = toString source;
+              }
+            );
+            analysis =
+              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis"
+                {
+                  nativeBuildInputs = [
+                    pkgs.bash
+                    pkgs.jq
+                  ];
+                  passthru.qshellModuleSynthesisAnalysis = {
+                    schemaVersion = 1;
+                    api = "qshell.module-synthesis-analysis/v1";
+                    board = "v80";
+                    inherit
+                      moduleName
+                      top
+                      source
+                      policy
+                      raw
+                      ;
+                    metadata = "metadata/synthesis-analysis.json";
+                    classification = "metadata/classification";
+                  };
+                }
+                ''
+                  mkdir -p "$out/metadata"
+                  ln -s ${raw}/checkpoints "$out/checkpoints"
+                  ln -s ${raw}/reports "$out/reports"
+                  if [ -d ${raw}/logs ]; then
+                    ln -s ${raw}/logs "$out/logs"
+                  fi
+                  bash ${coyoteNix.outPath}/nix/tools/assess-synthesis-analysis-result.sh \
+                    ${raw}/metadata/raw-analysis.json \
+                    "$TMPDIR/assessment.json" \
+                    '${toString policy.rejectSetupWnsBelow}' \
+                    '${toString policy.passSetupWnsAtLeast}' \
+                    '${maximumLogicLevelsArg}'
+                  jq -s '.[0] + { package: .[1] }' \
+                    "$TMPDIR/assessment.json" \
+                    ${packageMetadata} \
+                    > "$out/metadata/synthesis-analysis.json"
+                  bash ${coyoteNix.outPath}/nix/tools/check-synthesis-assessment-result.sh \
+                    --validate-only "$out/metadata/synthesis-analysis.json"
+                  jq -r '.classification' "$out/metadata/synthesis-analysis.json" \
+                    > "$out/metadata/classification"
+                '';
+            gate =
+              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis-gate"
+                {
+                  nativeBuildInputs = [
+                    pkgs.bash
+                    pkgs.jq
+                  ];
+                }
+                ''
+                  assessment=${analysis}/metadata/synthesis-analysis.json
+                  COYOTE_SYNTHESIS_ANALYSIS_PATH=${analysis} \
+                    bash ${coyoteNix.outPath}/nix/tools/check-synthesis-assessment-result.sh \
+                      "$assessment"
+                  mkdir -p "$out/metadata"
+                  cp "$assessment" "$out/metadata/synthesis-analysis.json"
+                  cp ${analysis}/metadata/classification \
+                    "$out/metadata/classification"
+                '';
+          in
+          {
+            inherit
+              raw
+              analysis
+              gate
+              source
+              policy
+              top
+              ;
+            module = moduleName;
+          };
+
+        qshellModuleTimingPackages = lib.mapAttrs mkQshellModuleTimingPackage qshellModuleTimingDefinitions;
+        qshellModuleTimingRetunedLatency = mkQshellModuleTimingPackage "latency-statistics" (
+          qshellModuleTimingDefinitions.latency-statistics
+          // {
+            policy = qshellModuleSynthesisPolicy // {
+              rejectSetupWnsBelow = -0.25;
+              passSetupWnsAtLeast = 0.75;
+            };
+          }
+        );
+        qshellMutatedCorrectionTimingSource =
+          pkgs.runCommand "qshell-correction-router-representative-source-mutation" { }
+            ''
+              cp -R ${qshellModuleTimingDefinitions.correction-router.source} "$out"
+              chmod u+w "$out/src/shell/hdl/qshell_correction_router.sv"
+              printf '\n// Representative focused timing-cache mutation.\n' \
+                >> "$out/src/shell/hdl/qshell_correction_router.sv"
+            '';
+        qshellModuleTimingMutatedCorrection = mkQshellModuleTimingPackage "correction-router" (
+          qshellModuleTimingDefinitions.correction-router // { source = qshellMutatedCorrectionTimingSource; }
+        );
+
         mkQshellAppPackage =
           {
             pname,
@@ -307,6 +606,7 @@
             version ? "0.1.0",
             cmakeFlags ? [ ],
             provenance ? { },
+            implementation ? { },
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -328,6 +628,7 @@
               qshellServiceAbi = "2";
               caller = provenance;
             };
+            inherit implementation;
           };
 
         qshellLoopbackApps = {
@@ -342,41 +643,165 @@
             hwSource = qshellLoopbackAppHwSource;
             board = "v80";
             provenance.application = "stable-loopback-config-0";
+            implementation.placementPortfolio = {
+              candidates = [
+                {
+                  id = "balanced";
+                  placeDirective = "SSI_BalanceSLRs";
+                  physOptDirective = "AggressiveExplore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "spread";
+                  placeDirective = "SSI_SpreadLogic_high";
+                  physOptDirective = "Explore";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+                {
+                  id = "net-delay";
+                  placeDirective = "ExtraNetDelay_high";
+                  physOptDirective = "AggressiveFanoutOpt";
+                  resources = {
+                    cores = 4;
+                    ramMiB = 65536;
+                    scratchMiB = 131072;
+                    licenses = [ "vivado-implementation" ];
+                  };
+                }
+              ];
+              routeCandidates = [ ];
+              recommendationPolicy = {
+                schemaVersion = 1;
+                api = "coyote-nix.placement-recommendation-policy/v1";
+                maxRouteCandidates = 2;
+                weights = {
+                  rqa = 1000000;
+                  setupSlackPerPs = 1;
+                  logicLevelPenalty = 100;
+                  congestionPenalty = 1000;
+                };
+              };
+            };
           };
         };
 
-        simulationBoardPackages = coyoteNix.lib.mkCoyoteBoardPackages {
-          inherit
-            pkgs
-            tools
-            coyoteRoot
-            xilinxShareRoot
-            ;
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellShellHwSource;
-          pnamePrefix = "qshell-service-simulation";
-          projectName = "qshell-fpga";
-          version = "0.1.0";
-          boards = lib.mapAttrs (
-            board: cfg:
-            cfg
-            // {
-              simPname = "qshell-${board}-service-sim";
-              simCmakeFlags = [
-                "-DBUILD_APP:STRING=0"
-                "-DBUILD_STATIC:STRING=0"
-                "-DBUILD_SHELL:STRING=1"
-                "-DEN_PR:STRING=1"
-                "-DEN_SHELL_PBLOCK:STRING=${if board == "u280" then "1" else "0"}"
-                "-DSIM_EXTERNAL_DYNAMIC_SERVICE:STRING=1"
-              ];
-            }
-          ) qshellBoards;
-        };
+        mkQshellSimulationPackage =
+          {
+            pname,
+            hwSource,
+            board,
+            version ? "0.1.0",
+            applicationSourceDirs ? [ "src" ],
+            cmakeFlags ? [ ],
+            provenance ? { },
+          }:
+          assert builtins.hasAttr board qshellBoards;
+          assert applicationSourceDirs != [ ];
+          assert lib.all (
+            path: path != "" && !lib.hasPrefix "/" path && !lib.hasInfix ".." path && !lib.hasInfix " " path
+          ) applicationSourceDirs;
+          let
+            combinedHwSource = pkgs.runCommand "${pname}-combined-hw-source" { } ''
+              mkdir -p "$out/application"
+              cp -r ${qshellShellHwSource}/. "$out/"
+              chmod -R u+w "$out"
+              cp -r ${hwSource}/. "$out/application/"
+            '';
+            applicationSourceSpec = lib.concatStringsSep " " (
+              map (path: "application/${path}") applicationSourceDirs
+            );
+            boardPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+              inherit
+                pkgs
+                tools
+                coyoteRoot
+                xilinxShareRoot
+                version
+                ;
+              xilinxShell = doctor.xilinxShell;
+              hwSource = combinedHwSource;
+              pnamePrefix = pname;
+              projectName = "qshell-fpga";
+              boards = {
+                ${board} = qshellBoards.${board} // {
+                  simPname = pname;
+                  simCmakeFlags = [
+                    "-DBUILD_APP:STRING=0"
+                    "-DBUILD_STATIC:STRING=0"
+                    "-DBUILD_SHELL:STRING=1"
+                    "-DEN_PR:STRING=1"
+                    "-DEN_SHELL_PBLOCK:STRING=${if board == "u280" then "1" else "0"}"
+                    "-DSIM_EXTERNAL_DYNAMIC_SERVICE:STRING=1"
+                    "-DQSHELL_APPLICATION_SOURCE_DIRS:STRING=${applicationSourceSpec}"
+                  ]
+                  ++ cmakeFlags;
+                };
+              };
+            };
+            runtime = boardPackages.${pname};
+            simulationMetadata = {
+              format = 1;
+              kind = "qshell-custom-application-simulation";
+              inherit
+                applicationSourceDirs
+                board
+                provenance
+                ;
+              revisions = {
+                qshell = qshellRevision;
+                coyote = coyoteRevision;
+                xdb = xdbRevision;
+              };
+              residentService = "qshell-pass-through";
+              residentServiceControlAbi = "qshell-control";
+            };
+          in
+          runtime.overrideAttrs (old: {
+            postInstall = (old.postInstall or "") + ''
+              cat > "$out/qshell-simulation.json" <<'EOF'
+              ${builtins.toJSON simulationMetadata}
+              EOF
+            '';
+            passthru = (old.passthru or { }) // {
+              qshellSimulation = {
+                inherit
+                  applicationSourceDirs
+                  board
+                  combinedHwSource
+                  provenance
+                  ;
+                applicationHwSource = hwSource;
+                residentService = "qshell-pass-through";
+                residentServiceControlAbi = "qshell-control";
+              };
+            };
+          });
 
         qshellSimulationPackages = {
-          qshell-u280-service-sim = simulationBoardPackages.qshell-u280-service-sim;
-          qshell-v80-service-sim = simulationBoardPackages.qshell-v80-service-sim;
+          qshell-u280-service-sim = mkQshellSimulationPackage {
+            pname = "qshell-u280-service-sim";
+            hwSource = qshellLoopbackAppHwSource;
+            board = "u280";
+            applicationSourceDirs = [ "src/app/service" ];
+            provenance.application = "stable-loopback-config-0";
+          };
+          qshell-v80-service-sim = mkQshellSimulationPackage {
+            pname = "qshell-v80-service-sim";
+            hwSource = qshellLoopbackAppHwSource;
+            board = "v80";
+            applicationSourceDirs = [ "src/app/service" ];
+            provenance.application = "stable-loopback-config-0";
+          };
         };
 
         mkXdbWrapper =
@@ -635,6 +1060,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
                   ./hw/tests/qshell_route_dispatcher_model_top.sv
@@ -653,6 +1080,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
@@ -663,6 +1092,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_top.sv" \
                 "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
@@ -770,6 +1201,8 @@
                   ./hw/src/abi/hdl/qshell_record_first_beat.sv
                   ./hw/src/control/hdl/qshell_route_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/tests/qshell_correction_validator_tb.sv
@@ -789,6 +1222,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_validator_tb.sv"
@@ -800,6 +1235,8 @@
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/tests/qshell_correction_model_top.sv" \
@@ -945,6 +1382,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
@@ -967,6 +1406,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
@@ -995,6 +1436,8 @@
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_correction_ownership.sv
                   ./hw/src/control/hdl/qshell_control_target.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/src/shell/hdl/qshell_round_router.sv
@@ -1018,6 +1461,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
                 "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
@@ -1073,19 +1518,295 @@
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
+          assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enable;
+          assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
+          assert qshellShells.u280.coyoteTwoStage.stages ? synthesisAnalysis;
+          assert qshellShells.u280.coyoteTwoStage.stages ? synthesisGate;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.u280.coyoteTwoStage.stages ? timingGate;
           assert qshellShells.v80.coyoteTwoStage.kind == "shell";
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
+          assert
+            qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
+              enforce = true;
+              maxPaths = 100;
+              passRqaAtLeast = 4;
+              rejectRqaBelow = 3;
+            };
+          assert
+            qshellShells.v80.coyoteTwoStage.synthesisAnalysis.policy == {
+              enable = true;
+              enforce = true;
+              maxFanoutNets = 100;
+              maximumLogicLevels = null;
+              maxPaths = 100;
+              passSetupWnsAtLeast = 0.5;
+              rejectSetupWnsBelow = 0.0;
+            };
+          assert qshellShells.v80.coyoteTwoStage.stages ? synthesisAnalysis;
+          assert qshellShells.v80.coyoteTwoStage.stages ? synthesisGate;
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingOracle;
+          assert qshellShells.v80.coyoteTwoStage.stages ? timingGate;
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.v80.coyoteTwoStage.shellPackage == qshellShells.v80;
+          assert
+            qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.api
+            == "coyote-nix.placement-portfolio/v1";
+          assert qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.routeCandidates == [ ];
+          assert
+            builtins.attrNames qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates == [
+              "balanced"
+              "net-delay"
+              "spread"
+            ];
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".route == null;
+          assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation != null;
+          assert qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.board == "u280";
+          assert qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.board == "v80";
+          assert
+            qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.residentServiceControlAbi
+            == "qshell-control";
           pkgs.runCommand "qshell-two-stage-package-api" { } ''
+            test -f ${qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
+            test -f ${qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
             mkdir -p "$out"
             cat > "$out/contract" <<'EOF'
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
+            mkQshellSimulationPackage(resident service, downstream application)
             EOF
           '';
+
+        moduleTimingTclContractCheck =
+          pkgs.runCommand "qshell-module-timing-tcl-contract"
+            {
+              nativeBuildInputs = [
+                pkgs.gnugrep
+                pkgs.tcl
+              ];
+              script = ./hw/timing/analyze_module.tcl;
+              helpers = ./hw/timing/synthesis_analysis_helpers.tcl;
+              helperTest = ./hw/timing/tests/synthesis_analysis_helpers_test.tcl;
+            }
+            ''
+              tclsh <<'EOF'
+              set fd [open $::env(script) r]
+              set contents [read $fd]
+              close $fd
+              if {![info complete $contents]} {
+                  puts stderr "module timing Tcl is not syntactically complete"
+                  exit 1
+              }
+              foreach {valid expected} {true true false false} {
+                  set rendered [expr {$valid ? "true" : "false"}]
+                  if {$rendered ne $expected} {
+                      puts stderr "module timing JSON boolean expression is invalid"
+                      exit 1
+                  }
+              }
+              EOF
+              tclsh "$helperTest" "$helpers" \
+                | grep -F 'QSHELL_MODULE_SYNTHESIS_HELPERS_PASS' >/dev/null
+              grep -F 'synth_design -mode out_of_context' "$script" >/dev/null
+              grep -F 'report_timing_summary -return_string' "$script" >/dev/null
+              grep -F 'report_utilization -hierarchical' "$script" >/dev/null
+              grep -F 'report_high_fanout_nets' "$script" >/dev/null
+              grep -F 'assessmentScope' "$script" >/dev/null
+              grep -F 'module-out-of-context' "$script" >/dev/null
+              if grep -F '? \"true\" : \"false\"' "$script"; then
+                echo 'module timing flow escapes quotes inside a braced Tcl expression' >&2
+                exit 1
+              fi
+              if grep -E '^[[:space:]]*(link_design|opt_design|place_design|phys_opt_design|route_design|write_bitstream|write_device_image)([[:space:]]|$)' \
+                "$script"; then
+                echo 'module timing flow contains a forbidden implementation command' >&2
+                exit 1
+              fi
+              touch "$out"
+            '';
+
+        moduleTimingWrapperCheck =
+          pkgs.runCommand "qshell-module-timing-wrapper-check"
+            {
+              nativeBuildInputs = [ pkgs.verilator ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                  ./hw/src/control/hdl/qshell_route_config.sv
+                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                  ./hw/src/shell/hdl/qshell_correction_router.sv
+                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                  ./hw/timing/qshell_correction_router_timing_top.sv
+                  ./hw/timing/qshell_latency_statistics_timing_top.sv
+                  ./hw/timing/qshell_route_dispatcher_timing_top.sv
+                ];
+              };
+            }
+            ''
+              common=(
+                -Wno-fatal
+                --lint-only
+                -I"$src/hw/src/abi/hdl"
+              )
+              verilator "''${common[@]}" \
+                --top-module qshell_correction_router_timing_top \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/timing/qshell_correction_router_timing_top.sv"
+              verilator "''${common[@]}" \
+                --top-module qshell_latency_statistics_timing_top \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/timing/qshell_latency_statistics_timing_top.sv"
+              verilator "''${common[@]}" \
+                --top-module qshell_route_dispatcher_timing_top \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/timing/qshell_route_dispatcher_timing_top.sv"
+              verilator "''${common[@]}" \
+                --top-module qshell_record_scheduler \
+                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
+              touch "$out"
+            '';
+
+        moduleTimingPackageApiCheck =
+          assert qshellModuleTimingPackages.correction-router.policy == qshellModuleSynthesisPolicy;
+          assert qshellModuleTimingPackages.latency-statistics.top == "qshell_latency_statistics_timing_top";
+          assert qshellModuleTimingPackages.route-dispatcher.top == "qshell_route_dispatcher_timing_top";
+          assert qshellModuleTimingPackages.record-scheduler.top == "qshell_record_scheduler";
+          assert
+            qshellModuleTimingPackages.latency-statistics.raw.drvPath
+            == qshellModuleTimingRetunedLatency.raw.drvPath;
+          assert
+            qshellModuleTimingPackages.latency-statistics.analysis.drvPath
+            != qshellModuleTimingRetunedLatency.analysis.drvPath;
+          assert
+            qshellModuleTimingPackages.correction-router.raw.drvPath
+            != qshellModuleTimingMutatedCorrection.raw.drvPath;
+          pkgs.runCommand "qshell-module-timing-package-api" { } ''
+            correction_source=${qshellModuleTimingPackages.correction-router.source}
+            latency_source=${qshellModuleTimingPackages.latency-statistics.source}
+            route_source=${qshellModuleTimingPackages.route-dispatcher.source}
+            scheduler_source=${qshellModuleTimingPackages.record-scheduler.source}
+
+            test -f "$correction_source/src/shell/hdl/qshell_correction_router.sv"
+            test ! -e "$correction_source/src/shell/hdl/qshell_route_dispatcher.sv"
+            test ! -e "$correction_source/src/shell/hdl/qshell_record_scheduler.sv"
+            test -f "$latency_source/src/shell/hdl/qshell_latency_statistics.sv"
+            test ! -e "$latency_source/src/shell/hdl/qshell_correction_router.sv"
+            test ! -e "$latency_source/src/shell/hdl/qshell_route_dispatcher.sv"
+            test ! -e "$latency_source/src/shell/hdl/qshell_record_scheduler.sv"
+            test -f "$route_source/src/shell/hdl/qshell_route_dispatcher.sv"
+            test ! -e "$route_source/src/shell/hdl/qshell_correction_router.sv"
+            test ! -e "$route_source/src/shell/hdl/qshell_record_scheduler.sv"
+            test -f "$scheduler_source/src/shell/hdl/qshell_record_scheduler.sv"
+            test ! -e "$scheduler_source/src/shell/hdl/qshell_correction_router.sv"
+            test ! -e "$scheduler_source/src/shell/hdl/qshell_route_dispatcher.sv"
+            mkdir -p "$out"
+            cat > "$out/contract" <<'EOF'
+            Focused source closures exclude unrelated resident modules.
+            Representative correction-router mutation changes only its raw derivation.
+            Policy changes preserve raw Vivado evidence and reclassify separately.
+            EOF
+          '';
+
+        residentServiceControlSimulationCheck =
+          pkgs.runCommand "qshell-u280-resident-service-control-simulation-check"
+            {
+              nativeBuildInputs = [
+                tools.vivado
+                doctor.xilinxShell
+                pkgs.jq
+                qshellXdbU280
+              ];
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.u280.simXilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+            }
+            ''
+              set -euo pipefail
+              mkdir -p "$out" "$TMPDIR/home" "$TMPDIR/xdb" "$TMPDIR/workspace"
+              export HOME="$TMPDIR/home"
+              export XDB_ROOT="$TMPDIR/xdb"
+              export XDB_SIM_WORKSPACE="$TMPDIR/workspace"
+              export XDB_SIM_SIMSET=sim_1
+              export XDB_SIM_TOP=tb_user
+              export XDB_SIM_MODE=behavioral
+              export XDB_SIM_SESSION=qshell-resident-service-control-check
+
+              cleanup() {
+                qshell-xdb-u280 sim close --force >/dev/null 2>&1 || true
+              }
+              trap cleanup EXIT
+
+              if ! qshell-xdb-u280 --debug sim launch \
+                ${qshellSimulationPackages.qshell-u280-service-sim} \
+                > "$out/launch.json"; then
+                find "$XDB_SIM_WORKSPACE" "$XDB_ROOT" -type f \
+                  \( -name '*.log' -o -name '*.jou' \) -print \
+                  -exec tail -n 200 '{}' \;
+                exit 1
+              fi
+
+              qshell-xdb-u280 sim run 100 ns > "$out/reset-run.json"
+              qshell-xdb-u280 sim service-csr read 0x000 --timeout 10 \
+                > "$out/magic.json"
+              jq -e \
+                '.space == "resident-service" and .addr == 0 and .value == 826495825' \
+                "$out/magic.json" >/dev/null
+
+              qshell-xdb-u280 sim service-csr write \
+                0x100 0x123456789abcdef0 > "$out/write.json"
+              qshell-xdb-u280 sim service-csr read 0x100 --timeout 10 \
+                > "$out/readback.json"
+              jq -e \
+                '.space == "resident-service" and .addr == 256 and .value_hex == "0x123456789abcdef0"' \
+                "$out/readback.json" >/dev/null
+
+              cp ${qshellSimulationPackages.qshell-u280-service-sim}/qshell-simulation.json \
+                "$out/qshell-simulation.json"
+              jq -e \
+                --arg coyoteRevision '${coyoteRevision}' \
+                --arg xdbRevision '${xdbRevision}' \
+                '
+                  .kind == "qshell-custom-application-simulation"
+                  and .board == "u280"
+                  and .applicationSourceDirs == ["src/app/service"]
+                  and .revisions.coyote == $coyoteRevision
+                  and .revisions.xdb == $xdbRevision
+                ' "$out/qshell-simulation.json" >/dev/null
+
+              qshell-xdb-u280 sim coyote-status > "$out/coyote-status.json"
+              jq -e '
+                .supported_csr_spaces == ["application", "resident-service"]
+                and .last_protocol_error == ""
+              ' "$out/coyote-status.json" >/dev/null
+              qshell-xdb-u280 sim provenance > "$out/provenance.json"
+              qshell-xdb-u280 sim bundle --out "$out/bundle" >/dev/null
+              test -s "$out/provenance.json"
+              test -s "$out/bundle/manifest.json"
+
+              cleanup
+              trap - EXIT
+            '';
       in
       if pkgs.stdenv.isDarwin then
         import ./nix/diagram-outputs.nix {
@@ -1106,10 +1827,48 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
+            qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;
+            qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
+            qshell-u280-shell-timing-oracle = qshellShells.u280.coyoteTwoStage.stages.timingOracle;
+            qshell-u280-shell-timing-check = qshellShells.u280.coyoteTwoStage.stages.timingGate;
+            qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
+            qshell-v80-shell-synthesis-analysis = qshellShells.v80.coyoteTwoStage.stages.synthesisAnalysis;
+            qshell-v80-shell-synthesis-check = qshellShells.v80.coyoteTwoStage.stages.synthesisGate;
+            qshell-v80-correction-router-synthesis-analysis =
+              qshellModuleTimingPackages.correction-router.analysis;
+            qshell-v80-correction-router-synthesis-check = qshellModuleTimingPackages.correction-router.gate;
+            qshell-v80-latency-statistics-synthesis-analysis =
+              qshellModuleTimingPackages.latency-statistics.analysis;
+            qshell-v80-latency-statistics-synthesis-check = qshellModuleTimingPackages.latency-statistics.gate;
+            qshell-v80-route-dispatcher-synthesis-analysis =
+              qshellModuleTimingPackages.route-dispatcher.analysis;
+            qshell-v80-route-dispatcher-synthesis-check = qshellModuleTimingPackages.route-dispatcher.gate;
+            qshell-v80-record-scheduler-synthesis-analysis =
+              qshellModuleTimingPackages.record-scheduler.analysis;
+            qshell-v80-record-scheduler-synthesis-check = qshellModuleTimingPackages.record-scheduler.gate;
+            qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
+            qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
+            qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
+            qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
+            qshell-loopback-v80-place-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.place;
+            qshell-loopback-v80-place-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.place;
+            qshell-loopback-v80-place-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".place;
+            qshell-loopback-v80-diagnosis-balanced =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.balanced.diagnosis;
+            qshell-loopback-v80-diagnosis-spread =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates.spread.diagnosis;
+            qshell-loopback-v80-diagnosis-net-delay =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementCandidates."net-delay".diagnosis;
+            qshell-loopback-v80-placement-recommendation =
+              qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation;
             inherit (qshellSimulationPackages)
               qshell-u280-service-sim
               qshell-v80-service-sim
@@ -1213,6 +1972,8 @@
             qshell-correction-validator = correctionSystemVerilogCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
             qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
+            qshell-module-timing-tcl = moduleTimingTclContractCheck;
+            qshell-module-timing-wrappers = moduleTimingWrapperCheck;
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-peer-path = peerPathSystemVerilogCheck;
@@ -1222,6 +1983,8 @@
           }
           // lib.optionalAttrs isX86_64 {
             qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
+            qshell-module-timing-package-api = moduleTimingPackageApiCheck;
+            qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;
             two-stage-package-api = twoStagePackageApiCheck;
           };
 
@@ -1229,6 +1992,7 @@
             inherit
               generateDiagram
               mkQshellAppPackage
+              mkQshellSimulationPackage
               qshellAbiSource
               qshellContractSource
               qshellLoopbackAppHwSource

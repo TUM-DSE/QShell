@@ -129,6 +129,8 @@ int main() {
   static_assert(datapath_route_change_reason_bytes == 16);
   static_assert(datapath_route_change_reason_offset::commits == 8);
   static_assert(schema_pauli_frame_xor == 0x00030001u);
+  static_assert(schema_quekuf_d3_syndrome == 0x00050001u);
+  static_assert(schema_quekuf_d3_correction == 0x00050002u);
   static_assert(static_cast<std::uint16_t>(
                     control_opcode::initialize_frame_context) == 53);
   static_assert(

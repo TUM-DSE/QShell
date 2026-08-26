@@ -30,11 +30,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1787754852,
-        "narHash": "sha256-SAtpimJym9TqEXYK1qYj/wu5wtzt4oIg14fHR5cIpHc=",
+        "lastModified": 1787756329,
+        "narHash": "sha256-5CdC4Ad9rE75NnV96HYWHgFBj+M2VVTSVnqhmv9fCjQ=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "a1ac76a90c77bfe45e86055a57a494d65d5e92c1",
+        "rev": "65f92538d65d8dead56494199d1604eaa6afe989",
         "type": "github"
       },
       "original": {

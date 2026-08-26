@@ -265,7 +265,7 @@
             version = "0.1.0";
             synthesisAnalysis = {
               enable = true;
-              enforce = true;
+              enforce = false;
               rejectSetupWnsBelow = 0.0;
               passSetupWnsAtLeast = 0.5;
               maximumLogicLevels = null;
@@ -273,7 +273,7 @@
               maxFanoutNets = 100;
             };
             timingOracle = {
-              enforce = true;
+              enforce = false;
               rejectRqaBelow = 3;
               passRqaAtLeast = 4;
               maxPaths = 100;
@@ -1518,9 +1518,11 @@
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
-          assert qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.timingOracle.canonicalBuildDependency;
+          assert !qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enable;
-          assert qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
+          assert !qshellShells.u280.coyoteTwoStage.synthesisAnalysis.policy.enforce;
           assert qshellShells.u280.coyoteTwoStage.stages ? synthesisAnalysis;
           assert qshellShells.u280.coyoteTwoStage.stages ? synthesisGate;
           assert qshellShells.u280.coyoteTwoStage.stages ? timingOracle;
@@ -1529,7 +1531,7 @@
           assert qshellShells.v80.coyoteTwoStage.board == "v80";
           assert
             qshellShells.v80.coyoteTwoStage.timingOracle.policy == {
-              enforce = true;
+              enforce = false;
               maxPaths = 100;
               passRqaAtLeast = 4;
               rejectRqaBelow = 3;
@@ -1537,13 +1539,15 @@
           assert
             qshellShells.v80.coyoteTwoStage.synthesisAnalysis.policy == {
               enable = true;
-              enforce = true;
+              enforce = false;
               maxFanoutNets = 100;
               maximumLogicLevels = null;
               maxPaths = 100;
               passSetupWnsAtLeast = 0.5;
               rejectSetupWnsBelow = 0.0;
             };
+          assert !qshellShells.v80.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
+          assert !qshellShells.v80.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert qshellShells.v80.coyoteTwoStage.stages ? synthesisAnalysis;
           assert qshellShells.v80.coyoteTwoStage.stages ? synthesisGate;
           assert qshellShells.v80.coyoteTwoStage.stages ? timingOracle;

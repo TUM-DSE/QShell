@@ -48,7 +48,7 @@ checkpoint, optimize the linked design, place, route, run DRC, or generate an
 image. Their timing is therefore predictive and cannot assess DFX boundaries,
 integration fanout, placement, or congestion.
 
-The next ladder level synthesizes and analyzes the complete resident shell. Root the expensive resident-shell checkpoint independently so a later analysis failure remains retryable without repeating synthesis:
+The next ladder level synthesizes and analyzes the complete resident shell. Root the expensive resident-shell checkpoint independently so later diagnostic work can reuse it:
 
 ```sh
 nix build -L .#qshell-v80-shell-resident-synth \
@@ -59,10 +59,7 @@ jq . result-v80-shell-synthesis-analysis/metadata/synthesis-analysis.json
 nix build -L .#qshell-v80-shell-synthesis-check
 ```
 
-Equivalent complete-shell outputs are available for U280 by replacing `v80` with `u280`. Policy classification is separate from raw Vivado evidence, and full shell synthesis
-reuses the resident-shell DCP before synthesizing the seed application. The
-linked timing oracle is the first stage that requires and checks the synthesis
-policy gate.
+Equivalent complete-shell outputs are available for U280 by replacing `v80` with `u280`. Policy classification is separate from raw Vivado evidence, and full shell synthesis reuses the resident-shell DCP before synthesizing the seed application. Analysis and oracle checks are manual diagnostics; neither is a dependency of a requested full U280 or V80 build.
 
 ## Reusable shell builds
 

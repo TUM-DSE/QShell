@@ -20,6 +20,8 @@ module qshell_record_arbiter #(
     input  logic              s_peer_tlast,
     input  logic              s_peer_tvalid,
     output logic              s_peer_tready,
+    input  logic              s_peer_abort,
+    output logic              m_abort,
     output logic [DATA_W-1:0] m_tdata,
     output logic [KEEP_W-1:0] m_tkeep,
     output logic              m_tlast,
@@ -40,8 +42,9 @@ module qshell_record_arbiter #(
         m_tkeep = '0;
         m_tlast = 1'b0;
         m_tvalid = 1'b0;
+        m_abort = s_peer_abort && owner_active && owner_peer;
 
-        if (!flush) begin
+        if (!flush && !m_abort) begin
             if (selected_peer) begin
                 m_tdata = s_peer_tdata;
                 m_tkeep = s_peer_tkeep;
@@ -59,7 +62,7 @@ module qshell_record_arbiter #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
+        if (!aresetn || flush || (s_peer_abort && owner_active && owner_peer)) begin
             owner_active <= 1'b0;
             owner_peer <= 1'b0;
             prefer_peer <= 1'b1;

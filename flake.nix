@@ -1336,6 +1336,7 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/shell/hdl/qshell_peer_ingress.sv
                   ./hw/src/shell/hdl/qshell_record_arbiter.sv
+                  ./hw/src/shell/hdl/qshell_axis_elastic_buffer.sv
                   ./hw/src/shell/hdl/qshell_peer_egress.sv
                   ./hw/tests/qshell_peer_path_tb.sv
                 ];
@@ -1347,6 +1348,7 @@
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/shell/hdl/qshell_peer_ingress.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_arbiter.sv" \
+                "$src/hw/src/shell/hdl/qshell_axis_elastic_buffer.sv" \
                 "$src/hw/src/shell/hdl/qshell_peer_egress.sv" \
                 "$src/hw/tests/qshell_peer_path_tb.sv"
               ./obj_dir/Vqshell_peer_path_tb
@@ -1411,6 +1413,7 @@
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                  ./hw/src/shell/hdl/qshell_axis_elastic_buffer.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_slot_test_pkg.sv
                   ./hw/tests/qshell_slot_routing_tb.sv
@@ -1435,6 +1438,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_axis_elastic_buffer.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_slot_routing_tb.sv"
               ./obj_dir/Vtb
@@ -1466,6 +1470,7 @@
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                  ./hw/src/shell/hdl/qshell_axis_elastic_buffer.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
@@ -1491,6 +1496,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_axis_elastic_buffer.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb

@@ -69,6 +69,7 @@ if(NOT BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_ingress.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_arbiter.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_axis_elastic_buffer.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_egress.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"

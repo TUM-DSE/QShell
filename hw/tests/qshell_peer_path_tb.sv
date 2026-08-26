@@ -18,6 +18,8 @@ module qshell_peer_path_tb;
     logic bound_last;
     logic bound_valid;
     logic bound_ready;
+    logic peer_record_abort;
+    logic arb_abort;
 
     logic [511:0] host_data;
     logic [63:0] host_keep;
@@ -54,7 +56,8 @@ module qshell_peer_path_tb;
         .s_tdata(raw_data), .s_tkeep(raw_keep), .s_tlast(raw_last),
         .s_tvalid(raw_valid), .s_tready(raw_ready),
         .m_tdata(bound_data), .m_tkeep(bound_keep), .m_tlast(bound_last),
-        .m_tvalid(bound_valid), .m_tready(bound_ready)
+        .m_tvalid(bound_valid), .m_tready(bound_ready),
+        .record_abort(peer_record_abort)
     );
 
     qshell_record_arbiter arbiter (
@@ -64,7 +67,8 @@ module qshell_peer_path_tb;
         .s_host_tready(host_ready),
         .s_peer_tdata(bound_data), .s_peer_tkeep(bound_keep),
         .s_peer_tlast(bound_last), .s_peer_tvalid(bound_valid),
-        .s_peer_tready(bound_ready),
+        .s_peer_tready(bound_ready), .s_peer_abort(peer_record_abort),
+        .m_abort(arb_abort),
         .m_tdata(arb_data), .m_tkeep(arb_keep), .m_tlast(arb_last),
         .m_tvalid(arb_valid), .m_tready(arb_ready)
     );
@@ -246,6 +250,24 @@ module qshell_peer_path_tb;
         do @(posedge aclk); while (!raw_ready);
         @(negedge aclk);
         raw_valid = 1'b0;
+
+        // Link loss in the middle of a peer record emits an abort and clears
+        // record-boundary ownership before the next transport epoch.
+        drive_peer_beat(32'h1111_2222, PEER_ID, 32'h4142_4f52, 1'b0);
+        @(negedge aclk);
+        link_up = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (!peer_record_abort || !arb_abort)
+            $fatal(1, "partial peer record did not abort on link loss");
+        @(posedge aclk);
+        @(negedge aclk);
+        link_up = 1'b1;
+        repeat (2) @(posedge aclk);
+        drive_host_beat(32'h1234_5678, 32'h4146_5445, 1'b1);
+        @(posedge aclk);
+        if (host_marker[host_count - 1] != 32'h4146_5445)
+            $fatal(1, "link epoch retained stale peer ownership");
 
         // Link-down blocks both ingress acceptance and peer egress completion.
         link_up = 1'b0;

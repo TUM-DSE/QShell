@@ -21,11 +21,13 @@ module qshell_peer_ingress #(
     output logic [KEEP_W-1:0] m_tkeep,
     output logic              m_tlast,
     output logic              m_tvalid,
-    input  logic              m_tready
+    input  logic              m_tready,
+    output logic              record_abort
 );
     `include "qshell_abi_generated.svh"
 
     logic record_active;
+    logic link_up_previous;
 
     always_comb begin
         m_tdata = s_tdata;
@@ -38,10 +40,19 @@ module qshell_peer_ingress #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush || !link_up)
+        if (!aresetn) begin
             record_active <= 1'b0;
-        else if (s_tvalid && s_tready)
-            record_active <= !s_tlast;
+            link_up_previous <= 1'b0;
+            record_abort <= 1'b0;
+        end else begin
+            record_abort <= record_active &&
+                            (flush || (link_up_previous && !link_up));
+            link_up_previous <= link_up;
+            if (flush || !link_up)
+                record_active <= 1'b0;
+            else if (s_tvalid && s_tready)
+                record_active <= !s_tlast;
+        end
     end
 
     initial begin

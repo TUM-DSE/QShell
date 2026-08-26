@@ -89,6 +89,8 @@ module tb;
     logic s_tlast;
     logic s_tvalid;
     logic s_tready;
+    logic s_abort;
+    logic [63:0] s_accept_cycle;
     logic [511:0] m_tdata;
     logic [63:0] m_tkeep;
     logic m_tlast;
@@ -165,6 +167,8 @@ module tb;
     assign correction_ownership.accept_owner_slot = '0;
     assign correction_ownership.accept_end_of_round = 1'b0;
     assign correction_ownership.validator_idle = 1'b1;
+
+    assign s_accept_cycle = telemetry_cycle;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
@@ -423,6 +427,7 @@ module tb;
         s_tkeep = '0;
         s_tlast = 1'b0;
         s_tvalid = 1'b0;
+        s_abort = 1'b0;
         m_tready = 1'b0;
         error_ready = 1'b0;
 
@@ -502,6 +507,21 @@ module tb;
         expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd7;
         receive_beat(expected_first, '1, 1'b0, 3);
         receive_beat(continuation, '1, 1'b1, 1);
+
+        // A transport epoch ending mid-record aborts the private packet buffer
+        // and does not expose or consume the incomplete record.
+        first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
+                                QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
+                                5, 0, 1, 0, 80);
+        send_beat(first, '1, 1'b0);
+        @(negedge aclk);
+        s_abort = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        s_abort = 1'b0;
+        expect_error(QSHELL_ERROR_UNEXPECTED_LAST, 32'h100);
+        if (m_tvalid)
+            $fatal(1, "aborted partial record reached the decoder");
 
         // Rejected records do not consume the expected sequence number.
         send_single_record(32'h100, 32'h10, 32'h99, 0, 5, 0, 1, 0, first);
@@ -613,11 +633,17 @@ module tb;
             $fatal(1, "dispatch latency sample count mismatch");
         for (int route = 0; route < 4; route++) begin
             if (telemetry_dispatch_latency_samples[route] != 0 &&
-                (telemetry_dispatch_latency_minimum[route] != 1 ||
-                 telemetry_dispatch_latency_maximum[route] != 1 ||
-                 telemetry_dispatch_latency_total[route] !=
-                    telemetry_dispatch_latency_samples[route]))
-                $fatal(1, "dispatch latency summary mismatch for route %0d", route);
+                (telemetry_dispatch_latency_minimum[route] < 2 ||
+                 telemetry_dispatch_latency_maximum[route] > 4 ||
+                 telemetry_dispatch_latency_total[route] <
+                    2 * telemetry_dispatch_latency_samples[route] ||
+                 telemetry_dispatch_latency_total[route] >
+                    4 * telemetry_dispatch_latency_samples[route]))
+                $fatal(1, "dispatch latency summary mismatch for route %0d: samples=%0d min=%0d max=%0d total=%0d",
+                       route, telemetry_dispatch_latency_samples[route],
+                       telemetry_dispatch_latency_minimum[route],
+                       telemetry_dispatch_latency_maximum[route],
+                       telemetry_dispatch_latency_total[route]);
         end
 
         clear_config_fields();

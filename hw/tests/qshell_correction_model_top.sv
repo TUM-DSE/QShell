@@ -154,6 +154,8 @@ module qshell_correction_model_top (
         .s_tlast(syndrome_s_last),
         .s_tvalid(syndrome_s_valid),
         .s_tready(syndrome_s_ready),
+        .s_abort(1'b0),
+        .s_accept_cycle(telemetry_cycle),
         .m_tdata(syndrome_m_data),
         .m_tkeep(syndrome_m_keep),
         .m_tlast(syndrome_m_last),

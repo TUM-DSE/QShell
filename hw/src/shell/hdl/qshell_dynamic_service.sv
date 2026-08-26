@@ -48,6 +48,14 @@ module qshell_dynamic_service #(
     logic [63:0] ingress_keep;
     logic ingress_last;
     logic ingress_valid;
+    logic ingress_abort;
+    logic [63:0] ingress_accept_cycle;
+    logic [511:0] arbiter_data;
+    logic [63:0] arbiter_keep;
+    logic arbiter_last;
+    logic arbiter_valid;
+    logic arbiter_ready;
+    logic arbiter_abort;
     logic host_ingress_ready;
     logic [511:0] dispatcher_m_data;
     logic [63:0] dispatcher_m_keep;
@@ -152,6 +160,7 @@ module qshell_dynamic_service #(
     logic peer_ingress_last;
     logic peer_ingress_valid;
     logic peer_ingress_ready;
+    logic peer_record_abort;
     logic [511:0] peer_egress_data;
     logic [63:0] peer_egress_keep;
     logic peer_egress_last;
@@ -310,7 +319,8 @@ module qshell_dynamic_service #(
         .m_tlast(peer_ingress_last),
         .m_tvalid(peer_ingress_valid),
         .m_tready(peer_ingress_ready &&
-                  correction_ownership.validation_active)
+                  correction_ownership.validation_active),
+        .record_abort(peer_record_abort)
     );
 
     qshell_record_arbiter inst_ingress_arbiter (
@@ -329,21 +339,44 @@ module qshell_dynamic_service #(
         .s_peer_tvalid(peer_ingress_valid &&
                        correction_ownership.validation_active),
         .s_peer_tready(peer_ingress_ready),
+        .s_peer_abort(peer_record_abort),
+        .m_abort(arbiter_abort),
+        .m_tdata(arbiter_data),
+        .m_tkeep(arbiter_keep),
+        .m_tlast(arbiter_last),
+        .m_tvalid(arbiter_valid),
+        .m_tready(arbiter_ready)
+    );
+
+`else
+    assign arbiter_data = s_axis_host_in[0].tdata;
+    assign arbiter_keep = s_axis_host_in[0].tkeep;
+    assign arbiter_last = s_axis_host_in[0].tlast;
+    assign arbiter_valid = s_axis_host_in[0].tvalid &&
+                           correction_ownership.validation_active;
+    assign arbiter_abort = 1'b0;
+    assign host_ingress_ready = arbiter_ready;
+`endif
+
+    qshell_axis_elastic_buffer inst_ingress_register (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .s_abort(arbiter_abort),
+        .s_accept_cycle(telemetry_cycle),
+        .s_tdata(arbiter_data),
+        .s_tkeep(arbiter_keep),
+        .s_tlast(arbiter_last),
+        .s_tvalid(arbiter_valid),
+        .s_tready(arbiter_ready),
+        .m_abort(ingress_abort),
+        .m_accept_cycle(ingress_accept_cycle),
         .m_tdata(ingress_data),
         .m_tkeep(ingress_keep),
         .m_tlast(ingress_last),
         .m_tvalid(ingress_valid),
         .m_tready(dispatcher_s_ready)
     );
-
-`else
-    assign ingress_data = s_axis_host_in[0].tdata;
-    assign ingress_keep = s_axis_host_in[0].tkeep;
-    assign ingress_last = s_axis_host_in[0].tlast;
-    assign ingress_valid = s_axis_host_in[0].tvalid &&
-                           correction_ownership.validation_active;
-    assign host_ingress_ready = dispatcher_s_ready;
-`endif
 
     // Unadmitted peer traffic is held at the endpoint boundary and cannot make
     // the internal configuration state unsafe. This also prevents an external
@@ -401,6 +434,8 @@ module qshell_dynamic_service #(
         .s_tlast(ingress_last),
         .s_tvalid(ingress_valid),
         .s_tready(dispatcher_s_ready),
+        .s_abort(ingress_abort),
+        .s_accept_cycle(ingress_accept_cycle),
         .m_tdata(dispatcher_m_data),
         .m_tkeep(dispatcher_m_keep),
         .m_tlast(dispatcher_m_last),
@@ -425,13 +460,17 @@ module qshell_dynamic_service #(
         .route_change_reason_commits(route_change_reason_commits)
     );
 
-    assign scheduler_flush = reset_generation != scheduler_reset_generation;
-
+    // Convert the management generation change into a registered one-cycle
+    // pulse. The previous combinational comparison fed arbitration, parsing,
+    // and ownership write enables in one 250 MHz path.
     always_ff @(posedge aclk) begin
-        if (!aresetn)
+        if (!aresetn) begin
             scheduler_reset_generation <= '0;
-        else
+            scheduler_flush <= 1'b0;
+        end else begin
+            scheduler_flush <= reset_generation != scheduler_reset_generation;
             scheduler_reset_generation <= reset_generation;
+        end
     end
 
     qshell_record_scheduler #(

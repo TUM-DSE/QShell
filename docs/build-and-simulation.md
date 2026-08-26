@@ -31,8 +31,16 @@ Peer port zero is bound to QShell endpoint `0x80000001`. Peer ingress stamps
 that trusted identity before entering the same dispatcher as host/debug
 traffic; applied records whose validated destination matches the endpoint
 return through peer egress. The Aurora RX path uses a finite CDC FIFO and does
-not yet claim arbitrary-backpressure tolerance; this is tracked as a separate
-transport-hardening issue.
+not claim arbitrary-backpressure tolerance. FIFO refusal withdraws the peer
+link instead of silently accepting a stream with a missing beat, and link loss
+aborts any peer-owned partial record before the next transport epoch. Native
+flow control remains a separate, wire-compatible-both-ends transport change.
+
+Ingress crosses a one-beat elastic register before authorization. The dispatcher
+registers its route/service decision, stores complete records in synchronous
+block-style memory, and performs end-of-round ownership commits in a separate
+cycle. Dispatch telemetry starts at the pre-register acceptance cycle, so the
+added deterministic pipeline latency remains included in admission evidence.
 
 The flake exposes these two-stage packages:
 
@@ -79,7 +87,7 @@ models the resident peer endpoint. V80 keeps its peer path disabled.
 
 The focused peer-path regression covers endpoint stamping, record-boundary
 host/peer arbitration, applied-record egress selection, output backpressure,
-and link-down gating:
+link-down gating, and partial-record abort on a transport epoch change:
 
 ```sh
 nix build .#checks.x86_64-linux.qshell-peer-path

@@ -262,6 +262,8 @@ module qshell_route_dispatcher_timing_top #(
         .s_tlast(s_tlast),
         .s_tvalid(s_tvalid),
         .s_tready(s_tready),
+        .s_abort(1'b0),
+        .s_accept_cycle(telemetry_cycle),
         .m_tdata(m_tdata),
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),

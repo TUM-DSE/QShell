@@ -1496,6 +1496,10 @@
               grep -F 'read_data <= memory[read_address]' "$correction_router" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$correction_router" >/dev/null
+              grep -F 'memory_write_enable = memory_write_command_valid' \
+                "$correction_router" >/dev/null
+              grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
+                "$correction_router" >/dev/null
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$correction_router" >/dev/null; then
                 echo 'correction records regressed to unpacked register-array storage' >&2
@@ -1548,8 +1552,21 @@
               };
             }
             ''
+              frame_store="$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv"
+              grep -F 'pending_update_context_id <= update_context_id' \
+                "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
+              grep -F 'frame_x[slot][word] <= frame_x[slot][word] ^' \
+                "$frame_store" >/dev/null
+              if grep -F 'frame_x[checked_update_slot]' "$frame_store" >/dev/null ||
+                 grep -F 'frame_z[checked_update_slot]' "$frame_store" >/dev/null; then
+                echo 'Pauli frame validation regressed into the frame write cone' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$frame_store" \
                 "$src/hw/tests/qshell_pauli_frame_store_tb.sv"
               ./obj_dir/Vtb
               touch "$out"

@@ -84,6 +84,12 @@ module qshell_correction_router #(
     logic memory_write_enable;
     logic [BEAT_INDEX_W-1:0] memory_write_address;
     logic [STORED_BEAT_W-1:0] memory_write_data;
+    logic memory_write_command_valid;
+    logic [BEAT_INDEX_W-1:0] memory_write_command_address;
+    logic [STORED_BEAT_W-1:0] memory_write_command_data;
+    logic incoming_memory_write_valid;
+    logic [BEAT_INDEX_W-1:0] incoming_memory_write_address;
+    logic [STORED_BEAT_W-1:0] incoming_memory_write_data;
     logic memory_read_enable;
     logic [BEAT_INDEX_W-1:0] memory_read_address;
     logic [STORED_BEAT_W-1:0] memory_read_data;
@@ -361,30 +367,51 @@ module qshell_correction_router #(
         m_input_complete_cycle = correction_input_complete_cycle;
     end
 
-    always_comb begin : record_memory_control
+    // Stream validation terminates at a local command register.  The inferred
+    // BRAM write pins therefore depend only on registered command fields, not
+    // on upstream ready, keep decoding, parser results, or ownership state.
+    always_comb begin : incoming_record_write
         int valid_bytes;
-        memory_write_enable = 1'b0;
-        memory_write_address = '0;
-        memory_write_data = '0;
-        memory_read_enable = 1'b0;
-        memory_read_address = '0;
+        incoming_memory_write_valid = 1'b0;
+        incoming_memory_write_address = '0;
+        incoming_memory_write_data = {s_tlast, s_tkeep, s_tdata};
         valid_bytes = low_valid_bytes(s_tkeep);
 
-        if (aresetn && !flush && s_tvalid && s_tready) begin
+        if (s_tvalid && s_tready) begin
             if (state == ST_IDLE && first_valid &&
                 first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
-                memory_write_enable = 1'b1;
-                memory_write_data = {s_tlast, s_tkeep, s_tdata};
-            end else if (state == ST_CAPTURE && valid_bytes > 0) begin
-                if ((remaining_payload <= 64 &&
-                     valid_bytes == remaining_payload && s_tlast) ||
-                    (remaining_payload > 64 && valid_bytes == 64 && !s_tlast)) begin
-                    memory_write_enable = 1'b1;
-                    memory_write_address = capture_index;
-                    memory_write_data = {s_tlast, s_tkeep, s_tdata};
-                end
+                incoming_memory_write_valid = 1'b1;
+            end else if (state == ST_CAPTURE && valid_bytes > 0 &&
+                         ((remaining_payload <= 64 &&
+                           valid_bytes == remaining_payload && s_tlast) ||
+                          (remaining_payload > 64 && valid_bytes == 64 &&
+                           !s_tlast))) begin
+                incoming_memory_write_valid = 1'b1;
+                incoming_memory_write_address = capture_index;
             end
         end
+    end
+
+    always_ff @(posedge aclk) begin : register_memory_write_command
+        if (!aresetn || flush) begin
+            memory_write_command_valid <= 1'b0;
+            memory_write_command_address <= '0;
+            memory_write_command_data <= '0;
+        end else begin
+            memory_write_command_valid <= incoming_memory_write_valid;
+            if (incoming_memory_write_valid) begin
+                memory_write_command_address <= incoming_memory_write_address;
+                memory_write_command_data <= incoming_memory_write_data;
+            end
+        end
+    end
+
+    always_comb begin : record_memory_control
+        memory_write_enable = memory_write_command_valid;
+        memory_write_address = memory_write_command_address;
+        memory_write_data = memory_write_command_data;
+        memory_read_enable = 1'b0;
+        memory_read_address = '0;
 
         if (aresetn && !flush && state == ST_PREFETCH) begin
             memory_read_enable = 1'b1;

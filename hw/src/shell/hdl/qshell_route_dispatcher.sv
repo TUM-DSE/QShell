@@ -156,6 +156,8 @@ module qshell_route_dispatcher #(
     logic route_threshold_enabled[ROUTE_SLOTS];
     logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
 
+    // Ownership payload is meaningful only while its compact valid bit is set.
+    // Avoid resetting wide payload arrays; invalid entries are overwritten lazily.
     logic ownership_valid[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_capability[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_context[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
@@ -168,9 +170,9 @@ module qshell_route_dispatcher #(
     logic [31:0] ownership_service_slot[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [63:0] ownership_request_start_cycle[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_expected_sequence[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
-    logic [31:0] ownership_age[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
+    logic ownership_sequence_started[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic ownership_correction_closed[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
-    logic [31:0] ownership_insert_slot[ROUTE_SLOTS];
+    logic [OWNER_INDEX_W-1:0] ownership_insert_slot[ROUTE_SLOTS];
 
     typedef enum logic [2:0] {
         OWNERSHIP_LOOKUP_IDLE,
@@ -392,16 +394,18 @@ module qshell_route_dispatcher #(
         input logic [63:0] request_start_cycle
     );
         int insert_slot;
+        int expire_slot;
+        int retained_entries;
         begin
             insert_slot = ownership_insert_slot[index];
-            for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
-                if (ownership_valid[index][owner]) begin
-                    if (ownership_age[index][owner] >= route_output_window[index])
-                        ownership_valid[index][owner] <= 1'b0;
-                    else
-                        ownership_age[index][owner] <= ownership_age[index][owner] + 1'b1;
-                end
-            end
+            // Expire only the ring entry immediately outside the admitted window.
+            // This preserves window+1 records without updating every retained owner.
+            retained_entries = route_output_window[index] + 1;
+            expire_slot = insert_slot - retained_entries;
+            if (expire_slot < 0)
+                expire_slot += OWNERSHIP_SLOTS_PER_ROUTE;
+            if (expire_slot != insert_slot)
+                ownership_valid[index][expire_slot] <= 1'b0;
             ownership_valid[index][insert_slot] <= 1'b1;
             ownership_capability[index][insert_slot] <= route_capability[index];
             ownership_context[index][insert_slot] <= route_context[index];
@@ -417,13 +421,12 @@ module qshell_route_dispatcher #(
                 route_service_generation[index];
             ownership_service_slot[index][insert_slot] <= service_slot;
             ownership_request_start_cycle[index][insert_slot] <= request_start_cycle;
-            ownership_expected_sequence[index][insert_slot] <= '0;
-            ownership_age[index][insert_slot] <= '0;
+            ownership_sequence_started[index][insert_slot] <= 1'b0;
             ownership_correction_closed[index][insert_slot] <= 1'b0;
             if (insert_slot + 1 == OWNERSHIP_SLOTS_PER_ROUTE)
                 ownership_insert_slot[index] <= '0;
             else
-                ownership_insert_slot[index] <= insert_slot + 1;
+                ownership_insert_slot[index] <= OWNER_INDEX_W'(insert_slot + 1);
         end
     endtask
 
@@ -811,10 +814,15 @@ module qshell_route_dispatcher #(
                         ownership_request_start_cycle[
                             ownership_lookup_matched_route]
                             [ownership_lookup_matched_owner];
-                    ownership_lookup_expected_sequence <=
-                        ownership_expected_sequence[
+                    if (ownership_sequence_started[
                             ownership_lookup_matched_route]
-                            [ownership_lookup_matched_owner];
+                            [ownership_lookup_matched_owner])
+                        ownership_lookup_expected_sequence <=
+                            ownership_expected_sequence[
+                                ownership_lookup_matched_route]
+                                [ownership_lookup_matched_owner];
+                    else
+                        ownership_lookup_expected_sequence <= '0;
                     ownership_lookup_correction_closed <=
                         ownership_correction_closed[
                             ownership_lookup_matched_route]
@@ -1007,22 +1015,8 @@ module qshell_route_dispatcher #(
                 route_health_event_threshold_cycles[index] <= '0;
                 route_health_event_cycle[index] <= '0;
                 ownership_insert_slot[index] <= '0;
-                for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
                     ownership_valid[index][owner] <= 1'b0;
-                    ownership_capability[index][owner] <= '0;
-                    ownership_context[index][owner] <= '0;
-                    ownership_round[index][owner] <= '0;
-                    ownership_route_version[index][owner] <= '0;
-                    ownership_producer_endpoint[index][owner] <= '0;
-                    ownership_destination_endpoint[index][owner] <= '0;
-                    ownership_correction_schema[index][owner] <= '0;
-                    ownership_service_generation[index][owner] <= '0;
-                    ownership_service_slot[index][owner] <= '0;
-                    ownership_request_start_cycle[index][owner] <= '0;
-                    ownership_expected_sequence[index][owner] <= '0;
-                    ownership_age[index][owner] <= '0;
-                    ownership_correction_closed[index][owner] <= 1'b0;
-                end
             end
         end else begin
             telemetry_clear <= 1'b0;
@@ -1103,23 +1097,31 @@ module qshell_route_dispatcher #(
                 error_valid <= 1'b0;
 
             if (correction_ownership.accept_valid &&
-                correction_ownership.accept_ready) begin
-                for (int accept_route = 0; accept_route < ROUTE_SLOTS;
-                     accept_route++) begin
-                    for (int accept_owner = 0;
-                         accept_owner < OWNERSHIP_SLOTS_PER_ROUTE;
-                         accept_owner++) begin
-                        if (correction_ownership.accept_route_slot == accept_route &&
-                            correction_ownership.accept_owner_slot == accept_owner) begin
-                            ownership_expected_sequence[accept_route][accept_owner] <=
-                                ownership_expected_sequence[accept_route][accept_owner] +
-                                1'b1;
-                            if (correction_ownership.accept_end_of_round)
-                                ownership_correction_closed[accept_route][accept_owner] <=
-                                    1'b1;
-                        end
-                    end
+                correction_ownership.accept_ready &&
+                correction_ownership.accept_route_slot < ROUTE_SLOTS &&
+                correction_ownership.accept_owner_slot <
+                    OWNERSHIP_SLOTS_PER_ROUTE) begin
+                if (ownership_sequence_started[
+                        correction_ownership.accept_route_slot]
+                        [correction_ownership.accept_owner_slot])
+                    ownership_expected_sequence[
+                        correction_ownership.accept_route_slot]
+                        [correction_ownership.accept_owner_slot] <=
+                            ownership_expected_sequence[
+                                correction_ownership.accept_route_slot]
+                                [correction_ownership.accept_owner_slot] + 1'b1;
+                else begin
+                    ownership_expected_sequence[
+                        correction_ownership.accept_route_slot]
+                        [correction_ownership.accept_owner_slot] <= 32'd1;
+                    ownership_sequence_started[
+                        correction_ownership.accept_route_slot]
+                        [correction_ownership.accept_owner_slot] <= 1'b1;
                 end
+                if (correction_ownership.accept_end_of_round)
+                    ownership_correction_closed[
+                        correction_ownership.accept_route_slot]
+                        [correction_ownership.accept_owner_slot] <= 1'b1;
             end
 
             if (route_config.valid && route_config.ready) begin : configure
@@ -1304,11 +1306,8 @@ module qshell_route_dispatcher #(
                             route_health_event_cycle[install_index] <= '0;
                             ownership_insert_slot[install_index] <= '0;
                             for (int owner = 0;
-                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
                                 ownership_valid[install_index][owner] <= 1'b0;
-                                ownership_expected_sequence[install_index][owner] <= '0;
-                                ownership_correction_closed[install_index][owner] <= 1'b0;
-                            end
                         end
                     end
 
@@ -1414,22 +1413,8 @@ module qshell_route_dispatcher #(
                             route_health_event_valid[found_index] <= 1'b0;
                             ownership_insert_slot[found_index] <= '0;
                             for (int owner = 0;
-                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
                                 ownership_valid[found_index][owner] <= 1'b0;
-                                ownership_capability[found_index][owner] <= '0;
-                                ownership_context[found_index][owner] <= '0;
-                                ownership_round[found_index][owner] <= '0;
-                                ownership_route_version[found_index][owner] <= '0;
-                                ownership_producer_endpoint[found_index][owner] <= '0;
-                                ownership_destination_endpoint[found_index][owner] <= '0;
-                                ownership_correction_schema[found_index][owner] <= '0;
-                                ownership_service_generation[found_index][owner] <= '0;
-                                ownership_service_slot[found_index][owner] <= '0;
-                                ownership_request_start_cycle[found_index][owner] <= '0;
-                                ownership_expected_sequence[found_index][owner] <= '0;
-                                ownership_age[found_index][owner] <= '0;
-                                ownership_correction_closed[found_index][owner] <= 1'b0;
-                            end
                         end
                     end
 
@@ -1712,11 +1697,8 @@ module qshell_route_dispatcher #(
                             route_expected_sequence[index] <= '0;
                             ownership_insert_slot[index] <= '0;
                             for (int owner = 0;
-                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
+                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
                                 ownership_valid[index][owner] <= 1'b0;
-                                ownership_expected_sequence[index][owner] <= '0;
-                                ownership_correction_closed[index][owner] <= 1'b0;
-                            end
                         end
                     end
 

@@ -1301,6 +1301,19 @@
                 echo 'correction ownership regressed to one-cycle parallel lookup' >&2
                 exit 1
               fi
+              if grep -F 'ownership_age' "$route_dispatcher" >/dev/null; then
+                echo 'ownership retention regressed to parallel age updates' >&2
+                exit 1
+              fi
+              grep -F 'ownership_valid[index][expire_slot]' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'ownership_sequence_started[index][insert_slot]' \
+                "$route_dispatcher" >/dev/null
+              if grep -F "ownership_expected_sequence[index][owner] <= '0" \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ownership sequence payload regressed to parallel reset' >&2
+                exit 1
+              fi
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$route_dispatcher" >/dev/null; then
                 echo 'route records regressed to unpacked register-array storage' >&2

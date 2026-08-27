@@ -2243,6 +2243,8 @@
               qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-r5-shell-synthesis-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisGate;
             qshell-v80-r5-shell-synth = qshellV80CoprocessorShell.coyoteTwoStage.stages.synth;
+            qshell-v80-r5-shell-config-opt =
+              qshellV80CoprocessorShell.coyoteTwoStage.physical.units.config_0.opt;
             qshell-v80-r5-shell-timing-oracle = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingOracle;
             qshell-v80-r5-shell-timing-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-r5-shell-dynamic = qshellV80CoprocessorShell.coyoteTwoStage.stages.dynamic;

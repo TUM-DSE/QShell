@@ -1309,6 +1309,13 @@
                 "$route_dispatcher" >/dev/null
               grep -F 'ownership_sequence_started[index][insert_slot]' \
                 "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
+              grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
+              if grep -F 'retain_round_ownership(lookup_index' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ownership commit regressed into semantic validation cone' >&2
+                exit 1
+              fi
               if grep -F "ownership_expected_sequence[index][owner] <= '0" \
                 "$route_dispatcher" >/dev/null; then
                 echo 'ownership sequence payload regressed to parallel reset' >&2
@@ -1680,6 +1687,18 @@
               };
             }
             ''
+              control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
+              grep -F '(* max_fanout = 256 *) logic datapath_snapshot_capture' \
+                "$control_target" >/dev/null
+              grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
+                "$control_target" >/dev/null
+              grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
+              if grep -E "snapshot_(shell|ingress|correction|route|service|quiesce|threshold)[A-Za-z0-9_]* <= '0" \
+                "$control_target" >/dev/null; then
+                echo 'invalid snapshot payload regressed to wide reset fanout' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \

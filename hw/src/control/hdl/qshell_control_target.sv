@@ -98,6 +98,7 @@ module qshell_control_target #(
     localparam logic [2:0] STATE_ROUTE_RESPONSE = 3'd4;
     localparam logic [2:0] STATE_FRAME_REQUEST = 3'd5;
     localparam logic [2:0] STATE_FRAME_RESPONSE = 3'd6;
+    localparam logic [2:0] STATE_DATAPATH_SNAPSHOT = 3'd7;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -152,6 +153,9 @@ module qshell_control_target #(
     logic [63:0] shell_cycles;
     logic [63:0] quiesce_changes;
     logic [31:0] datapath_snapshot_generation;
+    // Snapshot payload is invalid while the generation is zero. A registered
+    // capture request gives the wide atomic snapshot a replicable FD source.
+    (* max_fanout = 256 *) logic datapath_snapshot_capture;
     logic [63:0] snapshot_shell_cycles;
     logic [63:0] snapshot_ingress_accepted;
     logic [63:0] snapshot_ingress_rejected;
@@ -442,65 +446,15 @@ module qshell_control_target #(
                         shell_cycles <= '0;
                         quiesce_changes <= '0;
                         datapath_snapshot_generation <= '0;
-                        snapshot_shell_cycles <= '0;
-                        snapshot_ingress_accepted <= '0;
-                        snapshot_ingress_rejected <= '0;
-                        snapshot_corrections_accepted <= '0;
-                        snapshot_corrections_rejected <= '0;
-                        snapshot_route_capability_id <= '0;
-                        snapshot_route_occupancy <= '0;
-                        snapshot_route_high_water_occupancy <= '0;
-                        snapshot_route_enqueued_records <= '0;
-                        snapshot_route_dequeued_records <= '0;
-                        snapshot_route_overflow_attempts <= '0;
-                        snapshot_route_backpressure_cycles <= '0;
-                        snapshot_service_endpoint_id <= '0;
-                        snapshot_service_generation <= '0;
-                        snapshot_service_lifecycle <= '0;
-                        snapshot_service_request_records <= '0;
-                        snapshot_service_output_beats <= '0;
-                        snapshot_service_backpressure_cycles <= '0;
-                        snapshot_service_invalidated_records <= '0;
+                        datapath_snapshot_capture <= 1'b0;
+                        // Snapshot payload becomes inaccessible when generation
+                        // zero is published; do not reset the wide payload bank.
                         observed_service_lifecycle <= '0;
                         observed_service_generation <= {SERVICE_SLOTS{32'd1}};
                         service_lifecycle_changes <= '0;
                         service_generation_changes <= '0;
                         service_healthy_entries <= '0;
                         service_fault_entries <= '0;
-                        snapshot_service_lifecycle_changes <= '0;
-                        snapshot_service_generation_changes <= '0;
-                        snapshot_service_healthy_entries <= '0;
-                        snapshot_service_fault_entries <= '0;
-                        snapshot_route_dispatch_latency_samples <= '0;
-                        snapshot_route_dispatch_latency_minimum <= '0;
-                        snapshot_route_dispatch_latency_maximum <= '0;
-                        snapshot_route_dispatch_latency_total <= '0;
-                        snapshot_route_queue_latency_samples <= '0;
-                        snapshot_route_queue_latency_minimum <= '0;
-                        snapshot_route_queue_latency_maximum <= '0;
-                        snapshot_route_queue_latency_total <= '0;
-                        snapshot_route_return_latency_samples <= '0;
-                        snapshot_route_return_latency_minimum <= '0;
-                        snapshot_route_return_latency_maximum <= '0;
-                        snapshot_route_return_latency_total <= '0;
-                        snapshot_service_round_trip_latency_samples <= '0;
-                        snapshot_service_round_trip_latency_minimum <= '0;
-                        snapshot_service_round_trip_latency_maximum <= '0;
-                        snapshot_service_round_trip_latency_total <= '0;
-                        snapshot_route_health_event_valid <= '0;
-                        snapshot_route_health_event_route_version <= '0;
-                        snapshot_route_health_event_service_generation <= '0;
-                        snapshot_route_health_event_observed_cycles <= '0;
-                        snapshot_route_health_event_threshold_cycles <= '0;
-                        snapshot_route_health_event_cycle <= '0;
-                        snapshot_ingress_rejection_reasons <= '0;
-                        snapshot_correction_rejection_reasons <= '0;
-                        snapshot_route_installs <= '0;
-                        snapshot_route_commits <= '0;
-                        snapshot_route_removals <= '0;
-                        snapshot_quiesce_changes <= '0;
-                        snapshot_threshold_crossings <= '0;
-                        snapshot_route_change_reason_commits <= '0;
                         command_buffer <= '0;
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
@@ -574,6 +528,121 @@ module qshell_control_target #(
             end
             finish_response(opcode, request_id, result, body_size, body,
                             count_readback);
+        end
+    endtask
+
+    task automatic finish_datapath_snapshot;
+        logic [15:0] opcode;
+        logic [31:0] request_id;
+        logic [31:0] next_snapshot_generation;
+        logic [383:0] response_body;
+        begin
+            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            next_snapshot_generation = datapath_snapshot_generation + 1'b1;
+            response_body = '0;
+
+            datapath_snapshot_generation <= next_snapshot_generation;
+            snapshot_shell_cycles <= shell_cycles;
+            snapshot_ingress_accepted <= datapath_ingress_accepted;
+            snapshot_ingress_rejected <= datapath_ingress_rejected;
+            snapshot_corrections_accepted <= datapath_corrections_accepted;
+            snapshot_corrections_rejected <= datapath_corrections_rejected;
+            snapshot_route_capability_id <= datapath_route_capability_id;
+            snapshot_route_occupancy <= datapath_route_occupancy;
+            snapshot_route_high_water_occupancy <=
+                datapath_route_high_water_occupancy;
+            snapshot_route_enqueued_records <= datapath_route_enqueued_records;
+            snapshot_route_dequeued_records <= datapath_route_dequeued_records;
+            snapshot_route_overflow_attempts <=
+                datapath_route_overflow_attempts;
+            snapshot_route_backpressure_cycles <=
+                datapath_route_backpressure_cycles;
+            snapshot_service_endpoint_id <= service_endpoint_id;
+            snapshot_service_generation <= service_generation;
+            snapshot_service_lifecycle <= service_lifecycle;
+            snapshot_service_request_records <= datapath_service_request_records;
+            snapshot_service_output_beats <= datapath_service_output_beats;
+            snapshot_service_backpressure_cycles <=
+                datapath_service_backpressure_cycles;
+            snapshot_service_invalidated_records <=
+                datapath_service_invalidated_records;
+            snapshot_service_lifecycle_changes <=
+                effective_service_lifecycle_changes;
+            snapshot_service_generation_changes <=
+                effective_service_generation_changes;
+            snapshot_service_healthy_entries <= effective_service_healthy_entries;
+            snapshot_service_fault_entries <= effective_service_fault_entries;
+            snapshot_route_dispatch_latency_samples <=
+                datapath_route_dispatch_latency_samples;
+            snapshot_route_dispatch_latency_minimum <=
+                datapath_route_dispatch_latency_minimum;
+            snapshot_route_dispatch_latency_maximum <=
+                datapath_route_dispatch_latency_maximum;
+            snapshot_route_dispatch_latency_total <=
+                datapath_route_dispatch_latency_total;
+            snapshot_route_queue_latency_samples <=
+                datapath_route_queue_latency_samples;
+            snapshot_route_queue_latency_minimum <=
+                datapath_route_queue_latency_minimum;
+            snapshot_route_queue_latency_maximum <=
+                datapath_route_queue_latency_maximum;
+            snapshot_route_queue_latency_total <= datapath_route_queue_latency_total;
+            snapshot_route_return_latency_samples <=
+                datapath_route_return_latency_samples;
+            snapshot_route_return_latency_minimum <=
+                datapath_route_return_latency_minimum;
+            snapshot_route_return_latency_maximum <=
+                datapath_route_return_latency_maximum;
+            snapshot_route_return_latency_total <=
+                datapath_route_return_latency_total;
+            snapshot_service_round_trip_latency_samples <=
+                datapath_service_round_trip_latency_samples;
+            snapshot_service_round_trip_latency_minimum <=
+                datapath_service_round_trip_latency_minimum;
+            snapshot_service_round_trip_latency_maximum <=
+                datapath_service_round_trip_latency_maximum;
+            snapshot_service_round_trip_latency_total <=
+                datapath_service_round_trip_latency_total;
+            snapshot_route_health_event_valid <= datapath_route_health_event_valid;
+            snapshot_route_health_event_route_version <=
+                datapath_route_health_event_route_version;
+            snapshot_route_health_event_service_generation <=
+                datapath_route_health_event_service_generation;
+            snapshot_route_health_event_observed_cycles <=
+                datapath_route_health_event_observed_cycles;
+            snapshot_route_health_event_threshold_cycles <=
+                datapath_route_health_event_threshold_cycles;
+            snapshot_route_health_event_cycle <= datapath_route_health_event_cycle;
+            snapshot_ingress_rejection_reasons <=
+                datapath_ingress_rejection_reasons;
+            snapshot_correction_rejection_reasons <=
+                datapath_correction_rejection_reasons;
+            snapshot_route_installs <= datapath_route_installs;
+            snapshot_route_commits <= datapath_route_commits;
+            snapshot_route_removals <= datapath_route_removals;
+            snapshot_quiesce_changes <= quiesce_changes;
+            snapshot_threshold_crossings <= datapath_threshold_crossings;
+            snapshot_route_change_reason_commits <=
+                datapath_route_change_reason_commits;
+
+            response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                next_snapshot_generation;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
+                reset_generation;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] =
+                shell_cycles;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] =
+                datapath_ingress_accepted;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] =
+                datapath_ingress_rejected;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] =
+                datapath_corrections_accepted;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] =
+                datapath_corrections_rejected;
+            finish_response(opcode, request_id, RESULT_SUCCESS,
+                            QSHELL_DATAPATH_SNAPSHOT_BYTES,
+                            response_body, 1'b1);
         end
     endtask
 
@@ -933,121 +1002,10 @@ module qshell_control_target #(
                         end else if (datapath_snapshot_generation == 32'hffff_ffff) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
-                            next_snapshot_generation =
-                                datapath_snapshot_generation + 1'b1;
-                            datapath_snapshot_generation <= next_snapshot_generation;
-                            snapshot_shell_cycles <= shell_cycles;
-                            snapshot_ingress_accepted <= datapath_ingress_accepted;
-                            snapshot_ingress_rejected <= datapath_ingress_rejected;
-                            snapshot_corrections_accepted <=
-                                datapath_corrections_accepted;
-                            snapshot_corrections_rejected <=
-                                datapath_corrections_rejected;
-                            snapshot_route_capability_id <=
-                                datapath_route_capability_id;
-                            snapshot_route_occupancy <= datapath_route_occupancy;
-                            snapshot_route_high_water_occupancy <=
-                                datapath_route_high_water_occupancy;
-                            snapshot_route_enqueued_records <=
-                                datapath_route_enqueued_records;
-                            snapshot_route_dequeued_records <=
-                                datapath_route_dequeued_records;
-                            snapshot_route_overflow_attempts <=
-                                datapath_route_overflow_attempts;
-                            snapshot_route_backpressure_cycles <=
-                                datapath_route_backpressure_cycles;
-                            snapshot_service_endpoint_id <= service_endpoint_id;
-                            snapshot_service_generation <= service_generation;
-                            snapshot_service_lifecycle <= service_lifecycle;
-                            snapshot_service_request_records <=
-                                datapath_service_request_records;
-                            snapshot_service_output_beats <=
-                                datapath_service_output_beats;
-                            snapshot_service_backpressure_cycles <=
-                                datapath_service_backpressure_cycles;
-                            snapshot_service_invalidated_records <=
-                                datapath_service_invalidated_records;
-                            snapshot_service_lifecycle_changes <=
-                                effective_service_lifecycle_changes;
-                            snapshot_service_generation_changes <=
-                                effective_service_generation_changes;
-                            snapshot_service_healthy_entries <=
-                                effective_service_healthy_entries;
-                            snapshot_service_fault_entries <=
-                                effective_service_fault_entries;
-                            snapshot_route_dispatch_latency_samples <=
-                                datapath_route_dispatch_latency_samples;
-                            snapshot_route_dispatch_latency_minimum <=
-                                datapath_route_dispatch_latency_minimum;
-                            snapshot_route_dispatch_latency_maximum <=
-                                datapath_route_dispatch_latency_maximum;
-                            snapshot_route_dispatch_latency_total <=
-                                datapath_route_dispatch_latency_total;
-                            snapshot_route_queue_latency_samples <=
-                                datapath_route_queue_latency_samples;
-                            snapshot_route_queue_latency_minimum <=
-                                datapath_route_queue_latency_minimum;
-                            snapshot_route_queue_latency_maximum <=
-                                datapath_route_queue_latency_maximum;
-                            snapshot_route_queue_latency_total <=
-                                datapath_route_queue_latency_total;
-                            snapshot_route_return_latency_samples <=
-                                datapath_route_return_latency_samples;
-                            snapshot_route_return_latency_minimum <=
-                                datapath_route_return_latency_minimum;
-                            snapshot_route_return_latency_maximum <=
-                                datapath_route_return_latency_maximum;
-                            snapshot_route_return_latency_total <=
-                                datapath_route_return_latency_total;
-                            snapshot_service_round_trip_latency_samples <=
-                                datapath_service_round_trip_latency_samples;
-                            snapshot_service_round_trip_latency_minimum <=
-                                datapath_service_round_trip_latency_minimum;
-                            snapshot_service_round_trip_latency_maximum <=
-                                datapath_service_round_trip_latency_maximum;
-                            snapshot_service_round_trip_latency_total <=
-                                datapath_service_round_trip_latency_total;
-                            snapshot_route_health_event_valid <=
-                                datapath_route_health_event_valid;
-                            snapshot_route_health_event_route_version <=
-                                datapath_route_health_event_route_version;
-                            snapshot_route_health_event_service_generation <=
-                                datapath_route_health_event_service_generation;
-                            snapshot_route_health_event_observed_cycles <=
-                                datapath_route_health_event_observed_cycles;
-                            snapshot_route_health_event_threshold_cycles <=
-                                datapath_route_health_event_threshold_cycles;
-                            snapshot_route_health_event_cycle <=
-                                datapath_route_health_event_cycle;
-                            snapshot_ingress_rejection_reasons <=
-                                datapath_ingress_rejection_reasons;
-                            snapshot_correction_rejection_reasons <=
-                                datapath_correction_rejection_reasons;
-                            snapshot_route_installs <= datapath_route_installs;
-                            snapshot_route_commits <= datapath_route_commits;
-                            snapshot_route_removals <= datapath_route_removals;
-                            snapshot_quiesce_changes <= quiesce_changes;
-                            snapshot_threshold_crossings <=
-                                datapath_threshold_crossings;
-                            snapshot_route_change_reason_commits <=
-                                datapath_route_change_reason_commits;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
-                                next_snapshot_generation;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
-                                reset_generation;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] =
-                                shell_cycles;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] =
-                                datapath_ingress_accepted;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] =
-                                datapath_ingress_rejected;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] =
-                                datapath_corrections_accepted;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] =
-                                datapath_corrections_rejected;
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_DATAPATH_SNAPSHOT_BYTES,
-                                            response_body, 1'b1);
+                            // Capture on the following edge from a registered
+                            // request and publish the response only afterwards.
+                            datapath_snapshot_capture <= 1'b1;
+                            state <= STATE_DATAPATH_SNAPSHOT;
                         end
                     end
 
@@ -1824,65 +1782,14 @@ module qshell_control_target #(
             shell_cycles <= '0;
             quiesce_changes <= '0;
             datapath_snapshot_generation <= '0;
-            snapshot_shell_cycles <= '0;
-            snapshot_ingress_accepted <= '0;
-            snapshot_ingress_rejected <= '0;
-            snapshot_corrections_accepted <= '0;
-            snapshot_corrections_rejected <= '0;
-            snapshot_route_capability_id <= '0;
-            snapshot_route_occupancy <= '0;
-            snapshot_route_high_water_occupancy <= '0;
-            snapshot_route_enqueued_records <= '0;
-            snapshot_route_dequeued_records <= '0;
-            snapshot_route_overflow_attempts <= '0;
-            snapshot_route_backpressure_cycles <= '0;
-            snapshot_service_endpoint_id <= '0;
-            snapshot_service_generation <= '0;
-            snapshot_service_lifecycle <= '0;
-            snapshot_service_request_records <= '0;
-            snapshot_service_output_beats <= '0;
-            snapshot_service_backpressure_cycles <= '0;
-            snapshot_service_invalidated_records <= '0;
+            datapath_snapshot_capture <= 1'b0;
+            // Generation zero makes all snapshot payload inaccessible.
             observed_service_lifecycle <= '0;
             observed_service_generation <= '0;
             service_lifecycle_changes <= '0;
             service_generation_changes <= '0;
             service_healthy_entries <= '0;
             service_fault_entries <= '0;
-            snapshot_service_lifecycle_changes <= '0;
-            snapshot_service_generation_changes <= '0;
-            snapshot_service_healthy_entries <= '0;
-            snapshot_service_fault_entries <= '0;
-            snapshot_route_dispatch_latency_samples <= '0;
-            snapshot_route_dispatch_latency_minimum <= '0;
-            snapshot_route_dispatch_latency_maximum <= '0;
-            snapshot_route_dispatch_latency_total <= '0;
-            snapshot_route_queue_latency_samples <= '0;
-            snapshot_route_queue_latency_minimum <= '0;
-            snapshot_route_queue_latency_maximum <= '0;
-            snapshot_route_queue_latency_total <= '0;
-            snapshot_route_return_latency_samples <= '0;
-            snapshot_route_return_latency_minimum <= '0;
-            snapshot_route_return_latency_maximum <= '0;
-            snapshot_route_return_latency_total <= '0;
-            snapshot_service_round_trip_latency_samples <= '0;
-            snapshot_service_round_trip_latency_minimum <= '0;
-            snapshot_service_round_trip_latency_maximum <= '0;
-            snapshot_service_round_trip_latency_total <= '0;
-            snapshot_route_health_event_valid <= '0;
-            snapshot_route_health_event_route_version <= '0;
-            snapshot_route_health_event_service_generation <= '0;
-            snapshot_route_health_event_observed_cycles <= '0;
-            snapshot_route_health_event_threshold_cycles <= '0;
-            snapshot_route_health_event_cycle <= '0;
-            snapshot_ingress_rejection_reasons <= '0;
-            snapshot_correction_rejection_reasons <= '0;
-            snapshot_route_installs <= '0;
-            snapshot_route_commits <= '0;
-            snapshot_route_removals <= '0;
-            snapshot_quiesce_changes <= '0;
-            snapshot_threshold_crossings <= '0;
-            snapshot_route_change_reason_commits <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;
@@ -1959,6 +1866,10 @@ module qshell_control_target #(
 
             if (state == STATE_EXECUTE)
                 execute_command();
+            if (state == STATE_DATAPATH_SNAPSHOT && datapath_snapshot_capture) begin
+                datapath_snapshot_capture <= 1'b0;
+                finish_datapath_snapshot();
+            end
             if (state == STATE_ROUTE_REQUEST && route_config.ready)
                 state <= STATE_ROUTE_RESPONSE;
             if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)

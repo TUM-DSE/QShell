@@ -1364,15 +1364,7 @@ module tb;
             dut.route_installs != 0 || dut.route_commits != 0 ||
             dut.route_removals != 0 || dut.threshold_crossings != 0 ||
             dut.route_change_reason_commits != '0 ||
-            dut.inst_control_target.snapshot_route_health_event_valid != '0 ||
-            dut.inst_control_target.snapshot_ingress_rejection_reasons != '0 ||
-            dut.inst_control_target.snapshot_correction_rejection_reasons != '0 ||
-            dut.inst_control_target.snapshot_route_installs != 0 ||
-            dut.inst_control_target.snapshot_route_commits != 0 ||
-            dut.inst_control_target.snapshot_route_removals != 0 ||
-            dut.inst_control_target.snapshot_quiesce_changes != 0 ||
-            dut.inst_control_target.snapshot_threshold_crossings != 0 ||
-            dut.inst_control_target.snapshot_route_change_reason_commits != '0)
+            dut.inst_control_target.datapath_snapshot_generation != 0)
             $fatal(1, "reset did not clear state or scheduler policy");
         read64(64'h100, 2'b00, value);
         if (value != 64'd0)

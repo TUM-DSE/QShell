@@ -119,7 +119,8 @@ module qshell_route_dispatcher #(
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
     typedef enum logic [2:0] {
-        ST_IDLE, ST_VALIDATE, ST_CAPTURE, ST_DISCARD, ST_PREFETCH, ST_OUTPUT
+        ST_IDLE, ST_VALIDATE, ST_CAPTURE, ST_DISCARD, ST_ACCEPT, ST_PREFETCH,
+        ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -231,6 +232,7 @@ module qshell_route_dispatcher #(
     logic [31:0] captured_service_slot;
     logic [31:0] captured_service_generation;
     logic captured_end_of_round;
+    logic [63:0] captured_completion_cycle;
     logic dispatch_latency_pending;
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_route;
     logic [63:0] dispatch_latency_start_cycle;
@@ -397,7 +399,7 @@ module qshell_route_dispatcher #(
         int expire_slot;
         int retained_entries;
         begin
-            insert_slot = ownership_insert_slot[index];
+            insert_slot = int'(ownership_insert_slot[index]);
             // Expire only the ring entry immediately outside the admitted window.
             // This preserves window+1 records without updating every retained owner.
             retained_entries = route_output_window[index] + 1;
@@ -476,7 +478,7 @@ module qshell_route_dispatcher #(
             ingress_accepted <= saturating_increment(ingress_accepted);
             if (captured_end_of_round) begin
                 retain_round_ownership(index, captured_service_slot,
-                                       telemetry_cycle);
+                                       captured_completion_cycle);
                 route_expected_sequence[index] <= '0;
                 route_expected_round[index] <= route_expected_round[index] + 1'b1;
                 route_round_open[index] <= 1'b0;
@@ -850,8 +852,8 @@ module qshell_route_dispatcher #(
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
-        s_tready = state != ST_VALIDATE && state != ST_PREFETCH &&
-                   state != ST_OUTPUT &&
+        s_tready = state != ST_VALIDATE && state != ST_ACCEPT &&
+                   state != ST_PREFETCH && state != ST_OUTPUT &&
                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
@@ -928,6 +930,7 @@ module qshell_route_dispatcher #(
             captured_service_slot <= '0;
             captured_service_generation <= '0;
             captured_end_of_round <= 1'b0;
+            captured_completion_cycle <= '0;
             dispatch_latency_pending <= 1'b0;
             dispatch_latency_route <= '0;
             dispatch_latency_start_cycle <= '0;
@@ -1738,8 +1741,8 @@ module qshell_route_dispatcher #(
                                 dispatch_latency_pending <= 1'b1;
                                 dispatch_latency_route <= captured_route_index;
                                 dispatch_latency_start_cycle <= telemetry_cycle;
-                                state <= ST_PREFETCH;
-                                accept_complete_record(captured_route_index);
+                                captured_completion_cycle <= telemetry_cycle;
+                                state <= ST_ACCEPT;
                             end
                         end else if (valid_bytes != 64) begin
                             reject_record(QSHELL_ERROR_INVALID_KEEP,
@@ -1799,41 +1802,20 @@ module qshell_route_dispatcher #(
                         dispatch_latency_pending <= 1'b1;
                         dispatch_latency_route <= lookup_index;
                         dispatch_latency_start_cycle <= telemetry_cycle;
-                        state <= ST_PREFETCH;
-                        ingress_accepted <= saturating_increment(ingress_accepted);
-                        if ((first_flags & QSHELL_FLAG_END_OF_ROUND) != 0) begin
-                            retain_round_ownership(lookup_index,
-                                                   active_service_slot,
-                                                   telemetry_cycle);
-                            route_expected_sequence[lookup_index] <= '0;
-                            route_expected_round[lookup_index] <=
-                                route_expected_round[lookup_index] + 1'b1;
-                            route_round_open[lookup_index] <= 1'b0;
-                            if (route_pending_valid[lookup_index]) begin
-                                commit_pending_change(lookup_index);
-                            end else if (automatic_fallback_condition[
-                                             lookup_index] &&
-                                         !route_automatic_trigger_seen[
-                                             lookup_index]) begin
-                                route_automatic_trigger_seen[
-                                    lookup_index] <= 1'b1;
-                                commit_route_change(
-                                    lookup_index,
-                                    route_fallback_endpoint[lookup_index],
-                                    route_fallback_service_generation[
-                                        lookup_index],
-                                    automatic_fallback_reason[lookup_index]);
-                            end
-                        end else begin
-                            route_expected_sequence[lookup_index] <=
-                                route_expected_sequence[lookup_index] + 1'b1;
-                            route_round_open[lookup_index] <= 1'b1;
-                        end
+                        captured_completion_cycle <= telemetry_cycle;
+                        // Commit route and ownership state from captured metadata
+                        // on a separate edge from semantic route validation.
+                        state <= ST_ACCEPT;
                     end else begin
                         remaining_payload <= first_remaining_payload;
                         state <= ST_CAPTURE;
                     end
                 end
+            end
+
+            if (state == ST_ACCEPT) begin
+                accept_complete_record(captured_route_index);
+                state <= ST_PREFETCH;
             end
 
             if (state == ST_PREFETCH) begin

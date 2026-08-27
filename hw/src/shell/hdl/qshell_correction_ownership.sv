@@ -4,6 +4,7 @@ interface qshell_correction_ownership;
     logic query_valid;
     logic [31:0] query_capability_id;
     logic [31:0] query_round_id;
+    logic response_valid;
     logic route_found;
     logic owner_found;
     logic [31:0] route_slot;
@@ -32,6 +33,7 @@ interface qshell_correction_ownership;
         input query_valid,
         input query_capability_id,
         input query_round_id,
+        output response_valid,
         output route_found,
         output owner_found,
         output route_slot,
@@ -59,6 +61,7 @@ interface qshell_correction_ownership;
         output query_valid,
         output query_capability_id,
         output query_round_id,
+        input response_valid,
         input route_found,
         input owner_found,
         input route_slot,

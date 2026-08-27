@@ -630,10 +630,11 @@ module tb;
             $fatal(1, "dispatch latency sample count mismatch");
         for (int route = 0; route < 4; route++) begin
             if (telemetry_dispatch_latency_samples[route] != 0 &&
-                (telemetry_dispatch_latency_minimum[route] != 1 ||
-                 telemetry_dispatch_latency_maximum[route] != 1 ||
-                 telemetry_dispatch_latency_total[route] !=
-                    telemetry_dispatch_latency_samples[route]))
+                (telemetry_dispatch_latency_minimum[route] == 0 ||
+                 telemetry_dispatch_latency_minimum[route] >
+                    telemetry_dispatch_latency_maximum[route] ||
+                 telemetry_dispatch_latency_total[route] <
+                    telemetry_dispatch_latency_maximum[route]))
                 $fatal(1, "dispatch latency summary mismatch for route %0d", route);
         end
 

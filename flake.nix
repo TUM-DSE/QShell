@@ -1286,6 +1286,24 @@
               };
             }
             ''
+              route_dispatcher="$src/hw/src/shell/hdl/qshell_route_dispatcher.sv"
+              grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
+                "$route_dispatcher" >/dev/null
+              grep -E 'output_beat[[:space:]]*<=[[:space:]]*beat_memory' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'always_ff @(posedge aclk) begin : scan_correction_ownership' \
+                "$route_dispatcher" >/dev/null
+              if grep -F 'always_comb begin : correction_ownership_lookup' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'correction ownership regressed to one-cycle parallel lookup' >&2
+                exit 1
+              fi
+              if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'route records regressed to unpacked register-array storage' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \

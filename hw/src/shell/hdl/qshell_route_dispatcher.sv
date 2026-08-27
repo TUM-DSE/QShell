@@ -112,11 +112,15 @@ module qshell_route_dispatcher #(
     localparam logic [15:0] RESULT_CONFLICT = 16'd6;
 
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int OWNER_INDEX_W = OWNERSHIP_SLOTS_PER_ROUTE <= 1 ?
+                                   1 : $clog2(OWNERSHIP_SLOTS_PER_ROUTE);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int BEAT_COUNT_W = $clog2(MAX_RECORD_BEATS + 1);
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
-    typedef enum logic [1:0] {ST_IDLE, ST_CAPTURE, ST_DISCARD, ST_OUTPUT} state_t;
+    typedef enum logic [2:0] {
+        ST_IDLE, ST_VALIDATE, ST_CAPTURE, ST_DISCARD, ST_PREFETCH, ST_OUTPUT
+    } state_t;
     state_t state;
 
     logic enforcement_active;
@@ -168,9 +172,37 @@ module qshell_route_dispatcher #(
     logic ownership_correction_closed[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_insert_slot[ROUTE_SLOTS];
 
-    logic [511:0] beat_data[MAX_RECORD_BEATS];
-    logic [63:0] beat_keep[MAX_RECORD_BEATS];
-    logic beat_last[MAX_RECORD_BEATS];
+    typedef enum logic [2:0] {
+        OWNERSHIP_LOOKUP_IDLE,
+        OWNERSHIP_LOOKUP_ROUTE,
+        OWNERSHIP_LOOKUP_OWNER,
+        OWNERSHIP_LOOKUP_CAPTURE,
+        OWNERSHIP_LOOKUP_RESPOND
+    } ownership_lookup_state_t;
+    ownership_lookup_state_t ownership_lookup_state;
+    logic [ROUTE_INDEX_W-1:0] ownership_lookup_route;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_owner;
+    logic [ROUTE_INDEX_W-1:0] ownership_lookup_matched_route;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_matched_owner;
+    logic ownership_lookup_route_found;
+    logic ownership_lookup_owner_found;
+    logic [31:0] ownership_lookup_context;
+    logic [31:0] ownership_lookup_producer_endpoint;
+    logic [31:0] ownership_lookup_destination_endpoint;
+    logic [31:0] ownership_lookup_correction_schema;
+    logic [31:0] ownership_lookup_route_version;
+    logic [31:0] ownership_lookup_service_generation;
+    logic [31:0] ownership_lookup_service_slot;
+    logic [63:0] ownership_lookup_request_start_cycle;
+    logic [31:0] ownership_lookup_expected_sequence;
+    logic ownership_lookup_correction_closed;
+
+    localparam int STORED_BEAT_W = 1 + 64 + 512;
+    (* ram_style = "block" *) logic [STORED_BEAT_W-1:0]
+        beat_memory[0:MAX_RECORD_BEATS-1];
+    logic [STORED_BEAT_W-1:0] captured_first_beat;
+    logic [STORED_BEAT_W-1:0] output_beat;
+    logic [511:0] routed_first_data;
     logic [BEAT_INDEX_W-1:0] capture_index;
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
@@ -223,9 +255,9 @@ module qshell_route_dispatcher #(
     logic [63:0] dispatch_latency_event_value;
 
     qshell_record_first_beat inst_first_beat_checker (
-        .data(s_tdata),
-        .keep(s_tkeep),
-        .last(s_tlast),
+        .data(state == ST_VALIDATE ? captured_first_beat[511:0] : s_tdata),
+        .keep(state == ST_VALIDATE ? captured_first_beat[575:512] : s_tkeep),
+        .last(state == ST_VALIDATE ? captured_first_beat[576] : s_tlast),
         .valid(first_valid),
         .error_code(first_error_code),
         .record_complete(first_record_complete),
@@ -630,82 +662,187 @@ module qshell_route_dispatcher #(
         end
     end
 
-    always_comb begin : correction_ownership_lookup
-        correction_ownership.route_found = 1'b0;
-        correction_ownership.owner_found = 1'b0;
-        correction_ownership.route_slot = '0;
-        correction_ownership.owner_slot = '0;
-        correction_ownership.context_id = '0;
-        correction_ownership.producer_endpoint_id = '0;
-        correction_ownership.destination_endpoint_id = '0;
-        correction_ownership.correction_schema_id = '0;
-        correction_ownership.route_version = '0;
-        correction_ownership.service_generation = '0;
-        correction_ownership.service_slot = '0;
-        correction_ownership.request_start_cycle = '0;
-        correction_ownership.expected_sequence = '0;
-        correction_ownership.correction_closed = 1'b0;
+    always_comb begin : correction_ownership_response
+        correction_ownership.response_valid =
+            ownership_lookup_state == OWNERSHIP_LOOKUP_RESPOND;
+        correction_ownership.route_found = ownership_lookup_route_found;
+        correction_ownership.owner_found = ownership_lookup_owner_found;
+        correction_ownership.route_slot = 32'(ownership_lookup_matched_route);
+        correction_ownership.owner_slot = 32'(ownership_lookup_matched_owner);
+        correction_ownership.context_id = ownership_lookup_context;
+        correction_ownership.producer_endpoint_id =
+            ownership_lookup_producer_endpoint;
+        correction_ownership.destination_endpoint_id =
+            ownership_lookup_destination_endpoint;
+        correction_ownership.correction_schema_id =
+            ownership_lookup_correction_schema;
+        correction_ownership.route_version = ownership_lookup_route_version;
+        correction_ownership.service_generation =
+            ownership_lookup_service_generation;
+        correction_ownership.service_slot = ownership_lookup_service_slot;
+        correction_ownership.request_start_cycle =
+            ownership_lookup_request_start_cycle;
+        correction_ownership.expected_sequence =
+            ownership_lookup_expected_sequence;
+        correction_ownership.correction_closed =
+            ownership_lookup_correction_closed;
         correction_ownership.validation_active = enforcement_active;
+    end
 
-        for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (correction_ownership.query_valid &&
-                !correction_ownership.route_found && route_valid[route] &&
-                route_capability[route] == correction_ownership.query_capability_id) begin
-                correction_ownership.route_found = 1'b1;
-                correction_ownership.route_slot = route;
-                for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
-                    if (!correction_ownership.owner_found &&
-                        ownership_valid[route][owner] &&
-                        ownership_capability[route][owner] ==
-                            correction_ownership.query_capability_id &&
-                        ownership_round[route][owner] ==
-                            correction_ownership.query_round_id) begin
-                        correction_ownership.owner_found = 1'b1;
-                        correction_ownership.owner_slot = owner;
-                        correction_ownership.context_id =
-                            ownership_context[route][owner];
-                        correction_ownership.producer_endpoint_id =
-                            ownership_producer_endpoint[route][owner];
-                        correction_ownership.destination_endpoint_id =
-                            ownership_destination_endpoint[route][owner];
-                        correction_ownership.correction_schema_id =
-                            ownership_correction_schema[route][owner];
-                        correction_ownership.route_version =
-                            ownership_route_version[route][owner];
-                        correction_ownership.service_generation =
-                            ownership_service_generation[route][owner];
-                        correction_ownership.service_slot =
-                            ownership_service_slot[route][owner];
-                        correction_ownership.request_start_cycle =
-                            ownership_request_start_cycle[route][owner];
-                        correction_ownership.expected_sequence =
-                            ownership_expected_sequence[route][owner];
-                        correction_ownership.correction_closed =
-                            ownership_correction_closed[route][owner];
+    always_ff @(posedge aclk) begin : scan_correction_ownership
+        if (!aresetn || !enforcement_active) begin
+            ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+            ownership_lookup_route <= '0;
+            ownership_lookup_owner <= '0;
+            ownership_lookup_matched_route <= '0;
+            ownership_lookup_matched_owner <= '0;
+            ownership_lookup_route_found <= 1'b0;
+            ownership_lookup_owner_found <= 1'b0;
+            ownership_lookup_context <= '0;
+            ownership_lookup_producer_endpoint <= '0;
+            ownership_lookup_destination_endpoint <= '0;
+            ownership_lookup_correction_schema <= '0;
+            ownership_lookup_route_version <= '0;
+            ownership_lookup_service_generation <= '0;
+            ownership_lookup_service_slot <= '0;
+            ownership_lookup_request_start_cycle <= '0;
+            ownership_lookup_expected_sequence <= '0;
+            ownership_lookup_correction_closed <= 1'b0;
+        end else begin
+            case (ownership_lookup_state)
+                OWNERSHIP_LOOKUP_IDLE: begin
+                    if (correction_ownership.query_valid) begin
+                        ownership_lookup_route <= '0;
+                        ownership_lookup_owner <= '0;
+                        ownership_lookup_matched_route <= '0;
+                        ownership_lookup_matched_owner <= '0;
+                        ownership_lookup_route_found <= 1'b0;
+                        ownership_lookup_owner_found <= 1'b0;
+                        ownership_lookup_context <= '0;
+                        ownership_lookup_producer_endpoint <= '0;
+                        ownership_lookup_destination_endpoint <= '0;
+                        ownership_lookup_correction_schema <= '0;
+                        ownership_lookup_route_version <= '0;
+                        ownership_lookup_service_generation <= '0;
+                        ownership_lookup_service_slot <= '0;
+                        ownership_lookup_request_start_cycle <= '0;
+                        ownership_lookup_expected_sequence <= '0;
+                        ownership_lookup_correction_closed <= 1'b0;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_ROUTE;
                     end
                 end
-            end
+                OWNERSHIP_LOOKUP_ROUTE: begin
+                    if (route_valid[ownership_lookup_route] &&
+                        route_capability[ownership_lookup_route] ==
+                            correction_ownership.query_capability_id) begin
+                        ownership_lookup_route_found <= 1'b1;
+                        ownership_lookup_matched_route <= ownership_lookup_route;
+                        ownership_lookup_owner <= '0;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
+                    end else if (ownership_lookup_route ==
+                                 ROUTE_INDEX_W'(ROUTE_SLOTS-1)) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                    end else begin
+                        ownership_lookup_route <= ownership_lookup_route + 1'b1;
+                    end
+                end
+                OWNERSHIP_LOOKUP_OWNER: begin
+                    if (ownership_valid[ownership_lookup_matched_route]
+                                       [ownership_lookup_owner] &&
+                        ownership_capability[ownership_lookup_matched_route]
+                                            [ownership_lookup_owner] ==
+                            correction_ownership.query_capability_id &&
+                        ownership_round[ownership_lookup_matched_route]
+                                       [ownership_lookup_owner] ==
+                            correction_ownership.query_round_id) begin
+                        ownership_lookup_owner_found <= 1'b1;
+                        ownership_lookup_matched_owner <= ownership_lookup_owner;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_CAPTURE;
+                    end else if (ownership_lookup_owner ==
+                                 OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE-1)) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                    end else begin
+                        ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
+                    end
+                end
+                OWNERSHIP_LOOKUP_CAPTURE: begin
+                    ownership_lookup_context <=
+                        ownership_context[ownership_lookup_matched_route]
+                                         [ownership_lookup_matched_owner];
+                    ownership_lookup_producer_endpoint <=
+                        ownership_producer_endpoint[ownership_lookup_matched_route]
+                                                   [ownership_lookup_matched_owner];
+                    ownership_lookup_destination_endpoint <=
+                        ownership_destination_endpoint[
+                            ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_correction_schema <=
+                        ownership_correction_schema[ownership_lookup_matched_route]
+                                                   [ownership_lookup_matched_owner];
+                    ownership_lookup_route_version <=
+                        ownership_route_version[ownership_lookup_matched_route]
+                                               [ownership_lookup_matched_owner];
+                    ownership_lookup_service_generation <=
+                        ownership_service_generation[
+                            ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_service_slot <=
+                        ownership_service_slot[ownership_lookup_matched_route]
+                                              [ownership_lookup_matched_owner];
+                    ownership_lookup_request_start_cycle <=
+                        ownership_request_start_cycle[
+                            ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_expected_sequence <=
+                        ownership_expected_sequence[
+                            ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_correction_closed <=
+                        ownership_correction_closed[
+                            ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                end
+                OWNERSHIP_LOOKUP_RESPOND: begin
+                    if (!correction_ownership.query_valid)
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+                end
+                default: ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+            endcase
         end
     end
 
     always_comb begin
         correction_ownership.accept_ready = state == ST_IDLE &&
+                                            ownership_lookup_state ==
+                                                OWNERSHIP_LOOKUP_IDLE &&
                                             !route_config.response_valid &&
                                             !error_valid;
-        route_config.ready = state == ST_IDLE && configuration_safe &&
+        route_config.ready = state == ST_IDLE &&
+                             ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                             configuration_safe &&
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
-        s_tready = state != ST_OUTPUT &&
+        s_tready = state != ST_VALIDATE && state != ST_PREFETCH &&
+                   state != ST_OUTPUT &&
+                   ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
         m_tvalid = state == ST_OUTPUT;
-        m_tdata = beat_data[output_index];
-        m_tkeep = beat_keep[output_index];
-        m_tlast = beat_last[output_index];
+        m_tdata = output_beat[511:0];
+        m_tkeep = output_beat[575:512];
+        m_tlast = output_beat[576];
+        routed_first_data = captured_first_beat[511:0];
+        if (lookup_found) begin
+            routed_first_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] =
+                route_active_endpoint[lookup_index];
+            routed_first_data[QSHELL_ROUTE_VERSION_LSB +: 32] =
+                route_active_version[lookup_index];
+        end
         m_service_slot = captured_service_slot;
         m_service_generation = captured_service_generation;
         m_route_slot = 32'(captured_route_index);
@@ -719,6 +856,8 @@ module qshell_route_dispatcher #(
             record_beats <= '0;
             output_index <= '0;
             remaining_payload <= '0;
+            captured_first_beat <= '0;
+            output_beat <= '0;
             captured_route_index <= '0;
             captured_service_slot <= '0;
             captured_service_generation <= '0;
@@ -1532,81 +1671,9 @@ module qshell_route_dispatcher #(
                 valid_bytes = low_valid_bytes(s_tkeep);
                 case (state)
                     ST_IDLE: begin
-                        if (!first_valid) begin
-                            reject_record(first_error_code,
-                                          first_route_capability_id, 0, 0,
-                                          s_tlast);
-                        end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                            reject_record(QSHELL_ERROR_INVALID_LENGTH,
-                                          first_route_capability_id,
-                                          first_payload_bytes,
-                                          MAX_PAYLOAD_BYTES, s_tlast);
-                        end else if (semantic_error_code != 0) begin
-                            if (semantic_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
-                                lookup_found &&
-                                !(&telemetry_route_overflow_attempts[lookup_index]))
-                                telemetry_route_overflow_attempts[lookup_index] <=
-                                    telemetry_route_overflow_attempts[lookup_index] + 1'b1;
-                            reject_record(semantic_error_code,
-                                          first_route_capability_id,
-                                          semantic_observed,
-                                          semantic_expected, s_tlast);
-                        end else begin
-                            beat_data[0] <= s_tdata;
-                            beat_data[0][QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
-                                route_active_endpoint[lookup_index];
-                            beat_data[0][QSHELL_ROUTE_VERSION_LSB +: 32] <=
-                                route_active_version[lookup_index];
-                            beat_keep[0] <= s_tkeep;
-                            beat_last[0] <= s_tlast;
-                            captured_route_index <= lookup_index;
-                            captured_service_slot <= active_service_slot;
-                            captured_service_generation <= active_service_generation;
-                            captured_end_of_round <=
-                                (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
-                            capture_index <= 1;
-                            if (first_record_complete) begin
-                                record_beats <= 1;
-                                output_index <= '0;
-                                dispatch_latency_pending <= 1'b1;
-                                dispatch_latency_route <= lookup_index;
-                                dispatch_latency_start_cycle <= telemetry_cycle;
-                                state <= ST_OUTPUT;
-                                ingress_accepted <= saturating_increment(ingress_accepted);
-                                if ((first_flags & QSHELL_FLAG_END_OF_ROUND) != 0) begin
-                                    retain_round_ownership(lookup_index,
-                                                           active_service_slot,
-                                                           telemetry_cycle);
-                                    route_expected_sequence[lookup_index] <= '0;
-                                    route_expected_round[lookup_index] <=
-                                        route_expected_round[lookup_index] + 1'b1;
-                                    route_round_open[lookup_index] <= 1'b0;
-                                    if (route_pending_valid[lookup_index]) begin
-                                        commit_pending_change(lookup_index);
-                                    end else if (automatic_fallback_condition[
-                                                     lookup_index] &&
-                                                 !route_automatic_trigger_seen[
-                                                     lookup_index]) begin
-                                        route_automatic_trigger_seen[
-                                            lookup_index] <= 1'b1;
-                                        commit_route_change(
-                                            lookup_index,
-                                            route_fallback_endpoint[lookup_index],
-                                            route_fallback_service_generation[
-                                                lookup_index],
-                                            automatic_fallback_reason[
-                                                lookup_index]);
-                                    end
-                                end else begin
-                                    route_expected_sequence[lookup_index] <=
-                                        route_expected_sequence[lookup_index] + 1'b1;
-                                    route_round_open[lookup_index] <= 1'b1;
-                                end
-                            end else begin
-                                remaining_payload <= first_remaining_payload;
-                                state <= ST_CAPTURE;
-                            end
-                        end
+                        captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
+                        beat_memory[0] <= {s_tlast, s_tkeep, s_tdata};
+                        state <= ST_VALIDATE;
                     end
 
                     ST_CAPTURE: begin
@@ -1626,16 +1693,15 @@ module qshell_route_dispatcher #(
                                               route_capability[captured_route_index],
                                               0, 1, 1'b0);
                             end else begin
-                                beat_data[capture_index] <= s_tdata;
-                                beat_keep[capture_index] <= s_tkeep;
-                                beat_last[capture_index] <= 1'b1;
+                                beat_memory[capture_index] <=
+                                    {1'b1, s_tkeep, s_tdata};
                                 record_beats <= {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, capture_index} + 1'b1;
                                 output_index <= '0;
                                 remaining_payload <= '0;
                                 dispatch_latency_pending <= 1'b1;
                                 dispatch_latency_route <= captured_route_index;
                                 dispatch_latency_start_cycle <= telemetry_cycle;
-                                state <= ST_OUTPUT;
+                                state <= ST_PREFETCH;
                                 accept_complete_record(captured_route_index);
                             end
                         end else if (valid_bytes != 64) begin
@@ -1647,9 +1713,8 @@ module qshell_route_dispatcher #(
                                           route_capability[captured_route_index],
                                           1, 0, 1'b1);
                         end else begin
-                            beat_data[capture_index] <= s_tdata;
-                            beat_keep[capture_index] <= s_tkeep;
-                            beat_last[capture_index] <= 1'b0;
+                            beat_memory[capture_index] <=
+                                {1'b0, s_tkeep, s_tdata};
                             capture_index <= capture_index + 1'b1;
                             remaining_payload <= remaining_payload - 64;
                         end
@@ -1664,6 +1729,85 @@ module qshell_route_dispatcher #(
                 endcase
             end
 
+            if (state == ST_VALIDATE) begin
+                if (!first_valid) begin
+                    reject_record(first_error_code,
+                                  first_route_capability_id, 0, 0,
+                                  captured_first_beat[576]);
+                end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
+                    reject_record(QSHELL_ERROR_INVALID_LENGTH,
+                                  first_route_capability_id,
+                                  first_payload_bytes,
+                                  MAX_PAYLOAD_BYTES,
+                                  captured_first_beat[576]);
+                end else if (semantic_error_code != 0) begin
+                    if (semantic_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
+                        lookup_found &&
+                        !(&telemetry_route_overflow_attempts[lookup_index]))
+                        telemetry_route_overflow_attempts[lookup_index] <=
+                            telemetry_route_overflow_attempts[lookup_index] + 1'b1;
+                    reject_record(semantic_error_code,
+                                  first_route_capability_id,
+                                  semantic_observed,
+                                  semantic_expected,
+                                  captured_first_beat[576]);
+                end else begin
+                    beat_memory[0] <= {
+                        captured_first_beat[576:512], routed_first_data};
+                    captured_route_index <= lookup_index;
+                    captured_service_slot <= active_service_slot;
+                    captured_service_generation <= active_service_generation;
+                    captured_end_of_round <=
+                        (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+                    capture_index <= 1;
+                    if (first_record_complete) begin
+                        record_beats <= 1;
+                        output_index <= '0;
+                        dispatch_latency_pending <= 1'b1;
+                        dispatch_latency_route <= lookup_index;
+                        dispatch_latency_start_cycle <= telemetry_cycle;
+                        state <= ST_PREFETCH;
+                        ingress_accepted <= saturating_increment(ingress_accepted);
+                        if ((first_flags & QSHELL_FLAG_END_OF_ROUND) != 0) begin
+                            retain_round_ownership(lookup_index,
+                                                   active_service_slot,
+                                                   telemetry_cycle);
+                            route_expected_sequence[lookup_index] <= '0;
+                            route_expected_round[lookup_index] <=
+                                route_expected_round[lookup_index] + 1'b1;
+                            route_round_open[lookup_index] <= 1'b0;
+                            if (route_pending_valid[lookup_index]) begin
+                                commit_pending_change(lookup_index);
+                            end else if (automatic_fallback_condition[
+                                             lookup_index] &&
+                                         !route_automatic_trigger_seen[
+                                             lookup_index]) begin
+                                route_automatic_trigger_seen[
+                                    lookup_index] <= 1'b1;
+                                commit_route_change(
+                                    lookup_index,
+                                    route_fallback_endpoint[lookup_index],
+                                    route_fallback_service_generation[
+                                        lookup_index],
+                                    automatic_fallback_reason[lookup_index]);
+                            end
+                        end else begin
+                            route_expected_sequence[lookup_index] <=
+                                route_expected_sequence[lookup_index] + 1'b1;
+                            route_round_open[lookup_index] <= 1'b1;
+                        end
+                    end else begin
+                        remaining_payload <= first_remaining_payload;
+                        state <= ST_CAPTURE;
+                    end
+                end
+            end
+
+            if (state == ST_PREFETCH) begin
+                output_beat <= beat_memory[output_index];
+                state <= ST_OUTPUT;
+            end
+
             if (m_tvalid && m_tready) begin
                 if ({{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, output_index} + 1'b1 == record_beats) begin
                     output_index <= '0;
@@ -1672,6 +1816,7 @@ module qshell_route_dispatcher #(
                     state <= ST_IDLE;
                 end else begin
                     output_index <= output_index + 1'b1;
+                    output_beat <= beat_memory[output_index + 1'b1];
                 end
             end
         end

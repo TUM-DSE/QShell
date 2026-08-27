@@ -2426,6 +2426,7 @@
       "/share/xilinx"
       "/bin/touch=/run/current-system/sw/bin/touch"
       "/bin/lscpu=/run/current-system/sw/bin/lscpu"
+      "/usr/bin/lscpu=/run/current-system/sw/bin/lscpu"
     ];
   };
 }

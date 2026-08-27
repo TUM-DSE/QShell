@@ -9,7 +9,7 @@ module qshell_route_dispatcher #(
     parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16,
     parameter int SERVICE_SLOTS = 1,
     parameter int QUEUE_DEPTH = 8,
-    parameter int ERROR_CODE_COUNT = QSHELL_ERROR_CODE_COUNT
+    parameter int ERROR_CODE_COUNT = 66
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -195,9 +195,27 @@ module qshell_route_dispatcher #(
     logic ownership_lookup_correction_closed;
 
     localparam int STORED_BEAT_W = 1 + 64 + 512;
-    (* ram_style = "block" *) logic [STORED_BEAT_W-1:0]
-        beat_memory[0:MAX_RECORD_BEATS-1];
-    logic [STORED_BEAT_W-1:0] output_beat;
+    logic memory_write_enable;
+    logic [BEAT_INDEX_W-1:0] memory_write_address;
+    logic [STORED_BEAT_W-1:0] memory_write_data;
+    logic memory_read_enable;
+    logic [BEAT_INDEX_W-1:0] memory_read_address;
+    logic [STORED_BEAT_W-1:0] memory_read_data;
+
+    qshell_route_record_memory #(
+        .DEPTH(MAX_RECORD_BEATS),
+        .DATA_W(STORED_BEAT_W),
+        .ADDR_W(BEAT_INDEX_W)
+    ) inst_record_memory (
+        .clk(aclk),
+        .write_enable(memory_write_enable),
+        .write_address(memory_write_address),
+        .write_data(memory_write_data),
+        .read_enable(memory_read_enable),
+        .read_address(memory_read_address),
+        .read_data(memory_read_data)
+    );
+    wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
     logic decision_valid;
     logic [15:0] decision_error_code;
     logic [31:0] decision_error_capability;
@@ -888,13 +906,46 @@ module qshell_route_dispatcher #(
         end
     end
 
+    always_comb begin : record_memory_control
+        int valid_bytes;
+        memory_write_enable = 1'b0;
+        memory_write_address = '0;
+        memory_write_data = '0;
+        memory_read_enable = 1'b0;
+        memory_read_address = '0;
+        valid_bytes = low_valid_bytes(s_tkeep);
+
+        if (aresetn && s_tvalid && s_tready) begin
+            if (state == ST_IDLE && decision_error_code == 0) begin
+                memory_write_enable = 1'b1;
+                memory_write_data = decision_stored_beat;
+            end else if (state == ST_CAPTURE && valid_bytes > 0) begin
+                if ((remaining_payload <= 64 &&
+                     valid_bytes == remaining_payload && s_tlast) ||
+                    (remaining_payload > 64 && valid_bytes == 64 && !s_tlast)) begin
+                    memory_write_enable = 1'b1;
+                    memory_write_address = capture_index;
+                    memory_write_data = {s_tlast, s_tkeep, s_tdata};
+                end
+            end
+        end
+
+        if (aresetn && state == ST_PREFETCH) begin
+            memory_read_enable = 1'b1;
+            memory_read_address = output_index;
+        end else if (aresetn && m_tvalid && m_tready &&
+                     BEAT_COUNT_W'(output_index) + 1'b1 != record_beats) begin
+            memory_read_enable = 1'b1;
+            memory_read_address = output_index + 1'b1;
+        end
+    end
+
     always_ff @(posedge aclk) begin : state_and_configuration
         if (!aresetn) begin
             state <= ST_IDLE;
             capture_index <= '0;
             record_beats <= '0;
             output_index <= '0;
-            output_beat <= '0;
             remaining_payload <= '0;
             captured_route_index <= '0;
             captured_service_slot <= '0;
@@ -1649,7 +1700,6 @@ module qshell_route_dispatcher #(
                                           decision_error_observed,
                                           decision_error_expected, s_tlast);
                         end else begin
-                            beat_memory[0] <= decision_stored_beat;
                             captured_route_index <= decision_route_index;
                             captured_service_slot <= decision_service_slot;
                             captured_service_generation <= decision_service_generation;
@@ -1694,8 +1744,7 @@ module qshell_route_dispatcher #(
                                               route_capability[captured_route_index],
                                               0, 1, 1'b0);
                             end else begin
-                                beat_memory[capture_index] <= {1'b1, s_tkeep, s_tdata};
-                                record_beats <= {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, capture_index} + 1'b1;
+                                record_beats <= BEAT_COUNT_W'(capture_index) + 1'b1;
                                 output_index <= '0;
                                 remaining_payload <= '0;
                                 dispatch_latency_pending <= 1'b1;
@@ -1713,7 +1762,6 @@ module qshell_route_dispatcher #(
                                           route_capability[captured_route_index],
                                           1, 0, 1'b1);
                         end else begin
-                            beat_memory[capture_index] <= {1'b0, s_tkeep, s_tdata};
                             capture_index <= capture_index + 1'b1;
                             remaining_payload <= remaining_payload - 64;
                         end
@@ -1753,18 +1801,16 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_PREFETCH) begin
-                output_beat <= beat_memory[output_index];
                 state <= ST_OUTPUT;
             end
 
             if (m_tvalid && m_tready) begin
-                if ({{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, output_index} + 1'b1 == record_beats) begin
+                if (BEAT_COUNT_W'(output_index) + 1'b1 == record_beats) begin
                     output_index <= '0;
                     capture_index <= '0;
                     record_beats <= '0;
                     state <= ST_IDLE;
                 end else begin
-                    output_beat <= beat_memory[output_index + 1'b1];
                     output_index <= output_index + 1'b1;
                 end
             end
@@ -1815,4 +1861,26 @@ module qshell_route_dispatcher #(
             assert (!s_tready);
     end
 `endif
+endmodule
+module qshell_route_record_memory #(
+    parameter int DEPTH = 65,
+    parameter int DATA_W = 577,
+    parameter int ADDR_W = $clog2(DEPTH)
+) (
+    input  logic              clk,
+    input  logic              write_enable,
+    input  logic [ADDR_W-1:0] write_address,
+    input  logic [DATA_W-1:0] write_data,
+    input  logic              read_enable,
+    input  logic [ADDR_W-1:0] read_address,
+    output logic [DATA_W-1:0] read_data
+);
+    (* ram_style = "block" *) logic [DATA_W-1:0] memory [0:DEPTH-1];
+
+    always_ff @(posedge clk) begin
+        if (write_enable)
+            memory[write_address] <= write_data;
+        if (read_enable)
+            read_data <= memory[read_address];
+    end
 endmodule

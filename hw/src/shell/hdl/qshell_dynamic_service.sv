@@ -662,7 +662,8 @@ module qshell_dynamic_service #(
         .m_peer_tkeep(peer_egress_keep),
         .m_peer_tlast(peer_egress_last),
         .m_peer_tvalid(peer_egress_valid),
-        .m_peer_tready(m_axis_peer_send[0].tready)
+        .m_peer_tready(m_axis_peer_send[0].tready),
+        .record_abort()
     );
 
     assign m_axis_peer_send[0].tdata = peer_egress_data;

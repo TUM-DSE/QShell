@@ -43,6 +43,7 @@ module qshell_peer_path_tb;
     logic egress_peer_last;
     logic egress_peer_valid;
     logic egress_peer_ready;
+    logic egress_record_abort;
     integer peer_count;
     integer host_count;
     logic [31:0] peer_marker [0:7];
@@ -82,7 +83,7 @@ module qshell_peer_path_tb;
         .m_host_tready(egress_host_ready),
         .m_peer_tdata(egress_peer_data), .m_peer_tkeep(egress_peer_keep),
         .m_peer_tlast(egress_peer_last), .m_peer_tvalid(egress_peer_valid),
-        .m_peer_tready(egress_peer_ready)
+        .m_peer_tready(egress_peer_ready), .record_abort(egress_record_abort)
     );
 
     assign arb_ready = egress_ready;
@@ -268,6 +269,26 @@ module qshell_peer_path_tb;
         @(posedge aclk);
         if (host_marker[host_count - 1] != 32'h4146_5445)
             $fatal(1, "link epoch retained stale peer ownership");
+
+        // A peer-bound outgoing record must never resume after reconnect. The
+        // already transmitted prefix belongs to the old transport epoch; drain
+        // and discard the local remainder while the link is down.
+        drive_host_beat(PEER_ID, 32'h4547_5230, 1'b0);
+        @(negedge aclk);
+        link_up = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (!egress_record_abort)
+            $fatal(1, "partial peer egress did not abort on link loss");
+        drive_host_beat(PEER_ID, 32'h4547_5231, 1'b1);
+        if (peer_marker[peer_count - 1] != 32'h4547_5230)
+            $fatal(1, "peer egress remainder escaped after link loss");
+        link_up = 1'b1;
+        repeat (2) @(posedge aclk);
+        drive_host_beat(32'h1234_5678, 32'h4547_5232, 1'b1);
+        @(posedge aclk);
+        if (host_marker[host_count - 1] != 32'h4547_5232)
+            $fatal(1, "peer egress selection survived reconnect");
 
         // Link-down blocks both ingress acceptance and peer egress completion.
         link_up = 1'b0;

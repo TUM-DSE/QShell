@@ -8,7 +8,7 @@ module qshell_correction_router #(
     parameter int MAX_RECORD_BEATS = 65,
     parameter int ROUTE_SLOTS = 4,
     parameter int SERVICE_SLOTS = 1,
-    parameter int ERROR_CODE_COUNT = QSHELL_ERROR_CODE_COUNT
+    parameter int ERROR_CODE_COUNT = 66
 ) (
     input  logic              aclk,
     input  logic              aresetn,
@@ -73,13 +73,34 @@ module qshell_correction_router #(
         ST_DISCARD,
         ST_LOOKUP,
         ST_VALIDATE,
+        ST_PREFETCH,
         ST_OUTPUT
     } state_t;
     state_t state;
 
-    logic [511:0] beat_data[MAX_RECORD_BEATS];
-    logic [63:0] beat_keep[MAX_RECORD_BEATS];
-    logic beat_last[MAX_RECORD_BEATS];
+    localparam int STORED_BEAT_W = 1 + 64 + 512;
+    logic memory_write_enable;
+    logic [BEAT_INDEX_W-1:0] memory_write_address;
+    logic [STORED_BEAT_W-1:0] memory_write_data;
+    logic memory_read_enable;
+    logic [BEAT_INDEX_W-1:0] memory_read_address;
+    logic [STORED_BEAT_W-1:0] memory_read_data;
+
+    qshell_correction_record_memory #(
+        .DEPTH(MAX_RECORD_BEATS),
+        .DATA_W(STORED_BEAT_W),
+        .ADDR_W(BEAT_INDEX_W)
+    ) inst_record_memory (
+        .clk(aclk),
+        .write_enable(memory_write_enable),
+        .write_address(memory_write_address),
+        .write_data(memory_write_data),
+        .read_enable(memory_read_enable),
+        .read_address(memory_read_address),
+        .read_data(memory_read_data)
+    );
+    logic [STORED_BEAT_W-1:0] captured_first_beat;
+    wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
     logic [BEAT_INDEX_W-1:0] capture_index;
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
@@ -135,11 +156,11 @@ module qshell_correction_router #(
     logic [63:0] service_latency_event_value;
 
     assign parser_data = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         beat_data[0] : s_tdata;
+                         captured_first_beat[511:0] : s_tdata;
     assign parser_keep = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         beat_keep[0] : s_tkeep;
+                         captured_first_beat[575:512] : s_tkeep;
     assign parser_last = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         beat_last[0] : s_tlast;
+                         captured_first_beat[576] : s_tlast;
 
     qshell_record_first_beat inst_first_beat_checker (
         .data(parser_data),
@@ -331,11 +352,46 @@ module qshell_correction_router #(
         s_tready = state != ST_LOOKUP && state != ST_VALIDATE &&
                    state != ST_OUTPUT && (!error_valid || error_ready);
         m_tvalid = state == ST_OUTPUT;
-        m_tdata = beat_data[output_index];
-        m_tkeep = beat_keep[output_index];
-        m_tlast = beat_last[output_index];
+        m_tdata = output_beat[511:0];
+        m_tkeep = output_beat[575:512];
+        m_tlast = output_beat[576];
         m_return_route_slot = return_latency_route;
         m_input_complete_cycle = correction_input_complete_cycle;
+    end
+
+    always_comb begin : record_memory_control
+        int valid_bytes;
+        memory_write_enable = 1'b0;
+        memory_write_address = '0;
+        memory_write_data = '0;
+        memory_read_enable = 1'b0;
+        memory_read_address = '0;
+        valid_bytes = low_valid_bytes(s_tkeep);
+
+        if (aresetn && !flush && s_tvalid && s_tready) begin
+            if (state == ST_IDLE && first_valid &&
+                first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
+                memory_write_enable = 1'b1;
+                memory_write_data = {s_tlast, s_tkeep, s_tdata};
+            end else if (state == ST_CAPTURE && valid_bytes > 0) begin
+                if ((remaining_payload <= 64 &&
+                     valid_bytes == remaining_payload && s_tlast) ||
+                    (remaining_payload > 64 && valid_bytes == 64 && !s_tlast)) begin
+                    memory_write_enable = 1'b1;
+                    memory_write_address = capture_index;
+                    memory_write_data = {s_tlast, s_tkeep, s_tdata};
+                end
+            end
+        end
+
+        if (aresetn && !flush && state == ST_PREFETCH) begin
+            memory_read_enable = 1'b1;
+            memory_read_address = output_index;
+        end else if (aresetn && !flush && m_tvalid && m_tready &&
+                     BEAT_COUNT_W'(output_index) + 1'b1 != record_beats) begin
+            memory_read_enable = 1'b1;
+            memory_read_address = output_index + 1'b1;
+        end
     end
 
     always_ff @(posedge aclk) begin
@@ -345,6 +401,7 @@ module qshell_correction_router #(
             record_beats <= '0;
             output_index <= '0;
             remaining_payload <= '0;
+            captured_first_beat <= '0;
             correction_input_complete_cycle <= '0;
             return_latency_route <= '0;
             error_valid <= 1'b0;
@@ -441,9 +498,7 @@ module qshell_correction_router #(
                                           first_payload_bytes,
                                           MAX_PAYLOAD_BYTES, s_tlast);
                         end else begin
-                            beat_data[0] <= s_tdata;
-                            beat_keep[0] <= s_tkeep;
-                            beat_last[0] <= s_tlast;
+                                captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
                             capture_index <= 1;
                             if (first_record_complete) begin
                                 record_beats <= 1;
@@ -459,42 +514,40 @@ module qshell_correction_router #(
                     ST_CAPTURE: begin
                         if (valid_bytes <= 0) begin
                             reject_record(QSHELL_ERROR_INVALID_KEEP,
-                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                          captured_first_beat[
+                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           valid_bytes, remaining_payload,
                                           s_tlast);
                         end else if (remaining_payload <= 64) begin
                             if (valid_bytes != remaining_payload) begin
                                 reject_record(QSHELL_ERROR_INVALID_LENGTH,
-                                              beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                              captured_first_beat[
+                                                  QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                               valid_bytes, remaining_payload,
                                               s_tlast);
                             end else if (!s_tlast) begin
                                 reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
-                                              beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                              captured_first_beat[
+                                                  QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                               0, 1, 1'b0);
                             end else begin
-                                beat_data[capture_index] <= s_tdata;
-                                beat_keep[capture_index] <= s_tkeep;
-                                beat_last[capture_index] <= 1'b1;
                                 record_beats <=
-                                    {{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}},
-                                     capture_index} + 1'b1;
+                                    BEAT_COUNT_W'(capture_index) + 1'b1;
                                 remaining_payload <= '0;
                                 correction_input_complete_cycle <= telemetry_cycle;
                                 state <= ST_LOOKUP;
                             end
                         end else if (valid_bytes != 64) begin
                             reject_record(QSHELL_ERROR_INVALID_KEEP,
-                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                          captured_first_beat[
+                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           valid_bytes, 64, s_tlast);
                         end else if (s_tlast) begin
                             reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
-                                          beat_data[0][QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                          captured_first_beat[
+                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
                                           1, 0, 1'b1);
                         end else begin
-                            beat_data[capture_index] <= s_tdata;
-                            beat_keep[capture_index] <= s_tkeep;
-                            beat_last[capture_index] <= 1'b0;
                             capture_index <= capture_index + 1'b1;
                             remaining_payload <= remaining_payload - 64;
                         end
@@ -538,12 +591,16 @@ module qshell_correction_router #(
                             telemetry_cycle - lookup_request_start_cycle;
                     end
                     output_index <= '0;
-                    state <= ST_OUTPUT;
+                    state <= ST_PREFETCH;
                 end
             end
 
+            if (state == ST_PREFETCH) begin
+                state <= ST_OUTPUT;
+            end
+
             if (m_tvalid && m_tready) begin
-                if ({{(BEAT_COUNT_W-BEAT_INDEX_W){1'b0}}, output_index} + 1'b1 ==
+                if (BEAT_COUNT_W'(output_index) + 1'b1 ==
                     record_beats) begin
                     output_index <= '0;
                     capture_index <= '0;
@@ -578,4 +635,26 @@ module qshell_correction_router #(
             assert (!s_tready);
     end
 `endif
+endmodule
+module qshell_correction_record_memory #(
+    parameter int DEPTH = 65,
+    parameter int DATA_W = 577,
+    parameter int ADDR_W = $clog2(DEPTH)
+) (
+    input  logic              clk,
+    input  logic              write_enable,
+    input  logic [ADDR_W-1:0] write_address,
+    input  logic [DATA_W-1:0] write_data,
+    input  logic              read_enable,
+    input  logic [ADDR_W-1:0] read_address,
+    output logic [DATA_W-1:0] read_data
+);
+    (* ram_style = "block" *) logic [DATA_W-1:0] memory [0:DEPTH-1];
+
+    always_ff @(posedge clk) begin
+        if (write_enable)
+            memory[write_address] <= write_data;
+        if (read_enable)
+            read_data <= memory[read_address];
+    end
 endmodule

@@ -293,7 +293,7 @@
                       connector = "QSFP1";
                       streamBits = 512;
                       links = 1;
-                      backpressure = "finite-rx-fifo";
+                      backpressure = "aurora-immediate-nfc";
                       timingBounded = false;
                       timingProvenance = "unmeasured";
                     }
@@ -1268,6 +1268,23 @@
               touch "$out"
             '';
 
+        residentRecordStorageStructureCheck =
+          pkgs.runCommand "qshell-resident-record-storage-structure-check" { }
+            ''
+              route=${./hw/src/shell/hdl/qshell_route_dispatcher.sv}
+              correction=${./hw/src/shell/hdl/qshell_correction_router.sv}
+              grep -q 'module qshell_route_record_memory' "$route"
+              grep -q 'module qshell_correction_record_memory' "$correction"
+              grep -q 'read_data <= memory\[read_address\]' "$route"
+              grep -q 'read_data <= memory\[read_address\]' "$correction"
+              grep -q 'state == ST_PREFETCH' "$route"
+              grep -q 'state == ST_PREFETCH' "$correction"
+              ! grep -q 'beat_memory\[' "$route"
+              ! grep -q 'logic \[511:0\] beat_data\[' "$correction"
+              ! grep -q 'm_tdata = beat_data\[' "$correction"
+              touch "$out"
+            '';
+
         pauliFrameStoreSystemVerilogCheck =
           pkgs.runCommand "qshell-pauli-frame-store-systemverilog-check"
             {
@@ -2032,10 +2049,13 @@
             contract-formatting = contractFormattingCheck;
             formatting = treefmtEval.config.build.check inputs.self;
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
+            coyote-aurora-width-adapter = coyoteSourceChecks.auroraWidthAdapterSimulation;
+            coyote-aurora-module-elaboration = coyoteSourceChecks.auroraModuleElaboration;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
             qshell-control-systemverilog = controlSystemVerilogCheck;
             qshell-correction-validator = correctionSystemVerilogCheck;
+            qshell-resident-record-storage = residentRecordStorageStructureCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
             qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
             qshell-module-timing-tcl = moduleTimingTclContractCheck;
@@ -2085,7 +2105,7 @@
                     backend = "aurora_qsfp1";
                     connector = "QSFP1";
                     streamBits = 512;
-                    backpressure = "finite-rx-fifo";
+                    backpressure = "aurora-immediate-nfc";
                     timingBounded = false;
                     timingProvenance = "unmeasured";
                   }

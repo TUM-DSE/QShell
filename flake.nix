@@ -1495,6 +1495,18 @@
               };
             }
             ''
+              control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
+              grep -F '(* max_fanout = 256 *) logic datapath_snapshot_capture' \
+                "$control_target" >/dev/null
+              grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
+                "$control_target" >/dev/null
+              grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
+              if grep -E "snapshot_(shell|ingress|correction|route|service|quiesce|threshold)[A-Za-z0-9_]* <= '0" \
+                "$control_target" >/dev/null; then
+                echo 'invalid snapshot payload regressed to wide reset fanout' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \

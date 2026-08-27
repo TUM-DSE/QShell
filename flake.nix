@@ -1289,7 +1289,10 @@
               route_dispatcher="$src/hw/src/shell/hdl/qshell_route_dispatcher.sv"
               grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
                 "$route_dispatcher" >/dev/null
-              grep -E 'output_beat[[:space:]]*<=[[:space:]]*beat_memory' \
+              grep -F 'module qshell_route_record_memory' "$route_dispatcher" >/dev/null
+              grep -F 'memory[write_address] <= write_data' "$route_dispatcher" >/dev/null
+              grep -F 'read_data <= memory[read_address]' "$route_dispatcher" >/dev/null
+              grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
               grep -F 'always_ff @(posedge aclk) begin : scan_correction_ownership' \
                 "$route_dispatcher" >/dev/null
@@ -1449,9 +1452,11 @@
               correction_router="$src/hw/src/shell/hdl/qshell_correction_router.sv"
               grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
                 "$correction_router" >/dev/null
-              grep -E 'beat_memory\[0:MAX_RECORD_BEATS-1\]' \
+              grep -F 'module qshell_correction_record_memory' \
                 "$correction_router" >/dev/null
-              grep -E 'output_beat[[:space:]]*<=[[:space:]]*beat_memory' \
+              grep -F 'memory[write_address] <= write_data' "$correction_router" >/dev/null
+              grep -F 'read_data <= memory[read_address]' "$correction_router" >/dev/null
+              grep -F 'always_comb begin : record_memory_control' \
                 "$correction_router" >/dev/null
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$correction_router" >/dev/null; then
@@ -2382,6 +2387,17 @@
             architecture-diagram = architectureDiagram;
           }
           // lib.optionalAttrs isX86_64 {
+            coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
+            coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
+            coyote-r5-storage-structure =
+              pkgs.runCommand "coyote-r5-storage-structure"
+                {
+                  nativeBuildInputs = [ pkgs.python3 ];
+                }
+                ''
+                  python3 ${coyoteRoot}/tests/coprocessor_ports/r5_packet_validity_structure_test.py
+                  touch "$out"
+                '';
             qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
             qshell-coprocessor-static-source-render = coprocessorStaticSourceRenderCheck;
             qshell-quick-timecheck-app-contract = quickTimecheckAppContractCheck;

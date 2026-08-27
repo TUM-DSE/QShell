@@ -1294,6 +1294,24 @@
               grep -F 'read_data <= memory[read_address]' "$route_dispatcher" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
+              memory_control="$(${pkgs.gawk}/bin/awk '
+                /always_comb begin : record_memory_control/ { capture = 1 }
+                /always_ff @\(posedge aclk\) begin : state_and_configuration/ { capture = 0 }
+                capture { print }
+              ' "$route_dispatcher")"
+              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
+              if printf '%s\n' "$memory_control" | \
+                grep -E 'semantic_error|active_service|telemetry_route|lookup_found'; then
+                echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
+                exit 1
+              fi
+              grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
+              if grep -F 'state == ST_VALIDATE ? captured_first_beat' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ingress state regressed into first-beat authorization data selection' >&2
+                exit 1
+              fi
               grep -F 'always_ff @(posedge aclk) begin : scan_correction_ownership' \
                 "$route_dispatcher" >/dev/null
               if grep -F 'always_comb begin : correction_ownership_lookup' \

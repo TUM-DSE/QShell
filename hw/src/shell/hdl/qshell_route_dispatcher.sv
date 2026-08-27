@@ -118,9 +118,9 @@ module qshell_route_dispatcher #(
     localparam int BEAT_COUNT_W = $clog2(MAX_RECORD_BEATS + 1);
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
-    typedef enum logic [2:0] {
-        ST_IDLE, ST_VALIDATE, ST_CAPTURE, ST_DISCARD, ST_ACCEPT, ST_PREFETCH,
-        ST_OUTPUT
+    typedef enum logic [3:0] {
+        ST_IDLE, ST_VALIDATE, ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE,
+        ST_DISCARD, ST_ACCEPT, ST_PREFETCH, ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -224,6 +224,19 @@ module qshell_route_dispatcher #(
     logic [STORED_BEAT_W-1:0] captured_first_beat;
     wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
     logic [511:0] routed_first_data;
+    logic [15:0] decision_error_code;
+    logic [31:0] decision_error_capability;
+    logic [31:0] decision_error_observed;
+    logic [31:0] decision_error_expected;
+    logic decision_lookup_found;
+    logic decision_record_complete;
+    logic [31:0] decision_remaining_payload;
+    logic [ROUTE_INDEX_W-1:0] decision_route_index;
+    logic [31:0] decision_service_slot;
+    logic [31:0] decision_service_generation;
+    logic decision_end_of_round;
+    logic [63:0] decision_accept_cycle;
+    logic [STORED_BEAT_W-1:0] decision_stored_beat;
     logic [BEAT_INDEX_W-1:0] capture_index;
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
@@ -276,10 +289,12 @@ module qshell_route_dispatcher #(
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_event_route;
     logic [63:0] dispatch_latency_event_value;
 
+    // Parse only the captured first beat. The ingress FSM must not become a
+    // data-select input to route authorization or the registered decision.
     qshell_record_first_beat inst_first_beat_checker (
-        .data(state == ST_VALIDATE ? captured_first_beat[511:0] : s_tdata),
-        .keep(state == ST_VALIDATE ? captured_first_beat[575:512] : s_tkeep),
-        .last(state == ST_VALIDATE ? captured_first_beat[576] : s_tlast),
+        .data(captured_first_beat[511:0]),
+        .keep(captured_first_beat[575:512]),
+        .last(captured_first_beat[576]),
         .valid(first_valid),
         .error_code(first_error_code),
         .record_complete(first_record_complete),
@@ -852,7 +867,8 @@ module qshell_route_dispatcher #(
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
-        s_tready = state != ST_VALIDATE && state != ST_ACCEPT &&
+        s_tready = state != ST_VALIDATE && state != ST_DECIDE &&
+                   state != ST_WRITE_FIRST && state != ST_ACCEPT &&
                    state != ST_PREFETCH && state != ST_OUTPUT &&
                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
                    !(route_config.valid && route_config.ready) &&
@@ -876,6 +892,9 @@ module qshell_route_dispatcher #(
         m_route_slot = 32'(captured_route_index);
     end
 
+    // A validated first beat reaches block RAM only through a registered write
+    // command. Semantic checks, telemetry, and service lookup terminate at the
+    // decision registers rather than feeding the RAM write-enable pin.
     always_comb begin : record_memory_control
         int valid_bytes;
         memory_write_enable = 1'b0;
@@ -885,26 +904,18 @@ module qshell_route_dispatcher #(
         memory_read_address = '0;
         valid_bytes = low_valid_bytes(s_tkeep);
 
-        if (aresetn && s_tvalid && s_tready) begin
-            if (state == ST_IDLE) begin
-                memory_write_enable = 1'b1;
-                memory_write_data = {s_tlast, s_tkeep, s_tdata};
-            end else if (state == ST_CAPTURE && valid_bytes > 0) begin
-                if ((remaining_payload <= 64 &&
-                     valid_bytes == remaining_payload && s_tlast) ||
-                    (remaining_payload > 64 && valid_bytes == 64 && !s_tlast)) begin
-                    memory_write_enable = 1'b1;
-                    memory_write_address = capture_index;
-                    memory_write_data = {s_tlast, s_tkeep, s_tdata};
-                end
-            end
-        end
-
-        if (aresetn && state == ST_VALIDATE && first_valid &&
-            first_payload_bytes <= MAX_PAYLOAD_BYTES && semantic_error_code == 0) begin
+        if (aresetn && state == ST_WRITE_FIRST) begin
             memory_write_enable = 1'b1;
-            memory_write_address = '0;
-            memory_write_data = {captured_first_beat[576:512], routed_first_data};
+            memory_write_data = decision_stored_beat;
+        end else if (aresetn && s_tvalid && s_tready &&
+                     state == ST_CAPTURE && valid_bytes > 0) begin
+            if ((remaining_payload <= 64 &&
+                 valid_bytes == remaining_payload && s_tlast) ||
+                (remaining_payload > 64 && valid_bytes == 64 && !s_tlast)) begin
+                memory_write_enable = 1'b1;
+                memory_write_address = capture_index;
+                memory_write_data = {s_tlast, s_tkeep, s_tdata};
+            end
         end
 
         if (aresetn && state == ST_PREFETCH) begin
@@ -1768,48 +1779,69 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_VALIDATE) begin
+                decision_error_code <= semantic_error_code;
+                decision_error_capability <= first_route_capability_id;
+                decision_error_observed <= semantic_observed;
+                decision_error_expected <= semantic_expected;
+                decision_lookup_found <= lookup_found;
+                decision_record_complete <= first_record_complete;
+                decision_remaining_payload <= first_remaining_payload;
+                decision_route_index <= lookup_index;
+                decision_service_slot <= active_service_slot;
+                decision_service_generation <= active_service_generation;
+                decision_end_of_round <=
+                    (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+                decision_accept_cycle <= telemetry_cycle;
+                decision_stored_beat <=
+                    {captured_first_beat[576:512], routed_first_data};
                 if (!first_valid) begin
-                    reject_record(first_error_code,
-                                  first_route_capability_id, 0, 0,
-                                  captured_first_beat[576]);
+                    decision_error_code <= first_error_code;
+                    decision_error_observed <= '0;
+                    decision_error_expected <= '0;
                 end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                    reject_record(QSHELL_ERROR_INVALID_LENGTH,
-                                  first_route_capability_id,
-                                  first_payload_bytes,
-                                  MAX_PAYLOAD_BYTES,
-                                  captured_first_beat[576]);
-                end else if (semantic_error_code != 0) begin
-                    if (semantic_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
-                        lookup_found &&
-                        !(&telemetry_route_overflow_attempts[lookup_index]))
-                        telemetry_route_overflow_attempts[lookup_index] <=
-                            telemetry_route_overflow_attempts[lookup_index] + 1'b1;
-                    reject_record(semantic_error_code,
-                                  first_route_capability_id,
-                                  semantic_observed,
-                                  semantic_expected,
-                                  captured_first_beat[576]);
+                    decision_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                    decision_error_observed <= first_payload_bytes;
+                    decision_error_expected <= MAX_PAYLOAD_BYTES;
+                end
+                state <= ST_DECIDE;
+            end
+
+            if (state == ST_DECIDE) begin
+                if (decision_error_code != 0) begin
+                    if (decision_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
+                        decision_lookup_found &&
+                        !(&telemetry_route_overflow_attempts[decision_route_index]))
+                        telemetry_route_overflow_attempts[decision_route_index] <=
+                            telemetry_route_overflow_attempts[decision_route_index] + 1'b1;
+                    reject_record(decision_error_code,
+                                  decision_error_capability,
+                                  decision_error_observed,
+                                  decision_error_expected,
+                                  decision_stored_beat[576]);
                 end else begin
-                    captured_route_index <= lookup_index;
-                    captured_service_slot <= active_service_slot;
-                    captured_service_generation <= active_service_generation;
-                    captured_end_of_round <=
-                        (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+                    captured_route_index <= decision_route_index;
+                    captured_service_slot <= decision_service_slot;
+                    captured_service_generation <= decision_service_generation;
+                    captured_end_of_round <= decision_end_of_round;
+                    captured_completion_cycle <= decision_accept_cycle;
                     capture_index <= 1;
-                    if (first_record_complete) begin
-                        record_beats <= 1;
-                        output_index <= '0;
-                        dispatch_latency_pending <= 1'b1;
-                        dispatch_latency_route <= lookup_index;
-                        dispatch_latency_start_cycle <= telemetry_cycle;
-                        captured_completion_cycle <= telemetry_cycle;
-                        // Commit route and ownership state from captured metadata
-                        // on a separate edge from semantic route validation.
-                        state <= ST_ACCEPT;
-                    end else begin
-                        remaining_payload <= first_remaining_payload;
-                        state <= ST_CAPTURE;
-                    end
+                    state <= ST_WRITE_FIRST;
+                end
+            end
+
+            if (state == ST_WRITE_FIRST) begin
+                if (decision_record_complete) begin
+                    record_beats <= 1;
+                    output_index <= '0;
+                    dispatch_latency_pending <= 1'b1;
+                    dispatch_latency_route <= decision_route_index;
+                    dispatch_latency_start_cycle <= decision_accept_cycle;
+                    // Commit route and ownership state only after the registered
+                    // first-beat write command has completed.
+                    state <= ST_ACCEPT;
+                end else begin
+                    remaining_payload <= decision_remaining_payload;
+                    state <= ST_CAPTURE;
                 end
             end
 

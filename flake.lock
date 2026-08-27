@@ -159,11 +159,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1787844496,
-        "narHash": "sha256-vAGrshui1k+ItCzVM9VJOrjfaXSMBCWPRGV0TYejjr8=",
+        "lastModified": 1787844945,
+        "narHash": "sha256-qzVOOl1ZAbP+SQ3VJMX6L/WJF4elItyrsbcuWa/sVYw=",
         "owner": "TUM-DSE",
         "repo": "doctor-cluster-xilinx",
-        "rev": "282d4de0ffb1891e2081cd2603b60c2cfa116f2b",
+        "rev": "ce34aac85ebed773484dc62d5fe1531ac45150d2",
         "type": "github"
       },
       "original": {

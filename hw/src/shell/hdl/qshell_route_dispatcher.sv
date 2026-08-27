@@ -109,6 +109,8 @@ module qshell_route_dispatcher #(
     localparam logic [15:0] RESULT_CONFLICT = 16'd6;
 
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int OWNER_INDEX_W = OWNERSHIP_SLOTS_PER_ROUTE <= 1 ?
+                                   1 : $clog2(OWNERSHIP_SLOTS_PER_ROUTE);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int BEAT_COUNT_W = $clog2(MAX_RECORD_BEATS + 1);
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
@@ -166,6 +168,31 @@ module qshell_route_dispatcher #(
     logic ownership_correction_closed[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_insert_slot[ROUTE_SLOTS];
     logic [31:0] ownership_epoch[ROUTE_SLOTS];
+
+    typedef enum logic [2:0] {
+        OWNERSHIP_LOOKUP_IDLE,
+        OWNERSHIP_LOOKUP_ROUTE,
+        OWNERSHIP_LOOKUP_OWNER,
+        OWNERSHIP_LOOKUP_CAPTURE,
+        OWNERSHIP_LOOKUP_RESPOND
+    } ownership_lookup_state_t;
+    ownership_lookup_state_t ownership_lookup_state;
+    logic [ROUTE_INDEX_W-1:0] ownership_lookup_route;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_owner;
+    logic [ROUTE_INDEX_W-1:0] ownership_lookup_matched_route;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_matched_owner;
+    logic ownership_lookup_route_found;
+    logic ownership_lookup_owner_found;
+    logic [31:0] ownership_lookup_context;
+    logic [31:0] ownership_lookup_producer_endpoint;
+    logic [31:0] ownership_lookup_destination_endpoint;
+    logic [31:0] ownership_lookup_correction_schema;
+    logic [31:0] ownership_lookup_route_version;
+    logic [31:0] ownership_lookup_service_generation;
+    logic [31:0] ownership_lookup_service_slot;
+    logic [63:0] ownership_lookup_request_start_cycle;
+    logic [31:0] ownership_lookup_expected_sequence;
+    logic ownership_lookup_correction_closed;
 
     localparam int STORED_BEAT_W = 1 + 64 + 512;
     (* ram_style = "block" *) logic [STORED_BEAT_W-1:0]
@@ -617,65 +644,178 @@ module qshell_route_dispatcher #(
         end
     end
 
-    always_comb begin : correction_ownership_lookup
-        correction_ownership.route_found = 1'b0;
-        correction_ownership.owner_found = 1'b0;
-        correction_ownership.route_slot = '0;
-        correction_ownership.owner_slot = '0;
-        correction_ownership.context_id = '0;
-        correction_ownership.producer_endpoint_id = '0;
-        correction_ownership.destination_endpoint_id = '0;
-        correction_ownership.correction_schema_id = '0;
-        correction_ownership.route_version = '0;
-        correction_ownership.service_generation = '0;
-        correction_ownership.service_slot = '0;
-        correction_ownership.request_start_cycle = '0;
-        correction_ownership.expected_sequence = '0;
-        correction_ownership.correction_closed = 1'b0;
+    // Correction ownership is searched over several cycles. A fully unrolled
+    // route-by-owner priority search makes every returned metadata bit depend
+    // on all ownership entries in one cycle. Scanning one route or owner per
+    // cycle bounds the comparison depth, then captures the wide metadata in a
+    // separate cycle.
+    always_comb begin : correction_ownership_response
+        correction_ownership.response_valid =
+            ownership_lookup_state == OWNERSHIP_LOOKUP_RESPOND;
+        correction_ownership.route_found = ownership_lookup_route_found;
+        correction_ownership.owner_found = ownership_lookup_owner_found;
+        correction_ownership.route_slot = 32'(ownership_lookup_matched_route);
+        correction_ownership.owner_slot = 32'(ownership_lookup_matched_owner);
+        correction_ownership.context_id = ownership_lookup_context;
+        correction_ownership.producer_endpoint_id =
+            ownership_lookup_producer_endpoint;
+        correction_ownership.destination_endpoint_id =
+            ownership_lookup_destination_endpoint;
+        correction_ownership.correction_schema_id =
+            ownership_lookup_correction_schema;
+        correction_ownership.route_version = ownership_lookup_route_version;
+        correction_ownership.service_generation =
+            ownership_lookup_service_generation;
+        correction_ownership.service_slot = ownership_lookup_service_slot;
+        correction_ownership.request_start_cycle =
+            ownership_lookup_request_start_cycle;
+        correction_ownership.expected_sequence =
+            ownership_lookup_expected_sequence;
+        correction_ownership.correction_closed =
+            ownership_lookup_correction_closed;
         correction_ownership.validation_active = 1'b0;
-
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             if (route_valid[route])
                 correction_ownership.validation_active = 1'b1;
-            if (correction_ownership.query_valid &&
-                !correction_ownership.route_found && route_valid[route] &&
-                route_capability[route] == correction_ownership.query_capability_id) begin
-                correction_ownership.route_found = 1'b1;
-                correction_ownership.route_slot = route;
-                for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++) begin
-                    if (!correction_ownership.owner_found &&
-                        ownership_valid[route][owner] &&
-                        ownership_epoch[route] <
-                            ownership_expiration_epoch[route][owner] &&
-                        ownership_capability[route][owner] ==
-                            correction_ownership.query_capability_id &&
-                        ownership_round[route][owner] ==
-                            correction_ownership.query_round_id) begin
-                        correction_ownership.owner_found = 1'b1;
-                        correction_ownership.owner_slot = owner;
-                        correction_ownership.context_id =
-                            ownership_context[route][owner];
-                        correction_ownership.producer_endpoint_id =
-                            ownership_producer_endpoint[route][owner];
-                        correction_ownership.destination_endpoint_id =
-                            ownership_destination_endpoint[route][owner];
-                        correction_ownership.correction_schema_id =
-                            ownership_correction_schema[route][owner];
-                        correction_ownership.route_version =
-                            ownership_route_version[route][owner];
-                        correction_ownership.service_generation =
-                            ownership_service_generation[route][owner];
-                        correction_ownership.service_slot =
-                            ownership_service_slot[route][owner];
-                        correction_ownership.request_start_cycle =
-                            ownership_request_start_cycle[route][owner];
-                        correction_ownership.expected_sequence =
-                            ownership_expected_sequence[route][owner];
-                        correction_ownership.correction_closed =
-                            ownership_correction_closed[route][owner];
+        end
+    end
+
+    always_ff @(posedge aclk) begin : scan_correction_ownership
+        if (!aresetn) begin
+            ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+            ownership_lookup_route <= '0;
+            ownership_lookup_owner <= '0;
+            ownership_lookup_matched_route <= '0;
+            ownership_lookup_matched_owner <= '0;
+            ownership_lookup_route_found <= 1'b0;
+            ownership_lookup_owner_found <= 1'b0;
+            ownership_lookup_context <= '0;
+            ownership_lookup_producer_endpoint <= '0;
+            ownership_lookup_destination_endpoint <= '0;
+            ownership_lookup_correction_schema <= '0;
+            ownership_lookup_route_version <= '0;
+            ownership_lookup_service_generation <= '0;
+            ownership_lookup_service_slot <= '0;
+            ownership_lookup_request_start_cycle <= '0;
+            ownership_lookup_expected_sequence <= '0;
+            ownership_lookup_correction_closed <= 1'b0;
+        end else begin
+            case (ownership_lookup_state)
+                OWNERSHIP_LOOKUP_IDLE: begin
+                    if (correction_ownership.query_valid) begin
+                        ownership_lookup_route <= '0;
+                        ownership_lookup_owner <= '0;
+                        ownership_lookup_matched_route <= '0;
+                        ownership_lookup_matched_owner <= '0;
+                        ownership_lookup_route_found <= 1'b0;
+                        ownership_lookup_owner_found <= 1'b0;
+                        ownership_lookup_context <= '0;
+                        ownership_lookup_producer_endpoint <= '0;
+                        ownership_lookup_destination_endpoint <= '0;
+                        ownership_lookup_correction_schema <= '0;
+                        ownership_lookup_route_version <= '0;
+                        ownership_lookup_service_generation <= '0;
+                        ownership_lookup_service_slot <= '0;
+                        ownership_lookup_request_start_cycle <= '0;
+                        ownership_lookup_expected_sequence <= '0;
+                        ownership_lookup_correction_closed <= 1'b0;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_ROUTE;
                     end
                 end
-            end
+
+                OWNERSHIP_LOOKUP_ROUTE: begin
+                    if (!correction_ownership.query_valid) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+                    end else if (route_valid[ownership_lookup_route] &&
+                                 route_capability[ownership_lookup_route] ==
+                                     correction_ownership.query_capability_id) begin
+                        ownership_lookup_route_found <= 1'b1;
+                        ownership_lookup_matched_route <= ownership_lookup_route;
+                        ownership_lookup_owner <= '0;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
+                    end else if (ownership_lookup_route ==
+                                 ROUTE_INDEX_W'(ROUTE_SLOTS - 1)) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                    end else begin
+                        ownership_lookup_route <= ownership_lookup_route + 1'b1;
+                    end
+                end
+
+                OWNERSHIP_LOOKUP_OWNER: begin
+                    if (!correction_ownership.query_valid) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+                    end else if (
+                        ownership_valid[ownership_lookup_matched_route]
+                                       [ownership_lookup_owner] &&
+                        ownership_epoch[ownership_lookup_matched_route] <
+                            ownership_expiration_epoch
+                                [ownership_lookup_matched_route]
+                                [ownership_lookup_owner] &&
+                        ownership_capability[ownership_lookup_matched_route]
+                                            [ownership_lookup_owner] ==
+                            correction_ownership.query_capability_id &&
+                        ownership_round[ownership_lookup_matched_route]
+                                       [ownership_lookup_owner] ==
+                            correction_ownership.query_round_id) begin
+                        ownership_lookup_matched_owner <= ownership_lookup_owner;
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_CAPTURE;
+                    end else if (ownership_lookup_owner ==
+                                 OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE - 1)) begin
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                    end else begin
+                        ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
+                    end
+                end
+
+                OWNERSHIP_LOOKUP_CAPTURE: begin
+                    ownership_lookup_owner_found <= 1'b1;
+                    ownership_lookup_context <=
+                        ownership_context[ownership_lookup_matched_route]
+                                         [ownership_lookup_matched_owner];
+                    ownership_lookup_producer_endpoint <=
+                        ownership_producer_endpoint
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_destination_endpoint <=
+                        ownership_destination_endpoint
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_correction_schema <=
+                        ownership_correction_schema
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_route_version <=
+                        ownership_route_version[ownership_lookup_matched_route]
+                                               [ownership_lookup_matched_owner];
+                    ownership_lookup_service_generation <=
+                        ownership_service_generation
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_service_slot <=
+                        ownership_service_slot[ownership_lookup_matched_route]
+                                              [ownership_lookup_matched_owner];
+                    ownership_lookup_request_start_cycle <=
+                        ownership_request_start_cycle
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_expected_sequence <=
+                        ownership_expected_sequence
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_correction_closed <=
+                        ownership_correction_closed
+                            [ownership_lookup_matched_route]
+                            [ownership_lookup_matched_owner];
+                    ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
+                end
+
+                OWNERSHIP_LOOKUP_RESPOND: begin
+                    if (!correction_ownership.query_valid)
+                        ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+                end
+
+                default: ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
+            endcase
         end
     end
 
@@ -689,8 +829,9 @@ module qshell_route_dispatcher #(
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
-        s_tready = ((state == ST_IDLE && decision_valid) ||
-                    state inside {ST_CAPTURE, ST_DISCARD}) &&
+        s_tready = ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                   (((state == ST_IDLE && decision_valid) ||
+                    state inside {ST_CAPTURE, ST_DISCARD})) &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
                      correction_ownership.accept_ready) &&
@@ -913,7 +1054,9 @@ module qshell_route_dispatcher #(
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 if (!automatic_fallback_condition[index])
                     route_automatic_trigger_seen[index] <= 1'b0;
-                if (state == ST_IDLE && !(s_tvalid && s_tready) &&
+                if (state == ST_IDLE &&
+                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                    !(s_tvalid && s_tready) &&
                     !(route_config.valid && route_config.ready) &&
                     automatic_fallback_condition[index] &&
                     !route_pending_valid[index] &&

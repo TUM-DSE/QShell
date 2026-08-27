@@ -57,6 +57,7 @@ module qshell_route_dispatcher_timing_top #(
     input  logic ownership_query_valid,
     input  logic [31:0] ownership_query_capability_id,
     input  logic [31:0] ownership_query_round_id,
+    output logic ownership_response_valid,
     output logic ownership_route_found,
     output logic ownership_owner_found,
     output logic [31:0] ownership_route_slot,
@@ -193,6 +194,7 @@ module qshell_route_dispatcher_timing_top #(
     assign correction_ownership.query_valid = ownership_query_valid;
     assign correction_ownership.query_capability_id = ownership_query_capability_id;
     assign correction_ownership.query_round_id = ownership_query_round_id;
+    assign ownership_response_valid = correction_ownership.response_valid;
     assign ownership_route_found = correction_ownership.route_found;
     assign ownership_owner_found = correction_ownership.owner_found;
     assign ownership_route_slot = correction_ownership.route_slot;

@@ -12,6 +12,7 @@ module qshell_correction_router_timing_top #(
     output logic ownership_query_valid,
     output logic [31:0] ownership_query_capability_id,
     output logic [31:0] ownership_query_round_id,
+    input  logic ownership_response_valid,
     input  logic ownership_route_found,
     input  logic ownership_owner_found,
     input  logic [31:0] ownership_route_slot,
@@ -80,6 +81,7 @@ module qshell_correction_router_timing_top #(
     assign ownership_query_valid = correction_ownership.query_valid;
     assign ownership_query_capability_id = correction_ownership.query_capability_id;
     assign ownership_query_round_id = correction_ownership.query_round_id;
+    assign correction_ownership.response_valid = ownership_response_valid;
     assign correction_ownership.route_found = ownership_route_found;
     assign correction_ownership.owner_found = ownership_owner_found;
     assign correction_ownership.route_slot = ownership_route_slot;

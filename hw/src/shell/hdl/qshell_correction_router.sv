@@ -398,7 +398,7 @@ module qshell_correction_router #(
                     telemetry_cycle - return_presented_input_cycle;
             end
 
-            if (state == ST_LOOKUP) begin
+            if (state == ST_LOOKUP && correction_ownership.response_valid) begin
                 lookup_route_found <= correction_ownership.route_found;
                 lookup_owner_found <= correction_ownership.owner_found;
                 lookup_route_slot <= correction_ownership.route_slot;

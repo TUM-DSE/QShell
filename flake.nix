@@ -2050,6 +2050,7 @@
             formatting = treefmtEval.config.build.check inputs.self;
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
             coyote-aurora-width-adapter = coyoteSourceChecks.auroraWidthAdapterSimulation;
+            coyote-aurora-registered-ready = coyoteSourceChecks.auroraRegisteredReadySimulation;
             coyote-aurora-module-elaboration = coyoteSourceChecks.auroraModuleElaboration;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
@@ -2126,6 +2127,7 @@
       "/share/xilinx"
       "/bin/touch=/run/current-system/sw/bin/touch"
       "/bin/lscpu=/run/current-system/sw/bin/lscpu"
+      "/usr/bin/lscpu=/run/current-system/sw/bin/lscpu"
     ];
   };
 }

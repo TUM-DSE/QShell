@@ -2363,6 +2363,7 @@
             decoder-contracts = decoderContractCheck;
             contract-formatting = contractFormattingCheck;
             formatting = treefmtEval.config.build.check inputs.self;
+            coyote-route-validation = coyoteSourceChecks.routeValidationContract;
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;

@@ -1428,6 +1428,19 @@
               };
             }
             ''
+              correction_router="$src/hw/src/shell/hdl/qshell_correction_router.sv"
+              grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
+                "$correction_router" >/dev/null
+              grep -E 'beat_memory\[0:MAX_RECORD_BEATS-1\]' \
+                "$correction_router" >/dev/null
+              grep -E 'output_beat[[:space:]]*<=[[:space:]]*beat_memory' \
+                "$correction_router" >/dev/null
+              if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
+                "$correction_router" >/dev/null; then
+                echo 'correction records regressed to unpacked register-array storage' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \

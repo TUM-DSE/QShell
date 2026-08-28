@@ -56,6 +56,8 @@ module qshell_pauli_frame_store #(
     localparam logic [2:0] RESULT_CONFLICT = 3'd5;
 
     localparam int SLOT_W = CONTEXT_SLOTS <= 1 ? 1 : $clog2(CONTEXT_SLOTS);
+    localparam int WORD_W = WORDS_PER_CONTEXT <= 1 ?
+                            1 : $clog2(WORDS_PER_CONTEXT);
 
     logic context_valid[CONTEXT_SLOTS];
     logic [31:0] context_id[CONTEXT_SLOTS];
@@ -88,6 +90,7 @@ module qshell_pauli_frame_store #(
     logic [SLOT_W-1:0] commit_slot;
     logic [WORDS_PER_CONTEXT*64-1:0] commit_word_x_masks;
     logic [WORDS_PER_CONTEXT*64-1:0] commit_word_z_masks;
+    logic [WORD_W-1:0] commit_word_index;
 
     function automatic logic [63:0] saturating_increment(
         input logic [63:0] value
@@ -196,6 +199,7 @@ module qshell_pauli_frame_store #(
             commit_slot <= '0;
             commit_word_x_masks <= '0;
             commit_word_z_masks <= '0;
+            commit_word_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -213,6 +217,7 @@ module qshell_pauli_frame_store #(
             update_response_valid <= 1'b0;
             update_phase <= UPDATE_IDLE;
             commit_acceptable <= 1'b0;
+            commit_word_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -346,17 +351,17 @@ module qshell_pauli_frame_store #(
                 commit_slot <= checked_update_slot;
                 commit_word_x_masks <= checked_word_x_masks;
                 commit_word_z_masks <= checked_word_z_masks;
+                commit_word_index <= '0;
                 update_phase <= UPDATE_COMMIT;
             end else if (update_phase == UPDATE_COMMIT) begin
-                update_response_valid <= 1'b1;
-                update_result <= commit_result;
-                update_physical_slot <= 16'(commit_slot);
                 if (commit_acceptable) begin
+                    // Apply one fixed-width word per cycle.  The registered
+                    // 256-bit mask bank no longer fans out into every frame
+                    // word's XOR/write-enable cone on the same edge.
                     for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
                         for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
                             if (SLOT_W'(slot) == commit_slot &&
-                                (commit_word_x_masks[word*64 +: 64] != 0 ||
-                                 commit_word_z_masks[word*64 +: 64] != 0)) begin
+                                WORD_W'(word) == commit_word_index) begin
                                 frame_x[slot][word] <= frame_x[slot][word] ^
                                     commit_word_x_masks[word*64 +: 64];
                                 frame_z[slot][word] <= frame_z[slot][word] ^
@@ -364,11 +369,25 @@ module qshell_pauli_frame_store #(
                             end
                         end
                     end
-                    committed_records <= saturating_increment(committed_records);
+                    if (commit_word_index == WORD_W'(WORDS_PER_CONTEXT-1)) begin
+                        update_response_valid <= 1'b1;
+                        update_result <= commit_result;
+                        update_physical_slot <= 16'(commit_slot);
+                        committed_records <=
+                            saturating_increment(committed_records);
+                        commit_word_index <= '0;
+                        update_phase <= UPDATE_IDLE;
+                    end else begin
+                        commit_word_index <= commit_word_index + 1'b1;
+                    end
                 end else begin
+                    update_response_valid <= 1'b1;
+                    update_result <= commit_result;
+                    update_physical_slot <= 16'(commit_slot);
                     rejected_records <= saturating_increment(rejected_records);
+                    commit_word_index <= '0;
+                    update_phase <= UPDATE_IDLE;
                 end
-                update_phase <= UPDATE_IDLE;
             end
         end
     end

@@ -1300,13 +1300,18 @@
                 capture { print }
               ' "$route_dispatcher")"
               printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
+              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_BEAT' >/dev/null
               if printf '%s\n' "$memory_control" | \
-                grep -E 'semantic_error|active_service|telemetry_route|lookup_found'; then
+                grep -E 's_t(valid|ready|keep|data|last)|semantic_error|active_service|telemetry_route|lookup_found'; then
                 echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
                 exit 1
               fi
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_CHECK_BEAT;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
+              grep -F 'config_phase <= CONFIG_LOOKUP;' "$route_dispatcher" >/dev/null
+              grep -F 'config_phase <= CONFIG_EXECUTE;' "$route_dispatcher" >/dev/null
               if grep -F 'state == ST_VALIDATE ? captured_first_beat' \
                 "$route_dispatcher" >/dev/null; then
                 echo 'ingress state regressed into first-beat authorization data selection' >&2
@@ -1500,6 +1505,11 @@
                 "$correction_router" >/dev/null
               grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
                 "$correction_router" >/dev/null
+              grep -F 'assign parser_data = captured_first_beat' \
+                "$correction_router" >/dev/null
+              grep -F 'state <= ST_CHECK_FIRST;' "$correction_router" >/dev/null
+              grep -F 'state <= ST_CHECK_BEAT;' "$correction_router" >/dev/null
+              grep -F 'state <= ST_REJECT;' "$correction_router" >/dev/null
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$correction_router" >/dev/null; then
                 echo 'correction records regressed to unpacked register-array storage' >&2
@@ -1557,6 +1567,10 @@
                 "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
+              grep -F 'commit_word_index <= commit_word_index + 1' \
+                "$frame_store" >/dev/null
+              grep -F "WORD_W'(word) == commit_word_index" \
+                "$frame_store" >/dev/null
               grep -F 'frame_x[slot][word] <= frame_x[slot][word] ^' \
                 "$frame_store" >/dev/null
               if grep -F 'frame_x[checked_update_slot]' "$frame_store" >/dev/null ||
@@ -1723,7 +1737,7 @@
             }
             ''
               control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
-              grep -F '(* max_fanout = 256 *) logic datapath_snapshot_capture' \
+              grep -F '(* keep = "true", max_fanout = 128 *) logic datapath_snapshot_capture' \
                 "$control_target" >/dev/null
               grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
                 "$control_target" >/dev/null

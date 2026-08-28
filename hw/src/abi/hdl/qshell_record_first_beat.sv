@@ -25,28 +25,6 @@ module qshell_record_first_beat (
 );
     `include "qshell_abi_generated.svh"
 
-    function automatic int low_valid_bytes(input logic [63:0] keep_value);
-        int count;
-        logic found_zero;
-        begin
-            count = 0;
-            found_zero = 1'b0;
-            low_valid_bytes = 0;
-            for (int lane = 0; lane < 64; lane++) begin
-                if (keep_value[lane]) begin
-                    if (found_zero)
-                        low_valid_bytes = -1;
-                    else
-                        count++;
-                end else begin
-                    found_zero = 1'b1;
-                end
-            end
-            if (low_valid_bytes != -1)
-                low_valid_bytes = count;
-        end
-    endfunction
-
     function automatic logic class_valid(input logic [7:0] class_value);
         class_valid =
             class_value == QSHELL_CLASS_SYNDROME ||
@@ -73,8 +51,8 @@ module qshell_record_first_beat (
     endfunction
 
     always_comb begin : check_first_beat
-        int valid_bytes;
-        int first_payload_bytes;
+        logic keep_is_contiguous;
+        logic [15:0] expected_payload_keep;
 
         payload_bytes = data[QSHELL_PAYLOAD_BYTES_LSB +: 32];
         record_class = data[QSHELL_RECORD_CLASS_LSB +: 8];
@@ -92,10 +70,14 @@ module qshell_record_first_beat (
         error_code = '0;
         record_complete = 1'b0;
         remaining_payload = '0;
-        valid_bytes = low_valid_bytes(keep);
-        first_payload_bytes = valid_bytes - QSHELL_HEADER_BYTES;
+        // A canonical keep is a low-order run of ones.  Checking the run with
+        // one increment avoids synthesizing the old 64-lane serial byte-count
+        // loop into every first-beat decision cone.
+        keep_is_contiguous = (keep & (keep + 1'b1)) == 0;
+        expected_payload_keep = payload_bytes <= 16 ?
+            16'hffff >> (5'd16 - payload_bytes[4:0]) : 16'hffff;
 
-        if (valid_bytes < 0 || valid_bytes < QSHELL_HEADER_BYTES) begin
+        if (!keep_is_contiguous || !(&keep[QSHELL_HEADER_BYTES-1:0])) begin
             error_code = QSHELL_ERROR_INVALID_KEEP;
         end else if (data[QSHELL_MAGIC_LSB +: 32] != QSHELL_MAGIC) begin
             error_code = QSHELL_ERROR_MALFORMED_RECORD;
@@ -111,7 +93,7 @@ module qshell_record_first_beat (
         end else if (!flags_valid(record_class, flags)) begin
             error_code = QSHELL_ERROR_INVALID_FLAGS;
         end else if (payload_bytes <= 16) begin
-            if (first_payload_bytes != payload_bytes)
+            if (keep[63:QSHELL_HEADER_BYTES] != expected_payload_keep)
                 error_code = QSHELL_ERROR_INVALID_LENGTH;
             else if (!last)
                 error_code = QSHELL_ERROR_UNEXPECTED_LAST;
@@ -119,7 +101,7 @@ module qshell_record_first_beat (
                 valid = 1'b1;
                 record_complete = 1'b1;
             end
-        end else if (valid_bytes != 64) begin
+        end else if (!(&keep)) begin
             error_code = QSHELL_ERROR_INVALID_KEEP;
         end else if (last) begin
             error_code = QSHELL_ERROR_UNEXPECTED_LAST;

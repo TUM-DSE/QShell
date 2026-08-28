@@ -68,12 +68,16 @@ module qshell_correction_router #(
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         ST_IDLE,
+        ST_CHECK_FIRST,
         ST_CAPTURE,
+        ST_CHECK_BEAT,
+        ST_REJECT,
         ST_DISCARD,
         ST_LOOKUP,
         ST_VALIDATE,
+        ST_DECIDE,
         ST_PREFETCH,
         ST_OUTPUT
     } state_t;
@@ -108,6 +112,13 @@ module qshell_correction_router #(
         .read_data(memory_read_data)
     );
     logic [STORED_BEAT_W-1:0] captured_first_beat;
+    logic [STORED_BEAT_W-1:0] captured_stream_beat;
+    logic [63:0] captured_stream_cycle;
+    logic [15:0] pending_rejection_code;
+    logic [31:0] pending_rejection_capability;
+    logic [31:0] pending_rejection_observed;
+    logic [31:0] pending_rejection_expected;
+    logic pending_rejection_ended;
     wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
     logic [BEAT_INDEX_W-1:0] capture_index;
     logic [BEAT_COUNT_W-1:0] record_beats;
@@ -135,9 +146,27 @@ module qshell_correction_router #(
     logic [31:0] first_route_version;
     logic [31:0] first_record_sequence;
 
-    logic [15:0] semantic_error_code;
-    logic [31:0] semantic_observed;
-    logic [31:0] semantic_expected;
+    logic [15:0] identity_error_code;
+    logic [31:0] identity_error_observed;
+    logic [31:0] identity_error_expected;
+    logic [15:0] producer_error_code;
+    logic [31:0] producer_error_observed;
+    logic [31:0] producer_error_expected;
+    logic [15:0] delivery_error_code;
+    logic [31:0] delivery_error_observed;
+    logic [31:0] delivery_error_expected;
+    logic [15:0] checked_identity_error_code;
+    logic [31:0] checked_identity_error_observed;
+    logic [31:0] checked_identity_error_expected;
+    logic [15:0] checked_producer_error_code;
+    logic [31:0] checked_producer_error_observed;
+    logic [31:0] checked_producer_error_expected;
+    logic [15:0] checked_delivery_error_code;
+    logic [31:0] checked_delivery_error_observed;
+    logic [31:0] checked_delivery_error_expected;
+    logic [15:0] decision_error_code;
+    logic [31:0] decision_error_observed;
+    logic [31:0] decision_error_expected;
 
     logic lookup_route_found;
     logic lookup_owner_found;
@@ -163,12 +192,12 @@ module qshell_correction_router #(
     logic [SERVICE_INDEX_W-1:0] service_latency_event_slot;
     logic [63:0] service_latency_event_value;
 
-    assign parser_data = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         captured_first_beat[511:0] : s_tdata;
-    assign parser_keep = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         captured_first_beat[575:512] : s_tkeep;
-    assign parser_last = (state == ST_LOOKUP || state == ST_VALIDATE) ?
-                         captured_first_beat[576] : s_tlast;
+    // Parsing is intentionally confined to the registered first beat.  No
+    // host-stream data or keep bit can reach ownership, telemetry, or counter
+    // state in the cycle in which it is accepted.
+    assign parser_data = captured_first_beat[511:0];
+    assign parser_keep = captured_first_beat[575:512];
+    assign parser_last = captured_first_beat[576];
 
     qshell_record_first_beat inst_first_beat_checker (
         .data(parser_data),
@@ -245,28 +274,13 @@ module qshell_correction_router #(
     );
 
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
-        int count;
-        logic found_zero;
         begin
-            count = 0;
-            found_zero = 1'b0;
-            low_valid_bytes = 0;
-            for (int lane = 0; lane < 64; lane++) begin
-                if (keep_value[lane]) begin
-                    if (found_zero)
-                        low_valid_bytes = -1;
-                    else
-                        count++;
-                end else begin
-                    found_zero = 1'b1;
-                end
-            end
-            if (low_valid_bytes != -1)
-                low_valid_bytes = count;
+            low_valid_bytes = (keep_value & (keep_value + 1'b1)) == 0 ?
+                              $countones(keep_value) : -1;
         end
     endfunction
 
-    task automatic reject_record(
+    task automatic queue_rejection(
         input logic [15:0] code,
         input logic [31:0] capability,
         input logic [31:0] observed,
@@ -274,17 +288,12 @@ module qshell_correction_router #(
         input logic ended
     );
         begin
-            error_valid <= 1'b1;
-            error_code <= code;
-            error_capability_id <= capability;
-            error_observed <= {32'd0, observed};
-            error_expected <= {32'd0, expected};
-            corrections_rejected <= saturating_increment(corrections_rejected);
-            rejection_event_valid <= int'(code) < ERROR_CODE_COUNT;
-            rejection_event_code <= code;
-            capture_index <= '0;
-            remaining_payload <= '0;
-            state <= ended ? ST_IDLE : ST_DISCARD;
+            pending_rejection_code <= code;
+            pending_rejection_capability <= capability;
+            pending_rejection_observed <= observed;
+            pending_rejection_expected <= expected;
+            pending_rejection_ended <= ended;
+            state <= ST_REJECT;
         end
     endtask
 
@@ -295,60 +304,86 @@ module qshell_correction_router #(
         correction_ownership.validator_idle = state == ST_IDLE &&
                                               !s_tvalid && !error_valid;
 
-        semantic_error_code = '0;
-        semantic_observed = '0;
-        semantic_expected = '0;
+        identity_error_code = '0;
+        identity_error_observed = '0;
+        identity_error_expected = '0;
         if (first_record_class != QSHELL_CLASS_CORRECTION) begin
-            semantic_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
-            semantic_observed = {24'd0, first_record_class};
-            semantic_expected = {24'd0, QSHELL_CLASS_CORRECTION};
+            identity_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
+            identity_error_observed = {24'd0, first_record_class};
+            identity_error_expected = {24'd0, QSHELL_CLASS_CORRECTION};
         end else if (!lookup_route_found) begin
-            semantic_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
-            semantic_observed = first_route_capability_id;
+            identity_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
+            identity_error_observed = first_route_capability_id;
         end else if (!lookup_owner_found) begin
-            semantic_error_code = QSHELL_ERROR_STALE_CORRECTION;
-            semantic_observed = first_round_id;
-            semantic_expected = first_route_version;
+            identity_error_code = QSHELL_ERROR_STALE_CORRECTION;
+            identity_error_observed = first_round_id;
+            identity_error_expected = first_route_version;
         end else if (first_route_version != lookup_route_version) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_VERSION_MISMATCH;
-            semantic_observed = first_route_version;
-            semantic_expected = lookup_route_version;
+            identity_error_code = QSHELL_ERROR_CORRECTION_VERSION_MISMATCH;
+            identity_error_observed = first_route_version;
+            identity_error_expected = lookup_route_version;
         end else if (lookup_correction_closed) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_DUPLICATE;
-            semantic_observed = first_record_sequence;
-            semantic_expected = lookup_expected_sequence;
-        end else if (first_context_id != lookup_context_id) begin
-            semantic_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
-            semantic_observed = first_context_id;
-            semantic_expected = lookup_context_id;
-        end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
-            semantic_observed = first_source_endpoint_id;
-            semantic_expected = physical_producer_endpoint_id;
-        end else if (first_source_endpoint_id != lookup_producer_endpoint_id) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
-            semantic_observed = first_source_endpoint_id;
-            semantic_expected = lookup_producer_endpoint_id;
-        end else if (lookup_service_generation != service_generation) begin
-            semantic_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            semantic_observed = service_generation;
-            semantic_expected = lookup_service_generation;
-        end else if (first_destination_endpoint_id != lookup_destination_endpoint_id) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
-            semantic_observed = first_destination_endpoint_id;
-            semantic_expected = lookup_destination_endpoint_id;
-        end else if (first_schema_id != lookup_correction_schema_id) begin
-            semantic_error_code = QSHELL_ERROR_CORRECTION_SCHEMA_MISMATCH;
-            semantic_observed = first_schema_id;
-            semantic_expected = lookup_correction_schema_id;
-        end else if (first_record_sequence != lookup_expected_sequence) begin
-            semantic_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
-            semantic_observed = first_record_sequence;
-            semantic_expected = lookup_expected_sequence;
+            identity_error_code = QSHELL_ERROR_CORRECTION_DUPLICATE;
+            identity_error_observed = first_record_sequence;
+            identity_error_expected = lookup_expected_sequence;
         end
 
-        correction_ownership.accept_valid = state == ST_VALIDATE &&
-                                            semantic_error_code == 0 &&
+        producer_error_code = '0;
+        producer_error_observed = '0;
+        producer_error_expected = '0;
+        if (first_context_id != lookup_context_id) begin
+            producer_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
+            producer_error_observed = first_context_id;
+            producer_error_expected = lookup_context_id;
+        end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
+            producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
+            producer_error_observed = first_source_endpoint_id;
+            producer_error_expected = physical_producer_endpoint_id;
+        end else if (first_source_endpoint_id != lookup_producer_endpoint_id) begin
+            producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
+            producer_error_observed = first_source_endpoint_id;
+            producer_error_expected = lookup_producer_endpoint_id;
+        end else if (lookup_service_generation != service_generation) begin
+            producer_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
+            producer_error_observed = service_generation;
+            producer_error_expected = lookup_service_generation;
+        end
+
+        delivery_error_code = '0;
+        delivery_error_observed = '0;
+        delivery_error_expected = '0;
+        if (first_destination_endpoint_id != lookup_destination_endpoint_id) begin
+            delivery_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
+            delivery_error_observed = first_destination_endpoint_id;
+            delivery_error_expected = lookup_destination_endpoint_id;
+        end else if (first_schema_id != lookup_correction_schema_id) begin
+            delivery_error_code = QSHELL_ERROR_CORRECTION_SCHEMA_MISMATCH;
+            delivery_error_observed = first_schema_id;
+            delivery_error_expected = lookup_correction_schema_id;
+        end else if (first_record_sequence != lookup_expected_sequence) begin
+            delivery_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
+            delivery_error_observed = first_record_sequence;
+            delivery_error_expected = lookup_expected_sequence;
+        end
+
+        decision_error_code = checked_identity_error_code != 0 ?
+                              checked_identity_error_code :
+                              checked_producer_error_code != 0 ?
+                              checked_producer_error_code :
+                              checked_delivery_error_code;
+        decision_error_observed = checked_identity_error_code != 0 ?
+                                  checked_identity_error_observed :
+                                  checked_producer_error_code != 0 ?
+                                  checked_producer_error_observed :
+                                  checked_delivery_error_observed;
+        decision_error_expected = checked_identity_error_code != 0 ?
+                                  checked_identity_error_expected :
+                                  checked_producer_error_code != 0 ?
+                                  checked_producer_error_expected :
+                                  checked_delivery_error_expected;
+
+        correction_ownership.accept_valid = state == ST_DECIDE &&
+                                            decision_error_code == 0 &&
                                             !error_valid;
         correction_ownership.accept_route_slot = lookup_route_slot;
         correction_ownership.accept_owner_slot = lookup_owner_slot;
@@ -357,8 +392,8 @@ module qshell_correction_router #(
     end
 
     always_comb begin
-        s_tready = state != ST_LOOKUP && state != ST_VALIDATE &&
-                   state != ST_OUTPUT && (!error_valid || error_ready);
+        s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
+                    state == ST_DISCARD) && (!error_valid || error_ready);
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];
@@ -372,23 +407,23 @@ module qshell_correction_router #(
     // on upstream ready, keep decoding, parser results, or ownership state.
     always_comb begin : incoming_record_write
         int valid_bytes;
+        valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
         incoming_memory_write_valid = 1'b0;
         incoming_memory_write_address = '0;
-        incoming_memory_write_data = {s_tlast, s_tkeep, s_tdata};
-        valid_bytes = low_valid_bytes(s_tkeep);
+        incoming_memory_write_data = captured_first_beat;
 
-        if (s_tvalid && s_tready) begin
-            if (state == ST_IDLE && first_valid &&
-                first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
-                incoming_memory_write_valid = 1'b1;
-            end else if (state == ST_CAPTURE && valid_bytes > 0 &&
-                         ((remaining_payload <= 64 &&
-                           valid_bytes == remaining_payload && s_tlast) ||
-                          (remaining_payload > 64 && valid_bytes == 64 &&
-                           !s_tlast))) begin
-                incoming_memory_write_valid = 1'b1;
-                incoming_memory_write_address = capture_index;
-            end
+        if (state == ST_CHECK_FIRST && first_valid &&
+            first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
+            incoming_memory_write_valid = 1'b1;
+        end else if (state == ST_CHECK_BEAT && valid_bytes > 0 &&
+                     ((remaining_payload <= 64 &&
+                       valid_bytes == remaining_payload &&
+                       captured_stream_beat[576]) ||
+                      (remaining_payload > 64 && valid_bytes == 64 &&
+                       !captured_stream_beat[576]))) begin
+            incoming_memory_write_valid = 1'b1;
+            incoming_memory_write_address = capture_index;
+            incoming_memory_write_data = captured_stream_beat;
         end
     end
 
@@ -431,6 +466,13 @@ module qshell_correction_router #(
             output_index <= '0;
             remaining_payload <= '0;
             captured_first_beat <= '0;
+            captured_stream_beat <= '0;
+            captured_stream_cycle <= '0;
+            pending_rejection_code <= '0;
+            pending_rejection_capability <= '0;
+            pending_rejection_observed <= '0;
+            pending_rejection_expected <= '0;
+            pending_rejection_ended <= 1'b0;
             correction_input_complete_cycle <= '0;
             return_latency_route <= '0;
             error_valid <= 1'b0;
@@ -454,6 +496,15 @@ module qshell_correction_router #(
             lookup_request_start_cycle <= '0;
             lookup_expected_sequence <= '0;
             lookup_correction_closed <= 1'b0;
+            checked_identity_error_code <= '0;
+            checked_identity_error_observed <= '0;
+            checked_identity_error_expected <= '0;
+            checked_producer_error_code <= '0;
+            checked_producer_error_observed <= '0;
+            checked_producer_error_expected <= '0;
+            checked_delivery_error_code <= '0;
+            checked_delivery_error_observed <= '0;
+            checked_delivery_error_expected <= '0;
             rejection_event_valid <= 1'b0;
             rejection_event_code <= '0;
             route_latency_event_valid <= 1'b0;
@@ -513,90 +564,128 @@ module qshell_correction_router #(
                 error_valid <= 1'b0;
 
             if (s_tvalid && s_tready) begin : consume_stream
-                int valid_bytes;
-                valid_bytes = low_valid_bytes(s_tkeep);
                 case (state)
                     ST_IDLE: begin
-                        if (!first_valid) begin
-                            reject_record(first_error_code,
-                                          first_route_capability_id, 0, 0,
-                                          s_tlast);
-                        end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                            reject_record(QSHELL_ERROR_INVALID_LENGTH,
-                                          first_route_capability_id,
-                                          first_payload_bytes,
-                                          MAX_PAYLOAD_BYTES, s_tlast);
-                        end else begin
-                                captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
-                            capture_index <= 1;
-                            if (first_record_complete) begin
-                                record_beats <= 1;
-                                correction_input_complete_cycle <= telemetry_cycle;
-                                state <= ST_LOOKUP;
-                            end else begin
-                                remaining_payload <= first_remaining_payload;
-                                state <= ST_CAPTURE;
-                            end
-                        end
+                        captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
+                        captured_stream_cycle <= telemetry_cycle;
+                        state <= ST_CHECK_FIRST;
                     end
-
                     ST_CAPTURE: begin
-                        if (valid_bytes <= 0) begin
-                            reject_record(QSHELL_ERROR_INVALID_KEEP,
-                                          captured_first_beat[
-                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                          valid_bytes, remaining_payload,
-                                          s_tlast);
-                        end else if (remaining_payload <= 64) begin
-                            if (valid_bytes != remaining_payload) begin
-                                reject_record(QSHELL_ERROR_INVALID_LENGTH,
-                                              captured_first_beat[
-                                                  QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                              valid_bytes, remaining_payload,
-                                              s_tlast);
-                            end else if (!s_tlast) begin
-                                reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
-                                              captured_first_beat[
-                                                  QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                              0, 1, 1'b0);
-                            end else begin
-                                record_beats <=
-                                    BEAT_COUNT_W'(capture_index) + 1'b1;
-                                remaining_payload <= '0;
-                                correction_input_complete_cycle <= telemetry_cycle;
-                                state <= ST_LOOKUP;
-                            end
-                        end else if (valid_bytes != 64) begin
-                            reject_record(QSHELL_ERROR_INVALID_KEEP,
-                                          captured_first_beat[
-                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                          valid_bytes, 64, s_tlast);
-                        end else if (s_tlast) begin
-                            reject_record(QSHELL_ERROR_UNEXPECTED_LAST,
-                                          captured_first_beat[
-                                              QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                          1, 0, 1'b1);
-                        end else begin
-                            capture_index <= capture_index + 1'b1;
-                            remaining_payload <= remaining_payload - 64;
-                        end
+                        captured_stream_beat <= {s_tlast, s_tkeep, s_tdata};
+                        captured_stream_cycle <= telemetry_cycle;
+                        state <= ST_CHECK_BEAT;
                     end
-
                     ST_DISCARD: begin
                         if (s_tlast)
                             state <= ST_IDLE;
                     end
-
                     default: begin end
                 endcase
             end
 
+            if (state == ST_CHECK_FIRST) begin
+                if (!first_valid) begin
+                    queue_rejection(first_error_code,
+                                    first_route_capability_id, 0, 0,
+                                    captured_first_beat[576]);
+                end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
+                    queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
+                                    first_route_capability_id,
+                                    first_payload_bytes,
+                                    MAX_PAYLOAD_BYTES,
+                                    captured_first_beat[576]);
+                end else begin
+                    capture_index <= 1;
+                    if (first_record_complete) begin
+                        record_beats <= 1;
+                        correction_input_complete_cycle <= captured_stream_cycle;
+                        state <= ST_LOOKUP;
+                    end else begin
+                        remaining_payload <= first_remaining_payload;
+                        state <= ST_CAPTURE;
+                    end
+                end
+            end
+
+            if (state == ST_CHECK_BEAT) begin : check_captured_beat
+                int valid_bytes;
+                valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
+                if (valid_bytes <= 0) begin
+                    queue_rejection(QSHELL_ERROR_INVALID_KEEP,
+                                    captured_first_beat[
+                                        QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                    valid_bytes, remaining_payload,
+                                    captured_stream_beat[576]);
+                end else if (remaining_payload <= 64) begin
+                    if (valid_bytes != remaining_payload) begin
+                        queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
+                                        captured_first_beat[
+                                            QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                        valid_bytes, remaining_payload,
+                                        captured_stream_beat[576]);
+                    end else if (!captured_stream_beat[576]) begin
+                        queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
+                                        captured_first_beat[
+                                            QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                        0, 1, 1'b0);
+                    end else begin
+                        record_beats <= BEAT_COUNT_W'(capture_index) + 1'b1;
+                        remaining_payload <= '0;
+                        correction_input_complete_cycle <= captured_stream_cycle;
+                        state <= ST_LOOKUP;
+                    end
+                end else if (valid_bytes != 64) begin
+                    queue_rejection(QSHELL_ERROR_INVALID_KEEP,
+                                    captured_first_beat[
+                                        QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                    valid_bytes, 64,
+                                    captured_stream_beat[576]);
+                end else if (captured_stream_beat[576]) begin
+                    queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
+                                    captured_first_beat[
+                                        QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                                    1, 0, 1'b1);
+                end else begin
+                    capture_index <= capture_index + 1'b1;
+                    remaining_payload <= remaining_payload - 64;
+                    state <= ST_CAPTURE;
+                end
+            end
+
+            if (state == ST_REJECT) begin
+                error_valid <= 1'b1;
+                error_code <= pending_rejection_code;
+                error_capability_id <= pending_rejection_capability;
+                error_observed <= {32'd0, pending_rejection_observed};
+                error_expected <= {32'd0, pending_rejection_expected};
+                corrections_rejected <= saturating_increment(corrections_rejected);
+                rejection_event_valid <=
+                    int'(pending_rejection_code) < ERROR_CODE_COUNT;
+                rejection_event_code <= pending_rejection_code;
+                capture_index <= '0;
+                remaining_payload <= '0;
+                state <= pending_rejection_ended ? ST_IDLE : ST_DISCARD;
+            end
+
             if (state == ST_VALIDATE) begin
-                if (semantic_error_code != 0) begin
-                    reject_record(semantic_error_code,
-                                  first_route_capability_id,
-                                  semantic_observed,
-                                  semantic_expected, 1'b1);
+                checked_identity_error_code <= identity_error_code;
+                checked_identity_error_observed <= identity_error_observed;
+                checked_identity_error_expected <= identity_error_expected;
+                checked_producer_error_code <= producer_error_code;
+                checked_producer_error_observed <= producer_error_observed;
+                checked_producer_error_expected <= producer_error_expected;
+                checked_delivery_error_code <= delivery_error_code;
+                checked_delivery_error_observed <= delivery_error_observed;
+                checked_delivery_error_expected <= delivery_error_expected;
+                state <= ST_DECIDE;
+            end
+
+            if (state == ST_DECIDE) begin
+                if (decision_error_code != 0) begin
+                    queue_rejection(decision_error_code,
+                                    first_route_capability_id,
+                                    decision_error_observed,
+                                    decision_error_expected, 1'b1);
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);

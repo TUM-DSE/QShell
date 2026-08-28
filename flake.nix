@@ -1097,6 +1097,68 @@
               };
             }
             ''
+              route_dispatcher="$src/hw/src/shell/hdl/qshell_route_dispatcher.sv"
+              grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'module qshell_route_record_memory' "$route_dispatcher" >/dev/null
+              grep -F 'memory[write_address] <= write_data' "$route_dispatcher" >/dev/null
+              grep -F 'read_data <= memory[read_address]' "$route_dispatcher" >/dev/null
+              grep -F 'always_comb begin : record_memory_control' \
+                "$route_dispatcher" >/dev/null
+              memory_control="$(${pkgs.gawk}/bin/awk '
+                /always_comb begin : record_memory_control/ { capture = 1 }
+                /always_ff @\(posedge aclk\) begin : state_and_configuration/ { capture = 0 }
+                capture { print }
+              ' "$route_dispatcher")"
+              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
+              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_BEAT' >/dev/null
+              if printf '%s\n' "$memory_control" | \
+                grep -E 's_t(valid|ready|keep|data|last)|semantic_error|active_service|telemetry_route|lookup_found'; then
+                echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
+                exit 1
+              fi
+              grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_CHECK_BEAT;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
+              grep -F 'config_phase <= CONFIG_LOOKUP;' "$route_dispatcher" >/dev/null
+              grep -F 'config_phase <= CONFIG_EXECUTE;' "$route_dispatcher" >/dev/null
+              if grep -F 'state == ST_VALIDATE ? captured_first_beat' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ingress state regressed into first-beat authorization data selection' >&2
+                exit 1
+              fi
+              grep -F 'always_ff @(posedge aclk) begin : scan_correction_ownership' \
+                "$route_dispatcher" >/dev/null
+              if grep -F 'always_comb begin : correction_ownership_lookup' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'correction ownership regressed to one-cycle parallel lookup' >&2
+                exit 1
+              fi
+              if grep -F 'ownership_age' "$route_dispatcher" >/dev/null; then
+                echo 'ownership retention regressed to parallel age updates' >&2
+                exit 1
+              fi
+              grep -F 'ownership_expiration_epoch[index][insert_slot]' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'if (state == ST_COMMIT)' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
+              grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
+              if grep -F 'retain_round_ownership(lookup_index' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ownership commit regressed into semantic validation cone' >&2
+                exit 1
+              fi
+              if grep -F "ownership_expected_sequence[index][owner] <= '0" \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ownership sequence payload regressed to parallel reset' >&2
+                exit 1
+              fi
+              if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'route records regressed to unpacked register-array storage' >&2
+                exit 1
+              fi
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -1239,6 +1301,30 @@
               };
             }
             ''
+              correction_router="$src/hw/src/shell/hdl/qshell_correction_router.sv"
+              grep -E '\(\*[[:space:]]*ram_style[[:space:]]*=[[:space:]]*"block"[[:space:]]*\*\)' \
+                "$correction_router" >/dev/null
+              grep -F 'module qshell_correction_record_memory' \
+                "$correction_router" >/dev/null
+              grep -F 'memory[write_address] <= write_data' "$correction_router" >/dev/null
+              grep -F 'read_data <= memory[read_address]' "$correction_router" >/dev/null
+              grep -F 'always_comb begin : record_memory_control' \
+                "$correction_router" >/dev/null
+              grep -F 'memory_write_enable = memory_write_command_valid' \
+                "$correction_router" >/dev/null
+              grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
+                "$correction_router" >/dev/null
+              grep -F 'assign parser_data = captured_first_beat' \
+                "$correction_router" >/dev/null
+              grep -F 'state <= ST_CHECK_FIRST;' "$correction_router" >/dev/null
+              grep -F 'state <= ST_CHECK_BEAT;' "$correction_router" >/dev/null
+              grep -F 'state <= ST_REJECT;' "$correction_router" >/dev/null
+              if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
+                "$correction_router" >/dev/null; then
+                echo 'correction records regressed to unpacked register-array storage' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -1302,8 +1388,32 @@
               };
             }
             ''
+              frame_store="$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv"
+              grep -F 'pending_update_context_id <= update_context_id' \
+                "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
+              grep -F 'commit_word_index <= commit_word_index + 1' \
+                "$frame_store" >/dev/null
+              grep -F "WORD_W'(word) == commit_word_index" \
+                "$frame_store" >/dev/null
+              grep -F 'frame_x[slot][word] <= frame_x[slot][word] ^' \
+                "$frame_store" >/dev/null
+              if grep -F 'frame_x[checked_update_slot]' "$frame_store" >/dev/null ||
+                 grep -F 'frame_z[checked_update_slot]' "$frame_store" >/dev/null; then
+                echo 'Pauli frame validation regressed into the frame write cone' >&2
+                exit 1
+              fi
+              if grep -F "frame_x[slot][word] <= '0" "$frame_store" >/dev/null ||
+                 grep -F "frame_z[slot][word] <= '0" "$frame_store" >/dev/null ||
+                 grep -F "pending_update_x_masks <= '0" "$frame_store" >/dev/null ||
+                 grep -F "commit_word_x_masks <= '0" "$frame_store" >/dev/null; then
+                echo 'invalid Pauli-frame payload regressed onto global reset' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$frame_store" \
                 "$src/hw/tests/qshell_pauli_frame_store_tb.sv"
               ./obj_dir/Vtb
               touch "$out"
@@ -1496,7 +1606,7 @@
             }
             ''
               control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
-              grep -F '(* max_fanout = 256 *) logic datapath_snapshot_capture' \
+              grep -F '(* keep = "true", max_fanout = 128 *) logic datapath_snapshot_capture' \
                 "$control_target" >/dev/null
               grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
                 "$control_target" >/dev/null

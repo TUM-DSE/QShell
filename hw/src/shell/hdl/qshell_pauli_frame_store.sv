@@ -56,6 +56,8 @@ module qshell_pauli_frame_store #(
     localparam logic [2:0] RESULT_CONFLICT = 3'd5;
 
     localparam int SLOT_W = CONTEXT_SLOTS <= 1 ? 1 : $clog2(CONTEXT_SLOTS);
+    localparam int WORD_W = WORDS_PER_CONTEXT <= 1 ?
+                            1 : $clog2(WORDS_PER_CONTEXT);
 
     logic context_valid[CONTEXT_SLOTS];
     logic [31:0] context_id[CONTEXT_SLOTS];
@@ -64,9 +66,31 @@ module qshell_pauli_frame_store #(
     logic [63:0] frame_x[CONTEXT_SLOTS][WORDS_PER_CONTEXT];
     logic [63:0] frame_z[CONTEXT_SLOTS][WORDS_PER_CONTEXT];
 
+    typedef enum logic [1:0] {
+        UPDATE_IDLE,
+        UPDATE_CHECK,
+        UPDATE_COMMIT
+    } update_phase_t;
+
+    update_phase_t update_phase;
+    logic [31:0] pending_update_context_id;
+    logic [31:0] pending_update_frame_generation;
+    logic [2:0] pending_update_entry_count;
+    logic [MAX_UPDATE_ENTRIES*32-1:0] pending_update_word_indices;
+    logic [MAX_UPDATE_ENTRIES*64-1:0] pending_update_x_masks;
+    logic [MAX_UPDATE_ENTRIES*64-1:0] pending_update_z_masks;
+
     logic update_acceptable;
     logic [2:0] checked_update_result;
     logic [SLOT_W-1:0] checked_update_slot;
+    logic [WORDS_PER_CONTEXT*64-1:0] checked_word_x_masks;
+    logic [WORDS_PER_CONTEXT*64-1:0] checked_word_z_masks;
+    logic commit_acceptable;
+    logic [2:0] commit_result;
+    logic [SLOT_W-1:0] commit_slot;
+    logic [WORDS_PER_CONTEXT*64-1:0] commit_word_x_masks;
+    logic [WORDS_PER_CONTEXT*64-1:0] commit_word_z_masks;
+    logic [WORD_W-1:0] commit_word_index;
 
     function automatic logic [63:0] saturating_increment(
         input logic [63:0] value
@@ -94,26 +118,30 @@ module qshell_pauli_frame_store #(
         update_acceptable = 1'b0;
         checked_update_result = RESULT_NOT_FOUND;
         checked_update_slot = '0;
+        checked_word_x_masks = '0;
+        checked_word_z_masks = '0;
         for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-            if (context_valid[slot] && context_id[slot] == update_context_id &&
+            if (context_valid[slot] &&
+                context_id[slot] == pending_update_context_id &&
                 slot_match < 0)
                 slot_match = slot;
         end
         if (slot_match < 0) begin
             checked_update_result = RESULT_NOT_FOUND;
-        end else if (update_frame_generation == 0 ||
-                     update_frame_generation != frame_generation[slot_match]) begin
+        end else if (pending_update_frame_generation == 0 ||
+                     pending_update_frame_generation !=
+                         frame_generation[slot_match]) begin
             checked_update_result = RESULT_STALE;
-        end else if (update_entry_count == 0 ||
-                     32'(update_entry_count) > MAX_UPDATE_ENTRIES) begin
+        end else if (pending_update_entry_count == 0 ||
+                     32'(pending_update_entry_count) > MAX_UPDATE_ENTRIES) begin
             checked_update_result = RESULT_INVALID;
         end else begin
             words = (32'(qubit_count[slot_match]) + 63) / 64;
             for (int entry = 0; entry < MAX_UPDATE_ENTRIES; entry++) begin
-                if (entry < update_entry_count) begin
-                    word_index = update_word_indices[entry*32 +: 32];
-                    x_mask = update_x_masks[entry*64 +: 64];
-                    z_mask = update_z_masks[entry*64 +: 64];
+                if (entry < pending_update_entry_count) begin
+                    word_index = pending_update_word_indices[entry*32 +: 32];
+                    x_mask = pending_update_x_masks[entry*64 +: 64];
+                    z_mask = pending_update_z_masks[entry*64 +: 64];
                     valid_mask = '1;
                     if (qubit_count[slot_match][5:0] != 0 &&
                         word_index + 1 == words)
@@ -121,8 +149,12 @@ module qshell_pauli_frame_store #(
                     if (word_index >= words ||
                         (entry != 0 && word_index <= previous_word) ||
                         (x_mask == 0 && z_mask == 0) ||
-                        |(x_mask & ~valid_mask) || |(z_mask & ~valid_mask))
+                        |(x_mask & ~valid_mask) || |(z_mask & ~valid_mask)) begin
                         entries_valid = 1'b0;
+                    end else if (word_index < WORDS_PER_CONTEXT) begin
+                        checked_word_x_masks[word_index*64 +: 64] = x_mask;
+                        checked_word_z_masks[word_index*64 +: 64] = z_mask;
+                    end
                     previous_word = word_index;
                 end
             end
@@ -136,10 +168,12 @@ module qshell_pauli_frame_store #(
         end
     end
 
-    assign mgmt_ready = !mgmt_response_valid && !update_response_valid;
-    assign update_ready = !mgmt_valid && !mgmt_response_valid &&
-                          !update_response_valid;
-    assign idle = !mgmt_response_valid && !update_response_valid;
+    assign mgmt_ready = update_phase == UPDATE_IDLE &&
+                        !mgmt_response_valid && !update_response_valid;
+    assign update_ready = update_phase == UPDATE_IDLE && !mgmt_valid &&
+                          !mgmt_response_valid && !update_response_valid;
+    assign idle = update_phase == UPDATE_IDLE &&
+                  !mgmt_response_valid && !update_response_valid;
 
     always_ff @(posedge aclk) begin : update_state
         if (!aresetn) begin
@@ -153,6 +187,16 @@ module qshell_pauli_frame_store #(
             update_response_valid <= 1'b0;
             update_result <= RESULT_SUCCESS;
             update_physical_slot <= '0;
+            update_phase <= UPDATE_IDLE;
+            pending_update_context_id <= '0;
+            pending_update_frame_generation <= '0;
+            pending_update_entry_count <= '0;
+            // UPDATE_IDLE invalidates pending and commit payload banks. They
+            // are populated before check/commit and need no global reset.
+            commit_acceptable <= 1'b0;
+            commit_result <= RESULT_SUCCESS;
+            commit_slot <= '0;
+            commit_word_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -160,14 +204,15 @@ module qshell_pauli_frame_store #(
                 context_id[slot] <= '0;
                 qubit_count[slot] <= '0;
                 frame_generation[slot] <= '0;
-                for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                    frame_x[slot][word] <= '0;
-                    frame_z[slot][word] <= '0;
-                end
+                // Invalid contexts make stale frame payload inaccessible.
+                // Initialization clears the selected slot before reuse.
             end
         end else if (flush) begin
             mgmt_response_valid <= 1'b0;
             update_response_valid <= 1'b0;
+            update_phase <= UPDATE_IDLE;
+            commit_acceptable <= 1'b0;
+            commit_word_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -175,10 +220,6 @@ module qshell_pauli_frame_store #(
                 context_id[slot] <= '0;
                 qubit_count[slot] <= '0;
                 frame_generation[slot] <= '0;
-                for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                    frame_x[slot][word] <= '0;
-                    frame_z[slot][word] <= '0;
-                end
             end
         end else begin
             if (mgmt_response_valid && mgmt_response_ready)
@@ -288,31 +329,55 @@ module qshell_pauli_frame_store #(
                     default: mgmt_result <= RESULT_INVALID;
                 endcase
             end else if (update_valid && update_ready) begin
-                update_response_valid <= 1'b1;
-                update_result <= checked_update_result;
-                update_physical_slot <= 16'(checked_update_slot);
-                if (update_acceptable) begin
-                    for (int entry = 0; entry < MAX_UPDATE_ENTRIES; entry++) begin
-                        if (entry < update_entry_count) begin
-                            frame_x[checked_update_slot]
-                                   [update_word_indices[
-                                       entry*32 +: $clog2(WORDS_PER_CONTEXT)]] <=
-                                frame_x[checked_update_slot]
-                                       [update_word_indices[
-                                           entry*32 +: $clog2(WORDS_PER_CONTEXT)]] ^
-                                update_x_masks[entry*64 +: 64];
-                            frame_z[checked_update_slot]
-                                   [update_word_indices[
-                                       entry*32 +: $clog2(WORDS_PER_CONTEXT)]] <=
-                                frame_z[checked_update_slot]
-                                       [update_word_indices[
-                                           entry*32 +: $clog2(WORDS_PER_CONTEXT)]] ^
-                                update_z_masks[entry*64 +: 64];
+                pending_update_context_id <= update_context_id;
+                pending_update_frame_generation <= update_frame_generation;
+                pending_update_entry_count <= update_entry_count;
+                pending_update_word_indices <= update_word_indices;
+                pending_update_x_masks <= update_x_masks;
+                pending_update_z_masks <= update_z_masks;
+                update_phase <= UPDATE_CHECK;
+            end else if (update_phase == UPDATE_CHECK) begin
+                commit_acceptable <= update_acceptable;
+                commit_result <= checked_update_result;
+                commit_slot <= checked_update_slot;
+                commit_word_x_masks <= checked_word_x_masks;
+                commit_word_z_masks <= checked_word_z_masks;
+                commit_word_index <= '0;
+                update_phase <= UPDATE_COMMIT;
+            end else if (update_phase == UPDATE_COMMIT) begin
+                if (commit_acceptable) begin
+                    // Apply one fixed-width word per cycle.  The registered
+                    // 256-bit mask bank no longer fans out into every frame
+                    // word's XOR/write-enable cone on the same edge.
+                    for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+                        for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
+                            if (SLOT_W'(slot) == commit_slot &&
+                                WORD_W'(word) == commit_word_index) begin
+                                frame_x[slot][word] <= frame_x[slot][word] ^
+                                    commit_word_x_masks[word*64 +: 64];
+                                frame_z[slot][word] <= frame_z[slot][word] ^
+                                    commit_word_z_masks[word*64 +: 64];
+                            end
                         end
                     end
-                    committed_records <= saturating_increment(committed_records);
+                    if (commit_word_index == WORD_W'(WORDS_PER_CONTEXT-1)) begin
+                        update_response_valid <= 1'b1;
+                        update_result <= commit_result;
+                        update_physical_slot <= 16'(commit_slot);
+                        committed_records <=
+                            saturating_increment(committed_records);
+                        commit_word_index <= '0;
+                        update_phase <= UPDATE_IDLE;
+                    end else begin
+                        commit_word_index <= commit_word_index + 1'b1;
+                    end
                 end else begin
+                    update_response_valid <= 1'b1;
+                    update_result <= commit_result;
+                    update_physical_slot <= 16'(commit_slot);
                     rejected_records <= saturating_increment(rejected_records);
+                    commit_word_index <= '0;
+                    update_phase <= UPDATE_IDLE;
                 end
             end
         end

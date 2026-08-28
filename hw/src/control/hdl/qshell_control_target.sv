@@ -154,7 +154,7 @@ module qshell_control_target #(
     logic [31:0] datapath_snapshot_generation;
     // Snapshot payload is invalid while the generation is zero. A registered
     // capture request gives the wide atomic snapshot a replicable FD source.
-    (* max_fanout = 256 *) logic datapath_snapshot_capture;
+    (* keep = "true", max_fanout = 128 *) logic datapath_snapshot_capture;
     logic [63:0] snapshot_shell_cycles;
     logic [63:0] snapshot_ingress_accepted;
     logic [63:0] snapshot_ingress_rejected;

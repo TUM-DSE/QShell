@@ -394,7 +394,11 @@ module tb;
                 @(negedge aclk);
                 axis_host_out_shell[0].tready = 1'b0;
             end else begin
-                repeat (8) @(posedge aclk);
+                for (int wait_cycles = 0;
+                     wait_cycles < 64 &&
+                     dut.corrections_rejected == rejected_before;
+                     wait_cycles++)
+                    @(posedge aclk);
                 if (dut.corrections_rejected != rejected_before + 1 ||
                     axis_host_out_shell[0].tvalid)
                     $fatal(1, "invalid correction producer or generation was not rejected");

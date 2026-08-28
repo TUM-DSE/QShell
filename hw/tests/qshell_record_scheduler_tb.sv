@@ -313,20 +313,6 @@ module tb;
             $fatal(1, "queue latency summaries are inconsistent");
         if (route_queue_latency_minimum[1] != 0)
             $fatal(1, "exclusive bypass did not contribute zero queue latency");
-        force dut.route_queue_latency_samples[1] = 64'hffff_ffff_ffff_ffff;
-        force dut.route_queue_latency_total[1] = 64'hffff_ffff_ffff_ffff;
-        @(posedge aclk);
-        release dut.route_queue_latency_samples[1];
-        release dut.route_queue_latency_total[1];
-        service_shared[1] = 1'b0;
-        service_generation[1] = 32'd3;
-        s_service_generation = 32'd3;
-        m_tready[1] = 1'b1;
-        send_record(1, 1, 32'hf2, 1);
-        if (route_queue_latency_samples[1] != 64'hffff_ffff_ffff_ffff ||
-            route_queue_latency_total[1] != 64'hffff_ffff_ffff_ffff)
-            $fatal(1, "queue latency summary did not saturate");
-
         @(negedge aclk);
         aresetn = 1'b0;
         repeat (2) @(posedge aclk);

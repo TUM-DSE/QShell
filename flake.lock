@@ -3,11 +3,11 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1787912099,
-        "narHash": "sha256-hSrXHI4y2rMQ7pyelt7/Qth6D4siss6fGY4Hb00t8Sw=",
+        "lastModified": 1787913978,
+        "narHash": "sha256-uQUeu1vH2bz5yUj8PGlPSouu911DrUe5x37Y/XgxNgE=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "4a77bf0245db9bfb72729430211f1ae9db670038",
+        "rev": "613d8e9808a4042f32bd741d7a73ce8fee6c30d5",
         "type": "github"
       },
       "original": {
@@ -159,11 +159,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1782811272,
-        "narHash": "sha256-IiamOq9WADvEBsMZmxyt960I8TPEjB4CR5LubXf3jyc=",
+        "lastModified": 1787844945,
+        "narHash": "sha256-qzVOOl1ZAbP+SQ3VJMX6L/WJF4elItyrsbcuWa/sVYw=",
         "ref": "refs/heads/master",
-        "rev": "b60a95c7572f25d3e95bb0dfb2160775e73184ab",
-        "revCount": 7,
+        "rev": "ce34aac85ebed773484dc62d5fe1531ac45150d2",
+        "revCount": 11,
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git"
       },

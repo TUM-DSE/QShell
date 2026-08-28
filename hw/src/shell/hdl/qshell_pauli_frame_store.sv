@@ -66,10 +66,12 @@ module qshell_pauli_frame_store #(
     logic [63:0] frame_x[CONTEXT_SLOTS][WORDS_PER_CONTEXT];
     logic [63:0] frame_z[CONTEXT_SLOTS][WORDS_PER_CONTEXT];
 
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         UPDATE_IDLE,
-        UPDATE_CHECK,
-        UPDATE_COMMIT
+        UPDATE_LOOKUP,
+        UPDATE_CHECK_ENTRY,
+        UPDATE_COMMIT_SELECT,
+        UPDATE_COMMIT_WRITE
     } update_phase_t;
 
     update_phase_t update_phase;
@@ -107,87 +109,25 @@ module qshell_pauli_frame_store #(
     logic [MAX_UPDATE_ENTRIES*64-1:0] pending_update_x_masks;
     logic [MAX_UPDATE_ENTRIES*64-1:0] pending_update_z_masks;
 
-    logic update_acceptable;
-    logic [2:0] checked_update_result;
-    logic [SLOT_W-1:0] checked_update_slot;
-    logic commit_acceptable;
-    logic [2:0] commit_result;
+    logic [SLOT_W-1:0] update_lookup_slot;
+    logic [2:0] update_check_entry;
+    logic [31:0] update_previous_word;
+    logic [31:0] update_word_count;
+    logic [5:0] update_final_word_bits;
     logic [SLOT_W-1:0] commit_slot;
     logic [2:0] commit_entry_index;
     logic [WORD_W-1:0] selected_commit_word;
     logic [63:0] selected_commit_x_mask;
     logic [63:0] selected_commit_z_mask;
+    logic [WORD_W-1:0] commit_command_word;
+    logic [63:0] commit_command_x_mask;
+    logic [63:0] commit_command_z_mask;
 
     function automatic logic [63:0] saturating_increment(
         input logic [63:0] value
     );
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
-
-    always_comb begin : check_update
-        int slot_match;
-        int words;
-        logic entries_valid;
-        logic [31:0] previous_word;
-        logic [31:0] word_index;
-        logic [63:0] x_mask;
-        logic [63:0] z_mask;
-        logic [63:0] valid_mask;
-        slot_match = -1;
-        words = 0;
-        entries_valid = 1'b1;
-        previous_word = '0;
-        word_index = '0;
-        x_mask = '0;
-        z_mask = '0;
-        valid_mask = '1;
-        update_acceptable = 1'b0;
-        checked_update_result = RESULT_NOT_FOUND;
-        checked_update_slot = '0;
-        for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-            if (context_valid[slot] &&
-                context_id[slot] == pending_update_context_id &&
-                slot_match < 0)
-                slot_match = slot;
-        end
-        if (slot_match < 0) begin
-            checked_update_result = RESULT_NOT_FOUND;
-        end else if (pending_update_frame_generation == 0 ||
-                     pending_update_frame_generation !=
-                         frame_generation[slot_match]) begin
-            checked_update_result = RESULT_STALE;
-        end else if (pending_update_entry_count == 0 ||
-                     32'(pending_update_entry_count) > MAX_UPDATE_ENTRIES) begin
-            checked_update_result = RESULT_INVALID;
-        end else begin
-            words = (32'(qubit_count[slot_match]) + 63) / 64;
-            for (int entry = 0; entry < MAX_UPDATE_ENTRIES; entry++) begin
-                if (entry < pending_update_entry_count) begin
-                    word_index = pending_update_word_indices[entry*32 +: 32];
-                    x_mask = pending_update_x_masks[entry*64 +: 64];
-                    z_mask = pending_update_z_masks[entry*64 +: 64];
-                    valid_mask = '1;
-                    if (qubit_count[slot_match][5:0] != 0 &&
-                        word_index + 1 == words)
-                        valid_mask = (64'h1 << qubit_count[slot_match][5:0]) - 1'b1;
-                    if (word_index >= words ||
-                        (entry != 0 && word_index <= previous_word) ||
-                        (x_mask == 0 && z_mask == 0) ||
-                        |(x_mask & ~valid_mask) || |(z_mask & ~valid_mask)) begin
-                        entries_valid = 1'b0;
-                    end
-                    previous_word = word_index;
-                end
-            end
-            if (entries_valid) begin
-                update_acceptable = 1'b1;
-                checked_update_result = RESULT_SUCCESS;
-                checked_update_slot = slot_match[SLOT_W-1:0];
-            end else begin
-                checked_update_result = RESULT_RANGE;
-            end
-        end
-    end
 
     always_comb begin : lookup_management_context
         checked_mgmt_match_valid = 1'b0;
@@ -250,9 +190,8 @@ module qshell_pauli_frame_store #(
             pending_update_entry_count <= '0;
             // UPDATE_IDLE invalidates pending and commit payload banks. They
             // are populated before check/commit and need no global reset.
-            commit_acceptable <= 1'b0;
-            commit_result <= RESULT_SUCCESS;
-            commit_slot <= '0;
+            update_lookup_slot <= '0;
+            update_check_entry <= '0;
             commit_entry_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
@@ -273,7 +212,8 @@ module qshell_pauli_frame_store #(
             mgmt_free_valid <= 1'b0;
             mgmt_scrub_word <= '0;
             mgmt_scrub_initialize <= 1'b0;
-            commit_acceptable <= 1'b0;
+            update_lookup_slot <= '0;
+            update_check_entry <= '0;
             commit_entry_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
@@ -426,48 +366,122 @@ module qshell_pauli_frame_store #(
                 pending_update_word_indices <= update_word_indices;
                 pending_update_x_masks <= update_x_masks;
                 pending_update_z_masks <= update_z_masks;
-                update_phase <= UPDATE_CHECK;
-            end else if (update_phase == UPDATE_CHECK) begin
-                commit_acceptable <= update_acceptable;
-                commit_result <= checked_update_result;
-                commit_slot <= checked_update_slot;
-                commit_entry_index <= '0;
-                update_phase <= UPDATE_COMMIT;
-            end else if (update_phase == UPDATE_COMMIT) begin
-                if (commit_acceptable) begin
-                    // Validation completes before mutation. Commit one compact
-                    // list entry per cycle so no expanded word-mask bank fans
-                    // out across every frame slot and word.
-                    for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-                        for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                            if (SLOT_W'(slot) == commit_slot &&
-                                WORD_W'(word) == selected_commit_word) begin
-                                frame_x[slot][word] <= frame_x[slot][word] ^
-                                    selected_commit_x_mask;
-                                frame_z[slot][word] <= frame_z[slot][word] ^
-                                    selected_commit_z_mask;
-                            end
-                        end
-                    end
-                    if (commit_entry_index + 1'b1 ==
-                        pending_update_entry_count) begin
+                update_lookup_slot <= '0;
+                update_phase <= UPDATE_LOOKUP;
+            end else if (update_phase == UPDATE_LOOKUP) begin
+                // Resolve one context slot per cycle.  Context matching and
+                // entry validation never share a combinational cone.
+                if (context_valid[update_lookup_slot] &&
+                    context_id[update_lookup_slot] ==
+                        pending_update_context_id) begin
+                    if (pending_update_frame_generation == 0 ||
+                        pending_update_frame_generation !=
+                            frame_generation[update_lookup_slot]) begin
                         update_response_valid <= 1'b1;
-                        update_result <= commit_result;
-                        update_physical_slot <= 16'(commit_slot);
-                        committed_records <=
-                            saturating_increment(committed_records);
-                        commit_entry_index <= '0;
+                        update_result <= RESULT_STALE;
+                        update_physical_slot <= 16'(update_lookup_slot);
+                        rejected_records <=
+                            saturating_increment(rejected_records);
+                        update_phase <= UPDATE_IDLE;
+                    end else if (pending_update_entry_count == 0 ||
+                                 32'(pending_update_entry_count) >
+                                     MAX_UPDATE_ENTRIES) begin
+                        update_response_valid <= 1'b1;
+                        update_result <= RESULT_INVALID;
+                        update_physical_slot <= 16'(update_lookup_slot);
+                        rejected_records <=
+                            saturating_increment(rejected_records);
                         update_phase <= UPDATE_IDLE;
                     end else begin
-                        commit_entry_index <= commit_entry_index + 1'b1;
+                        commit_slot <= update_lookup_slot;
+                        update_word_count <=
+                            (32'(qubit_count[update_lookup_slot]) + 63) >> 6;
+                        update_final_word_bits <=
+                            qubit_count[update_lookup_slot][5:0];
+                        update_check_entry <= '0;
+                        update_previous_word <= '0;
+                        update_phase <= UPDATE_CHECK_ENTRY;
                     end
-                end else begin
+                end else if (update_lookup_slot ==
+                             SLOT_W'(CONTEXT_SLOTS - 1)) begin
                     update_response_valid <= 1'b1;
-                    update_result <= commit_result;
+                    update_result <= RESULT_NOT_FOUND;
+                    update_physical_slot <= '0;
+                    rejected_records <= saturating_increment(rejected_records);
+                    update_phase <= UPDATE_IDLE;
+                end else begin
+                    update_lookup_slot <= update_lookup_slot + 1'b1;
+                end
+            end else if (update_phase == UPDATE_CHECK_ENTRY) begin
+                logic [31:0] word_index;
+                logic [63:0] x_mask;
+                logic [63:0] z_mask;
+                logic [63:0] valid_mask;
+                logic entry_valid;
+
+                word_index = pending_update_word_indices[
+                    update_check_entry*32 +: 32];
+                x_mask = pending_update_x_masks[
+                    update_check_entry*64 +: 64];
+                z_mask = pending_update_z_masks[
+                    update_check_entry*64 +: 64];
+                valid_mask = {64{1'b1}};
+                if (update_final_word_bits != 0 &&
+                    word_index == update_word_count - 1'b1)
+                    valid_mask = {64{1'b1}} >>
+                        (7'd64 - update_final_word_bits);
+                entry_valid = word_index < update_word_count &&
+                    (update_check_entry == 0 ||
+                     word_index > update_previous_word) &&
+                    (x_mask != 0 || z_mask != 0) &&
+                    !(|(x_mask & ~valid_mask)) &&
+                    !(|(z_mask & ~valid_mask));
+
+                if (!entry_valid) begin
+                    update_response_valid <= 1'b1;
+                    update_result <= RESULT_RANGE;
                     update_physical_slot <= 16'(commit_slot);
                     rejected_records <= saturating_increment(rejected_records);
+                    update_phase <= UPDATE_IDLE;
+                end else if (update_check_entry + 1'b1 ==
+                             pending_update_entry_count) begin
+                    commit_entry_index <= '0;
+                    update_phase <= UPDATE_COMMIT_SELECT;
+                end else begin
+                    update_previous_word <= word_index;
+                    update_check_entry <= update_check_entry + 1'b1;
+                end
+            end else if (update_phase == UPDATE_COMMIT_SELECT) begin
+                // Register the complete selected write command before frame
+                // state.  Dynamic compact-entry selection is not allowed to
+                // reach frame-word clock enables directly.
+                commit_command_word <= selected_commit_word;
+                commit_command_x_mask <= selected_commit_x_mask;
+                commit_command_z_mask <= selected_commit_z_mask;
+                update_phase <= UPDATE_COMMIT_WRITE;
+            end else if (update_phase == UPDATE_COMMIT_WRITE) begin
+                for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+                    for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
+                        if (SLOT_W'(slot) == commit_slot &&
+                            WORD_W'(word) == commit_command_word) begin
+                            frame_x[slot][word] <= frame_x[slot][word] ^
+                                commit_command_x_mask;
+                            frame_z[slot][word] <= frame_z[slot][word] ^
+                                commit_command_z_mask;
+                        end
+                    end
+                end
+                if (commit_entry_index + 1'b1 ==
+                    pending_update_entry_count) begin
+                    update_response_valid <= 1'b1;
+                    update_result <= RESULT_SUCCESS;
+                    update_physical_slot <= 16'(commit_slot);
+                    committed_records <= saturating_increment(committed_records);
                     commit_entry_index <= '0;
                     update_phase <= UPDATE_IDLE;
+                end else begin
+                    commit_entry_index <= commit_entry_index + 1'b1;
+                    update_phase <= UPDATE_COMMIT_SELECT;
                 end
             end
         end

@@ -202,7 +202,8 @@ module qshell_pauli_frame_commit #(
             record_input_complete_cycle <= '0;
             return_presentation_recorded <= 1'b0;
             expected_payload_bytes <= '0;
-            payload_data <= '0;
+            // Payload is inaccessible until the complete-record state is
+            // reached; avoid a reset on the wide capture bank.
             error_valid <= 1'b0;
             error_code <= '0;
             error_context_id <= '0;
@@ -237,7 +238,6 @@ module qshell_pauli_frame_commit #(
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
                             expected_payload_bytes <=
                                 s_tdata[QSHELL_PAYLOAD_BYTES_LSB +: 32];
-                            payload_data <= '0;
                             payload_data[0 +: 128] <= s_tdata[384 +: 128];
                             if (s_tlast) begin
                                 state <= ST_VALIDATE;

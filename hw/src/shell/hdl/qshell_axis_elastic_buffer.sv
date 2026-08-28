@@ -40,11 +40,8 @@ module qshell_axis_elastic_buffer #(
 
     always_ff @(posedge aclk) begin
         if (!aresetn || flush || s_abort) begin
+            // Payload and timestamp are inaccessible while valid is clear.
             stored_valid <= 1'b0;
-            stored_data <= '0;
-            stored_keep <= '0;
-            stored_last <= 1'b0;
-            stored_accept_cycle <= '0;
             m_abort <= s_abort && aresetn && !flush;
         end else begin
             m_abort <= 1'b0;

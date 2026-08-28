@@ -77,6 +77,7 @@ module qshell_correction_router #(
         ST_LOOKUP,
         ST_VALIDATE,
         ST_DECIDE,
+        ST_ACCEPT,
         ST_PREFETCH,
         ST_OUTPUT
     } state_t;
@@ -162,6 +163,12 @@ module qshell_correction_router #(
     logic [15:0] checked_delivery_error_code;
     logic [31:0] checked_delivery_error_observed;
     logic [31:0] checked_delivery_error_expected;
+    logic [15:0] final_error_code;
+    logic [31:0] final_error_observed;
+    logic [31:0] final_error_expected;
+    logic [31:0] final_accept_route_slot;
+    logic [31:0] final_accept_owner_slot;
+    logic final_accept_end_of_round;
     logic [15:0] decision_error_code;
     logic [31:0] decision_error_observed;
     logic [31:0] decision_error_expected;
@@ -273,8 +280,8 @@ module qshell_correction_router #(
 
     function automatic int low_valid_bytes(input logic [63:0] keep_value);
         begin
-            low_valid_bytes = (keep_value & (keep_value + 1'b1)) == 0 ?
-                              $countones(keep_value) : -1;
+            low_valid_bytes = |(keep_value[63:1] & ~keep_value[62:0]) ?
+                              -1 : $countones(keep_value);
         end
     endfunction
 
@@ -380,13 +387,12 @@ module qshell_correction_router #(
                                   checked_producer_error_expected :
                                   checked_delivery_error_expected;
 
-        correction_ownership.accept_valid = state == ST_DECIDE &&
-                                            decision_error_code == 0 &&
+        correction_ownership.accept_valid = state == ST_ACCEPT &&
+                                            final_error_code == 0 &&
                                             !error_valid;
-        correction_ownership.accept_route_slot = lookup_route_slot;
-        correction_ownership.accept_owner_slot = lookup_owner_slot;
-        correction_ownership.accept_end_of_round =
-            (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+        correction_ownership.accept_route_slot = final_accept_route_slot;
+        correction_ownership.accept_owner_slot = final_accept_owner_slot;
+        correction_ownership.accept_end_of_round = final_accept_end_of_round;
     end
 
     always_comb begin
@@ -427,9 +433,9 @@ module qshell_correction_router #(
 
     always_ff @(posedge aclk) begin : register_memory_write_command
         if (!aresetn || flush) begin
+            // Address and payload are inaccessible while the command is
+            // invalid; keep reset off the BRAM-boundary payload registers.
             memory_write_command_valid <= 1'b0;
-            memory_write_command_address <= '0;
-            memory_write_command_data <= '0;
         end else begin
             memory_write_command_valid <= incoming_memory_write_valid;
             if (incoming_memory_write_valid) begin
@@ -463,9 +469,7 @@ module qshell_correction_router #(
             record_beats <= '0;
             output_index <= '0;
             remaining_payload <= '0;
-            captured_first_beat <= '0;
-            captured_stream_beat <= '0;
-            captured_stream_cycle <= '0;
+            // Captured payloads are inaccessible while the state is idle.
             pending_rejection_code <= '0;
             pending_rejection_capability <= '0;
             pending_rejection_observed <= '0;
@@ -679,11 +683,22 @@ module qshell_correction_router #(
             end
 
             if (state == ST_DECIDE) begin
-                if (decision_error_code != 0) begin
-                    queue_rejection(decision_error_code,
+                final_error_code <= decision_error_code;
+                final_error_observed <= decision_error_observed;
+                final_error_expected <= decision_error_expected;
+                final_accept_route_slot <= lookup_route_slot;
+                final_accept_owner_slot <= lookup_owner_slot;
+                final_accept_end_of_round <=
+                    (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+                state <= ST_ACCEPT;
+            end
+
+            if (state == ST_ACCEPT) begin
+                if (final_error_code != 0) begin
+                    queue_rejection(final_error_code,
                                     first_route_capability_id,
-                                    decision_error_observed,
-                                    decision_error_expected, 1'b1);
+                                    final_error_observed,
+                                    final_error_expected, 1'b1);
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);

@@ -2,6 +2,23 @@
 
 import lynxTypes::*;
 
+// Producer-local atomic snapshot boundary. Payload is inaccessible until the
+// control plane publishes the corresponding snapshot epoch.
+(* keep_hierarchy = "yes" *)
+module qshell_snapshot_bank #(
+    parameter int WIDTH = 64
+) (
+    input  logic             aclk,
+    input  logic             capture,
+    input  logic [WIDTH-1:0] live_value,
+    output logic [WIDTH-1:0] snapshot_value
+);
+    always_ff @(posedge aclk) begin
+        if (capture)
+            snapshot_value <= live_value;
+    end
+endmodule
+
 module qshell_dynamic_service #(
     parameter logic [31:0] PEER_ENDPOINT_ID = 32'h8000_0001
 ) (
@@ -76,18 +93,36 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0][63:0] scheduler_service_invalidated_records;
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
+    logic telemetry_snapshot_capture;
+    (* max_fanout = 64 *) logic [5:0] telemetry_snapshot_capture_local;
+    logic [3:0][63:0] dispatcher_route_latency_samples_live;
+    logic [3:0][63:0] dispatcher_route_latency_minimum_live;
+    logic [3:0][63:0] dispatcher_route_latency_maximum_live;
+    logic [3:0][63:0] dispatcher_route_latency_total_live;
     logic [3:0][63:0] dispatcher_route_latency_samples;
     logic [3:0][63:0] dispatcher_route_latency_minimum;
     logic [3:0][63:0] dispatcher_route_latency_maximum;
     logic [3:0][63:0] dispatcher_route_latency_total;
+    logic [3:0][63:0] scheduler_route_latency_samples_live;
+    logic [3:0][63:0] scheduler_route_latency_minimum_live;
+    logic [3:0][63:0] scheduler_route_latency_maximum_live;
+    logic [3:0][63:0] scheduler_route_latency_total_live;
     logic [3:0][63:0] scheduler_route_latency_samples;
     logic [3:0][63:0] scheduler_route_latency_minimum;
     logic [3:0][63:0] scheduler_route_latency_maximum;
     logic [3:0][63:0] scheduler_route_latency_total;
+    logic [3:0][63:0] return_route_latency_samples_live;
+    logic [3:0][63:0] return_route_latency_minimum_live;
+    logic [3:0][63:0] return_route_latency_maximum_live;
+    logic [3:0][63:0] return_route_latency_total_live;
     logic [3:0][63:0] return_route_latency_samples;
     logic [3:0][63:0] return_route_latency_minimum;
     logic [3:0][63:0] return_route_latency_maximum;
     logic [3:0][63:0] return_route_latency_total;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_samples_live;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_minimum_live;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_maximum_live;
+    logic [N_REGIONS-1:0][63:0] service_round_trip_latency_total_live;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_samples;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_minimum;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_maximum;
@@ -119,6 +154,7 @@ module qshell_dynamic_service #(
     logic [63:0] dispatcher_error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
+    logic [65:0][63:0] ingress_rejection_reasons_live;
     logic [65:0][63:0] ingress_rejection_reasons;
     logic [63:0] route_installs;
     logic [63:0] route_commits;
@@ -132,6 +168,7 @@ module qshell_dynamic_service #(
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
+    logic [65:0][63:0] correction_rejection_reasons_live;
     logic [65:0][63:0] correction_rejection_reasons;
     logic correction_s_ready;
     logic [511:0] correction_m_data;
@@ -250,6 +287,7 @@ module qshell_dynamic_service #(
         .quiesced(quiesced),
         .reset_generation(reset_generation),
         .datapath_shell_cycles(telemetry_cycle),
+        .telemetry_snapshot_capture(telemetry_snapshot_capture),
         .datapath_ingress_accepted(ingress_accepted),
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
@@ -299,6 +337,78 @@ module qshell_dynamic_service #(
         .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
         .aresetn(aresetn)
+    );
+
+    always_ff @(posedge aclk) begin
+        telemetry_snapshot_capture_local <=
+            {6{telemetry_snapshot_capture}};
+    end
+
+    qshell_snapshot_bank #(.WIDTH(66 * 64)) inst_ingress_rejection_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[0]),
+        .live_value(ingress_rejection_reasons_live),
+        .snapshot_value(ingress_rejection_reasons)
+    );
+
+    qshell_snapshot_bank #(.WIDTH(66 * 64)) inst_correction_rejection_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[1]),
+        .live_value(correction_rejection_reasons_live),
+        .snapshot_value(correction_rejection_reasons)
+    );
+
+    qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_dispatch_latency_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[2]),
+        .live_value({dispatcher_route_latency_samples_live,
+                     dispatcher_route_latency_minimum_live,
+                     dispatcher_route_latency_maximum_live,
+                     dispatcher_route_latency_total_live}),
+        .snapshot_value({dispatcher_route_latency_samples,
+                         dispatcher_route_latency_minimum,
+                         dispatcher_route_latency_maximum,
+                         dispatcher_route_latency_total})
+    );
+
+    qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_queue_latency_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[3]),
+        .live_value({scheduler_route_latency_samples_live,
+                     scheduler_route_latency_minimum_live,
+                     scheduler_route_latency_maximum_live,
+                     scheduler_route_latency_total_live}),
+        .snapshot_value({scheduler_route_latency_samples,
+                         scheduler_route_latency_minimum,
+                         scheduler_route_latency_maximum,
+                         scheduler_route_latency_total})
+    );
+
+    qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_return_latency_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[4]),
+        .live_value({return_route_latency_samples_live,
+                     return_route_latency_minimum_live,
+                     return_route_latency_maximum_live,
+                     return_route_latency_total_live}),
+        .snapshot_value({return_route_latency_samples,
+                         return_route_latency_minimum,
+                         return_route_latency_maximum,
+                         return_route_latency_total})
+    );
+
+    qshell_snapshot_bank #(.WIDTH(N_REGIONS * 4 * 64))
+        inst_service_latency_snapshot (
+        .aclk(aclk),
+        .capture(telemetry_snapshot_capture_local[5]),
+        .live_value({service_round_trip_latency_samples_live,
+                     service_round_trip_latency_minimum_live,
+                     service_round_trip_latency_maximum_live,
+                     service_round_trip_latency_total_live}),
+        .snapshot_value({service_round_trip_latency_samples,
+                         service_round_trip_latency_minimum,
+                         service_round_trip_latency_maximum,
+                         service_round_trip_latency_total})
     );
 
 `ifdef EN_PEER
@@ -410,10 +520,10 @@ module qshell_dynamic_service #(
         .telemetry_route_capability_id(telemetry_route_capability_id),
         .telemetry_route_overflow_attempts(telemetry_route_overflow_attempts),
         .telemetry_cycle(telemetry_cycle),
-        .telemetry_dispatch_latency_samples(dispatcher_route_latency_samples),
-        .telemetry_dispatch_latency_minimum(dispatcher_route_latency_minimum),
-        .telemetry_dispatch_latency_maximum(dispatcher_route_latency_maximum),
-        .telemetry_dispatch_latency_total(dispatcher_route_latency_total),
+        .telemetry_dispatch_latency_samples(dispatcher_route_latency_samples_live),
+        .telemetry_dispatch_latency_minimum(dispatcher_route_latency_minimum_live),
+        .telemetry_dispatch_latency_maximum(dispatcher_route_latency_maximum_live),
+        .telemetry_dispatch_latency_total(dispatcher_route_latency_total_live),
         .round_trip_event_valid(round_trip_event_valid),
         .round_trip_event_route_slot(round_trip_event_route_slot),
         .round_trip_event_route_version(round_trip_event_route_version),
@@ -452,7 +562,7 @@ module qshell_dynamic_service #(
         .error_expected(dispatcher_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .ingress_rejection_reasons(ingress_rejection_reasons),
+        .ingress_rejection_reasons(ingress_rejection_reasons_live),
         .route_installs(route_installs),
         .route_commits(route_commits),
         .route_removals(route_removals),
@@ -499,10 +609,10 @@ module qshell_dynamic_service #(
         .service_backpressure_cycles(scheduler_service_backpressure_cycles),
         .service_invalidated_records(scheduler_service_invalidated_records),
         .telemetry_cycle(telemetry_cycle),
-        .route_queue_latency_samples(scheduler_route_latency_samples),
-        .route_queue_latency_minimum(scheduler_route_latency_minimum),
-        .route_queue_latency_maximum(scheduler_route_latency_maximum),
-        .route_queue_latency_total(scheduler_route_latency_total),
+        .route_queue_latency_samples(scheduler_route_latency_samples_live),
+        .route_queue_latency_minimum(scheduler_route_latency_minimum_live),
+        .route_queue_latency_maximum(scheduler_route_latency_maximum_live),
+        .route_queue_latency_total(scheduler_route_latency_total_live),
         .s_route_slot(dispatcher_route_slot),
         .s_service_slot(dispatcher_service_slot),
         .s_service_generation(dispatcher_service_generation),
@@ -592,15 +702,15 @@ module qshell_dynamic_service #(
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
-        .correction_rejection_reasons(correction_rejection_reasons),
-        .route_return_latency_samples(return_route_latency_samples),
-        .route_return_latency_minimum(return_route_latency_minimum),
-        .route_return_latency_maximum(return_route_latency_maximum),
-        .route_return_latency_total(return_route_latency_total),
-        .service_round_trip_latency_samples(service_round_trip_latency_samples),
-        .service_round_trip_latency_minimum(service_round_trip_latency_minimum),
-        .service_round_trip_latency_maximum(service_round_trip_latency_maximum),
-        .service_round_trip_latency_total(service_round_trip_latency_total),
+        .correction_rejection_reasons(correction_rejection_reasons_live),
+        .route_return_latency_samples(return_route_latency_samples_live),
+        .route_return_latency_minimum(return_route_latency_minimum_live),
+        .route_return_latency_maximum(return_route_latency_maximum_live),
+        .route_return_latency_total(return_route_latency_total_live),
+        .service_round_trip_latency_samples(service_round_trip_latency_samples_live),
+        .service_round_trip_latency_minimum(service_round_trip_latency_minimum_live),
+        .service_round_trip_latency_maximum(service_round_trip_latency_maximum_live),
+        .service_round_trip_latency_total(service_round_trip_latency_total_live),
         .round_trip_event_valid(round_trip_event_valid),
         .round_trip_event_route_slot(round_trip_event_route_slot),
         .round_trip_event_route_version(round_trip_event_route_version),

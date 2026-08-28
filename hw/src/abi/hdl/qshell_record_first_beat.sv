@@ -50,6 +50,28 @@ module qshell_record_first_beat (
         end
     endfunction
 
+    function automatic logic [15:0] low_keep_mask(input logic [4:0] byte_count);
+        case (byte_count)
+            5'd0: low_keep_mask = 16'h0000;
+            5'd1: low_keep_mask = 16'h0001;
+            5'd2: low_keep_mask = 16'h0003;
+            5'd3: low_keep_mask = 16'h0007;
+            5'd4: low_keep_mask = 16'h000f;
+            5'd5: low_keep_mask = 16'h001f;
+            5'd6: low_keep_mask = 16'h003f;
+            5'd7: low_keep_mask = 16'h007f;
+            5'd8: low_keep_mask = 16'h00ff;
+            5'd9: low_keep_mask = 16'h01ff;
+            5'd10: low_keep_mask = 16'h03ff;
+            5'd11: low_keep_mask = 16'h07ff;
+            5'd12: low_keep_mask = 16'h0fff;
+            5'd13: low_keep_mask = 16'h1fff;
+            5'd14: low_keep_mask = 16'h3fff;
+            5'd15: low_keep_mask = 16'h7fff;
+            default: low_keep_mask = 16'hffff;
+        endcase
+    endfunction
+
     always_comb begin : check_first_beat
         logic keep_is_contiguous;
         logic [15:0] expected_payload_keep;
@@ -70,12 +92,12 @@ module qshell_record_first_beat (
         error_code = '0;
         record_complete = 1'b0;
         remaining_payload = '0;
-        // A canonical keep is a low-order run of ones.  Checking the run with
-        // one increment avoids synthesizing the old 64-lane serial byte-count
-        // loop into every first-beat decision cone.
-        keep_is_contiguous = (keep & (keep + 1'b1)) == 0;
+        // A canonical keep cannot transition from zero back to one.  This
+        // transition check is carry-free; avoid a 64-bit keep increment in the
+        // acceptance cone.
+        keep_is_contiguous = !(|(keep[63:1] & ~keep[62:0]));
         expected_payload_keep = payload_bytes <= 16 ?
-            16'hffff >> (5'd16 - payload_bytes[4:0]) : 16'hffff;
+            low_keep_mask(payload_bytes[4:0]) : 16'hffff;
 
         if (!keep_is_contiguous || !(&keep[QSHELL_HEADER_BYTES-1:0])) begin
             error_code = QSHELL_ERROR_INVALID_KEEP;

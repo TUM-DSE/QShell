@@ -194,13 +194,17 @@ module tb;
         send_record(0, 0, 32'ha1, 2);
         send_record(1, 0, 32'hb0, 1);
         send_record(1, 0, 32'hb1, 3);
-        @(posedge aclk);
-        #1;
-        if (route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
-            route_high_water_occupancy[0] != 2 ||
-            route_high_water_occupancy[1] != 2 ||
-            route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2)
-            $fatal(1, "queue telemetry did not reach installed limits");
+        for (int timeout = 0;
+             route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
+             route_high_water_occupancy[0] != 2 ||
+             route_high_water_occupancy[1] != 2 ||
+             route_enqueued_records[0] != 2 ||
+             route_enqueued_records[1] != 2; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "queue telemetry did not reach installed limits");
+            @(posedge aclk);
+            #1;
+        end
 
         // A third route-0 record is backpressured before its first beat.
         @(negedge aclk);
@@ -247,11 +251,16 @@ module tb;
         send_record(0, 0, 32'hc1, 1);
         send_record(1, 0, 32'hc2, 1);
         service_generation[0] = 32'd2;
-        repeat (3) @(posedge aclk);
-        if (route_occupancy != '0 || service_invalidated_records[0] != 2)
-            $fatal(1, "multi-route service invalidation telemetry mismatch");
+        for (int timeout = 0;
+             route_occupancy != '0 ||
+             service_invalidated_records[0] != 2; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "multi-route service invalidation telemetry mismatch");
+            @(posedge aclk);
+        end
 
-        // An exclusive service bypasses complete-record queue storage.
+        // Exclusive service traffic also crosses complete-record storage so
+        // no combinational payload path reaches the application boundary.
         service_shared[1] = 1'b0;
         fork
             send_record(1, 1, 32'he0, 2);
@@ -265,8 +274,14 @@ module tb;
         service_shared[1] = 1'b1;
         send_record(1, 1, 32'hf0, 2);
         service_generation[1] = 32'd2;
-        repeat (3) @(posedge aclk);
-        if (route_occupancy[1] != 0 || m_tvalid[1] ||
+        for (int timeout = 0;
+             route_occupancy[1] != 0 ||
+             service_invalidated_records[1] != 1; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "service invalidation did not retire");
+            @(posedge aclk);
+        end
+        if (m_tvalid[1] ||
             service_request_records[0] != 7 ||
             service_request_records[1] != 3 ||
             service_output_beats[0] != 8 || service_output_beats[1] != 3 ||
@@ -317,8 +332,8 @@ module tb;
             route_queue_latency_minimum[0] > route_queue_latency_maximum[0] ||
             route_queue_latency_minimum[1] > route_queue_latency_maximum[1])
             $fatal(1, "queue latency summaries are inconsistent");
-        if (route_queue_latency_minimum[1] != 0)
-            $fatal(1, "exclusive bypass did not contribute zero queue latency");
+        if (route_queue_latency_samples[1] == 0)
+            $fatal(1, "exclusive traffic did not contribute queue latency");
         @(negedge aclk);
         aresetn = 1'b0;
         repeat (2) @(posedge aclk);

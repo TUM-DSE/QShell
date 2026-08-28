@@ -1725,6 +1725,18 @@
               fi
               grep -F 'execution_command <= command_buffer' \
                 "$control_target" >/dev/null
+              grep -F 'state <= STATE_SERVICE_LOOKUP' "$control_target" >/dev/null
+              grep -F 'state <= STATE_SERVICE_POLICY' "$control_target" >/dev/null
+              grep -F 'state <= STATE_SERVICE_APPLY' "$control_target" >/dev/null
+              service_apply="$(${pkgs.gawk}/bin/awk '
+                /task automatic apply_service_update/ { capture = 1 }
+                capture { print }
+                capture && /endtask/ { exit }
+              ' "$control_target")"
+              if printf '%s\n' "$service_apply" | grep -F 'execution_command'; then
+                echo 'service mutation regressed to the full command payload' >&2
+                exit 1
+              fi
               grep -F 'response_buffer[response_build_word*64 +: 64]' \
                 "$control_target" >/dev/null
               grep -F 'module qshell_snapshot_bank' "$dynamic_service" >/dev/null
@@ -1737,6 +1749,9 @@
               grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null
+              grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
+              grep -F 'output_queue_idle[service]' "$scheduler" >/dev/null
+              grep -F '.m_tvalid(m_tvalid[service])' "$scheduler" >/dev/null
               grep -F 'state == ST_ACCEPT' "$correction" >/dev/null
               if grep -F 'keep + 1' "$first_beat" "$dispatcher" "$correction"; then
                 echo 'record keep validation regressed to a wide increment' >&2

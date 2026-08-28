@@ -1332,8 +1332,20 @@
               fi
               grep -F 'ownership_valid[index][expire_slot]' \
                 "$route_dispatcher" >/dev/null
-              grep -F 'ownership_sequence_started[index][insert_slot]' \
+              grep -F 'ownership_memory_write_data.expected_sequence <= ' \
                 "$route_dispatcher" >/dev/null
+              grep -F 'ownership_memory[ownership_memory_write_address] <=' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'ownership_memory_read_data <=' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'OWNERSHIP_LOOKUP_WAIT' "$route_dispatcher" >/dev/null
+              grep -F 'always_ff @(posedge aclk) begin : scan_release_context' \
+                "$route_dispatcher" >/dev/null
+              if grep -E 'logic \[31:0\] ownership_(capability|context|round|route_version)\[' \
+                "$route_dispatcher"; then
+                echo 'ownership metadata regressed to parallel register arrays' >&2
+                exit 1
+              fi
               grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
               grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_COMMIT;' "$route_dispatcher" >/dev/null
@@ -1617,8 +1629,10 @@
               frame_store="$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv"
               grep -F 'pending_update_context_id <= update_context_id' \
                 "$frame_store" >/dev/null
-              grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
-              grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_LOOKUP' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_CHECK_ENTRY' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_COMMIT_SELECT' "$frame_store" >/dev/null
+              grep -F 'update_phase == UPDATE_COMMIT_WRITE' "$frame_store" >/dev/null
               grep -F 'mgmt_phase == MGMT_LOOKUP' "$frame_store" >/dev/null
               grep -F 'mgmt_phase == MGMT_EXECUTE' "$frame_store" >/dev/null
               grep -F 'mgmt_phase == MGMT_SCRUB' "$frame_store" >/dev/null
@@ -1628,7 +1642,7 @@
                 "$frame_store" >/dev/null
               grep -F 'commit_entry_index <= commit_entry_index + 1' \
                 "$frame_store" >/dev/null
-              grep -F "WORD_W'(word) == selected_commit_word" \
+              grep -F "WORD_W'(word) == commit_command_word" \
                 "$frame_store" >/dev/null
               grep -F 'selected_commit_x_mask = pending_update_x_masks' \
                 "$frame_store" >/dev/null
@@ -1823,6 +1837,11 @@
             ''
               control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
               event_counters="$src/hw/src/shell/hdl/qshell_event_counter_bank.sv"
+              scheduler="$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
+              dynamic_service="$src/hw/src/shell/hdl/qshell_dynamic_service.sv"
+              dispatcher="$src/hw/src/shell/hdl/qshell_route_dispatcher.sv"
+              correction="$src/hw/src/shell/hdl/qshell_correction_router.sv"
+              first_beat="$src/hw/src/abi/hdl/qshell_record_first_beat.sv"
               grep -F '(* max_fanout = 128 *) logic datapath_snapshot_capture' \
                 "$control_target" >/dev/null
               grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
@@ -1834,10 +1853,36 @@
                 exit 1
               fi
               grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
-              grep -F '(* dont_touch = "true", max_fanout = 128 *) logic selected' \
+              grep -F 'logic event_command_valid' "$event_counters" >/dev/null
+              grep -F 'event_memory[event_command_bank][event_command_index] <=' \
                 "$event_counters" >/dev/null
-              if grep -F 'assign selected = event_valid' "$event_counters" >/dev/null; then
-                echo 'event counter decode regressed to combinational fanout' >&2
+              grep -F 'snapshot_memory[snapshot_scan_index] <=' \
+                "$event_counters" >/dev/null
+              if grep -F 'for (genvar counter' "$event_counters" >/dev/null; then
+                echo 'event counters regressed to one carry chain per code' >&2
+                exit 1
+              fi
+              grep -F 'execution_command <= command_buffer' \
+                "$control_target" >/dev/null
+              grep -F 'response_buffer[response_build_word*64 +: 64]' \
+                "$control_target" >/dev/null
+              grep -F 'module qshell_snapshot_bank' "$dynamic_service" >/dev/null
+              grep -F 'telemetry_snapshot_capture_local' "$dynamic_service" >/dev/null
+              if grep -E 'logic \[65:0\]\[63:0\].*rejection' \
+                   "$dynamic_service" "$control_target"; then
+                echo 'rejection telemetry regressed to a parallel 66x64 bus' >&2
+                exit 1
+              fi
+              grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
+              grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
+              grep -F 'register_memory_write_command' "$scheduler" >/dev/null
+              grep -F 'state == ST_ACCEPT' "$correction" >/dev/null
+              if grep -F 'keep + 1' "$first_beat" "$dispatcher" "$correction"; then
+                echo 'record keep validation regressed to a wide increment' >&2
+                exit 1
+              fi
+              if grep -F 'for (int accept_route' "$dispatcher"; then
+                echo 'ownership acceptance regressed to a full table decode' >&2
                 exit 1
               fi
               if grep -E "snapshot_(shell|ingress|correction|route|service|quiesce|threshold)[A-Za-z0-9_]* <= '0" \

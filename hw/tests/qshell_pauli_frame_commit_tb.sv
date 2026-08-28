@@ -10,6 +10,7 @@ module tb;
     logic [2:0] mgmt_op, mgmt_result;
     logic [31:0] mgmt_context_id, mgmt_frame_generation;
     logic [15:0] mgmt_qubit_count, mgmt_word_index;
+    logic release_check_ready = 1;
     logic release_permitted = 1;
     logic mgmt_response_valid;
     logic mgmt_response_ready = 1;

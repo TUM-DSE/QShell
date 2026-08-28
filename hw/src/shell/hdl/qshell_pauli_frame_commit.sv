@@ -8,6 +8,7 @@ module qshell_pauli_frame_commit #(
     input logic flush,
 
     qshell_frame_config.responder frame_config,
+    input logic release_check_ready,
     input logic release_permitted,
 
     input logic [511:0] s_tdata,
@@ -69,6 +70,8 @@ module qshell_pauli_frame_commit #(
     logic [63:0] store_committed_records;
     logic [63:0] store_rejected_records;
     logic [63:0] adapter_rejected_records;
+    logic frame_store_ready;
+    logic release_request;
 
     function automatic logic [63:0] saturating_add(
         input logic [63:0] left,
@@ -107,9 +110,15 @@ module qshell_pauli_frame_commit #(
         end
     end
 
+    assign release_request = frame_config.op == 3'd4;
+    assign frame_config.ready = frame_store_ready &&
+                                (!release_request || release_check_ready);
+
     qshell_pauli_frame_store inst_store (
         .aclk(aclk), .aresetn(aresetn), .flush(flush),
-        .mgmt_valid(frame_config.valid), .mgmt_ready(frame_config.ready),
+        .mgmt_valid(frame_config.valid &&
+                    (!release_request || release_check_ready)),
+        .mgmt_ready(frame_store_ready),
         .mgmt_op(frame_config.op), .mgmt_context_id(frame_config.context_id),
         .mgmt_frame_generation(frame_config.frame_generation),
         .mgmt_qubit_count(frame_config.qubit_count),
@@ -202,7 +211,8 @@ module qshell_pauli_frame_commit #(
             record_input_complete_cycle <= '0;
             return_presentation_recorded <= 1'b0;
             expected_payload_bytes <= '0;
-            payload_data <= '0;
+            // Payload is inaccessible until the complete-record state is
+            // reached; avoid a reset on the wide capture bank.
             error_valid <= 1'b0;
             error_code <= '0;
             error_context_id <= '0;
@@ -237,7 +247,6 @@ module qshell_pauli_frame_commit #(
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
                             expected_payload_bytes <=
                                 s_tdata[QSHELL_PAYLOAD_BYTES_LSB +: 32];
-                            payload_data <= '0;
                             payload_data[0 +: 128] <= s_tdata[384 +: 128];
                             if (s_tlast) begin
                                 state <= ST_VALIDATE;

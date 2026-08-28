@@ -59,26 +59,9 @@ wire event_fire = event_valid && event_ready;
 assign s_tready = !event_valid || event_ready;
 
 function automatic int low_valid_bytes(input logic [63:0] keep);
-    int count;
-    logic found_zero;
     begin
-        count = 0;
-        found_zero = 1'b0;
-        low_valid_bytes = 0;
-        for (int lane = 0; lane < 64; lane++) begin
-            if (keep[lane]) begin
-                if (found_zero) begin
-                    low_valid_bytes = -1;
-                end else begin
-                    count++;
-                end
-            end else begin
-                found_zero = 1'b1;
-            end
-        end
-        if (low_valid_bytes != -1) begin
-            low_valid_bytes = count;
-        end
+        low_valid_bytes = |(keep[63:1] & ~keep[62:0]) ?
+                          -1 : $countones(keep);
     end
 endfunction
 

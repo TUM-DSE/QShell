@@ -3,11 +3,11 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1787926093,
-        "narHash": "sha256-6EI8+QRYaR2ddL2vJ/IuLoHOQvD1ABDPv3TVyehumAI=",
+        "lastModified": 1787935936,
+        "narHash": "sha256-Bvdgno36be9y8N7PqhRYnMT84Th72Uv1Tzul+3JpqWk=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "0b0f72abbef32a514300b77719881882a38cd3c4",
+        "rev": "5f2888417f79e38d44e9a01f74472789947bd584",
         "type": "github"
       },
       "original": {
@@ -30,11 +30,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1787745892,
-        "narHash": "sha256-+VEdxln+nV4tiF9NvGRMI/WMNqOwnYbb3ZCroSG/TXM=",
+        "lastModified": 1787756324,
+        "narHash": "sha256-2wcCl0Eu1wt3/cT6rAR8PvfcIFxsM/PWpVbFuSLBW+8=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "e48e5c3550b9a66956c0548b46777bea2d19e487",
+        "rev": "e9ade6f0ea47f011074e39c6e32545d85111a764",
         "type": "github"
       },
       "original": {

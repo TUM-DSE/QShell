@@ -1334,6 +1334,29 @@
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
               grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_COMMIT;' "$route_dispatcher" >/dev/null
+              grep -F 'if (state == ST_COMMIT)' "$route_dispatcher" >/dev/null
+              commit_block="$(awk '
+                /if \(state == ST_COMMIT\)/ { capture = 1 }
+                capture { print }
+                capture && /if \(state == ST_PREFETCH\)/ { exit }
+              ' "$route_dispatcher")"
+              printf '%s\n' "$commit_block" | \
+                grep -F 'retain_round_ownership(captured_route_index' >/dev/null
+              printf '%s\n' "$commit_block" | \
+                grep -F 'commit_pending_change(captured_route_index)' >/dev/null
+              printf '%s\n' "$commit_block" | \
+                grep -F 'captured_commit_fallback' >/dev/null
+              accept_block="$(awk '
+                /if \(state == ST_ACCEPT\)/ { capture = 1 }
+                capture { print }
+                capture && /if \(state == ST_COMMIT\)/ { exit }
+              ' "$route_dispatcher")"
+              if printf '%s\n' "$accept_block" | \
+                   grep -E 'retain_round_ownership|commit_(pending_change|route_change)'; then
+                echo 'end-of-round mutation regressed into semantic acceptance cycle' >&2
+                exit 1
+              fi
               if grep -F 'retain_round_ownership(lookup_index' \
                 "$route_dispatcher" >/dev/null; then
                 echo 'ownership commit regressed into semantic validation cone' >&2
@@ -1578,6 +1601,19 @@
                 echo 'Pauli frame validation regressed into the frame write cone' >&2
                 exit 1
               fi
+              for reset_payload in \
+                "pending_update_word_indices <= '0" \
+                "pending_update_x_masks <= '0" \
+                "pending_update_z_masks <= '0" \
+                "commit_word_x_masks <= '0" \
+                "commit_word_z_masks <= '0" \
+                "frame_x[slot][word] <= '0" \
+                "frame_z[slot][word] <= '0"; do
+                if grep -F "$reset_payload" "$frame_store" >/dev/null; then
+                  echo "Pauli payload regressed into reset/flush fanout: $reset_payload" >&2
+                  exit 1
+                fi
+              done
 
               verilator --binary --timing --top-module tb -Wno-fatal \
                 "$frame_store" \

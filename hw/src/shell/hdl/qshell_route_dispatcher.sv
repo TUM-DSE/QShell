@@ -121,7 +121,7 @@ module qshell_route_dispatcher #(
     typedef enum logic [3:0] {
         ST_IDLE, ST_VALIDATE, ST_CLASSIFY, ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE,
         ST_CHECK_BEAT, ST_WRITE_BEAT, ST_REJECT, ST_DISCARD, ST_ACCEPT,
-        ST_PREFETCH, ST_OUTPUT
+        ST_COMMIT, ST_PREFETCH, ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -299,6 +299,8 @@ module qshell_route_dispatcher #(
     logic [31:0] captured_service_generation;
     logic captured_end_of_round;
     logic [63:0] captured_completion_cycle;
+    logic captured_commit_fallback;
+    logic [7:0] captured_commit_fallback_reason;
     logic dispatch_latency_pending;
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_route;
     logic [63:0] dispatch_latency_start_cycle;
@@ -545,23 +547,7 @@ module qshell_route_dispatcher #(
     task automatic accept_complete_record(input logic [ROUTE_INDEX_W-1:0] index);
         begin
             ingress_accepted <= saturating_increment(ingress_accepted);
-            if (captured_end_of_round) begin
-                retain_round_ownership(index, captured_service_slot,
-                                       captured_completion_cycle);
-                route_expected_sequence[index] <= '0;
-                route_expected_round[index] <= route_expected_round[index] + 1'b1;
-                route_round_open[index] <= 1'b0;
-                if (route_pending_valid[index]) begin
-                    commit_pending_change(index);
-                end else if (automatic_fallback_condition[index] &&
-                             !route_automatic_trigger_seen[index]) begin
-                    route_automatic_trigger_seen[index] <= 1'b1;
-                    commit_route_change(
-                        index, route_fallback_endpoint[index],
-                        route_fallback_service_generation[index],
-                        automatic_fallback_reason[index]);
-                end
-            end else begin
+            if (!captured_end_of_round) begin
                 route_expected_sequence[index] <=
                     route_expected_sequence[index] + 1'b1;
                 route_round_open[index] <= 1'b1;
@@ -1135,6 +1121,9 @@ module qshell_route_dispatcher #(
             captured_service_generation <= '0;
             captured_end_of_round <= 1'b0;
             captured_completion_cycle <= '0;
+            captured_commit_fallback <= 1'b0;
+            captured_commit_fallback_reason <=
+                QSHELL_ROUTE_CHANGE_REASON_NONE;
             dispatch_latency_pending <= 1'b0;
             dispatch_latency_route <= '0;
             dispatch_latency_start_cycle <= '0;
@@ -2062,6 +2051,41 @@ module qshell_route_dispatcher #(
 
             if (state == ST_ACCEPT) begin
                 accept_complete_record(captured_route_index);
+                if (captured_end_of_round) begin
+                    // Bind the health/fallback decision to the same accepted
+                    // record cycle as before adding the commit stage.
+                    captured_commit_fallback <=
+                        automatic_fallback_condition[captured_route_index] &&
+                        !route_automatic_trigger_seen[captured_route_index];
+                    captured_commit_fallback_reason <=
+                        automatic_fallback_reason[captured_route_index];
+                    state <= ST_COMMIT;
+                end else begin
+                    state <= ST_PREFETCH;
+                end
+            end
+
+            if (state == ST_COMMIT) begin
+                // Keep ownership writes, sequence mutation, and route rebinding
+                // out of the semantic acceptance cycle.
+                retain_round_ownership(captured_route_index,
+                                       captured_service_slot,
+                                       captured_completion_cycle);
+                route_expected_sequence[captured_route_index] <= '0;
+                route_expected_round[captured_route_index] <=
+                    route_expected_round[captured_route_index] + 1'b1;
+                route_round_open[captured_route_index] <= 1'b0;
+                if (route_pending_valid[captured_route_index]) begin
+                    commit_pending_change(captured_route_index);
+                end else if (captured_commit_fallback) begin
+                    route_automatic_trigger_seen[captured_route_index] <= 1'b1;
+                    commit_route_change(
+                        captured_route_index,
+                        route_fallback_endpoint[captured_route_index],
+                        route_fallback_service_generation[captured_route_index],
+                        captured_commit_fallback_reason);
+                end
+                captured_commit_fallback <= 1'b0;
                 state <= ST_PREFETCH;
             end
 

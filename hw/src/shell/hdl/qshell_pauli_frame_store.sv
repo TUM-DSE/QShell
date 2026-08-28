@@ -191,14 +191,11 @@ module qshell_pauli_frame_store #(
             pending_update_context_id <= '0;
             pending_update_frame_generation <= '0;
             pending_update_entry_count <= '0;
-            pending_update_word_indices <= '0;
-            pending_update_x_masks <= '0;
-            pending_update_z_masks <= '0;
+            // UPDATE_IDLE invalidates pending and commit payload banks. They
+            // are populated before check/commit and need no global reset.
             commit_acceptable <= 1'b0;
             commit_result <= RESULT_SUCCESS;
             commit_slot <= '0;
-            commit_word_x_masks <= '0;
-            commit_word_z_masks <= '0;
             commit_word_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
@@ -207,10 +204,8 @@ module qshell_pauli_frame_store #(
                 context_id[slot] <= '0;
                 qubit_count[slot] <= '0;
                 frame_generation[slot] <= '0;
-                for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                    frame_x[slot][word] <= '0;
-                    frame_z[slot][word] <= '0;
-                end
+                // Invalid contexts make stale frame payload inaccessible.
+                // Initialization clears the selected slot before reuse.
             end
         end else if (flush) begin
             mgmt_response_valid <= 1'b0;
@@ -225,10 +220,6 @@ module qshell_pauli_frame_store #(
                 context_id[slot] <= '0;
                 qubit_count[slot] <= '0;
                 frame_generation[slot] <= '0;
-                for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                    frame_x[slot][word] <= '0;
-                    frame_z[slot][word] <= '0;
-                end
             end
         end else begin
             if (mgmt_response_valid && mgmt_response_ready)

@@ -94,20 +94,23 @@ module qshell_control_target #(
     localparam logic [11:0] COMMAND_BASE = 12'h100;
     localparam logic [11:0] RESPONSE_BASE = 12'h180;
 
-    localparam logic [3:0] STATE_IDLE = 4'd0;
-    localparam logic [3:0] STATE_EXECUTE = 4'd1;
-    localparam logic [3:0] STATE_DONE = 4'd2;
-    localparam logic [3:0] STATE_ROUTE_REQUEST = 4'd3;
-    localparam logic [3:0] STATE_ROUTE_RESPONSE = 4'd4;
-    localparam logic [3:0] STATE_FRAME_REQUEST = 4'd5;
-    localparam logic [3:0] STATE_FRAME_RESPONSE = 4'd6;
-    localparam logic [3:0] STATE_DATAPATH_SNAPSHOT = 4'd7;
-    localparam logic [3:0] STATE_CAPTURE = 4'd8;
-    localparam logic [3:0] STATE_RESPONSE_BUILD = 4'd9;
-    localparam logic [3:0] STATE_SNAPSHOT_FINISH = 4'd10;
-    localparam logic [3:0] STATE_SNAPSHOT_WAIT = 4'd11;
-    localparam logic [3:0] STATE_REJECTION_READ = 4'd12;
-    localparam logic [3:0] STATE_REJECTION_RESPONSE = 4'd13;
+    localparam logic [4:0] STATE_IDLE = 5'd0;
+    localparam logic [4:0] STATE_EXECUTE = 5'd1;
+    localparam logic [4:0] STATE_DONE = 5'd2;
+    localparam logic [4:0] STATE_ROUTE_REQUEST = 5'd3;
+    localparam logic [4:0] STATE_ROUTE_RESPONSE = 5'd4;
+    localparam logic [4:0] STATE_FRAME_REQUEST = 5'd5;
+    localparam logic [4:0] STATE_FRAME_RESPONSE = 5'd6;
+    localparam logic [4:0] STATE_DATAPATH_SNAPSHOT = 5'd7;
+    localparam logic [4:0] STATE_CAPTURE = 5'd8;
+    localparam logic [4:0] STATE_RESPONSE_BUILD = 5'd9;
+    localparam logic [4:0] STATE_SNAPSHOT_FINISH = 5'd10;
+    localparam logic [4:0] STATE_SNAPSHOT_WAIT = 5'd11;
+    localparam logic [4:0] STATE_REJECTION_READ = 5'd12;
+    localparam logic [4:0] STATE_REJECTION_RESPONSE = 5'd13;
+    localparam logic [4:0] STATE_SERVICE_LOOKUP = 5'd14;
+    localparam logic [4:0] STATE_SERVICE_POLICY = 5'd15;
+    localparam logic [4:0] STATE_SERVICE_APPLY = 5'd16;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -140,9 +143,38 @@ module qshell_control_target #(
     localparam logic [2:0] SERVICE_QUIESCING = 3'd4;
     localparam logic [2:0] SERVICE_FAULTY = 3'd5;
 
-    logic [3:0] state;
+    localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ?
+                                     1 : $clog2(SERVICE_SLOTS);
+    localparam logic [1:0] SERVICE_UPDATE_NONE = 2'd0;
+    localparam logic [1:0] SERVICE_UPDATE_STATE = 2'd1;
+    localparam logic [1:0] SERVICE_UPDATE_SCHEDULER = 2'd2;
+
+    logic [4:0] state;
     logic [511:0] command_buffer;
     logic [511:0] execution_command;
+    logic [15:0] service_request_opcode;
+    logic [31:0] service_request_id;
+    logic [15:0] service_request_body_bytes;
+    logic [31:0] service_request_endpoint;
+    logic [7:0] service_request_available;
+    logic [7:0] service_request_quarantined;
+    logic [15:0] service_request_state_reserved;
+    logic [7:0] service_request_scheduler_mode;
+    logic [23:0] service_request_scheduler_reserved;
+    logic [31:0] service_request_max_streams;
+    logic [31:0] service_request_max_records;
+    logic [31:0] service_request_max_record_beats;
+    logic [31:0] service_request_interval_cycles;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_slot;
+    logic service_lookup_match_valid;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_match_slot;
+    logic service_lookup_free_valid;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_free_slot;
+    logic [1:0] service_update_kind;
+    logic [SERVICE_INDEX_W-1:0] service_update_slot;
+    logic service_update_create;
+    logic service_update_increment_generation;
+    logic [2:0] service_update_lifecycle;
     logic [511:0] response_buffer;
     logic [511:0] response_staging;
     logic [2:0] response_build_word;
@@ -659,6 +691,354 @@ module qshell_control_target #(
         end
     endtask
 
+    task automatic capture_service_request(
+        input logic [15:0] opcode,
+        input logic [31:0] request_id,
+        input logic [15:0] body_bytes
+    );
+        begin
+            service_request_opcode <= opcode;
+            service_request_id <= request_id;
+            service_request_body_bytes <= body_bytes;
+            service_request_endpoint <= execution_command[128 +: 32];
+            service_request_available <= execution_command[128 + 32 +: 8];
+            service_request_quarantined <= execution_command[128 + 40 +: 8];
+            service_request_state_reserved <= execution_command[128 + 48 +: 16];
+            service_request_scheduler_mode <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8];
+            service_request_scheduler_reserved <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_RESERVED_LSB +: 24];
+            service_request_max_streams <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32];
+            service_request_max_records <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32];
+            service_request_max_record_beats <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32];
+            service_request_interval_cycles <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32];
+            service_lookup_slot <= '0;
+            service_lookup_match_valid <= 1'b0;
+            service_lookup_match_slot <= '0;
+            service_lookup_free_valid <= 1'b0;
+            service_lookup_free_slot <= '0;
+            state <= STATE_SERVICE_LOOKUP;
+        end
+    endtask
+
+    task automatic execute_service_policy;
+        int slot;
+        logic scheduler_changed;
+        logic [383:0] response_body;
+        begin
+            response_body = '0;
+            service_update_kind <= SERVICE_UPDATE_NONE;
+            service_update_create <= 1'b0;
+            service_update_increment_generation <= 1'b0;
+            case (service_request_opcode)
+                16'd16: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_SET_SERVICE_STATE_BYTES ||
+                        service_request_endpoint == 0 ||
+                        service_request_available > 8'd1 ||
+                        service_request_quarantined > 8'd1 ||
+                        service_request_state_reserved != 0 ||
+                        (service_request_available[0] &&
+                         service_request_quarantined[0])) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid &&
+                                 !service_lookup_free_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else begin
+                        slot = service_lookup_match_valid ?
+                               int'(service_lookup_match_slot) :
+                               int'(service_lookup_free_slot);
+                        if (service_lookup_match_valid &&
+                            (service_desired_available[slot] !=
+                                 service_request_available[0] ||
+                             service_desired_quarantined[slot] !=
+                                 service_request_quarantined[0]) &&
+                            service_generation[slot] == 32'hffff_ffff) begin
+                            finish_response(service_request_opcode,
+                                            service_request_id,
+                                            RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else begin
+                            service_update_kind <= SERVICE_UPDATE_STATE;
+                            service_update_slot <= SERVICE_INDEX_W'(slot);
+                            service_update_create <=
+                                !service_lookup_match_valid;
+                            service_update_increment_generation <=
+                                service_lookup_match_valid &&
+                                (service_desired_available[slot] !=
+                                     service_request_available[0] ||
+                                 service_desired_quarantined[slot] !=
+                                     service_request_quarantined[0]);
+                            if (service_request_quarantined[0])
+                                service_update_lifecycle <= SERVICE_FAULTY;
+                            else if (!service_request_available[0])
+                                service_update_lifecycle <= SERVICE_EMPTY;
+                            else if (slot_decoupled[slot])
+                                service_update_lifecycle <= SERVICE_LOADING;
+                            else
+                                service_update_lifecycle <= SERVICE_RESETTING;
+                            state <= STATE_SERVICE_APPLY;
+                        end
+                    end
+                end
+
+                16'd17: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_STATE_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[0 +: 32] = service_endpoint_id[slot];
+                        response_body[32 +: 8] =
+                            {7'd0, service_desired_available[slot]};
+                        response_body[40 +: 8] =
+                            {7'd0, service_desired_quarantined[slot]};
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SET_SERVICE_STATE_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                16'd18: begin
+                    scheduler_changed = 1'b0;
+                    if (service_lookup_match_valid) begin
+                        slot = int'(service_lookup_match_slot);
+                        scheduler_changed =
+                            !service_scheduler_configured[slot] ||
+                            service_scheduler_shared[slot] !=
+                                service_request_scheduler_mode[0] ||
+                            service_scheduler_max_streams[slot] !=
+                                service_request_max_streams ||
+                            service_scheduler_max_records[slot] !=
+                                service_request_max_records ||
+                            service_scheduler_max_record_beats[slot] !=
+                                service_request_max_record_beats ||
+                            service_scheduler_interval_cycles[slot] !=
+                                service_request_interval_cycles;
+                    end
+                    if (service_request_body_bytes !=
+                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
+                        service_request_endpoint == 0 ||
+                        service_request_scheduler_mode >
+                            QSHELL_SCHEDULER_MODE_BOUNDED ||
+                        service_request_scheduler_reserved != 0 ||
+                        service_request_max_streams == 0 ||
+                        service_request_max_records == 0 ||
+                        service_request_max_record_beats == 0 ||
+                        service_request_interval_cycles == 0 ||
+                        (service_request_scheduler_mode ==
+                             QSHELL_SCHEDULER_MODE_EXCLUSIVE &&
+                         service_request_max_streams != 1)) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
+                    end else if (service_desired_available[slot] ||
+                                 route_config.table_nonempty) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else if (scheduler_changed &&
+                                 service_generation[slot] ==
+                                     32'hffff_ffff) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else begin
+                        service_update_kind <= SERVICE_UPDATE_SCHEDULER;
+                        service_update_slot <= service_lookup_match_slot;
+                        service_update_increment_generation <=
+                            scheduler_changed;
+                        state <= STATE_SERVICE_APPLY;
+                    end
+                end
+
+                16'd19: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_SCHEDULER_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
+                            service_endpoint_id[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+                            {7'd0, service_scheduler_shared[slot]};
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
+                            service_scheduler_max_streams[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                            service_scheduler_max_records[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
+                            service_scheduler_max_record_beats[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                            service_scheduler_interval_cycles[slot];
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                16'd58: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_BINDING_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
+                            service_endpoint_id[slot];
+                        response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
+                            service_generation[slot];
+                        response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
+                            16'(slot);
+                        response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
+                            service_lifecycle[slot];
+                        response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
+                            {7'd0, service_desired_available[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
+                            {7'd0, service_desired_quarantined[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
+                            {7'd0, service_scheduler_configured[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
+                            {7'd0, slot_decoupled[slot]};
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SERVICE_BINDING_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                default: finish_response(service_request_opcode,
+                                         service_request_id,
+                                         RESULT_UNSUPPORTED,
+                                         16'd0, '0, 1'b0);
+            endcase
+        end
+    endtask
+
+    task automatic apply_service_update;
+        int slot;
+        logic [383:0] response_body;
+        begin
+            slot = int'(service_update_slot);
+            response_body = '0;
+            case (service_update_kind)
+                SERVICE_UPDATE_STATE: begin
+                    if (service_update_create) begin
+                        service_state_valid[slot] <= 1'b1;
+                        service_endpoint_id[slot] <= service_request_endpoint;
+                        service_generation[slot] <= 32'd1;
+                        service_scheduler_configured[slot] <= 1'b0;
+                        service_scheduler_shared[slot] <= 1'b0;
+                        service_scheduler_max_streams[slot] <= 32'd1;
+                        service_scheduler_max_records[slot] <= 32'd1;
+                        service_scheduler_max_record_beats[slot] <= 32'd1;
+                        service_scheduler_interval_cycles[slot] <= 32'd1;
+                    end else if (service_update_increment_generation) begin
+                        service_generation[slot] <=
+                            service_generation[slot] + 1'b1;
+                    end
+                    service_desired_available[slot] <=
+                        service_request_available[0];
+                    service_desired_quarantined[slot] <=
+                        service_request_quarantined[0];
+                    service_init_count[slot] <= '0;
+                    service_lifecycle[slot] <= service_update_lifecycle;
+                    if (service_update_lifecycle == SERVICE_RESETTING)
+                        service_init_count[slot] <= SERVICE_INIT_CYCLES;
+                    response_body[0 +: 32] = service_request_endpoint;
+                    response_body[32 +: 8] = service_request_available;
+                    response_body[40 +: 8] = service_request_quarantined;
+                    finish_response(service_request_opcode,
+                                    service_request_id, RESULT_SUCCESS,
+                                    QSHELL_SET_SERVICE_STATE_BYTES,
+                                    response_body, 1'b0);
+                end
+
+                SERVICE_UPDATE_SCHEDULER: begin
+                    if (service_update_increment_generation)
+                        service_generation[slot] <=
+                            service_generation[slot] + 1'b1;
+                    service_scheduler_configured[slot] <= 1'b1;
+                    service_scheduler_shared[slot] <=
+                        service_request_scheduler_mode[0];
+                    service_scheduler_max_streams[slot] <=
+                        service_request_max_streams;
+                    service_scheduler_max_records[slot] <=
+                        service_request_max_records;
+                    service_scheduler_max_record_beats[slot] <=
+                        service_request_max_record_beats;
+                    service_scheduler_interval_cycles[slot] <=
+                        service_request_interval_cycles;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
+                        service_request_endpoint;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+                        service_request_scheduler_mode;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
+                        service_request_max_streams;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                        service_request_max_records;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
+                        service_request_max_record_beats;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                        service_request_interval_cycles;
+                    finish_response(service_request_opcode,
+                                    service_request_id, RESULT_SUCCESS,
+                                    QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
+                                    response_body, 1'b0);
+                end
+
+                default: finish_response(service_request_opcode,
+                                         service_request_id,
+                                         RESULT_UNSUPPORTED,
+                                         16'd0, '0, 1'b0);
+            endcase
+        end
+    endtask
+
     task automatic execute_command;
         logic [15:0] opcode;
         logic [31:0] request_id;
@@ -666,8 +1046,6 @@ module qshell_control_target #(
         logic [383:0] response_body;
         logic [31:0] key;
         logic [31:0] next_snapshot_generation;
-        int service_index;
-        int free_service_index;
         int route_index;
         int datapath_service_index;
         int datapath_latency_route_index;
@@ -680,8 +1058,6 @@ module qshell_control_target #(
             request_id = execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
             body_bytes = execution_command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             response_body = '0;
-            service_index = -1;
-            free_service_index = -1;
             route_index = -1;
             datapath_service_index = -1;
             datapath_latency_route_index = -1;
@@ -689,14 +1065,6 @@ module qshell_control_target #(
             telemetry_path = '0;
             rejection_code = '0;
             route_change_reason = '0;
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == execution_command[128 +: 32])
-                    service_index = slot;
-                if (!service_state_valid[slot] && free_service_index == -1)
-                    free_service_index = slot;
-            end
-
             if (!command_header_valid()) begin
                 finish_response(opcode, request_id, RESULT_MALFORMED, 16'd0, '0, 1'b0);
             end else begin
@@ -752,7 +1120,7 @@ module qshell_control_target #(
                     end
 
                     16'd59: begin // fence_route
-                        key = command_buffer[128 +: 32];
+                        key = execution_command[128 +: 32];
                         if (body_bytes != QSHELL_FENCE_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
@@ -761,202 +1129,8 @@ module qshell_control_target #(
                         end
                     end
 
-                    16'd16: begin // set_service_state
-                        if (body_bytes != QSHELL_SET_SERVICE_STATE_BYTES ||
-                            execution_command[128 +: 32] == 32'd0 ||
-                            execution_command[128 + 32 +: 8] > 8'd1 ||
-                            execution_command[128 + 40 +: 8] > 8'd1 ||
-                            (execution_command[128 + 32] && execution_command[128 + 40]) ||
-                            execution_command[128 + 48 +: 16] != 16'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1 && free_service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else if (service_index >= 0 &&
-                                     (service_desired_available[service_index] !=
-                                          execution_command[128 + 32] ||
-                                      service_desired_quarantined[service_index] !=
-                                          execution_command[128 + 40]) &&
-                                     service_generation[service_index] == 32'hffff_ffff) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else begin
-                            if (service_index == -1)
-                                service_index = free_service_index;
-                            if (!service_state_valid[service_index]) begin
-                                service_state_valid[service_index] <= 1'b1;
-                                service_endpoint_id[service_index] <= execution_command[128 +: 32];
-                                service_generation[service_index] <= 32'd1;
-                                service_scheduler_configured[service_index] <= 1'b0;
-                                service_scheduler_shared[service_index] <= 1'b0;
-                                service_scheduler_max_streams[service_index] <= 32'd1;
-                                service_scheduler_max_records[service_index] <= 32'd1;
-                                service_scheduler_max_record_beats[service_index] <= 32'd1;
-                                service_scheduler_interval_cycles[service_index] <= 32'd1;
-                            end else if (service_desired_available[service_index] !=
-                                         execution_command[128 + 32] ||
-                                         service_desired_quarantined[service_index] !=
-                                         execution_command[128 + 40]) begin
-                                service_generation[service_index] <=
-                                    service_generation[service_index] + 1'b1;
-                            end
-                            service_desired_available[service_index] <=
-                                execution_command[128 + 32];
-                            service_desired_quarantined[service_index] <=
-                                execution_command[128 + 40];
-                            service_init_count[service_index] <= '0;
-                            if (execution_command[128 + 40]) begin
-                                service_lifecycle[service_index] <= SERVICE_FAULTY;
-                            end else if (!execution_command[128 + 32]) begin
-                                service_lifecycle[service_index] <= SERVICE_EMPTY;
-                            end else if (slot_decoupled[service_index]) begin
-                                service_lifecycle[service_index] <= SERVICE_LOADING;
-                            end else begin
-                                service_lifecycle[service_index] <= SERVICE_RESETTING;
-                                service_init_count[service_index] <= SERVICE_INIT_CYCLES;
-                            end
-                            response_body[0 +: 64] = execution_command[128 +: 64];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SET_SERVICE_STATE_BYTES,
-                                            response_body, 1'b0);
-                        end
-                    end
-
-                    16'd17: begin // read_service_state
-                        key = execution_command[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_STATE_BYTES || key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[0 +: 32] = service_endpoint_id[service_index];
-                            response_body[32 +: 8] = {7'd0,
-                                service_desired_available[service_index]};
-                            response_body[40 +: 8] = {7'd0,
-                                service_desired_quarantined[service_index]};
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SET_SERVICE_STATE_BYTES,
-                                            response_body, 1'b1);
-                        end
-                    end
-
-                    16'd18: begin // configure_service_scheduler
-                        if (body_bytes != QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] >
-                                QSHELL_SCHEDULER_MODE_BOUNDED ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_RESERVED_LSB +: 24] != 24'd0 ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] == 32'd0 ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] == 32'd0 ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] == 32'd0 ||
-                            execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] == 32'd0 ||
-                            (execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] ==
-                                 QSHELL_SCHEDULER_MODE_EXCLUSIVE &&
-                             execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] != 32'd1)) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
-                        end else if (service_desired_available[service_index] ||
-                                     route_config.table_nonempty) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else if ((!service_scheduler_configured[service_index] ||
-                                      service_scheduler_shared[service_index] !=
-                                          execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
-                                      service_scheduler_max_streams[service_index] !=
-                                          execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
-                                      service_scheduler_max_records[service_index] !=
-                                          execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
-                                      service_scheduler_max_record_beats[service_index] !=
-                                          execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
-                                      service_scheduler_interval_cycles[service_index] !=
-                                          execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32]) &&
-                                     service_generation[service_index] == 32'hffff_ffff) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else begin
-                            if (!service_scheduler_configured[service_index] ||
-                                service_scheduler_shared[service_index] !=
-                                    execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
-                                service_scheduler_max_streams[service_index] !=
-                                    execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
-                                service_scheduler_max_records[service_index] !=
-                                    execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
-                                service_scheduler_max_record_beats[service_index] !=
-                                    execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
-                                service_scheduler_interval_cycles[service_index] !=
-                                    execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32])
-                                service_generation[service_index] <=
-                                    service_generation[service_index] + 1'b1;
-                            service_scheduler_configured[service_index] <= 1'b1;
-                            service_scheduler_shared[service_index] <=
-                                execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB];
-                            service_scheduler_max_streams[service_index] <=
-                                execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32];
-                            service_scheduler_max_records[service_index] <=
-                                execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32];
-                            service_scheduler_max_record_beats[service_index] <=
-                                execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32];
-                            service_scheduler_interval_cycles[service_index] <=
-                                execution_command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32];
-                            response_body[0 +: 192] = execution_command[128 +: 192];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
-                                            response_body, 1'b0);
-                        end
-                    end
-
-                    16'd19: begin // read_service_scheduler
-                        key = execution_command[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_SCHEDULER_BYTES || key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
-                                service_endpoint_id[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
-                                {7'd0, service_scheduler_shared[service_index]};
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
-                                service_scheduler_max_streams[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
-                                service_scheduler_max_records[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
-                                service_scheduler_max_record_beats[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
-                                service_scheduler_interval_cycles[service_index];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
-                                            response_body, 1'b1);
-                        end
-                    end
-
-                    16'd58: begin // read_service_binding
-                        key = execution_command[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_BINDING_BYTES ||
-                            key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
-                                            16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
-                                            16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
-                                service_endpoint_id[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
-                                service_generation[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
-                                16'(service_index);
-                            response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
-                                service_lifecycle[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
-                                {7'd0, service_desired_available[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
-                                {7'd0, service_desired_quarantined[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
-                                {7'd0, service_scheduler_configured[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
-                                {7'd0, slot_decoupled[service_index]};
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_BINDING_BYTES,
-                                            response_body, 1'b1);
-                        end
+                    16'd16, 16'd17, 16'd18, 16'd19, 16'd58: begin
+                        capture_service_request(opcode, request_id, body_bytes);
                     end
 
                     16'd32: begin // snapshot_counters
@@ -1759,6 +1933,29 @@ module qshell_control_target #(
             response_request_id <= '0;
             route_operation <= ROUTE_INSTALL;
             frame_operation <= '0;
+            service_request_opcode <= '0;
+            service_request_id <= '0;
+            service_request_body_bytes <= '0;
+            service_request_endpoint <= '0;
+            service_request_available <= '0;
+            service_request_quarantined <= '0;
+            service_request_state_reserved <= '0;
+            service_request_scheduler_mode <= '0;
+            service_request_scheduler_reserved <= '0;
+            service_request_max_streams <= '0;
+            service_request_max_records <= '0;
+            service_request_max_record_beats <= '0;
+            service_request_interval_cycles <= '0;
+            service_lookup_slot <= '0;
+            service_lookup_match_valid <= 1'b0;
+            service_lookup_match_slot <= '0;
+            service_lookup_free_valid <= 1'b0;
+            service_lookup_free_slot <= '0;
+            service_update_kind <= SERVICE_UPDATE_NONE;
+            service_update_slot <= '0;
+            service_update_create <= 1'b0;
+            service_update_increment_generation <= 1'b0;
+            service_update_lifecycle <= SERVICE_EMPTY;
             service_state_valid <= '0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
@@ -1882,8 +2079,32 @@ module qshell_control_target #(
                 // execution fanout.
                 execution_command <= command_buffer;
                 state <= STATE_EXECUTE;
-            end else if (state == STATE_EXECUTE)
+            end else if (state == STATE_EXECUTE) begin
                 execute_command();
+            end else if (state == STATE_SERVICE_LOOKUP) begin
+                if (!service_lookup_match_valid &&
+                    service_state_valid[service_lookup_slot] &&
+                    service_endpoint_id[service_lookup_slot] ==
+                        service_request_endpoint) begin
+                    service_lookup_match_valid <= 1'b1;
+                    service_lookup_match_slot <= service_lookup_slot;
+                end
+                if (!service_lookup_free_valid &&
+                    !service_state_valid[service_lookup_slot]) begin
+                    service_lookup_free_valid <= 1'b1;
+                    service_lookup_free_slot <= service_lookup_slot;
+                end
+                if (service_lookup_slot ==
+                    SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                    state <= STATE_SERVICE_POLICY;
+                end else begin
+                    service_lookup_slot <= service_lookup_slot + 1'b1;
+                end
+            end else if (state == STATE_SERVICE_POLICY) begin
+                execute_service_policy();
+            end else if (state == STATE_SERVICE_APPLY) begin
+                apply_service_update();
+            end
             // The request register is asserted only in the snapshot state.
             // Gate the wide bank directly from that FD so synthesis can honor
             // MAX_FANOUT instead of creating one unreplicable state/capture LUT.

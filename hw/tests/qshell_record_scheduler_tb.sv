@@ -142,8 +142,8 @@ module tb;
         for (int beat = 0; beat < beats; beat++) begin
             while (!m_tvalid[service]) @(negedge aclk);
             if (m_tdata[service] !== beat_data(tag, beat))
-                $fatal(1, "service %0d record %h beat %0d mismatch",
-                       service, tag, beat);
+                $fatal(1, "service %0d record %h beat %0d mismatch: got %h",
+                       service, tag, beat, m_tdata[service][31:0]);
             if (m_tlast[service] != (beat + 1 == beats))
                 $fatal(1, "service %0d last mismatch", service);
             if (beat == 0 && stall_cycles != 0) begin

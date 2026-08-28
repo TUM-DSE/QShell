@@ -194,6 +194,8 @@ module tb;
         send_record(0, 0, 32'ha1, 2);
         send_record(1, 0, 32'hb0, 1);
         send_record(1, 0, 32'hb1, 3);
+        @(posedge aclk);
+        #1;
         if (route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
             route_high_water_occupancy[0] != 2 ||
             route_high_water_occupancy[1] != 2 ||
@@ -216,6 +218,8 @@ module tb;
         end
         @(negedge aclk);
         s_tvalid = 1'b0;
+        @(posedge aclk);
+        #1;
         if (route_backpressure_cycles[0] != 3)
             $fatal(1, "route backpressure telemetry mismatch");
 
@@ -224,6 +228,8 @@ module tb;
         receive_record(0, 32'hb0, 1, 0);
         receive_record(0, 32'ha1, 2, 0);
         receive_record(0, 32'hb1, 3, 0);
+        @(posedge aclk);
+        #1;
         if (route_occupancy != '0 || route_dequeued_records[0] != 2 ||
             route_dequeued_records[1] != 2)
             $fatal(1, "shared queue dequeue telemetry mismatch");

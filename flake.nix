@@ -1146,6 +1146,14 @@
               grep -F 'if (state == ST_COMMIT)' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
               grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
+              grep -F 'captured_automatic_fallback <=' "$route_dispatcher" >/dev/null
+              grep -F 'else if (captured_automatic_fallback &&' \
+                "$route_dispatcher" >/dev/null
+              if grep -F 'else if (automatic_fallback_condition[captured_route_index]' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'automatic fallback search regressed into route commit' >&2
+                exit 1
+              fi
               if grep -F 'retain_round_ownership(lookup_index' \
                 "$route_dispatcher" >/dev/null; then
                 echo 'ownership commit regressed into semantic validation cone' >&2
@@ -1217,6 +1225,10 @@
               scheduler="$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
               grep -F 'route_latency_event_valid' "$scheduler" >/dev/null
               grep -F 'qshell_latency_statistics' "$scheduler" >/dev/null
+              grep -F 'counter_backpressure_cycle <= telemetry_backpressure_cycle' \
+                "$scheduler" >/dev/null
+              grep -F 'counter_service_invalidation_delta <=' \
+                "$scheduler" >/dev/null
               if grep -F 'task automatic record_queue_latency' "$scheduler" >/dev/null; then
                 echo 'scheduler latency mutation regressed into the output path' >&2
                 exit 1
@@ -1418,6 +1430,13 @@
                 "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
+              grep -F 'mgmt_phase == MGMT_LOOKUP' "$frame_store" >/dev/null
+              grep -F 'mgmt_phase == MGMT_EXECUTE' "$frame_store" >/dev/null
+              grep -F 'mgmt_phase == MGMT_SCRUB' "$frame_store" >/dev/null
+              grep -F 'frame_x[mgmt_scrub_slot][mgmt_scrub_word]' \
+                "$frame_store" >/dev/null
+              grep -F 'pending_mgmt_context_id <= mgmt_context_id' \
+                "$frame_store" >/dev/null
               grep -F 'commit_entry_index <= commit_entry_index + 1' \
                 "$frame_store" >/dev/null
               grep -F "WORD_W'(word) == selected_commit_word" \
@@ -1471,6 +1490,14 @@
               };
             }
             ''
+              frame_commit="$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv"
+              grep -F "16'd4: count_length_valid = expected_payload_bytes == 88" \
+                "$frame_commit" >/dev/null
+              if grep -F '20 * count' "$frame_commit" >/dev/null; then
+                echo 'Pauli payload length decode regressed to a DSP multiplier' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_frame_config.sv" \

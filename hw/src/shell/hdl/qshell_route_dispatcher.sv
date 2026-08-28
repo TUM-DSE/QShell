@@ -294,6 +294,8 @@ module qshell_route_dispatcher #(
     logic [31:0] captured_service_slot;
     logic [31:0] captured_service_generation;
     logic captured_end_of_round;
+    logic captured_automatic_fallback;
+    logic [7:0] captured_automatic_fallback_reason;
     logic dispatch_latency_pending;
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_route;
     logic [63:0] dispatch_latency_start_cycle;
@@ -1105,6 +1107,9 @@ module qshell_route_dispatcher #(
             captured_service_slot <= '0;
             captured_service_generation <= '0;
             captured_end_of_round <= 1'b0;
+            captured_automatic_fallback <= 1'b0;
+            captured_automatic_fallback_reason <=
+                QSHELL_ROUTE_CHANGE_REASON_NONE;
             dispatch_latency_pending <= 1'b0;
             dispatch_latency_route <= '0;
             dispatch_latency_start_cycle <= '0;
@@ -1837,14 +1842,14 @@ module qshell_route_dispatcher #(
                 route_round_open[captured_route_index] <= 1'b0;
                 if (route_pending_valid[captured_route_index]) begin
                     commit_pending_change(captured_route_index);
-                end else if (automatic_fallback_condition[captured_route_index] &&
+                end else if (captured_automatic_fallback &&
                              !route_automatic_trigger_seen[captured_route_index]) begin
                     route_automatic_trigger_seen[captured_route_index] <= 1'b1;
                     commit_route_change(
                         captured_route_index,
                         route_fallback_endpoint[captured_route_index],
                         route_fallback_service_generation[captured_route_index],
-                        automatic_fallback_reason[captured_route_index]);
+                        captured_automatic_fallback_reason);
                 end
                 state <= ST_PREFETCH;
             end
@@ -2000,6 +2005,13 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_ACCEPT) begin
+                // Bind the automatic decision at semantic acceptance. The
+                // following commit cycle mutates route/ownership state from
+                // registered values rather than a live route/service search.
+                captured_automatic_fallback <=
+                    automatic_fallback_condition[captured_route_index];
+                captured_automatic_fallback_reason <=
+                    automatic_fallback_reason[captured_route_index];
                 accept_complete_record(captured_route_index);
                 if (!captured_end_of_round)
                     state <= ST_PREFETCH;

@@ -72,7 +72,8 @@ module tb;
         mgmt_word_index = word; mgmt_valid = 1;
         do @(posedge aclk); while (!mgmt_ready);
         @(negedge aclk); mgmt_valid = 0;
-        if (!mgmt_response_valid || mgmt_result != expected)
+        while (!mgmt_response_valid) @(negedge aclk);
+        if (mgmt_result != expected)
             $fatal(1, "management mismatch");
         @(posedge aclk);
     endtask

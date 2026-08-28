@@ -1715,7 +1715,10 @@
               fi
               grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
               grep -F 'logic event_command_valid' "$event_counters" >/dev/null
-              grep -F 'counters[event_command_index] <=' "$event_counters" >/dev/null
+              grep -F 'event_memory[event_command_bank][event_command_index] <=' \
+                "$event_counters" >/dev/null
+              grep -F 'snapshot_memory[snapshot_scan_index] <=' \
+                "$event_counters" >/dev/null
               if grep -F 'for (genvar counter' "$event_counters" >/dev/null; then
                 echo 'event counters regressed to one carry chain per code' >&2
                 exit 1
@@ -1726,6 +1729,11 @@
                 "$control_target" >/dev/null
               grep -F 'module qshell_snapshot_bank' "$dynamic_service" >/dev/null
               grep -F 'telemetry_snapshot_capture_local' "$dynamic_service" >/dev/null
+              if grep -E 'logic \[65:0\]\[63:0\].*rejection' \
+                   "$dynamic_service" "$control_target"; then
+                echo 'rejection telemetry regressed to a parallel 66x64 bus' >&2
+                exit 1
+              fi
               grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null

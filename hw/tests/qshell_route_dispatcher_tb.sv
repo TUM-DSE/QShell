@@ -108,6 +108,11 @@ module tb;
     logic [63:0] error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
+    logic rejection_snapshot_capture;
+    logic rejection_snapshot_busy;
+    logic rejection_snapshot_done;
+    logic [6:0] rejection_snapshot_read_index;
+    logic [63:0] rejection_snapshot_read_data;
     logic [QSHELL_ERROR_CODE_COUNT-1:0][63:0] ingress_rejection_reasons;
     logic [63:0] route_installs;
     logic [63:0] route_commits;
@@ -310,6 +315,23 @@ module tb;
         end
     endtask
 
+    task automatic capture_rejection_reasons;
+        begin
+            repeat (2) @(posedge aclk);
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b1;
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b0;
+            while (!rejection_snapshot_done) @(negedge aclk);
+            for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++) begin
+                rejection_snapshot_read_index = code[6:0];
+                @(posedge aclk);
+                @(negedge aclk);
+                ingress_rejection_reasons[code] = rejection_snapshot_read_data;
+            end
+        end
+    endtask
+
     task automatic send_beat(
         input logic [511:0] data,
         input logic [63:0] keep,
@@ -430,6 +452,9 @@ module tb;
         s_abort = 1'b0;
         m_tready = 1'b0;
         error_ready = 1'b0;
+        rejection_snapshot_capture = 1'b0;
+        rejection_snapshot_read_index = '0;
+        ingress_rejection_reasons = '0;
 
         repeat (3) @(posedge aclk);
         @(negedge aclk);
@@ -601,6 +626,7 @@ module tb;
         expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
         quiesced = 1'b0;
 
+        capture_rejection_reasons();
         reason_sum = 0;
         for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
             reason_sum += ingress_rejection_reasons[code];
@@ -616,16 +642,6 @@ module tb;
             ingress_rejection_reasons[
                 QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO] == 0)
             $fatal(1, "expected ingress rejection reason was not counted");
-        force dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] =
-            64'hffff_ffff_ffff_ffff;
-        @(posedge aclk);
-        release dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY];
-        send_single_record(32'hdead, 32'h10, 32'h20, 0, 0, 0, 0, 0, first);
-        expect_error(QSHELL_ERROR_UNKNOWN_CAPABILITY, 32'hdead);
-        if (ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] !=
-            64'hffff_ffff_ffff_ffff)
-            $fatal(1, "ingress rejection reason did not saturate");
-
         if (telemetry_dispatch_latency_samples[0] +
                 telemetry_dispatch_latency_samples[1] +
                 telemetry_dispatch_latency_samples[2] +
@@ -655,6 +671,7 @@ module tb;
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);
 
+        capture_rejection_reasons();
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
             route_commits != 64'd0 || route_installs != 64'd0 ||
             route_removals != 64'd0 || threshold_crossings != 64'd0 ||

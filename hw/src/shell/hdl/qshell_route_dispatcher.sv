@@ -78,7 +78,11 @@ module qshell_route_dispatcher #(
 
     output logic [63:0]  ingress_accepted,
     output logic [63:0]  ingress_rejected,
-    output logic [ERROR_CODE_COUNT-1:0][63:0] ingress_rejection_reasons,
+    input  logic         rejection_snapshot_capture,
+    output logic         rejection_snapshot_busy,
+    output logic         rejection_snapshot_done,
+    input  logic [$clog2(ERROR_CODE_COUNT)-1:0] rejection_snapshot_read_index,
+    output logic [63:0]  rejection_snapshot_read_data,
     output logic [63:0]  route_installs,
     output logic [63:0]  route_commits,
     output logic [63:0]  route_removals,
@@ -421,18 +425,22 @@ module qshell_route_dispatcher #(
 
     qshell_event_counter_bank #(
         .COUNTERS(ERROR_CODE_COUNT),
-        .INDEX_W(16),
+        .INDEX_W($clog2(ERROR_CODE_COUNT)),
         .COUNTER_W(64)
     ) inst_ingress_rejection_counters (
         .aclk(aclk),
         .aresetn(aresetn),
         .clear(telemetry_clear),
         .event_valid(rejection_event_valid),
-        .event_index(rejection_event_code),
-        .counters(ingress_rejection_reasons)
+        .event_index(rejection_event_code[6:0]),
+        .snapshot_capture(rejection_snapshot_capture),
+        .snapshot_busy(rejection_snapshot_busy),
+        .snapshot_done(rejection_snapshot_done),
+        .snapshot_read_index(rejection_snapshot_read_index),
+        .snapshot_read_data(rejection_snapshot_read_data)
     );
 
-    qshell_event_counter_bank #(
+    qshell_small_event_counter_bank #(
         .COUNTERS(QSHELL_ROUTE_CHANGE_REASON_COUNT),
         .INDEX_W(8),
         .COUNTER_W(64)

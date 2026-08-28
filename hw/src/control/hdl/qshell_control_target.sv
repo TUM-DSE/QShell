@@ -27,12 +27,14 @@ module qshell_control_target #(
     output logic [31:0] reset_generation,
     output logic [63:0] datapath_shell_cycles,
     output logic telemetry_snapshot_capture,
+    input logic telemetry_snapshot_ready,
+    output logic [6:0] telemetry_rejection_read_index,
+    input logic [63:0] telemetry_ingress_rejection_read_data,
+    input logic [63:0] telemetry_correction_rejection_read_data,
     input logic [63:0] datapath_ingress_accepted,
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
     input logic [63:0] datapath_corrections_rejected,
-    input logic [65:0][63:0] datapath_ingress_rejection_reasons,
-    input logic [65:0][63:0] datapath_correction_rejection_reasons,
     input logic [63:0] datapath_route_installs,
     input logic [63:0] datapath_route_commits,
     input logic [63:0] datapath_route_removals,
@@ -104,6 +106,8 @@ module qshell_control_target #(
     localparam logic [3:0] STATE_RESPONSE_BUILD = 4'd9;
     localparam logic [3:0] STATE_SNAPSHOT_FINISH = 4'd10;
     localparam logic [3:0] STATE_SNAPSHOT_WAIT = 4'd11;
+    localparam logic [3:0] STATE_REJECTION_READ = 4'd12;
+    localparam logic [3:0] STATE_REJECTION_RESPONSE = 4'd13;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -220,8 +224,8 @@ module qshell_control_target #(
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_observed_cycles;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_threshold_cycles;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_cycle;
-    logic [65:0][63:0] snapshot_ingress_rejection_reasons;
-    logic [65:0][63:0] snapshot_correction_rejection_reasons;
+    logic [7:0] pending_rejection_telemetry_path;
+    logic [15:0] pending_rejection_code;
     logic [63:0] snapshot_route_installs;
     logic [63:0] snapshot_route_commits;
     logic [63:0] snapshot_route_removals;
@@ -622,10 +626,6 @@ module qshell_control_target #(
             snapshot_route_health_event_threshold_cycles <=
                 datapath_route_health_event_threshold_cycles;
             snapshot_route_health_event_cycle <= datapath_route_health_event_cycle;
-            snapshot_ingress_rejection_reasons <=
-                datapath_ingress_rejection_reasons;
-            snapshot_correction_rejection_reasons <=
-                datapath_correction_rejection_reasons;
             snapshot_route_installs <= datapath_route_installs;
             snapshot_route_commits <= datapath_route_commits;
             snapshot_route_removals <= datapath_route_removals;
@@ -1410,23 +1410,10 @@ module qshell_control_target #(
                             finish_response(opcode, request_id, RESULT_CONFLICT,
                                             16'd0, '0, 1'b1);
                         end else begin
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_SNAPSHOT_GENERATION_LSB +: 32] =
-                                datapath_snapshot_generation;
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_PATH_LSB +: 8] =
-                                telemetry_path;
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_ERROR_CODE_LSB +: 16] =
-                                rejection_code;
-                            if (telemetry_path == QSHELL_TELEMETRY_PATH_INGRESS)
-                                response_body[QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
-                                    snapshot_ingress_rejection_reasons[
-                                        rejection_code];
-                            else
-                                response_body[QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
-                                    snapshot_correction_rejection_reasons[
-                                        rejection_code];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_DATAPATH_REJECTION_REASON_BYTES,
-                                            response_body, 1'b1);
+                            pending_rejection_telemetry_path <= telemetry_path;
+                            pending_rejection_code <= rejection_code;
+                            telemetry_rejection_read_index <= rejection_code[6:0];
+                            state <= STATE_REJECTION_READ;
                         end
                     end
 
@@ -1781,6 +1768,9 @@ module qshell_control_target #(
             quiesce_changes <= '0;
             datapath_snapshot_generation <= '0;
             datapath_snapshot_capture <= 1'b0;
+            telemetry_rejection_read_index <= '0;
+            pending_rejection_telemetry_path <= '0;
+            pending_rejection_code <= '0;
             // Generation zero makes all snapshot payload inaccessible.
             observed_service_lifecycle <= '0;
             observed_service_generation <= '0;
@@ -1887,10 +1877,39 @@ module qshell_control_target #(
                 // cycle before consuming their registered outputs.
                 datapath_snapshot_capture <= 1'b0;
                 state <= STATE_SNAPSHOT_WAIT;
-            end else if (state == STATE_SNAPSHOT_WAIT) begin
+            end else if (state == STATE_SNAPSHOT_WAIT &&
+                         telemetry_snapshot_ready) begin
                 state <= STATE_SNAPSHOT_FINISH;
             end else if (state == STATE_SNAPSHOT_FINISH) begin
                 finish_datapath_snapshot();
+            end else if (state == STATE_REJECTION_READ) begin
+                state <= STATE_REJECTION_RESPONSE;
+            end else if (state == STATE_REJECTION_RESPONSE) begin : finish_rejection_read
+                logic [383:0] rejection_body;
+                rejection_body = '0;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_SNAPSHOT_GENERATION_LSB +: 32] =
+                    datapath_snapshot_generation;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_PATH_LSB +: 8] =
+                    pending_rejection_telemetry_path;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_ERROR_CODE_LSB +: 16] =
+                    pending_rejection_code;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
+                    pending_rejection_telemetry_path ==
+                        QSHELL_TELEMETRY_PATH_INGRESS ?
+                        telemetry_ingress_rejection_read_data :
+                        telemetry_correction_rejection_read_data;
+                finish_response(
+                    16'd45,
+                    execution_command[
+                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                    RESULT_SUCCESS,
+                    QSHELL_DATAPATH_REJECTION_REASON_BYTES,
+                    rejection_body,
+                    1'b1);
             end
             if (state == STATE_ROUTE_REQUEST && route_config.ready)
                 state <= STATE_ROUTE_RESPONSE;

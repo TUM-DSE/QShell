@@ -94,7 +94,15 @@ module qshell_dynamic_service #(
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
     logic telemetry_snapshot_capture;
-    (* max_fanout = 64 *) logic [5:0] telemetry_snapshot_capture_local;
+    logic telemetry_snapshot_ready;
+    logic [6:0] telemetry_rejection_read_index;
+    logic ingress_rejection_snapshot_busy;
+    logic ingress_rejection_snapshot_done;
+    logic [63:0] ingress_rejection_snapshot_read_data;
+    logic correction_rejection_snapshot_busy;
+    logic correction_rejection_snapshot_done;
+    logic [63:0] correction_rejection_snapshot_read_data;
+    (* max_fanout = 64 *) logic [3:0] telemetry_snapshot_capture_local;
     logic [3:0][63:0] dispatcher_route_latency_samples_live;
     logic [3:0][63:0] dispatcher_route_latency_minimum_live;
     logic [3:0][63:0] dispatcher_route_latency_maximum_live;
@@ -154,8 +162,6 @@ module qshell_dynamic_service #(
     logic [63:0] dispatcher_error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
-    logic [65:0][63:0] ingress_rejection_reasons_live;
-    logic [65:0][63:0] ingress_rejection_reasons;
     logic [63:0] route_installs;
     logic [63:0] route_commits;
     logic [63:0] route_removals;
@@ -168,8 +174,6 @@ module qshell_dynamic_service #(
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
-    logic [65:0][63:0] correction_rejection_reasons_live;
-    logic [65:0][63:0] correction_rejection_reasons;
     logic correction_s_ready;
     logic [511:0] correction_m_data;
     logic [63:0] correction_m_keep;
@@ -288,12 +292,16 @@ module qshell_dynamic_service #(
         .reset_generation(reset_generation),
         .datapath_shell_cycles(telemetry_cycle),
         .telemetry_snapshot_capture(telemetry_snapshot_capture),
+        .telemetry_snapshot_ready(telemetry_snapshot_ready),
+        .telemetry_rejection_read_index(telemetry_rejection_read_index),
+        .telemetry_ingress_rejection_read_data(
+            ingress_rejection_snapshot_read_data),
+        .telemetry_correction_rejection_read_data(
+            correction_rejection_snapshot_read_data),
         .datapath_ingress_accepted(ingress_accepted),
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
         .datapath_corrections_rejected(corrections_rejected),
-        .datapath_ingress_rejection_reasons(ingress_rejection_reasons),
-        .datapath_correction_rejection_reasons(correction_rejection_reasons),
         .datapath_route_installs(route_installs),
         .datapath_route_commits(route_commits),
         .datapath_route_removals(route_removals),
@@ -341,26 +349,15 @@ module qshell_dynamic_service #(
 
     always_ff @(posedge aclk) begin
         telemetry_snapshot_capture_local <=
-            {6{telemetry_snapshot_capture}};
+            {4{telemetry_snapshot_capture}};
     end
 
-    qshell_snapshot_bank #(.WIDTH(66 * 64)) inst_ingress_rejection_snapshot (
-        .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[0]),
-        .live_value(ingress_rejection_reasons_live),
-        .snapshot_value(ingress_rejection_reasons)
-    );
-
-    qshell_snapshot_bank #(.WIDTH(66 * 64)) inst_correction_rejection_snapshot (
-        .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[1]),
-        .live_value(correction_rejection_reasons_live),
-        .snapshot_value(correction_rejection_reasons)
-    );
+    assign telemetry_snapshot_ready = ingress_rejection_snapshot_done &&
+                                        correction_rejection_snapshot_done;
 
     qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_dispatch_latency_snapshot (
         .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[2]),
+        .capture(telemetry_snapshot_capture_local[0]),
         .live_value({dispatcher_route_latency_samples_live,
                      dispatcher_route_latency_minimum_live,
                      dispatcher_route_latency_maximum_live,
@@ -373,7 +370,7 @@ module qshell_dynamic_service #(
 
     qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_queue_latency_snapshot (
         .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[3]),
+        .capture(telemetry_snapshot_capture_local[1]),
         .live_value({scheduler_route_latency_samples_live,
                      scheduler_route_latency_minimum_live,
                      scheduler_route_latency_maximum_live,
@@ -386,7 +383,7 @@ module qshell_dynamic_service #(
 
     qshell_snapshot_bank #(.WIDTH(4 * 4 * 64)) inst_return_latency_snapshot (
         .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[4]),
+        .capture(telemetry_snapshot_capture_local[2]),
         .live_value({return_route_latency_samples_live,
                      return_route_latency_minimum_live,
                      return_route_latency_maximum_live,
@@ -400,7 +397,7 @@ module qshell_dynamic_service #(
     qshell_snapshot_bank #(.WIDTH(N_REGIONS * 4 * 64))
         inst_service_latency_snapshot (
         .aclk(aclk),
-        .capture(telemetry_snapshot_capture_local[5]),
+        .capture(telemetry_snapshot_capture_local[3]),
         .live_value({service_round_trip_latency_samples_live,
                      service_round_trip_latency_minimum_live,
                      service_round_trip_latency_maximum_live,
@@ -562,7 +559,11 @@ module qshell_dynamic_service #(
         .error_expected(dispatcher_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .ingress_rejection_reasons(ingress_rejection_reasons_live),
+        .rejection_snapshot_capture(telemetry_snapshot_capture),
+        .rejection_snapshot_busy(ingress_rejection_snapshot_busy),
+        .rejection_snapshot_done(ingress_rejection_snapshot_done),
+        .rejection_snapshot_read_index(telemetry_rejection_read_index),
+        .rejection_snapshot_read_data(ingress_rejection_snapshot_read_data),
         .route_installs(route_installs),
         .route_commits(route_commits),
         .route_removals(route_removals),
@@ -702,7 +703,11 @@ module qshell_dynamic_service #(
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
-        .correction_rejection_reasons(correction_rejection_reasons_live),
+        .rejection_snapshot_capture(telemetry_snapshot_capture),
+        .rejection_snapshot_busy(correction_rejection_snapshot_busy),
+        .rejection_snapshot_done(correction_rejection_snapshot_done),
+        .rejection_snapshot_read_index(telemetry_rejection_read_index),
+        .rejection_snapshot_read_data(correction_rejection_snapshot_read_data),
         .route_return_latency_samples(return_route_latency_samples_live),
         .route_return_latency_minimum(return_route_latency_minimum_live),
         .route_return_latency_maximum(return_route_latency_maximum_live),

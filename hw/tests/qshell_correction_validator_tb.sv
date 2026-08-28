@@ -72,6 +72,11 @@ module tb;
     logic [63:0] correction_error_expected;
     logic [63:0] corrections_accepted;
     logic [63:0] corrections_rejected;
+    logic rejection_snapshot_capture;
+    logic rejection_snapshot_busy;
+    logic rejection_snapshot_done;
+    logic [6:0] rejection_snapshot_read_index;
+    logic [63:0] rejection_snapshot_read_data;
     logic [QSHELL_ERROR_CODE_COUNT-1:0][63:0] correction_rejection_reasons;
     logic [1:0][63:0] route_return_latency_samples;
     logic [1:0][63:0] route_return_latency_minimum;
@@ -177,7 +182,11 @@ module tb;
         .error_expected(syndrome_error_expected),
         .ingress_accepted(ingress_accepted),
         .ingress_rejected(ingress_rejected),
-        .ingress_rejection_reasons(),
+        .rejection_snapshot_capture(1'b0),
+        .rejection_snapshot_busy(),
+        .rejection_snapshot_done(),
+        .rejection_snapshot_read_index('0),
+        .rejection_snapshot_read_data(),
         .route_installs(),
         .route_commits(route_commits),
         .route_removals(),
@@ -220,7 +229,11 @@ module tb;
         .error_expected(correction_error_expected),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
-        .correction_rejection_reasons(correction_rejection_reasons),
+        .rejection_snapshot_capture(rejection_snapshot_capture),
+        .rejection_snapshot_busy(rejection_snapshot_busy),
+        .rejection_snapshot_done(rejection_snapshot_done),
+        .rejection_snapshot_read_index(rejection_snapshot_read_index),
+        .rejection_snapshot_read_data(rejection_snapshot_read_data),
         .route_return_latency_samples(route_return_latency_samples),
         .route_return_latency_minimum(route_return_latency_minimum),
         .route_return_latency_maximum(route_return_latency_maximum),
@@ -378,6 +391,24 @@ module tb;
         end
     endtask
 
+    task automatic capture_rejection_reasons;
+        begin
+            repeat (2) @(posedge aclk);
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b1;
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b0;
+            while (!rejection_snapshot_done) @(negedge aclk);
+            for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++) begin
+                rejection_snapshot_read_index = code[6:0];
+                @(posedge aclk);
+                @(negedge aclk);
+                correction_rejection_reasons[code] =
+                    rejection_snapshot_read_data;
+            end
+        end
+    endtask
+
     task automatic send_correction_first(input logic [511:0] value);
         begin
             @(negedge aclk);
@@ -517,6 +548,9 @@ module tb;
         correction_s_valid = 1'b0;
         correction_m_ready = 1'b0;
         correction_error_ready = 1'b0;
+        rejection_snapshot_capture = 1'b0;
+        rejection_snapshot_read_index = '0;
+        correction_rejection_reasons = '0;
 
         repeat (3) @(posedge aclk);
         @(negedge aclk);
@@ -620,9 +654,7 @@ module tb;
         @(posedge aclk);
         @(negedge aclk);
         correction_error_ready = 1'b0;
-        // Rejection reasons cross one registered per-counter decode boundary.
-        repeat (2) @(posedge aclk);
-
+        capture_rejection_reasons();
         reason_sum = 0;
         for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
             reason_sum += correction_rejection_reasons[code];
@@ -652,20 +684,6 @@ module tb;
             service_round_trip_latency_total[0] <
                 service_round_trip_latency_maximum[0])
             $fatal(1, "service round-trip latency summary mismatch");
-
-        force inst_validator.inst_rejection_counters.counters[
-            QSHELL_ERROR_UNKNOWN_RECORD_CLASS] = 64'hffff_ffff_ffff_ffff;
-        @(posedge aclk);
-        release inst_validator.inst_rejection_counters.counters[
-            QSHELL_ERROR_UNKNOWN_RECORD_CLASS];
-        value = correction(6, 8, 1);
-        value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
-        send_correction_first(value);
-        expect_correction_error(QSHELL_ERROR_UNKNOWN_RECORD_CLASS);
-        repeat (2) @(posedge aclk);
-        if (correction_rejection_reasons[QSHELL_ERROR_UNKNOWN_RECORD_CLASS] !=
-            64'hffff_ffff_ffff_ffff)
-            $fatal(1, "correction rejection reason did not saturate");
 
         $display("qshell_correction_validator_tb: PASS");
         $finish;

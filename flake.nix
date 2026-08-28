@@ -401,9 +401,11 @@
           record-scheduler = {
             top = "qshell_record_scheduler";
             source = mkQshellModuleTimingSource [
+              ./hw/src/shell/hdl/qshell_latency_statistics.sv
               ./hw/src/shell/hdl/qshell_record_scheduler.sv
             ];
             manifest = [
+              "src/shell/hdl/qshell_latency_statistics.sv"
               "src/shell/hdl/qshell_record_scheduler.sv"
             ];
           };
@@ -1197,7 +1199,9 @@
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                  ./hw/tests/qshell_latency_statistics_tb.sv
                   ./hw/tests/qshell_record_scheduler_tb.sv
                   ./hw/tests/qshell_record_scheduler_model_top.sv
                   ./hw/tests/qshell_record_scheduler_model_test.cpp
@@ -1210,15 +1214,32 @@
               };
             }
             ''
+              scheduler="$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
+              grep -F 'route_latency_event_valid' "$scheduler" >/dev/null
+              grep -F 'qshell_latency_statistics' "$scheduler" >/dev/null
+              if grep -F 'task automatic record_queue_latency' "$scheduler" >/dev/null; then
+                echo 'scheduler latency mutation regressed into the output path' >&2
+                exit 1
+              fi
+
               verilator --binary --timing --top-module tb -Wno-fatal \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                --Mdir obj_latency \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/tests/qshell_latency_statistics_tb.sv"
+              ./obj_latency/Vtb
+
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                --Mdir obj_scheduler \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$scheduler" \
                 "$src/hw/tests/qshell_record_scheduler_tb.sv"
-              ./obj_dir/Vtb
+              ./obj_scheduler/Vtb
 
               verilator --cc --exe --build \
                 --top-module qshell_record_scheduler_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$scheduler" \
                 "$src/hw/tests/qshell_record_scheduler_model_top.sv" \
                 "$src/hw/tests/qshell_record_scheduler_model_test.cpp" \
                 "$src/src/abi.cpp" "$src/src/reference_model.cpp"
@@ -1240,13 +1261,17 @@
               __impureHostDeps = [ (toString xilinxShareRoot) ];
               src = lib.fileset.toSource {
                 root = ./.;
-                fileset = ./hw/src/shell/hdl/qshell_record_scheduler.sv;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                ];
               };
             }
             ''
               mkdir -p "$out" "$TMPDIR/home"
               export HOME="$TMPDIR/home"
               cat > synth.tcl <<'EOF'
+              read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_latency_statistics.sv
               read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_record_scheduler.sv
               synth_design -top qshell_record_scheduler \
                 -part xcu280-fsvh2892-2L-e -mode out_of_context
@@ -1393,12 +1418,19 @@
                 "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_CHECK' "$frame_store" >/dev/null
               grep -F 'update_phase == UPDATE_COMMIT' "$frame_store" >/dev/null
-              grep -F 'commit_word_index <= commit_word_index + 1' \
+              grep -F 'commit_entry_index <= commit_entry_index + 1' \
                 "$frame_store" >/dev/null
-              grep -F "WORD_W'(word) == commit_word_index" \
+              grep -F "WORD_W'(word) == selected_commit_word" \
+                "$frame_store" >/dev/null
+              grep -F 'selected_commit_x_mask = pending_update_x_masks' \
                 "$frame_store" >/dev/null
               grep -F 'frame_x[slot][word] <= frame_x[slot][word] ^' \
                 "$frame_store" >/dev/null
+              if grep -E 'commit_word_[xz]_masks|checked_word_[xz]_masks' \
+                "$frame_store" >/dev/null; then
+                echo 'Pauli commit regressed to an expanded word-mask bank' >&2
+                exit 1
+              fi
               if grep -F 'frame_x[checked_update_slot]' "$frame_store" >/dev/null ||
                  grep -F 'frame_z[checked_update_slot]' "$frame_store" >/dev/null; then
                 echo 'Pauli frame validation regressed into the frame write cone' >&2
@@ -1470,6 +1502,26 @@
               };
             }
             ''
+              peer_egress="$src/hw/src/shell/hdl/qshell_peer_egress.sv"
+              grep -F 'always_ff @(posedge aclk) begin : peer_output_queue' \
+                "$peer_egress" >/dev/null
+              grep -F 'assign peer_queue_ready = peer_queue_count != 2' \
+                "$peer_egress" >/dev/null
+              grep -F 'm_peer_tvalid = !flush && link_up && peer_queue_count != 0' \
+                "$peer_egress" >/dev/null
+              if grep -F 'selected_peer ? (link_up && m_peer_tready)' \
+                "$peer_egress" >/dev/null ||
+                 grep -F 'm_peer_tvalid = ' "$peer_egress" | grep -F 's_tvalid' >/dev/null; then
+                echo 'peer output regressed to a combinational Aurora boundary' >&2
+                exit 1
+              fi
+              for payload in peer_queue_data peer_queue_keep peer_queue_last; do
+                if grep -F "$payload <= '0" "$peer_egress" >/dev/null; then
+                  echo "peer queue payload regressed onto reset fanout: $payload" >&2
+                  exit 1
+                fi
+              done
+
               verilator --binary --timing --top-module qshell_peer_path_tb -Wall -Wno-fatal \
                 -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT \
                 -I"$src/hw/src/abi/hdl" \
@@ -1606,11 +1658,24 @@
             }
             ''
               control_target="$src/hw/src/control/hdl/qshell_control_target.sv"
-              grep -F '(* keep = "true", max_fanout = 128 *) logic datapath_snapshot_capture' \
+              event_counters="$src/hw/src/shell/hdl/qshell_event_counter_bank.sv"
+              grep -F '(* max_fanout = 128 *) logic datapath_snapshot_capture' \
                 "$control_target" >/dev/null
               grep -F 'state <= STATE_DATAPATH_SNAPSHOT' \
                 "$control_target" >/dev/null
+              grep -F 'if (datapath_snapshot_capture)' "$control_target" >/dev/null
+              if grep -F 'STATE_DATAPATH_SNAPSHOT && datapath_snapshot_capture' \
+                "$control_target" >/dev/null; then
+                echo 'snapshot capture regressed to a high-fanout combinational gate' >&2
+                exit 1
+              fi
               grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
+              grep -F '(* dont_touch = "true", max_fanout = 128 *) logic selected' \
+                "$event_counters" >/dev/null
+              if grep -F 'assign selected = event_valid' "$event_counters" >/dev/null; then
+                echo 'event counter decode regressed to combinational fanout' >&2
+                exit 1
+              fi
               if grep -E "snapshot_(shell|ingress|correction|route|service|quiesce|threshold)[A-Za-z0-9_]* <= '0" \
                 "$control_target" >/dev/null; then
                 echo 'invalid snapshot payload regressed to wide reset fanout' >&2
@@ -1866,6 +1931,7 @@
                 "$src/hw/timing/qshell_route_dispatcher_timing_top.sv"
               verilator "''${common[@]}" \
                 --top-module qshell_record_scheduler \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
               touch "$out"
             '';
@@ -1900,6 +1966,7 @@
             test -f "$route_source/src/shell/hdl/qshell_route_dispatcher.sv"
             test ! -e "$route_source/src/shell/hdl/qshell_correction_router.sv"
             test ! -e "$route_source/src/shell/hdl/qshell_record_scheduler.sv"
+            test -f "$scheduler_source/src/shell/hdl/qshell_latency_statistics.sv"
             test -f "$scheduler_source/src/shell/hdl/qshell_record_scheduler.sv"
             test ! -e "$scheduler_source/src/shell/hdl/qshell_correction_router.sv"
             test ! -e "$scheduler_source/src/shell/hdl/qshell_route_dispatcher.sv"

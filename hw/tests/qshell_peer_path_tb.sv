@@ -46,6 +46,8 @@ module qshell_peer_path_tb;
     logic egress_record_abort;
     integer peer_count;
     integer host_count;
+    integer host_count_before;
+    integer queued_peer_count;
     logic [31:0] peer_marker [0:7];
     logic [31:0] peer_source [0:7];
     logic [31:0] host_marker [0:7];
@@ -213,7 +215,7 @@ module qshell_peer_path_tb;
         do @(posedge aclk); while (!raw_ready);
         @(negedge aclk);
         raw_valid = 1'b0;
-        @(posedge aclk);
+        repeat (3) @(posedge aclk);
         if (peer_count != 4 || host_count != 2 ||
             host_marker[1] != 32'h4641_4952)
             $fatal(1, "record-boundary round-robin arbitration failed");
@@ -222,35 +224,36 @@ module qshell_peer_path_tb;
         // record after a flushed partial peer record must not inherit the peer
         // destination.
         @(negedge aclk);
+        host_count_before = host_count;
         drive_peer_beat(32'h1111_2222, PEER_ID, 32'h5052_5354, 1'b0);
         flush = 1'b1;
         @(posedge aclk);
         @(negedge aclk);
         flush = 1'b0;
         drive_host_beat(32'h1234_5678, 32'h4852_5354, 1'b1);
-        @(posedge aclk);
-        if (peer_count != 5 || host_count != 3 ||
-            host_marker[2] != 32'h4852_5354)
+        repeat (2) @(posedge aclk);
+        if (host_count != host_count_before + 1 ||
+            host_marker[host_count - 1] != 32'h4852_5354)
             $fatal(1, "epoch reset retained stale peer selection state");
 
-        // Output backpressure locks a peer destination and keeps data stable.
+        // The registered peer queue accepts independently of the distant CDC
+        // ready path, then holds its output stable under backpressure.
         @(negedge aclk);
         egress_peer_ready = 1'b0;
-        raw_data = '0;
-        raw_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = PEER_ID;
-        raw_data[511:480] = 32'h5354_414c;
-        raw_keep = '1;
-        raw_last = 1'b1;
-        raw_valid = 1'b1;
+        queued_peer_count = peer_count;
+        drive_peer_beat(32'h1111_2222, PEER_ID, 32'h5354_414c, 1'b1);
+        drive_host_beat(PEER_ID, 32'h5354_414d, 1'b1);
+        do @(posedge aclk); while (egress.peer_queue_count != 2);
         repeat (3) begin
             @(posedge aclk);
-            if (!egress_peer_valid || egress_peer_data[511:480] != 32'h5354_414c || raw_ready)
-                $fatal(1, "peer backpressure was not held stable");
+            if (!egress_peer_valid || egress_peer_data[511:480] != 32'h5354_414c)
+                $fatal(1, "registered peer output was not held stable");
         end
         egress_peer_ready = 1'b1;
-        do @(posedge aclk); while (!raw_ready);
-        @(negedge aclk);
-        raw_valid = 1'b0;
+        do @(posedge aclk); while (peer_count != queued_peer_count + 2);
+        if (peer_marker[queued_peer_count] != 32'h5354_414c ||
+            peer_marker[queued_peer_count + 1] != 32'h5354_414d)
+            $fatal(1, "registered peer queue changed output ordering");
 
         // Link loss in the middle of a peer record emits an abort and clears
         // record-boundary ownership before the next transport epoch.
@@ -289,6 +292,24 @@ module qshell_peer_path_tb;
         @(posedge aclk);
         if (host_marker[host_count - 1] != 32'h4547_5232)
             $fatal(1, "peer egress selection survived reconnect");
+
+        // A complete record accepted only into the local output queue is also
+        // purged at the transport epoch boundary and cannot escape later.
+        egress_peer_ready = 1'b0;
+        queued_peer_count = peer_count;
+        drive_host_beat(PEER_ID, 32'h5155_4555, 1'b1);
+        do @(posedge aclk); while (!egress_peer_valid);
+        @(negedge aclk);
+        link_up = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (!egress_record_abort || egress_peer_valid)
+            $fatal(1, "queued peer record survived link loss");
+        egress_peer_ready = 1'b1;
+        link_up = 1'b1;
+        repeat (3) @(posedge aclk);
+        if (egress_peer_valid || peer_count != queued_peer_count)
+            $fatal(1, "queued peer record resumed after reconnect");
 
         // Link-down blocks both ingress acceptance and peer egress completion.
         link_up = 1'b0;

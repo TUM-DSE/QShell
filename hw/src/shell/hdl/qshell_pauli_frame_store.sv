@@ -83,14 +83,13 @@ module qshell_pauli_frame_store #(
     logic update_acceptable;
     logic [2:0] checked_update_result;
     logic [SLOT_W-1:0] checked_update_slot;
-    logic [WORDS_PER_CONTEXT*64-1:0] checked_word_x_masks;
-    logic [WORDS_PER_CONTEXT*64-1:0] checked_word_z_masks;
     logic commit_acceptable;
     logic [2:0] commit_result;
     logic [SLOT_W-1:0] commit_slot;
-    logic [WORDS_PER_CONTEXT*64-1:0] commit_word_x_masks;
-    logic [WORDS_PER_CONTEXT*64-1:0] commit_word_z_masks;
-    logic [WORD_W-1:0] commit_word_index;
+    logic [2:0] commit_entry_index;
+    logic [WORD_W-1:0] selected_commit_word;
+    logic [63:0] selected_commit_x_mask;
+    logic [63:0] selected_commit_z_mask;
 
     function automatic logic [63:0] saturating_increment(
         input logic [63:0] value
@@ -118,8 +117,6 @@ module qshell_pauli_frame_store #(
         update_acceptable = 1'b0;
         checked_update_result = RESULT_NOT_FOUND;
         checked_update_slot = '0;
-        checked_word_x_masks = '0;
-        checked_word_z_masks = '0;
         for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
             if (context_valid[slot] &&
                 context_id[slot] == pending_update_context_id &&
@@ -151,9 +148,6 @@ module qshell_pauli_frame_store #(
                         (x_mask == 0 && z_mask == 0) ||
                         |(x_mask & ~valid_mask) || |(z_mask & ~valid_mask)) begin
                         entries_valid = 1'b0;
-                    end else if (word_index < WORDS_PER_CONTEXT) begin
-                        checked_word_x_masks[word_index*64 +: 64] = x_mask;
-                        checked_word_z_masks[word_index*64 +: 64] = z_mask;
                     end
                     previous_word = word_index;
                 end
@@ -166,6 +160,15 @@ module qshell_pauli_frame_store #(
                 checked_update_result = RESULT_RANGE;
             end
         end
+    end
+
+    always_comb begin : select_commit_entry
+        selected_commit_word = WORD_W'(pending_update_word_indices[
+            commit_entry_index*32 +: 32]);
+        selected_commit_x_mask = pending_update_x_masks[
+            commit_entry_index*64 +: 64];
+        selected_commit_z_mask = pending_update_z_masks[
+            commit_entry_index*64 +: 64];
     end
 
     assign mgmt_ready = update_phase == UPDATE_IDLE &&
@@ -196,7 +199,7 @@ module qshell_pauli_frame_store #(
             commit_acceptable <= 1'b0;
             commit_result <= RESULT_SUCCESS;
             commit_slot <= '0;
-            commit_word_index <= '0;
+            commit_entry_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -212,7 +215,7 @@ module qshell_pauli_frame_store #(
             update_response_valid <= 1'b0;
             update_phase <= UPDATE_IDLE;
             commit_acceptable <= 1'b0;
-            commit_word_index <= '0;
+            commit_entry_index <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -340,43 +343,42 @@ module qshell_pauli_frame_store #(
                 commit_acceptable <= update_acceptable;
                 commit_result <= checked_update_result;
                 commit_slot <= checked_update_slot;
-                commit_word_x_masks <= checked_word_x_masks;
-                commit_word_z_masks <= checked_word_z_masks;
-                commit_word_index <= '0;
+                commit_entry_index <= '0;
                 update_phase <= UPDATE_COMMIT;
             end else if (update_phase == UPDATE_COMMIT) begin
                 if (commit_acceptable) begin
-                    // Apply one fixed-width word per cycle.  The registered
-                    // 256-bit mask bank no longer fans out into every frame
-                    // word's XOR/write-enable cone on the same edge.
+                    // Validation completes before mutation. Commit one compact
+                    // list entry per cycle so no expanded word-mask bank fans
+                    // out across every frame slot and word.
                     for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
                         for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
                             if (SLOT_W'(slot) == commit_slot &&
-                                WORD_W'(word) == commit_word_index) begin
+                                WORD_W'(word) == selected_commit_word) begin
                                 frame_x[slot][word] <= frame_x[slot][word] ^
-                                    commit_word_x_masks[word*64 +: 64];
+                                    selected_commit_x_mask;
                                 frame_z[slot][word] <= frame_z[slot][word] ^
-                                    commit_word_z_masks[word*64 +: 64];
+                                    selected_commit_z_mask;
                             end
                         end
                     end
-                    if (commit_word_index == WORD_W'(WORDS_PER_CONTEXT-1)) begin
+                    if (commit_entry_index + 1'b1 ==
+                        pending_update_entry_count) begin
                         update_response_valid <= 1'b1;
                         update_result <= commit_result;
                         update_physical_slot <= 16'(commit_slot);
                         committed_records <=
                             saturating_increment(committed_records);
-                        commit_word_index <= '0;
+                        commit_entry_index <= '0;
                         update_phase <= UPDATE_IDLE;
                     end else begin
-                        commit_word_index <= commit_word_index + 1'b1;
+                        commit_entry_index <= commit_entry_index + 1'b1;
                     end
                 end else begin
                     update_response_valid <= 1'b1;
                     update_result <= commit_result;
                     update_physical_slot <= 16'(commit_slot);
                     rejected_records <= saturating_increment(rejected_records);
-                    commit_word_index <= '0;
+                    commit_entry_index <= '0;
                     update_phase <= UPDATE_IDLE;
                 end
             end

@@ -620,6 +620,8 @@ module tb;
         @(posedge aclk);
         @(negedge aclk);
         correction_error_ready = 1'b0;
+        // Rejection reasons cross one registered per-counter decode boundary.
+        repeat (2) @(posedge aclk);
 
         reason_sum = 0;
         for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
@@ -660,6 +662,7 @@ module tb;
         value[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
         send_correction_first(value);
         expect_correction_error(QSHELL_ERROR_UNKNOWN_RECORD_CLASS);
+        repeat (2) @(posedge aclk);
         if (correction_rejection_reasons[QSHELL_ERROR_UNKNOWN_RECORD_CLASS] !=
             64'hffff_ffff_ffff_ffff)
             $fatal(1, "correction rejection reason did not saturate");

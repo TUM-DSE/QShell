@@ -246,6 +246,11 @@ int main(int argc, char **argv) {
   if (!expected.empty()) {
     throw std::runtime_error("scheduler output did not make bounded progress");
   }
+  // Latency accounting crosses a registered event boundary so telemetry
+  // cannot re-enter the scheduler output path. Drain that bounded pipeline
+  // before comparing the coherent summary.
+  cycle(top);
+  cycle(top);
   top.eval();
   if (top.route_occupancy_0 != 0 || top.route_occupancy_1 != 0 ||
       top.route_dequeued_records_0 != 4 || top.route_dequeued_records_1 != 4 ||

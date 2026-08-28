@@ -154,7 +154,7 @@ module qshell_control_target #(
     logic [31:0] datapath_snapshot_generation;
     // Snapshot payload is invalid while the generation is zero. A registered
     // capture request gives the wide atomic snapshot a replicable FD source.
-    (* keep = "true", max_fanout = 128 *) logic datapath_snapshot_capture;
+    (* max_fanout = 128 *) logic datapath_snapshot_capture;
     logic [63:0] snapshot_shell_cycles;
     logic [63:0] snapshot_ingress_accepted;
     logic [63:0] snapshot_ingress_rejected;
@@ -1851,7 +1851,10 @@ module qshell_control_target #(
 
             if (state == STATE_EXECUTE)
                 execute_command();
-            if (state == STATE_DATAPATH_SNAPSHOT && datapath_snapshot_capture) begin
+            // The request register is asserted only in the snapshot state.
+            // Gate the wide bank directly from that FD so synthesis can honor
+            // MAX_FANOUT instead of creating one unreplicable state/capture LUT.
+            if (datapath_snapshot_capture) begin
                 datapath_snapshot_capture <= 1'b0;
                 finish_datapath_snapshot();
             end

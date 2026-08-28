@@ -103,6 +103,13 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] telemetry_service_output_beat;
     logic [SERVICE_SLOTS-1:0] telemetry_service_backpressure_cycle;
     logic [SERVICE_SLOTS-1:0][63:0] telemetry_service_invalidation_delta;
+    logic [ROUTE_SLOTS-1:0] counter_enqueue_record;
+    logic [ROUTE_SLOTS-1:0] counter_dequeue_record;
+    logic [ROUTE_SLOTS-1:0] counter_backpressure_cycle;
+    logic [SERVICE_SLOTS-1:0] counter_service_request_record;
+    logic [SERVICE_SLOTS-1:0] counter_service_output_beat;
+    logic [SERVICE_SLOTS-1:0] counter_service_backpressure_cycle;
+    logic [SERVICE_SLOTS-1:0][63:0] counter_service_invalidation_delta;
     logic [ROUTE_SLOTS-1:0] stale_head;
     logic [ROUTE_SLOTS-1:0] route_latency_event_valid;
     logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;
@@ -388,6 +395,13 @@ module qshell_record_scheduler #(
             service_output_beats <= '0;
             service_backpressure_cycles <= '0;
             service_invalidated_records <= '0;
+            counter_enqueue_record <= '0;
+            counter_dequeue_record <= '0;
+            counter_backpressure_cycle <= '0;
+            counter_service_request_record <= '0;
+            counter_service_output_beat <= '0;
+            counter_service_backpressure_cycle <= '0;
+            counter_service_invalidation_delta <= '0;
             route_latency_event_valid <= '0;
             route_latency_event_value <= '0;
             capture_active <= 1'b0;
@@ -406,6 +420,19 @@ module qshell_record_scheduler #(
             for (int service = 0; service < SERVICE_SLOTS; service++)
                 round_robin_cursor[service] <= LAST_ROUTE;
         end else begin
+            // Telemetry events cross a register before wide saturating
+            // counters. Scheduler ready/occupancy/queue decisions therefore
+            // cannot be absorbed into 64-bit counter carry chains.
+            counter_enqueue_record <= telemetry_enqueue_record;
+            counter_dequeue_record <= telemetry_dequeue_record;
+            counter_backpressure_cycle <= telemetry_backpressure_cycle;
+            counter_service_request_record <= telemetry_service_request_record;
+            counter_service_output_beat <= telemetry_service_output_beat;
+            counter_service_backpressure_cycle <=
+                telemetry_service_backpressure_cycle;
+            counter_service_invalidation_delta <=
+                telemetry_service_invalidation_delta;
+
             // Registered constant-route events keep latency comparison and
             // accumulation out of the scheduler's output/PR-boundary path.
             route_latency_event_valid <= '0;
@@ -421,15 +448,15 @@ module qshell_record_scheduler #(
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
-                if (telemetry_enqueue_record[route] &&
+                if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=
                         route_enqueued_records[route] + 1'b1;
-                if (telemetry_dequeue_record[route] &&
+                if (counter_dequeue_record[route] &&
                     !(&route_dequeued_records[route]))
                     route_dequeued_records[route] <=
                         route_dequeued_records[route] + 1'b1;
-                if (telemetry_backpressure_cycle[route] &&
+                if (counter_backpressure_cycle[route] &&
                     !(&route_backpressure_cycles[route]))
                     route_backpressure_cycles[route] <=
                         route_backpressure_cycles[route] + 1'b1;
@@ -503,19 +530,19 @@ module qshell_record_scheduler #(
             end
 
             for (int service = 0; service < SERVICE_SLOTS; service++) begin
-                if (telemetry_service_request_record[service])
+                if (counter_service_request_record[service])
                     service_request_records[service] <= saturating_add(
                         service_request_records[service], 64'd1);
-                if (telemetry_service_output_beat[service])
+                if (counter_service_output_beat[service])
                     service_output_beats[service] <= saturating_add(
                         service_output_beats[service], 64'd1);
-                if (telemetry_service_backpressure_cycle[service])
+                if (counter_service_backpressure_cycle[service])
                     service_backpressure_cycles[service] <= saturating_add(
                         service_backpressure_cycles[service], 64'd1);
-                if (telemetry_service_invalidation_delta[service] != 0)
+                if (counter_service_invalidation_delta[service] != 0)
                     service_invalidated_records[service] <= saturating_add(
                         service_invalidated_records[service],
-                        telemetry_service_invalidation_delta[service]);
+                        counter_service_invalidation_delta[service]);
                 if (output_active[service]) begin
                     if (queue_generation[output_route[service]]
                             [queue_head[output_route[service]]] !=

@@ -172,6 +172,10 @@ int main(int argc, char **argv) {
     }
     enqueue_cycles[tag(1, round)] = enqueue(top, 1, round, random);
   }
+  // Queue/service telemetry crosses a registered event boundary independently
+  // of scheduler acceptance. Drain it before comparing coherent counters.
+  cycle(top);
+  cycle(top);
   top.eval();
   if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4 ||
       top.route_high_water_occupancy_0 != 4 ||

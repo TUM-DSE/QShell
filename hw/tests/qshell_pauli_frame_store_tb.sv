@@ -62,7 +62,8 @@ module tb;
         do @(posedge clk); while (!mgmt_ready);
         @(negedge clk);
         mgmt_valid = 0;
-        if (!mgmt_response_valid || mgmt_result != expected_result)
+        while (!mgmt_response_valid) @(negedge clk);
+        if (mgmt_result != expected_result)
             $fatal(1, "management result mismatch op=%0d got=%0d", op, mgmt_result);
         @(posedge clk);
     endtask

@@ -73,6 +73,33 @@ module qshell_pauli_frame_store #(
     } update_phase_t;
 
     update_phase_t update_phase;
+
+    typedef enum logic [1:0] {
+        MGMT_IDLE,
+        MGMT_LOOKUP,
+        MGMT_EXECUTE,
+        MGMT_SCRUB
+    } mgmt_phase_t;
+
+    mgmt_phase_t mgmt_phase;
+    logic [2:0] pending_mgmt_op;
+    logic [31:0] pending_mgmt_context_id;
+    logic [31:0] pending_mgmt_frame_generation;
+    logic [15:0] pending_mgmt_qubit_count;
+    logic [15:0] pending_mgmt_word_index;
+    logic pending_release_permitted;
+    logic checked_mgmt_match_valid;
+    logic [SLOT_W-1:0] checked_mgmt_match_slot;
+    logic checked_mgmt_free_valid;
+    logic [SLOT_W-1:0] checked_mgmt_free_slot;
+    logic mgmt_match_valid;
+    logic [SLOT_W-1:0] mgmt_match_slot;
+    logic mgmt_free_valid;
+    logic [SLOT_W-1:0] mgmt_free_slot;
+    logic [SLOT_W-1:0] mgmt_scrub_slot;
+    logic [WORD_W-1:0] mgmt_scrub_word;
+    logic mgmt_scrub_initialize;
+
     logic [31:0] pending_update_context_id;
     logic [31:0] pending_update_frame_generation;
     logic [2:0] pending_update_entry_count;
@@ -162,6 +189,25 @@ module qshell_pauli_frame_store #(
         end
     end
 
+    always_comb begin : lookup_management_context
+        checked_mgmt_match_valid = 1'b0;
+        checked_mgmt_match_slot = '0;
+        checked_mgmt_free_valid = 1'b0;
+        checked_mgmt_free_slot = '0;
+        for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+            if (!checked_mgmt_match_valid && context_valid[slot] &&
+                context_id[slot] == pending_mgmt_context_id) begin
+                checked_mgmt_match_valid = 1'b1;
+                checked_mgmt_match_slot = SLOT_W'(slot);
+            end
+            if (!checked_mgmt_free_valid && !context_valid[slot] &&
+                frame_generation[slot] != 32'hffff_ffff) begin
+                checked_mgmt_free_valid = 1'b1;
+                checked_mgmt_free_slot = SLOT_W'(slot);
+            end
+        end
+    end
+
     always_comb begin : select_commit_entry
         selected_commit_word = WORD_W'(pending_update_word_indices[
             commit_entry_index*32 +: 32]);
@@ -171,11 +217,13 @@ module qshell_pauli_frame_store #(
             commit_entry_index*64 +: 64];
     end
 
-    assign mgmt_ready = update_phase == UPDATE_IDLE &&
+    assign mgmt_ready = mgmt_phase == MGMT_IDLE &&
+                        update_phase == UPDATE_IDLE &&
                         !mgmt_response_valid && !update_response_valid;
-    assign update_ready = update_phase == UPDATE_IDLE && !mgmt_valid &&
+    assign update_ready = mgmt_phase == MGMT_IDLE &&
+                          update_phase == UPDATE_IDLE && !mgmt_valid &&
                           !mgmt_response_valid && !update_response_valid;
-    assign idle = update_phase == UPDATE_IDLE &&
+    assign idle = mgmt_phase == MGMT_IDLE && update_phase == UPDATE_IDLE &&
                   !mgmt_response_valid && !update_response_valid;
 
     always_ff @(posedge aclk) begin : update_state
@@ -191,6 +239,12 @@ module qshell_pauli_frame_store #(
             update_result <= RESULT_SUCCESS;
             update_physical_slot <= '0;
             update_phase <= UPDATE_IDLE;
+            mgmt_phase <= MGMT_IDLE;
+            mgmt_match_valid <= 1'b0;
+            mgmt_free_valid <= 1'b0;
+            mgmt_scrub_word <= '0;
+            mgmt_scrub_initialize <= 1'b0;
+            // MGMT_IDLE invalidates captured request and lookup payload.
             pending_update_context_id <= '0;
             pending_update_frame_generation <= '0;
             pending_update_entry_count <= '0;
@@ -214,6 +268,11 @@ module qshell_pauli_frame_store #(
             mgmt_response_valid <= 1'b0;
             update_response_valid <= 1'b0;
             update_phase <= UPDATE_IDLE;
+            mgmt_phase <= MGMT_IDLE;
+            mgmt_match_valid <= 1'b0;
+            mgmt_free_valid <= 1'b0;
+            mgmt_scrub_word <= '0;
+            mgmt_scrub_initialize <= 1'b0;
             commit_acceptable <= 1'b0;
             commit_entry_index <= '0;
             committed_records <= '0;
@@ -231,18 +290,24 @@ module qshell_pauli_frame_store #(
                 update_response_valid <= 1'b0;
 
             if (mgmt_valid && mgmt_ready) begin
-                int matching_slot;
-                int free_slot;
-                matching_slot = -1;
-                free_slot = -1;
-                for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-                    if (context_valid[slot] &&
-                        context_id[slot] == mgmt_context_id && matching_slot < 0)
-                        matching_slot = slot;
-                    if (!context_valid[slot] &&
-                        frame_generation[slot] != 32'hffffffff && free_slot < 0)
-                        free_slot = slot;
-                end
+                // Management is slow-path. Capture first so command decoding
+                // cannot traverse context matching into frame state in one
+                // cycle; register the lookup on the following cycle and only
+                // then execute the selected-slot operation.
+                pending_mgmt_op <= mgmt_op;
+                pending_mgmt_context_id <= mgmt_context_id;
+                pending_mgmt_frame_generation <= mgmt_frame_generation;
+                pending_mgmt_qubit_count <= mgmt_qubit_count;
+                pending_mgmt_word_index <= mgmt_word_index;
+                pending_release_permitted <= release_permitted;
+                mgmt_phase <= MGMT_LOOKUP;
+            end else if (mgmt_phase == MGMT_LOOKUP) begin
+                mgmt_match_valid <= checked_mgmt_match_valid;
+                mgmt_match_slot <= checked_mgmt_match_slot;
+                mgmt_free_valid <= checked_mgmt_free_valid;
+                mgmt_free_slot <= checked_mgmt_free_slot;
+                mgmt_phase <= MGMT_EXECUTE;
+            end else if (mgmt_phase == MGMT_EXECUTE) begin
                 mgmt_response_valid <= 1'b1;
                 mgmt_result <= RESULT_SUCCESS;
                 mgmt_physical_slot <= '0;
@@ -250,87 +315,110 @@ module qshell_pauli_frame_store #(
                 mgmt_read_generation <= '0;
                 mgmt_read_x <= '0;
                 mgmt_read_z <= '0;
-                case (mgmt_op)
+                mgmt_phase <= MGMT_IDLE;
+                case (pending_mgmt_op)
                     OP_INITIALIZE: begin
-                        if (mgmt_context_id == 0 || mgmt_qubit_count == 0 ||
-                            32'(mgmt_qubit_count) > WORDS_PER_CONTEXT * 64) begin
+                        if (pending_mgmt_context_id == 0 ||
+                            pending_mgmt_qubit_count == 0 ||
+                            32'(pending_mgmt_qubit_count) >
+                                WORDS_PER_CONTEXT * 64) begin
                             mgmt_result <= RESULT_INVALID;
-                        end else if (matching_slot >= 0 || free_slot < 0) begin
+                        end else if (mgmt_match_valid || !mgmt_free_valid) begin
                             mgmt_result <= RESULT_CONFLICT;
                         end else begin
-                            context_valid[free_slot] <= 1'b1;
-                            context_id[free_slot] <= mgmt_context_id;
-                            qubit_count[free_slot] <= mgmt_qubit_count;
-                            frame_generation[free_slot] <=
-                                frame_generation[free_slot] == 0 ? 1 :
-                                frame_generation[free_slot] + 1'b1;
-                            mgmt_physical_slot <= 16'(free_slot);
-                            mgmt_read_qubit_count <= mgmt_qubit_count;
+                            // Publish validity only after one word is scrubbed
+                            // per cycle. This bounds frame-state clear fanout.
+                            context_id[mgmt_free_slot] <= pending_mgmt_context_id;
+                            qubit_count[mgmt_free_slot] <= pending_mgmt_qubit_count;
+                            frame_generation[mgmt_free_slot] <=
+                                frame_generation[mgmt_free_slot] == 0 ? 1 :
+                                frame_generation[mgmt_free_slot] + 1'b1;
+                            mgmt_physical_slot <= 16'(mgmt_free_slot);
+                            mgmt_read_qubit_count <= pending_mgmt_qubit_count;
                             mgmt_read_generation <=
-                                frame_generation[free_slot] == 0 ? 1 :
-                                frame_generation[free_slot] + 1'b1;
-                            for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                                frame_x[free_slot][word] <= '0;
-                                frame_z[free_slot][word] <= '0;
-                            end
+                                frame_generation[mgmt_free_slot] == 0 ? 1 :
+                                frame_generation[mgmt_free_slot] + 1'b1;
+                            mgmt_response_valid <= 1'b0;
+                            mgmt_scrub_slot <= mgmt_free_slot;
+                            mgmt_scrub_word <= '0;
+                            mgmt_scrub_initialize <= 1'b1;
+                            mgmt_phase <= MGMT_SCRUB;
                         end
                     end
                     OP_READ_CONTEXT: begin
-                        if (matching_slot < 0) begin
+                        if (!mgmt_match_valid) begin
                             mgmt_result <= RESULT_NOT_FOUND;
                         end else begin
-                            mgmt_physical_slot <= 16'(matching_slot);
-                            mgmt_read_qubit_count <= qubit_count[matching_slot];
-                            mgmt_read_generation <= frame_generation[matching_slot];
+                            mgmt_physical_slot <= 16'(mgmt_match_slot);
+                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
+                            mgmt_read_generation <=
+                                frame_generation[mgmt_match_slot];
                         end
                     end
                     OP_READ_WORD: begin
-                        if (matching_slot < 0) begin
+                        if (!mgmt_match_valid) begin
                             mgmt_result <= RESULT_NOT_FOUND;
-                        end else if (mgmt_frame_generation == 0 ||
-                                     mgmt_frame_generation !=
-                                         frame_generation[matching_slot]) begin
+                        end else if (pending_mgmt_frame_generation == 0 ||
+                                     pending_mgmt_frame_generation !=
+                                         frame_generation[mgmt_match_slot]) begin
                             mgmt_result <= RESULT_STALE;
-                        end else if (32'(mgmt_word_index) >=
-                                     (32'(qubit_count[matching_slot]) + 63) / 64) begin
+                        end else if (32'(pending_mgmt_word_index) >=
+                                     (32'(qubit_count[mgmt_match_slot]) + 63) /
+                                         64) begin
                             mgmt_result <= RESULT_RANGE;
                         end else begin
-                            mgmt_physical_slot <= 16'(matching_slot);
-                            mgmt_read_qubit_count <= qubit_count[matching_slot];
-                            mgmt_read_generation <= frame_generation[matching_slot];
-                            mgmt_read_x <= frame_x[matching_slot]
-                                [mgmt_word_index[$clog2(WORDS_PER_CONTEXT)-1:0]];
-                            mgmt_read_z <= frame_z[matching_slot]
-                                [mgmt_word_index[$clog2(WORDS_PER_CONTEXT)-1:0]];
+                            mgmt_physical_slot <= 16'(mgmt_match_slot);
+                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
+                            mgmt_read_generation <=
+                                frame_generation[mgmt_match_slot];
+                            mgmt_read_x <= frame_x[mgmt_match_slot]
+                                [pending_mgmt_word_index[WORD_W-1:0]];
+                            mgmt_read_z <= frame_z[mgmt_match_slot]
+                                [pending_mgmt_word_index[WORD_W-1:0]];
                         end
                     end
                     OP_CLEAR, OP_RELEASE: begin
-                        if (matching_slot < 0) begin
+                        if (!mgmt_match_valid) begin
                             mgmt_result <= RESULT_NOT_FOUND;
-                        end else if (mgmt_frame_generation == 0 ||
-                                     mgmt_frame_generation !=
-                                         frame_generation[matching_slot]) begin
+                        end else if (pending_mgmt_frame_generation == 0 ||
+                                     pending_mgmt_frame_generation !=
+                                         frame_generation[mgmt_match_slot]) begin
                             mgmt_result <= RESULT_STALE;
-                        end else if (mgmt_op == OP_RELEASE &&
-                                     !release_permitted) begin
+                        end else if (pending_mgmt_op == OP_RELEASE &&
+                                     !pending_release_permitted) begin
                             mgmt_result <= RESULT_CONFLICT;
                         end else begin
-                            mgmt_physical_slot <= 16'(matching_slot);
-                            mgmt_read_qubit_count <= qubit_count[matching_slot];
-                            mgmt_read_generation <= frame_generation[matching_slot];
-                            for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                                frame_x[matching_slot][word] <= '0;
-                                frame_z[matching_slot][word] <= '0;
-                            end
-                            if (mgmt_op == OP_RELEASE) begin
-                                context_valid[matching_slot] <= 1'b0;
-                                context_id[matching_slot] <= '0;
-                                qubit_count[matching_slot] <= '0;
+                            mgmt_physical_slot <= 16'(mgmt_match_slot);
+                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
+                            mgmt_read_generation <=
+                                frame_generation[mgmt_match_slot];
+                            mgmt_response_valid <= 1'b0;
+                            mgmt_scrub_slot <= mgmt_match_slot;
+                            mgmt_scrub_word <= '0;
+                            mgmt_scrub_initialize <= 1'b0;
+                            mgmt_phase <= MGMT_SCRUB;
+                            if (pending_mgmt_op == OP_RELEASE) begin
+                                context_valid[mgmt_match_slot] <= 1'b0;
+                                context_id[mgmt_match_slot] <= '0;
+                                qubit_count[mgmt_match_slot] <= '0;
                             end
                         end
                     end
                     default: mgmt_result <= RESULT_INVALID;
                 endcase
+            end else if (mgmt_phase == MGMT_SCRUB) begin
+                frame_x[mgmt_scrub_slot][mgmt_scrub_word] <= '0;
+                frame_z[mgmt_scrub_slot][mgmt_scrub_word] <= '0;
+                if (mgmt_scrub_word == WORD_W'(WORDS_PER_CONTEXT - 1)) begin
+                    if (mgmt_scrub_initialize)
+                        context_valid[mgmt_scrub_slot] <= 1'b1;
+                    mgmt_response_valid <= 1'b1;
+                    mgmt_scrub_word <= '0;
+                    mgmt_scrub_initialize <= 1'b0;
+                    mgmt_phase <= MGMT_IDLE;
+                end else begin
+                    mgmt_scrub_word <= mgmt_scrub_word + 1'b1;
+                end
             end else if (update_valid && update_ready) begin
                 pending_update_context_id <= update_context_id;
                 pending_update_frame_generation <= update_frame_generation;

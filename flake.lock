@@ -3,11 +3,11 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1787913978,
-        "narHash": "sha256-uQUeu1vH2bz5yUj8PGlPSouu911DrUe5x37Y/XgxNgE=",
+        "lastModified": 1787926093,
+        "narHash": "sha256-6EI8+QRYaR2ddL2vJ/IuLoHOQvD1ABDPv3TVyehumAI=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "613d8e9808a4042f32bd741d7a73ce8fee6c30d5",
+        "rev": "0b0f72abbef32a514300b77719881882a38cd3c4",
         "type": "github"
       },
       "original": {

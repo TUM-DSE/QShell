@@ -391,34 +391,69 @@
           description = "QShell V80 co-processor static, shell, and application project preflight";
         };
 
-        qshellV80CoprocessorStaticPackages = coyoteNix.lib.mkCoyoteBoardPackages {
-          inherit
-            pkgs
-            tools
-            coyoteRoot
-            xilinxShareRoot
-            ;
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellV80CoprocessorStaticHwSource;
-          pnamePrefix = "qshell-v80-coprocessor-static";
-          projectName = "qshell-fpga";
-          boards.v80 = {
-            xilinxVersion = qshellBoards.v80.xilinxVersion;
-            finalPname = "qshell-v80-coprocessor-static-build";
-            cmakeFlags = [
-              "-DCYT_DIR:PATH=${coyoteRoot}"
-              "-DBUILD_APP:STRING=0"
-              "-DBUILD_STATIC:STRING=1"
-              "-DBUILD_SHELL:STRING=0"
-              "-DEN_PR:STRING=0"
-              "-DEN_SHELL_PBLOCK:STRING=1"
-              "-DSCLK_F:STRING=333"
-              "-DEN_V80_R5_PLATFORM:STRING=1"
-              "-DEN_V80_R5_PROVIDER:STRING=1"
-              "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
-              "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
-            ];
+        mkQshellV80CoprocessorStaticPackages =
+          {
+            pnamePrefix,
+            finalPname,
+            synthesisPackage ? null,
+            routedCmakeFlags ? [ ],
+          }:
+          coyoteNix.lib.mkCoyoteBoardPackages {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              pnamePrefix
+              ;
+            xilinxShell = doctor.xilinxShell;
+            hwSource = qshellV80CoprocessorStaticHwSource;
+            projectName = "qshell-fpga";
+            boards.v80 = {
+              xilinxVersion = qshellBoards.v80.xilinxVersion;
+              staticBuild = true;
+              inherit finalPname routedCmakeFlags;
+              cmakeFlags = [
+                "-DCYT_DIR:PATH=${coyoteRoot}"
+                "-DBUILD_APP:STRING=0"
+                "-DBUILD_STATIC:STRING=1"
+                "-DBUILD_SHELL:STRING=0"
+                "-DEN_PR:STRING=0"
+                "-DEN_SHELL_PBLOCK:STRING=1"
+                "-DSCLK_F:STRING=333"
+                "-DEN_V80_R5_PLATFORM:STRING=1"
+                "-DEN_V80_R5_PROVIDER:STRING=1"
+                "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
+                "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
+              ];
+            }
+            // pkgs.lib.optionalAttrs (synthesisPackage != null) {
+              inherit synthesisPackage;
+            };
           };
+        qshellV80CoprocessorStaticPackages = mkQshellV80CoprocessorStaticPackages {
+          pnamePrefix = "qshell-v80-coprocessor-static";
+          finalPname = "qshell-v80-coprocessor-static-build";
+        };
+        qshellV80CoprocessorStaticSynthesis =
+          qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-v80-synth;
+        qshellV80CoprocessorStaticNetDelayPackages = mkQshellV80CoprocessorStaticPackages {
+          pnamePrefix = "qshell-v80-coprocessor-static-net-delay";
+          finalPname = "qshell-v80-coprocessor-static-net-delay-build";
+          synthesisPackage = qshellV80CoprocessorStaticSynthesis;
+          routedCmakeFlags = [
+            "-DIMPLEMENTATION_PLACE_DIRECTIVE:STRING=ExtraNetDelay_high"
+            "-DIMPLEMENTATION_PHYS_OPT_DIRECTIVE:STRING=AggressiveFanoutOpt"
+          ];
+        };
+        qshellV80CoprocessorStaticSpreadPackages = mkQshellV80CoprocessorStaticPackages {
+          pnamePrefix = "qshell-v80-coprocessor-static-spread";
+          finalPname = "qshell-v80-coprocessor-static-spread-build";
+          synthesisPackage = qshellV80CoprocessorStaticSynthesis;
+          routedCmakeFlags = [
+            "-DIMPLEMENTATION_PLACE_DIRECTIVE:STRING=SSI_SpreadLogic_high"
+            "-DIMPLEMENTATION_PHYS_OPT_DIRECTIVE:STRING=Explore"
+          ];
         };
         qshellV80CoprocessorStaticBuild =
           qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-build;
@@ -2710,6 +2745,13 @@
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
+            qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
+            qshell-v80-coprocessor-static-route =
+              qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-v80-routed;
+            qshell-v80-coprocessor-static-route-net-delay =
+              qshellV80CoprocessorStaticNetDelayPackages.qshell-v80-coprocessor-static-net-delay-v80-routed;
+            qshell-v80-coprocessor-static-route-spread =
+              qshellV80CoprocessorStaticSpreadPackages.qshell-v80-coprocessor-static-spread-v80-routed;
             qshell-v80-coprocessor-static = qshellV80CoprocessorStatic;
             qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
             qshell-v80-r5-project-preflight = qshellV80CoprocessorProjectPreflight;

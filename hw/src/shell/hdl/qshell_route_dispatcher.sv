@@ -470,10 +470,39 @@ module qshell_route_dispatcher #(
         .total(telemetry_dispatch_latency_total)
     );
 
-    function automatic int low_valid_bytes(input logic [63:0] keep_value);
+    function automatic logic [3:0] keep_octet_bytes(input logic [7:0] keep);
         begin
+            case (keep)
+                8'h00: keep_octet_bytes = 4'd0;
+                8'h01: keep_octet_bytes = 4'd1;
+                8'h03: keep_octet_bytes = 4'd2;
+                8'h07: keep_octet_bytes = 4'd3;
+                8'h0f: keep_octet_bytes = 4'd4;
+                8'h1f: keep_octet_bytes = 4'd5;
+                8'h3f: keep_octet_bytes = 4'd6;
+                8'h7f: keep_octet_bytes = 4'd7;
+                8'hff: keep_octet_bytes = 4'd8;
+                default: keep_octet_bytes = 4'd0;
+            endcase
+        end
+    endfunction
+
+    function automatic int low_valid_bytes(input logic [63:0] keep_value);
+        logic [5:0] lower_half;
+        logic [5:0] upper_half;
+        begin
+            lower_half =
+                (6'(keep_octet_bytes(keep_value[7:0])) +
+                 6'(keep_octet_bytes(keep_value[15:8]))) +
+                (6'(keep_octet_bytes(keep_value[23:16])) +
+                 6'(keep_octet_bytes(keep_value[31:24])));
+            upper_half =
+                (6'(keep_octet_bytes(keep_value[39:32])) +
+                 6'(keep_octet_bytes(keep_value[47:40]))) +
+                (6'(keep_octet_bytes(keep_value[55:48])) +
+                 6'(keep_octet_bytes(keep_value[63:56])));
             low_valid_bytes = |(keep_value[63:1] & ~keep_value[62:0]) ?
-                              -1 : $countones(keep_value);
+                              -1 : 7'(lower_half) + 7'(upper_half);
         end
     endfunction
 

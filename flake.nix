@@ -1060,6 +1060,11 @@
               };
             }
             ''
+              if grep -F '$countones' \
+                   "$src/hw/src/abi/hdl/qshell_record_parser.sv"; then
+                echo 'record parser regressed to a wide keep popcount' >&2
+                exit 1
+              fi
               verilator --binary --timing --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" -I"$src/hw/tests" \
                 "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
@@ -1770,6 +1775,10 @@
               grep -F 'state == ST_ACCEPT' "$correction" >/dev/null
               if grep -F 'keep + 1' "$first_beat" "$dispatcher" "$correction"; then
                 echo 'record keep validation regressed to a wide increment' >&2
+                exit 1
+              fi
+              if grep -F '$countones' "$dispatcher" "$correction"; then
+                echo 'record byte decoding regressed to a wide keep popcount' >&2
                 exit 1
               fi
               if grep -F 'for (int accept_route' "$dispatcher"; then

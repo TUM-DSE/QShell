@@ -93,8 +93,13 @@ module qshell_correction_router #(
     logic memory_write_enable;
     logic [BEAT_INDEX_W-1:0] memory_write_address;
     logic [STORED_BEAT_W-1:0] memory_write_data;
-    logic memory_write_command_valid;
+    // Preserve the validation-to-memory command boundary. Without protection,
+    // synthesis folds the keep/framing tree into the wide command registers'
+    // CE or reset pins and recreates the path this stage is intended to cut.
+    (* keep = "true", dont_touch = "true" *) logic memory_write_command_valid;
+    (* keep = "true", dont_touch = "true" *)
     logic [BEAT_INDEX_W-1:0] memory_write_command_address;
+    (* keep = "true", dont_touch = "true" *)
     logic [STORED_BEAT_W-1:0] memory_write_command_data;
     logic incoming_memory_write_valid;
     logic [BEAT_INDEX_W-1:0] incoming_memory_write_address;
@@ -462,6 +467,10 @@ module qshell_correction_router #(
         incoming_memory_write_valid = 1'b0;
         incoming_memory_write_address = '0;
         incoming_memory_write_data = captured_first_beat;
+        if (state == ST_CHECK_BEAT) begin
+            incoming_memory_write_address = capture_index;
+            incoming_memory_write_data = captured_stream_beat;
+        end
 
         if (state == ST_CHECK_FIRST && first_valid &&
             first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
@@ -474,8 +483,6 @@ module qshell_correction_router #(
                       (remaining_payload > 64 && valid_bytes == 7'd64 &&
                        !captured_stream_beat[576]))) begin
             incoming_memory_write_valid = 1'b1;
-            incoming_memory_write_address = capture_index;
-            incoming_memory_write_data = captured_stream_beat;
         end
     end
 
@@ -486,7 +493,11 @@ module qshell_correction_router #(
             memory_write_command_valid <= 1'b0;
         end else begin
             memory_write_command_valid <= incoming_memory_write_valid;
-            if (incoming_memory_write_valid) begin
+            // Capture command payload on the registered validation states,
+            // independently of the validation result. The valid bit controls
+            // observability, while the wide payload/address register enables
+            // no longer contain the keep/framing decision tree.
+            if (state == ST_CHECK_FIRST || state == ST_CHECK_BEAT) begin
                 memory_write_command_address <= incoming_memory_write_address;
                 memory_write_command_data <= incoming_memory_write_data;
             end

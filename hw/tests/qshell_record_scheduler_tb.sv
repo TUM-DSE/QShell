@@ -301,7 +301,40 @@ module tb;
             $fatal(1, "service invalidation telemetry did not saturate");
         s_service_generation = 32'd1;
 
+        // Two services may hold completed records from the same route. If
+        // both external consumers retire them on one edge, route occupancy
+        // must decrement by two rather than collapsing the events to one bit.
+        service_generation[0] = 32'd4;
+        service_generation[1] = 32'd4;
+        s_service_generation = 32'd4;
+        route_queue_limit[0] = 2;
+        send_record(0, 0, 32'hfa, 1);
+        send_record(0, 1, 32'hfb, 1);
+        for (int timeout = 0;
+             !m_tvalid[0] || !m_tvalid[1] ||
+             dut.buffered_occupancy[0] != 2; timeout++) begin
+            if (timeout > 20)
+                $fatal(1, "same-route records did not reach both output queues");
+            @(posedge aclk);
+            #1;
+        end
+        if (m_tdata[0] !== beat_data(32'hfa, 0) ||
+            m_tdata[1] !== beat_data(32'hfb, 0))
+            $fatal(1, "same-route buffered records changed ordering");
+        @(negedge aclk);
+        m_tready = '1;
+        @(posedge aclk);
+        @(negedge aclk);
+        m_tready = '0;
+        for (int timeout = 0; route_occupancy[0] != 0; timeout++) begin
+            if (timeout > 8)
+                $fatal(1, "simultaneous buffered completions leaked occupancy");
+            @(posedge aclk);
+            #1;
+        end
+
         // Disabled routes and zero installed limits fail closed.
+        service_generation[0] = 32'd2;
         route_enabled[0] = 1'b0;
         @(negedge aclk);
         s_route_slot = 0;

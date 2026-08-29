@@ -1550,6 +1550,8 @@
                 "$peer_egress" >/dev/null
               grep -F 'logic [DATA_W-1:0] data_slot0;' \
                 "$peer_egress" >/dev/null
+              grep -F 'stale_peer_slot0' "$peer_egress" >/dev/null
+              grep -F '(!link_up || stale_peer_head)' "$peer_egress" >/dev/null
               if grep -F 'selected_peer ? (link_up && m_peer_tready)' \
                 "$peer_egress" >/dev/null ||
                  grep -F 'm_peer_tvalid = ' "$peer_egress" | grep -F 's_tvalid' >/dev/null; then
@@ -1756,6 +1758,8 @@
               grep -F 's_tready = (count != 2 || drop)' "$scheduler" >/dev/null
               grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
                 "$scheduler" >/dev/null
+              grep -F 'buffered_record_complete[route]' "$scheduler" >/dev/null
+              grep -F 'buffered_record_enqueued[route]' "$scheduler" >/dev/null
               if grep -F 'data_memory[2]' "$scheduler" >/dev/null ||
                  grep -F '(m_tvalid && m_tready))' "$scheduler" >/dev/null; then
                 echo 'scheduler output regressed to LUTRAM or downstream-ready feedthrough' >&2

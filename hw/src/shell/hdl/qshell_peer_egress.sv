@@ -45,11 +45,15 @@ module qshell_peer_egress #(
     logic last_slot1;
     logic peer_slot0;
     logic peer_slot1;
+    logic stale_peer_slot0;
+    logic stale_peer_slot1;
 
     logic destination_active;
     logic destination_peer;
     logic selected_peer;
     logic head_peer;
+    logic head_stale_bit;
+    logic stale_peer_head;
     logic queued_peer_present;
     logic discard_input;
     logic discard_head;
@@ -69,6 +73,7 @@ module qshell_peer_egress #(
             m_peer_tkeep = keep_slot1;
             m_peer_tlast = last_slot1;
             head_peer = peer_slot1;
+            head_stale_bit = stale_peer_slot1;
         end else begin
             m_host_tdata = data_slot0;
             m_host_tkeep = keep_slot0;
@@ -77,22 +82,25 @@ module qshell_peer_egress #(
             m_peer_tkeep = keep_slot0;
             m_peer_tlast = last_slot0;
             head_peer = peer_slot0;
+            head_stale_bit = stale_peer_slot0;
         end
 
         queued_peer_present =
             (peer_queue_count != 0 && head_peer) ||
             (peer_queue_count == 2 &&
              (peer_queue_read_pointer ? peer_slot0 : peer_slot1));
+        stale_peer_head = head_peer && head_stale_bit;
         discard_input = selected_peer && !link_up;
-        discard_head = peer_queue_count != 0 && head_peer && !link_up;
+        discard_head = peer_queue_count != 0 && head_peer &&
+                       (!link_up || stale_peer_head);
 
         // There is intentionally no downstream-ready feedthrough. A queue
         // recovering from full occupancy has one refill bubble; otherwise a
         // simultaneous enqueue/dequeue sustains one beat per cycle.
         s_tready = !flush && (discard_input || peer_queue_count != 2);
         m_host_tvalid = !flush && peer_queue_count != 0 && !head_peer;
-        m_peer_tvalid = !flush && link_up &&
-                        peer_queue_count != 0 && head_peer;
+        m_peer_tvalid = !flush && link_up && peer_queue_count != 0 &&
+                        head_peer && !stale_peer_head;
         push = s_tvalid && s_tready && !discard_input;
         pop = discard_head ||
               (m_host_tvalid && m_host_tready) ||
@@ -118,11 +126,13 @@ module qshell_peer_egress #(
                     keep_slot1 <= s_tkeep;
                     last_slot1 <= s_tlast;
                     peer_slot1 <= selected_peer;
+                    stale_peer_slot1 <= 1'b0;
                 end else begin
                     data_slot0 <= s_tdata;
                     keep_slot0 <= s_tkeep;
                     last_slot0 <= s_tlast;
                     peer_slot0 <= selected_peer;
+                    stale_peer_slot0 <= 1'b0;
                 end
                 peer_queue_write_pointer <= !peer_queue_write_pointer;
             end
@@ -142,6 +152,15 @@ module qshell_peer_egress #(
                     destination_active <= 1'b0;
                     destination_peer <= 1'b0;
                 end
+            end
+
+            if (link_up_previous && !link_up) begin
+                // Mark every queued peer beat stale. Stale bits do not suffer
+                // epoch wraparound if a blocked host head spans reconnects.
+                if (peer_slot0)
+                    stale_peer_slot0 <= 1'b1;
+                if (peer_slot1)
+                    stale_peer_slot1 <= 1'b1;
             end
 
             if ((link_up_previous && !link_up &&

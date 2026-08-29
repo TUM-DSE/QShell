@@ -317,6 +317,62 @@ module qshell_peer_path_tb;
                    egress_peer_valid, peer_count, queued_peer_count,
                    egress.peer_queue_count, peer_marker[peer_count - 1]);
 
+        // A blocked host beat may sit ahead of a peer beat during a short link
+        // outage. The peer beat must remain stale after reconnect until the
+        // host head leaves; a one-cycle link-low pulse is enough to invalidate
+        // every queued peer slot.
+        for (int timeout = 0; egress.peer_queue_count != 0; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "prior egress traffic did not drain");
+            @(posedge aclk);
+        end
+        @(negedge aclk);
+        egress_host_ready = 1'b0;
+        egress_peer_ready = 1'b0;
+        queued_peer_count = peer_count;
+        drive_host_beat(32'h1234_5678, 32'h484f_4c44, 1'b1);
+        host_data = '0;
+        host_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = PEER_ID;
+        host_data[511:480] = 32'h5354_414c;
+        host_keep = '1;
+        host_last = 1'b1;
+        host_valid = 1'b1;
+        for (int timeout = 0; !host_ready; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "peer beat behind host was not admitted: queue=%0d",
+                       egress.peer_queue_count);
+            @(negedge aclk);
+        end
+        @(posedge aclk);
+        @(negedge aclk);
+        host_valid = 1'b0;
+        for (int timeout = 0; egress.peer_queue_count != 2; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "host/peer queue did not fill");
+            @(posedge aclk);
+        end
+        @(negedge aclk);
+        link_up = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (!egress_record_abort)
+            $fatal(1, "peer beat behind host was not invalidated");
+        link_up = 1'b1;
+        egress_host_ready = 1'b1;
+        egress_peer_ready = 1'b1;
+        for (int timeout = 0; egress.peer_queue_count != 0; timeout++) begin
+            if (timeout > 12)
+                $fatal(1, "stale peer queue did not drain: count=%0d stale0=%0d stale1=%0d",
+                       egress.peer_queue_count, egress.stale_peer_slot0,
+                       egress.stale_peer_slot1);
+            @(posedge aclk);
+        end
+        repeat (2) @(posedge aclk);
+        if (peer_count != queued_peer_count || egress_peer_valid)
+            $fatal(1, "stale peer beat behind host resumed after reconnect");
+        if (host_marker[host_count - 1] != 32'h484f_4c44)
+            $fatal(1, "host head was lost while stale peer beat drained");
+
         // Link-down blocks both ingress acceptance and peer egress completion.
         link_up = 1'b0;
         raw_valid = 1'b1;

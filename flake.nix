@@ -338,6 +338,7 @@
             fileset = lib.fileset.unions (
               [
                 ./hw/timing/analyze_module.tcl
+                ./hw/timing/place_module.tcl
                 ./hw/timing/synthesis_analysis_helpers.tcl
               ]
               ++ fileset
@@ -566,12 +567,71 @@
                   cp ${analysis}/metadata/classification \
                     "$out/metadata/classification"
                 '';
+            placement = pkgs.stdenvNoCC.mkDerivation {
+              pname = "qshell-v80-${moduleName}-placement-analysis";
+              version = "0.1.0";
+              dontUnpack = true;
+              dontConfigure = true;
+              dontFixup = true;
+              nativeBuildInputs = [
+                doctor.xilinxShell
+                tools.vivado
+              ];
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+              buildPhase = ''
+                runHook preBuild
+                export HOME="$TMPDIR/home"
+                mkdir -p "$HOME" module-placement
+                vivado -mode batch \
+                  -source "${source}/timing/place_module.tcl" \
+                  -tclargs \
+                    "${raw}/checkpoints/${top}.dcp" \
+                    "$PWD/module-placement" \
+                    '${toString policy.maxPaths}' \
+                    '${toString policy.maxFanoutNets}'
+                runHook postBuild
+              '';
+              installPhase = ''
+                runHook preInstall
+                mkdir -p "$out" "$out/logs"
+                cp -R module-placement/checkpoints module-placement/reports "$out/"
+                if [ -f vivado.log ]; then
+                  install -m0644 vivado.log "$out/logs/vivado.log"
+                fi
+                if [ -f vivado.jou ]; then
+                  install -m0644 vivado.jou "$out/logs/vivado.jou"
+                fi
+                runHook postInstall
+              '';
+              passthru.qshellModulePlacementAnalysis = {
+                schemaVersion = 1;
+                scope = "module-out-of-context-placement";
+                board = "v80";
+                inherit
+                  moduleName
+                  top
+                  source
+                  raw
+                  policy
+                  ;
+                metadata = "reports/summary.json";
+              };
+              meta = {
+                description = "QShell V80 ${moduleName} out-of-context placement analysis";
+                platforms = [ "x86_64-linux" ];
+              };
+            };
           in
           {
             inherit
               raw
               analysis
               gate
+              placement
               source
               policy
               top
@@ -1376,6 +1436,15 @@
                 "$correction_router" >/dev/null
               grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
                 "$correction_router" >/dev/null
+              grep -F '(* keep = "true", dont_touch = "true" *) logic memory_write_command_valid;' \
+                "$correction_router" >/dev/null
+              grep -F 'if (state == ST_CHECK_FIRST || state == ST_CHECK_BEAT)' \
+                "$correction_router" >/dev/null
+              if grep -F 'if (incoming_memory_write_valid) begin' \
+                   "$correction_router" >/dev/null; then
+                echo 'correction command payload enables include validation logic' >&2
+                exit 1
+              fi
               grep -F 'assign parser_data = captured_first_beat' \
                 "$correction_router" >/dev/null
               grep -F 'state <= ST_CHECK_FIRST;' "$correction_router" >/dev/null
@@ -1777,10 +1846,35 @@
               fi
               grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
+              grep -F '(* keep = "true", dont_touch = "true" *)' \
+                "$scheduler" >/dev/null
+              grep -F 'logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;' \
+                "$scheduler" >/dev/null
+              grep -F 'logic [SERVICE_SLOTS-1:0][31:0] output_generation;' \
+                "$scheduler" >/dev/null
+              grep -F 'output_generation[service] == service_generation[service]' \
+                "$scheduler" >/dev/null
+              grep -F 'logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;' \
+                "$scheduler" >/dev/null
+              if grep -F "route_latency_event_value <= '0" "$scheduler"; then
+                echo 'scheduler event payload regressed to a wide reset cone' >&2
+                exit 1
+              fi
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null
+              grep -F 'if (scheduler_tready[service]) begin' \
+                "$scheduler" >/dev/null
+              if grep -F '!memory_read_data[output_route[service]]' \
+                   "$scheduler"; then
+                echo 'scheduler BRAM output regressed into the next read command' >&2
+                exit 1
+              fi
               grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
               grep -F 'logic [DATA_W-1:0] data_slot0;' "$scheduler" >/dev/null
-              grep -F 's_tready = (count != 2 || drop)' "$scheduler" >/dev/null
+              grep -F 's_tready = count != 2' "$scheduler" >/dev/null
+              if grep -F 'count != 2 || drop' "$scheduler" >/dev/null; then
+                echo 'scheduler invalidation logic feeds back into upstream ready' >&2
+                exit 1
+              fi
               grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
                 "$scheduler" >/dev/null
               grep -F 'buffered_record_complete[route]' "$scheduler" >/dev/null
@@ -1974,17 +2068,20 @@
                 pkgs.tcl
               ];
               script = ./hw/timing/analyze_module.tcl;
+              placementScript = ./hw/timing/place_module.tcl;
               helpers = ./hw/timing/synthesis_analysis_helpers.tcl;
               helperTest = ./hw/timing/tests/synthesis_analysis_helpers_test.tcl;
             }
             ''
               tclsh <<'EOF'
-              set fd [open $::env(script) r]
-              set contents [read $fd]
-              close $fd
-              if {![info complete $contents]} {
-                  puts stderr "module timing Tcl is not syntactically complete"
-                  exit 1
+              foreach path [list $::env(script) $::env(placementScript)] {
+                  set fd [open $path r]
+                  set contents [read $fd]
+                  close $fd
+                  if {![info complete $contents]} {
+                      puts stderr "module timing Tcl is not syntactically complete: $path"
+                      exit 1
+                  }
               }
               foreach {valid expected} {true true false false} {
                   set rendered [expr {$valid ? "true" : "false"}]
@@ -1996,12 +2093,28 @@
               EOF
               tclsh "$helperTest" "$helpers" \
                 | grep -F 'QSHELL_MODULE_SYNTHESIS_HELPERS_PASS' >/dev/null
+              grep -F 'set_property include_dirs' "$script" >/dev/null
+              grep -F '[current_fileset]' "$script" >/dev/null
+              grep -F 'read_verilog -sv' "$script" >/dev/null
+              if grep -E 'read_verilog.*-include_dirs' "$script"; then
+                echo 'read_verilog uses unsupported -include_dirs instead of the fileset property' >&2
+                exit 1
+              fi
               grep -F 'synth_design -mode out_of_context' "$script" >/dev/null
               grep -F 'report_timing_summary -return_string' "$script" >/dev/null
               grep -F 'report_utilization -hierarchical' "$script" >/dev/null
               grep -F 'report_high_fanout_nets' "$script" >/dev/null
               grep -F 'assessmentScope' "$script" >/dev/null
               grep -F 'module-out-of-context' "$script" >/dev/null
+              grep -F 'open_checkpoint' "$placementScript" >/dev/null
+              grep -F 'opt_design' "$placementScript" >/dev/null
+              grep -F 'place_design' "$placementScript" >/dev/null
+              grep -F 'module-out-of-context-placement' "$placementScript" >/dev/null
+              if grep -E '^[[:space:]]*(route_design|write_bitstream|write_device_image)([[:space:]]|$)' \
+                   "$placementScript"; then
+                echo 'module placement flow contains a forbidden route/image command' >&2
+                exit 1
+              fi
               if grep -F '? \"true\" : \"false\"' "$script"; then
                 echo 'module timing flow escapes quotes inside a braced Tcl expression' >&2
                 exit 1
@@ -2238,15 +2351,23 @@
             qshell-v80-correction-router-synthesis-analysis =
               qshellModuleTimingPackages.correction-router.analysis;
             qshell-v80-correction-router-synthesis-check = qshellModuleTimingPackages.correction-router.gate;
+            qshell-v80-correction-router-placement-analysis =
+              qshellModuleTimingPackages.correction-router.placement;
             qshell-v80-latency-statistics-synthesis-analysis =
               qshellModuleTimingPackages.latency-statistics.analysis;
             qshell-v80-latency-statistics-synthesis-check = qshellModuleTimingPackages.latency-statistics.gate;
+            qshell-v80-latency-statistics-placement-analysis =
+              qshellModuleTimingPackages.latency-statistics.placement;
             qshell-v80-route-dispatcher-synthesis-analysis =
               qshellModuleTimingPackages.route-dispatcher.analysis;
             qshell-v80-route-dispatcher-synthesis-check = qshellModuleTimingPackages.route-dispatcher.gate;
+            qshell-v80-route-dispatcher-placement-analysis =
+              qshellModuleTimingPackages.route-dispatcher.placement;
             qshell-v80-record-scheduler-synthesis-analysis =
               qshellModuleTimingPackages.record-scheduler.analysis;
             qshell-v80-record-scheduler-synthesis-check = qshellModuleTimingPackages.record-scheduler.gate;
+            qshell-v80-record-scheduler-placement-analysis =
+              qshellModuleTimingPackages.record-scheduler.placement;
             qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
             qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;

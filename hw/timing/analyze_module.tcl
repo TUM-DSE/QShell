@@ -46,7 +46,8 @@ if {[catch {
     }
 
     create_project -in_memory -part $part
-    read_verilog -sv -include_dirs [list "$source_root/src/abi/hdl"] $source_paths
+    set_property include_dirs [list "$source_root/src/abi/hdl"] [current_fileset]
+    read_verilog -sv $source_paths
 
     set constraint_path "$output_dir/reports/module_timing.xdc"
     set constraint_fd [open $constraint_path w]

@@ -85,7 +85,7 @@ module qshell_scheduler_output_queue #(
         // local invalidation. Application ready cannot reach scheduler BRAM
         // controls. A queue that was completely full incurs one refill bubble
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
-        s_tready = (count != 2 || drop) &&
+        s_tready = count != 2 &&
                    (input_record_active || !completed_record_pending);
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
@@ -250,7 +250,12 @@ module qshell_record_scheduler #(
     logic [31:0] bypass_generation;
 
     logic [SERVICE_SLOTS-1:0] output_active;
+    // This is the registered arbitration-to-BRAM boundary. Preserve it so
+    // synthesis cannot forward-retime route selection through the output
+    // queue and back into BRAM address/enable logic.
+    (* keep = "true", dont_touch = "true" *)
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
+    logic [SERVICE_SLOTS-1:0][31:0] output_generation;
     logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
     logic [SERVICE_SLOTS-1:0][63:0] output_enqueue_cycle;
@@ -291,7 +296,12 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] counter_service_backpressure_cycle;
     logic [SERVICE_SLOTS-1:0][63:0] counter_service_invalidation_delta;
     logic [ROUTE_SLOTS-1:0] stale_head;
+    // Preserve the local telemetry command boundary; otherwise retiming can
+    // absorb occupancy and timestamp arithmetic into these registers' control
+    // pins and couple it back into scheduler state.
+    (* keep = "true", dont_touch = "true" *)
     logic [ROUTE_SLOTS-1:0] route_latency_event_valid;
+    (* keep = "true", dont_touch = "true" *)
     logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;
     logic [SERVICE_SLOTS-1:0] latency_command_valid;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] latency_command_route;
@@ -414,9 +424,7 @@ module qshell_record_scheduler #(
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service] && service_available[service] &&
-                queue_generation[output_route[service]]
-                    [queue_head[output_route[service]]] ==
-                    service_generation[service]) begin
+                output_generation[service] == service_generation[service]) begin
                 scheduler_tdata[service] = memory_read_data[output_route[service]]
                     [DATA_W-1:0];
                 scheduler_tkeep[service] = memory_read_data[output_route[service]]
@@ -425,9 +433,7 @@ module qshell_record_scheduler #(
                     [RECORD_BEAT_W-1];
                 scheduler_tvalid[service] = 1'b1;
                 scheduler_route[service] = output_route[service];
-                scheduler_generation[service] =
-                    queue_generation[output_route[service]]
-                                    [queue_head[output_route[service]]];
+                scheduler_generation[service] = output_generation[service];
             end
         end
 
@@ -508,8 +514,17 @@ module qshell_record_scheduler #(
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service]) begin
-                if (scheduler_tvalid[service] && scheduler_tready[service] &&
-                    !scheduler_tlast[service]) begin
+                // Prefetch depends on local queue capacity and the stored
+                // record boundary, not on the 32-bit service-generation
+                // authorization compare. A stale/unavailable service may
+                // cause one harmless unread prefetch before output_active is
+                // cleared, but no unauthorized beat can become valid.
+                // Speculatively read the sequential address even for the
+                // final beat. The extra read is never exposed after the
+                // record completes, and removing the BRAM-output TLAST test
+                // keeps one BRAM's data pin from driving another BRAM's
+                // address pins while preserving one beat/cycle service.
+                if (scheduler_tready[service]) begin
                     memory_read_enable[output_route[service]] = 1'b1;
                     memory_read_address[output_route[service]] = queue_address(
                         queue_head[output_route[service]],
@@ -623,7 +638,9 @@ module qshell_record_scheduler #(
             counter_service_backpressure_cycle <= '0;
             counter_service_invalidation_delta <= '0;
             route_latency_event_valid <= '0;
-            route_latency_event_value <= '0;
+            // Event payload is inaccessible while valid is clear. Keeping
+            // reset off it prevents occupancy/timestamp selection from being
+            // absorbed into the wide payload registers' reset pins.
             latency_command_valid <= '0;
             enqueue_commit_valid <= 1'b0;
             capture_active <= 1'b0;
@@ -637,6 +654,7 @@ module qshell_record_scheduler #(
             output_active <= '0;
             candidate_pending <= '0;
             output_route <= '0;
+            output_generation <= '0;
             output_beat <= '0;
             output_enqueue_cycle <= '0;
             output_latency_sampled <= '0;
@@ -804,8 +822,7 @@ module qshell_record_scheduler #(
                     latency_command_finish[service] <= telemetry_cycle;
                 end
                 if (output_active[service]) begin
-                    if (queue_generation[output_route[service]]
-                            [queue_head[output_route[service]]] !=
+                    if (output_generation[service] !=
                         service_generation[service]) begin
                         output_active[service] <= 1'b0;
                         output_beat[service] <= '0;
@@ -828,6 +845,9 @@ module qshell_record_scheduler #(
                     output_active[service] <= 1'b1;
                     candidate_pending[service] <= 1'b0;
                     output_route[service] <= pending_candidate_route[service];
+                    output_generation[service] <= queue_generation[
+                        pending_candidate_route[service]][
+                            queue_head[pending_candidate_route[service]]];
                     output_beat[service] <= '0;
                     output_enqueue_cycle[service] <= queue_enqueue_cycle[
                         pending_candidate_route[service]][

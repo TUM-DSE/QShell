@@ -181,7 +181,7 @@ module qshell_peer_path_tb;
         do @(posedge aclk); while (!host_ready);
         @(negedge aclk);
         host_valid = 1'b0;
-        @(posedge aclk);
+        repeat (4) @(posedge aclk);
         if (peer_count != 2 || host_count != 1)
             $fatal(1, "record-boundary arbitration count mismatch: peer=%0d host=%0d",
                    peer_count, host_count);
@@ -269,7 +269,7 @@ module qshell_peer_path_tb;
         link_up = 1'b1;
         repeat (2) @(posedge aclk);
         drive_host_beat(32'h1234_5678, 32'h4146_5445, 1'b1);
-        @(posedge aclk);
+        repeat (3) @(posedge aclk);
         if (host_marker[host_count - 1] != 32'h4146_5445)
             $fatal(1, "link epoch retained stale peer ownership");
 
@@ -289,16 +289,20 @@ module qshell_peer_path_tb;
         link_up = 1'b1;
         repeat (2) @(posedge aclk);
         drive_host_beat(32'h1234_5678, 32'h4547_5232, 1'b1);
-        @(posedge aclk);
+        repeat (3) @(posedge aclk);
         if (host_marker[host_count - 1] != 32'h4547_5232)
             $fatal(1, "peer egress selection survived reconnect");
 
         // A complete record accepted only into the local output queue is also
         // purged at the transport epoch boundary and cannot escape later.
+        do @(posedge aclk); while (egress.peer_queue_count != 0);
+        @(negedge aclk);
         egress_peer_ready = 1'b0;
         queued_peer_count = peer_count;
         drive_host_beat(PEER_ID, 32'h5155_4555, 1'b1);
         do @(posedge aclk); while (!egress_peer_valid);
+        if (egress_peer_ready || peer_count != queued_peer_count)
+            $fatal(1, "queued peer record escaped before link loss");
         @(negedge aclk);
         link_up = 1'b0;
         @(posedge aclk);
@@ -309,7 +313,9 @@ module qshell_peer_path_tb;
         link_up = 1'b1;
         repeat (3) @(posedge aclk);
         if (egress_peer_valid || peer_count != queued_peer_count)
-            $fatal(1, "queued peer record resumed after reconnect");
+            $fatal(1, "queued peer record resumed after reconnect: valid=%0d count=%0d expected=%0d queue=%0d marker=%h",
+                   egress_peer_valid, peer_count, queued_peer_count,
+                   egress.peer_queue_count, peer_marker[peer_count - 1]);
 
         // Link-down blocks both ingress acceptance and peer egress completion.
         link_up = 1'b0;

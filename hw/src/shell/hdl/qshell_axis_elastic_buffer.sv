@@ -67,3 +67,102 @@ module qshell_axis_elastic_buffer #(
     end
 `endif
 endmodule
+
+// Two-entry boundary with no downstream-ready feedthrough. Explicit slot
+// registers prevent LUTRAM inference and keep upstream memory commands local.
+// It sustains one beat/cycle while occupancy is below full; after downstream
+// releases a completely full queue, one refill bubble is intentional.
+module qshell_axis_local_queue #(
+    parameter int DATA_W = 512,
+    parameter int KEEP_W = DATA_W / 8,
+    parameter int USER_W = 1
+) (
+    input  logic              aclk,
+    input  logic              aresetn,
+    input  logic              flush,
+    input  logic [DATA_W-1:0] s_tdata,
+    input  logic [KEEP_W-1:0] s_tkeep,
+    input  logic              s_tlast,
+    input  logic [USER_W-1:0] s_tuser,
+    input  logic              s_tvalid,
+    output logic              s_tready,
+    output logic [DATA_W-1:0] m_tdata,
+    output logic [KEEP_W-1:0] m_tkeep,
+    output logic              m_tlast,
+    output logic [USER_W-1:0] m_tuser,
+    output logic              m_tvalid,
+    input  logic              m_tready
+);
+    logic [DATA_W-1:0] data_slot0;
+    logic [DATA_W-1:0] data_slot1;
+    logic [KEEP_W-1:0] keep_slot0;
+    logic [KEEP_W-1:0] keep_slot1;
+    logic last_slot0;
+    logic last_slot1;
+    logic [USER_W-1:0] user_slot0;
+    logic [USER_W-1:0] user_slot1;
+    logic read_pointer;
+    logic write_pointer;
+    logic [1:0] count;
+    logic push;
+    logic pop;
+
+    always_comb begin
+        if (read_pointer) begin
+            m_tdata = data_slot1;
+            m_tkeep = keep_slot1;
+            m_tlast = last_slot1;
+            m_tuser = user_slot1;
+        end else begin
+            m_tdata = data_slot0;
+            m_tkeep = keep_slot0;
+            m_tlast = last_slot0;
+            m_tuser = user_slot0;
+        end
+        s_tready = !flush && count != 2;
+        m_tvalid = !flush && count != 0;
+        push = s_tvalid && s_tready;
+        pop = m_tvalid && m_tready;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            read_pointer <= 1'b0;
+            write_pointer <= 1'b0;
+            count <= '0;
+        end else begin
+            if (push) begin
+                if (write_pointer) begin
+                    data_slot1 <= s_tdata;
+                    keep_slot1 <= s_tkeep;
+                    last_slot1 <= s_tlast;
+                    user_slot1 <= s_tuser;
+                end else begin
+                    data_slot0 <= s_tdata;
+                    keep_slot0 <= s_tkeep;
+                    last_slot0 <= s_tlast;
+                    user_slot0 <= s_tuser;
+                end
+                write_pointer <= !write_pointer;
+            end
+            if (pop)
+                read_pointer <= !read_pointer;
+            case ({push, pop})
+                2'b10: count <= count + 1'b1;
+                2'b01: count <= count - 1'b1;
+                default: count <= count;
+            endcase
+        end
+    end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk) begin
+        if (aresetn && m_tvalid && !m_tready && !flush) begin
+            assert($stable(m_tdata));
+            assert($stable(m_tkeep));
+            assert($stable(m_tlast));
+            assert($stable(m_tuser));
+        end
+    end
+`endif
+endmodule

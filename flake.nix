@@ -1542,11 +1542,13 @@
             }
             ''
               peer_egress="$src/hw/src/shell/hdl/qshell_peer_egress.sv"
-              grep -F 'always_ff @(posedge aclk) begin : peer_output_queue' \
+              grep -F 'always_ff @(posedge aclk) begin : destination_queue' \
                 "$peer_egress" >/dev/null
-              grep -F 'assign peer_queue_ready = peer_queue_count != 2' \
+              grep -F 's_tready = !flush && (discard_input || peer_queue_count != 2)' \
                 "$peer_egress" >/dev/null
-              grep -F 'm_peer_tvalid = !flush && link_up && peer_queue_count != 0' \
+              grep -F 'm_peer_tvalid = !flush && link_up &&' \
+                "$peer_egress" >/dev/null
+              grep -F 'logic [DATA_W-1:0] data_slot0;' \
                 "$peer_egress" >/dev/null
               if grep -F 'selected_peer ? (link_up && m_peer_tready)' \
                 "$peer_egress" >/dev/null ||
@@ -1554,7 +1556,7 @@
                 echo 'peer output regressed to a combinational Aurora boundary' >&2
                 exit 1
               fi
-              for payload in peer_queue_data peer_queue_keep peer_queue_last; do
+              for payload in data_slot0 data_slot1 keep_slot0 keep_slot1; do
                 if grep -F "$payload <= '0" "$peer_egress" >/dev/null; then
                   echo "peer queue payload regressed onto reset fanout: $payload" >&2
                   exit 1
@@ -1750,6 +1752,15 @@
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null
               grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
+              grep -F 'logic [DATA_W-1:0] data_slot0;' "$scheduler" >/dev/null
+              grep -F 's_tready = (count != 2 || drop)' "$scheduler" >/dev/null
+              grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
+                "$scheduler" >/dev/null
+              if grep -F 'data_memory[2]' "$scheduler" >/dev/null ||
+                 grep -F '(m_tvalid && m_tready))' "$scheduler" >/dev/null; then
+                echo 'scheduler output regressed to LUTRAM or downstream-ready feedthrough' >&2
+                exit 1
+              fi
               grep -F 'output_queue_idle[service]' "$scheduler" >/dev/null
               grep -F '.m_tvalid(m_tvalid[service])' "$scheduler" >/dev/null
               grep -F 'state == ST_ACCEPT' "$correction" >/dev/null

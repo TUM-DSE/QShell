@@ -30,105 +30,128 @@ module qshell_peer_egress #(
 );
     `include "qshell_abi_generated.svh"
 
-    logic destination_active;
-    logic destination_peer;
-    logic selected_peer;
-    logic drop_peer_record;
-    logic link_up_previous;
-
+    // Both destinations terminate in the same explicit two-entry FF queue.
+    // Destination selection is stored with each beat, and source readiness
+    // depends only on local occupancy or deliberate link-down discard. This
+    // prevents host/peer ready and Aurora health from reaching Pauli storage.
     logic [1:0] peer_queue_count;
     logic peer_queue_read_pointer;
     logic peer_queue_write_pointer;
-    logic [DATA_W-1:0] peer_queue_data[2];
-    logic [KEEP_W-1:0] peer_queue_keep[2];
-    logic peer_queue_last[2];
-    logic peer_queue_ready;
-    logic peer_queue_enqueue;
-    logic peer_queue_dequeue;
+    logic [DATA_W-1:0] data_slot0;
+    logic [DATA_W-1:0] data_slot1;
+    logic [KEEP_W-1:0] keep_slot0;
+    logic [KEEP_W-1:0] keep_slot1;
+    logic last_slot0;
+    logic last_slot1;
+    logic peer_slot0;
+    logic peer_slot1;
 
-    assign peer_queue_ready = peer_queue_count != 2;
-    assign peer_queue_enqueue = !flush && !drop_peer_record && s_tvalid &&
-                                selected_peer && link_up && peer_queue_ready;
-    assign peer_queue_dequeue = !flush && link_up &&
-                                peer_queue_count != 0 && m_peer_tready;
+    logic destination_active;
+    logic destination_peer;
+    logic selected_peer;
+    logic head_peer;
+    logic queued_peer_present;
+    logic discard_input;
+    logic discard_head;
+    logic push;
+    logic pop;
+    logic link_up_previous;
 
     always_comb begin
         selected_peer = destination_active ? destination_peer :
             (s_tdata[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] == ENDPOINT_ID);
 
-        m_host_tdata = s_tdata;
-        m_host_tkeep = s_tkeep;
-        m_host_tlast = s_tlast;
-        m_host_tvalid = !flush && !drop_peer_record && s_tvalid && !selected_peer;
-        m_peer_tdata = peer_queue_data[peer_queue_read_pointer];
-        m_peer_tkeep = peer_queue_keep[peer_queue_read_pointer];
-        m_peer_tlast = peer_queue_last[peer_queue_read_pointer];
-        m_peer_tvalid = !flush && link_up && peer_queue_count != 0;
-        s_tready = !flush && (drop_peer_record ||
-            (selected_peer ? (link_up && peer_queue_ready) : m_host_tready));
+        if (peer_queue_read_pointer) begin
+            m_host_tdata = data_slot1;
+            m_host_tkeep = keep_slot1;
+            m_host_tlast = last_slot1;
+            m_peer_tdata = data_slot1;
+            m_peer_tkeep = keep_slot1;
+            m_peer_tlast = last_slot1;
+            head_peer = peer_slot1;
+        end else begin
+            m_host_tdata = data_slot0;
+            m_host_tkeep = keep_slot0;
+            m_host_tlast = last_slot0;
+            m_peer_tdata = data_slot0;
+            m_peer_tkeep = keep_slot0;
+            m_peer_tlast = last_slot0;
+            head_peer = peer_slot0;
+        end
+
+        queued_peer_present =
+            (peer_queue_count != 0 && head_peer) ||
+            (peer_queue_count == 2 &&
+             (peer_queue_read_pointer ? peer_slot0 : peer_slot1));
+        discard_input = selected_peer && !link_up;
+        discard_head = peer_queue_count != 0 && head_peer && !link_up;
+
+        // There is intentionally no downstream-ready feedthrough. A queue
+        // recovering from full occupancy has one refill bubble; otherwise a
+        // simultaneous enqueue/dequeue sustains one beat per cycle.
+        s_tready = !flush && (discard_input || peer_queue_count != 2);
+        m_host_tvalid = !flush && peer_queue_count != 0 && !head_peer;
+        m_peer_tvalid = !flush && link_up &&
+                        peer_queue_count != 0 && head_peer;
+        push = s_tvalid && s_tready && !discard_input;
+        pop = discard_head ||
+              (m_host_tvalid && m_host_tready) ||
+              (m_peer_tvalid && m_peer_tready);
     end
 
-    // A two-entry registered-occupancy queue breaks return payload selection
-    // and destination decoding away from the distant Aurora CDC FIFO. Ready
-    // depends only on local occupancy; steady dequeue/enqueue retains one beat
-    // per cycle. Payload is inaccessible when count is zero and needs no reset.
-    always_ff @(posedge aclk) begin : peer_output_queue
-        if (!aresetn || flush || !link_up) begin
+    always_ff @(posedge aclk) begin : destination_queue
+        if (!aresetn || flush) begin
             peer_queue_count <= '0;
             peer_queue_read_pointer <= 1'b0;
             peer_queue_write_pointer <= 1'b0;
-        end else begin
-            if (peer_queue_enqueue) begin
-                peer_queue_data[peer_queue_write_pointer] <= s_tdata;
-                peer_queue_keep[peer_queue_write_pointer] <= s_tkeep;
-                peer_queue_last[peer_queue_write_pointer] <= s_tlast;
-                peer_queue_write_pointer <= !peer_queue_write_pointer;
-            end
-            if (peer_queue_dequeue)
-                peer_queue_read_pointer <= !peer_queue_read_pointer;
-            case ({peer_queue_enqueue, peer_queue_dequeue})
-                2'b10: peer_queue_count <= peer_queue_count + 1'b1;
-                2'b01: peer_queue_count <= peer_queue_count - 1'b1;
-                default: begin end
-            endcase
-        end
-    end
-
-    always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
             destination_active <= 1'b0;
             destination_peer <= 1'b0;
-            drop_peer_record <= 1'b0;
             link_up_previous <= 1'b0;
             record_abort <= 1'b0;
         end else begin
             record_abort <= 1'b0;
             link_up_previous <= link_up;
 
-            if (link_up_previous && !link_up &&
-                ((destination_active && destination_peer) ||
-                 peer_queue_count != 0)) begin
-                // The remote endpoint aborts its partial ingress record at the
-                // same transport-epoch boundary. Purge queued beats and consume
-                // any local remainder so it can never resume after reconnect.
-                drop_peer_record <= destination_active && destination_peer;
-                record_abort <= 1'b1;
+            if (push) begin
+                if (peer_queue_write_pointer) begin
+                    data_slot1 <= s_tdata;
+                    keep_slot1 <= s_tkeep;
+                    last_slot1 <= s_tlast;
+                    peer_slot1 <= selected_peer;
+                end else begin
+                    data_slot0 <= s_tdata;
+                    keep_slot0 <= s_tkeep;
+                    last_slot0 <= s_tlast;
+                    peer_slot0 <= selected_peer;
+                end
+                peer_queue_write_pointer <= !peer_queue_write_pointer;
             end
+            if (pop)
+                peer_queue_read_pointer <= !peer_queue_read_pointer;
+            case ({push, pop})
+                2'b10: peer_queue_count <= peer_queue_count + 1'b1;
+                2'b01: peer_queue_count <= peer_queue_count - 1'b1;
+                default: peer_queue_count <= peer_queue_count;
+            endcase
 
-            if (drop_peer_record) begin
-                if (s_tvalid && s_tready && s_tlast) begin
-                    drop_peer_record <= 1'b0;
+            if (s_tvalid && s_tready) begin
+                if (!destination_active) begin
+                    destination_peer <= selected_peer;
+                    destination_active <= !s_tlast;
+                end else if (s_tlast) begin
                     destination_active <= 1'b0;
                     destination_peer <= 1'b0;
                 end
-            end else if (!destination_active) begin
-                if (s_tvalid) begin
-                    destination_peer <= selected_peer;
-                    destination_active <= !(s_tready && s_tlast);
-                end
-            end else if (s_tvalid && s_tready && s_tlast) begin
-                destination_active <= 1'b0;
-                destination_peer <= 1'b0;
+            end
+
+            if ((link_up_previous && !link_up &&
+                 (queued_peer_present ||
+                  (destination_active && destination_peer))) ||
+                (s_tvalid && s_tready && discard_input &&
+                 !destination_active)) begin
+                // All queued peer beats and any incoming remainder are drained
+                // while the link is down, so no old-epoch record can resume.
+                record_abort <= 1'b1;
             end
         end
     end
@@ -136,9 +159,14 @@ module qshell_peer_egress #(
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
         if (aresetn && m_peer_tvalid && !m_peer_tready && !flush && link_up) begin
-            assert ($stable(m_peer_tdata));
-            assert ($stable(m_peer_tkeep));
-            assert ($stable(m_peer_tlast));
+            assert($stable(m_peer_tdata));
+            assert($stable(m_peer_tkeep));
+            assert($stable(m_peer_tlast));
+        end
+        if (aresetn && m_host_tvalid && !m_host_tready && !flush) begin
+            assert($stable(m_host_tdata));
+            assert($stable(m_host_tkeep));
+            assert($stable(m_host_tlast));
         end
     end
 `endif

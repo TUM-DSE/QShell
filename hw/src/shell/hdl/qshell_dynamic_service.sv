@@ -182,6 +182,12 @@ module qshell_dynamic_service #(
     logic correction_m_ready;
     logic [31:0] correction_return_route_slot;
     logic [63:0] correction_input_complete_cycle;
+    logic [511:0] correction_frame_data;
+    logic [63:0] correction_frame_keep;
+    logic correction_frame_last;
+    logic correction_frame_valid;
+    logic correction_frame_ready;
+    logic [95:0] correction_frame_metadata;
     logic frame_return_presented_valid;
     logic [31:0] frame_return_presented_route_slot;
     logic [63:0] frame_return_presented_input_cycle;
@@ -206,6 +212,8 @@ module qshell_dynamic_service #(
     logic [63:0] peer_egress_keep;
     logic peer_egress_last;
     logic peer_egress_valid;
+    logic peer_ingress_link_up;
+    logic peer_egress_link_up;
 `endif
     logic frame_error_valid;
     logic [15:0] frame_error_code;
@@ -409,13 +417,26 @@ module qshell_dynamic_service #(
     );
 
 `ifdef EN_PEER
+    // Endpoint health is sampled independently at each transport consumer.
+    // The extra cycle is part of link-loss recovery and prevents the Aurora
+    // status cone from spanning ingress, Pauli, correction, and egress logic.
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            peer_ingress_link_up <= 1'b0;
+            peer_egress_link_up <= 1'b0;
+        end else begin
+            peer_ingress_link_up <= peer_link_up[0];
+            peer_egress_link_up <= peer_link_up[0];
+        end
+    end
+
     qshell_peer_ingress #(
         .ENDPOINT_ID(PEER_ENDPOINT_ID)
     ) inst_peer_ingress (
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(scheduler_flush),
-        .link_up(peer_link_up[0]),
+        .link_up(peer_ingress_link_up),
         .s_tdata(s_axis_peer_recv[0].tdata),
         .s_tkeep(s_axis_peer_recv[0].tkeep),
         .s_tlast(s_axis_peer_recv[0].tlast),
@@ -724,24 +745,50 @@ module qshell_dynamic_service #(
         .round_trip_event_latency(round_trip_event_latency)
     );
 
+    // Correction output terminates in a local two-entry FF queue. Its ready
+    // signal depends only on local occupancy, so Pauli destination policy and
+    // peer health cannot reach correction-record BRAM read controls.
+    qshell_axis_local_queue #(
+        .DATA_W(AXI_DATA_BITS),
+        .KEEP_W(AXI_DATA_BITS / 8),
+        .USER_W(96)
+    ) inst_correction_output_queue (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .flush(scheduler_flush),
+        .s_tdata(correction_m_data),
+        .s_tkeep(correction_m_keep),
+        .s_tlast(correction_m_last),
+        .s_tuser({correction_return_route_slot,
+                  correction_input_complete_cycle}),
+        .s_tvalid(correction_m_valid),
+        .s_tready(correction_m_ready),
+        .m_tdata(correction_frame_data),
+        .m_tkeep(correction_frame_keep),
+        .m_tlast(correction_frame_last),
+        .m_tuser(correction_frame_metadata),
+        .m_tvalid(correction_frame_valid),
+        .m_tready(correction_frame_ready)
+    );
+
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(scheduler_flush),
         .frame_config(frame_config),
         .release_permitted(!route_config.table_nonempty && frame_idle),
-        .s_tdata(correction_m_data),
-        .s_tkeep(correction_m_keep),
-        .s_tlast(correction_m_last),
-        .s_tvalid(correction_m_valid),
-        .s_tready(correction_m_ready),
+        .s_tdata(correction_frame_data),
+        .s_tkeep(correction_frame_keep),
+        .s_tlast(correction_frame_last),
+        .s_tvalid(correction_frame_valid),
+        .s_tready(correction_frame_ready),
         .m_tdata(frame_m_data),
         .m_tkeep(frame_m_keep),
         .m_tlast(frame_m_last),
         .m_tvalid(frame_m_valid),
         .m_tready(frame_m_ready),
-        .s_return_route_slot(correction_return_route_slot),
-        .s_input_complete_cycle(correction_input_complete_cycle),
+        .s_return_route_slot(correction_frame_metadata[95:64]),
+        .s_input_complete_cycle(correction_frame_metadata[63:0]),
         .return_presented_valid(frame_return_presented_valid),
         .return_presented_route_slot(frame_return_presented_route_slot),
         .return_presented_input_cycle(frame_return_presented_input_cycle),
@@ -762,7 +809,7 @@ module qshell_dynamic_service #(
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(scheduler_flush),
-        .link_up(peer_link_up[0]),
+        .link_up(peer_egress_link_up),
         .s_tdata(frame_m_data),
         .s_tkeep(frame_m_keep),
         .s_tlast(frame_m_last),

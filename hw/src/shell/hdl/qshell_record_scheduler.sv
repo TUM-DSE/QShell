@@ -35,13 +35,24 @@ module qshell_scheduler_output_queue #(
     output logic              backpressured,
     output logic              idle
 );
-    logic [DATA_W-1:0] data_memory[2];
-    logic [KEEP_W-1:0] keep_memory[2];
-    logic last_memory[2];
-    logic [ROUTE_W-1:0] route_memory[2];
-    logic [31:0] generation_memory[2];
-    logic first_memory[2];
-    logic [63:0] enqueue_cycle_memory[2];
+    // Spell out both slots instead of using an indexed array. Vivado mapped
+    // the original two-entry boundary into LUTRAM, recreating a route and
+    // generation cone at the application boundary. These banks are explicit
+    // flip-flop stages by construction.
+    logic [DATA_W-1:0] data_slot0;
+    logic [DATA_W-1:0] data_slot1;
+    logic [KEEP_W-1:0] keep_slot0;
+    logic [KEEP_W-1:0] keep_slot1;
+    logic last_slot0;
+    logic last_slot1;
+    logic [ROUTE_W-1:0] route_slot0;
+    logic [ROUTE_W-1:0] route_slot1;
+    logic [31:0] generation_slot0;
+    logic [31:0] generation_slot1;
+    logic first_slot0;
+    logic first_slot1;
+    logic [63:0] enqueue_cycle_slot0;
+    logic [63:0] enqueue_cycle_slot1;
     logic read_pointer;
     logic write_pointer;
     logic [1:0] count;
@@ -53,23 +64,36 @@ module qshell_scheduler_output_queue #(
     logic completed_record_pending;
 
     always_comb begin
-        m_tdata = data_memory[read_pointer];
-        m_tkeep = keep_memory[read_pointer];
-        m_tlast = last_memory[read_pointer];
-        completed_route = route_memory[read_pointer];
-        delivered_enqueue_cycle = enqueue_cycle_memory[read_pointer];
-        head_authorized =
-            generation_memory[read_pointer] == service_generation;
+        if (read_pointer) begin
+            m_tdata = data_slot1;
+            m_tkeep = keep_slot1;
+            m_tlast = last_slot1;
+            completed_route = route_slot1;
+            delivered_enqueue_cycle = enqueue_cycle_slot1;
+            head_authorized = generation_slot1 == service_generation;
+        end else begin
+            m_tdata = data_slot0;
+            m_tkeep = keep_slot0;
+            m_tlast = last_slot0;
+            completed_route = route_slot0;
+            delivered_enqueue_cycle = enqueue_cycle_slot0;
+            head_authorized = generation_slot0 == service_generation;
+        end
         m_tvalid = count != 0 && head_authorized && service_available;
         drop = count != 0 && !head_authorized;
-        s_tready = (count != 2 || drop || (m_tvalid && m_tready)) &&
+        // Upstream readiness depends only on registered local capacity and
+        // local invalidation. Application ready cannot reach scheduler BRAM
+        // controls. A queue that was completely full incurs one refill bubble
+        // after release; ordinary simultaneous push/pop remains one beat/cycle.
+        s_tready = (count != 2 || drop) &&
                    (input_record_active || !completed_record_pending);
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
         record_complete = pop && m_tlast;
         record_delivered = m_tvalid && m_tready && m_tlast;
         delivered_beat = m_tvalid && m_tready;
-        first_delivered = delivered_beat && first_memory[read_pointer];
+        first_delivered = delivered_beat &&
+                          (read_pointer ? first_slot1 : first_slot0);
         backpressured = m_tvalid && !m_tready;
         idle = count == 0;
     end
@@ -83,13 +107,23 @@ module qshell_scheduler_output_queue #(
             completed_record_pending <= 1'b0;
         end else begin
             if (push) begin
-                data_memory[write_pointer] <= s_tdata;
-                keep_memory[write_pointer] <= s_tkeep;
-                last_memory[write_pointer] <= s_tlast;
-                route_memory[write_pointer] <= s_route;
-                generation_memory[write_pointer] <= s_generation;
-                first_memory[write_pointer] <= s_first;
-                enqueue_cycle_memory[write_pointer] <= s_enqueue_cycle;
+                if (write_pointer) begin
+                    data_slot1 <= s_tdata;
+                    keep_slot1 <= s_tkeep;
+                    last_slot1 <= s_tlast;
+                    route_slot1 <= s_route;
+                    generation_slot1 <= s_generation;
+                    first_slot1 <= s_first;
+                    enqueue_cycle_slot1 <= s_enqueue_cycle;
+                end else begin
+                    data_slot0 <= s_tdata;
+                    keep_slot0 <= s_tkeep;
+                    last_slot0 <= s_tlast;
+                    route_slot0 <= s_route;
+                    generation_slot0 <= s_generation;
+                    first_slot0 <= s_first;
+                    enqueue_cycle_slot0 <= s_enqueue_cycle;
+                end
                 write_pointer <= !write_pointer;
                 input_record_active <= !s_tlast;
             end
@@ -161,6 +195,10 @@ module qshell_record_scheduler #(
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
+    localparam int OCCUPANCY_W = $clog2(QUEUE_DEPTH + 1);
+    localparam int BUFFERED_OCCUPANCY_W = $clog2(SERVICE_SLOTS + 1);
+    localparam int TOTAL_OCCUPANCY_W =
+        $clog2(QUEUE_DEPTH + SERVICE_SLOTS + 1);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int RECORD_BEAT_W = DATA_W + KEEP_W + 1;
     localparam int ROUTE_MEMORY_DEPTH = QUEUE_DEPTH * MAX_RECORD_BEATS;
@@ -196,9 +234,11 @@ module qshell_record_scheduler #(
 
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_head;
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_tail;
-    logic [ROUTE_SLOTS-1:0][31:0] occupancy;
-    logic [ROUTE_SLOTS-1:0][31:0] buffered_occupancy;
-    logic [ROUTE_SLOTS-1:0][31:0] total_occupancy;
+    logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_occupancy;
+    logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0]
+                                               total_occupancy;
 
     logic capture_active;
     logic drop_active;
@@ -367,8 +407,9 @@ module qshell_record_scheduler #(
         route_idle = '1;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             total_occupancy[route] =
-                occupancy[route] + buffered_occupancy[route];
-            route_occupancy[route] = total_occupancy[route];
+                TOTAL_OCCUPANCY_W'(occupancy[route]) +
+                TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
+            route_occupancy[route] = 32'(total_occupancy[route]);
             if (total_occupancy[route] != 0 ||
                 (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
                 (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
@@ -658,7 +699,7 @@ module qshell_record_scheduler #(
                     total_occupancy[route] + 1'b1 >
                         route_high_water_occupancy[route])
                     route_high_water_occupancy[route] <=
-                        total_occupancy[route] + 1'b1;
+                        32'(total_occupancy[route]) + 1'b1;
                 if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=

@@ -1889,6 +1889,15 @@
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null
               grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
+              grep -F 'logic [DATA_W-1:0] data_slot0;' "$scheduler" >/dev/null
+              grep -F 's_tready = (count != 2 || drop)' "$scheduler" >/dev/null
+              grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
+                "$scheduler" >/dev/null
+              if grep -F 'data_memory[2]' "$scheduler" >/dev/null ||
+                 grep -F '(m_tvalid && m_tready))' "$scheduler" >/dev/null; then
+                echo 'scheduler output regressed to LUTRAM or downstream-ready feedthrough' >&2
+                exit 1
+              fi
               grep -F 'output_queue_idle[service]' "$scheduler" >/dev/null
               grep -F '.m_tvalid(m_tvalid[service])' "$scheduler" >/dev/null
               grep -F 'state == ST_ACCEPT' "$correction" >/dev/null

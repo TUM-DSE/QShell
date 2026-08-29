@@ -2093,6 +2093,10 @@
                 echo 'ownership acceptance regressed to a full table decode' >&2
                 exit 1
               fi
+              grep -F 'route_commit_counter_event <= 1' "$dispatcher" >/dev/null
+              grep -F 'if (route_commit_counter_event)' "$dispatcher" >/dev/null
+              test "$(grep -Fc 'route_commits <= saturating_increment(route_commits)' \
+                "$dispatcher")" -eq 1
               if grep -E "snapshot_(shell|ingress|correction|route|service|quiesce|threshold)[A-Za-z0-9_]* <= '0" \
                 "$control_target" >/dev/null; then
                 echo 'invalid snapshot payload regressed to wide reset fanout' >&2

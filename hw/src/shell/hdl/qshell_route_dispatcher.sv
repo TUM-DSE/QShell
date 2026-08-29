@@ -425,6 +425,9 @@ module qshell_route_dispatcher #(
     logic [15:0] rejection_event_code;
     logic route_change_event_valid;
     logic [7:0] route_change_event_reason;
+    logic route_install_counter_event;
+    logic route_commit_counter_event;
+    logic route_removal_counter_event;
     logic dispatch_latency_event_valid;
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_event_route;
     logic [63:0] dispatch_latency_event_value;
@@ -653,7 +656,7 @@ module qshell_route_dispatcher #(
             route_pending_endpoint[index] <= '0;
             route_pending_service_generation[index] <= '0;
             route_pending_reason[index] <= QSHELL_ROUTE_CHANGE_REASON_NONE;
-            route_commits <= saturating_increment(route_commits);
+            route_commit_counter_event <= 1'b1;
             route_change_event_valid <=
                 reason > QSHELL_ROUTE_CHANGE_REASON_NONE &&
                 int'(reason) < QSHELL_ROUTE_CHANGE_REASON_COUNT;
@@ -1247,6 +1250,9 @@ module qshell_route_dispatcher #(
             route_installs <= '0;
             route_commits <= '0;
             route_removals <= '0;
+            route_install_counter_event <= 1'b0;
+            route_commit_counter_event <= 1'b0;
+            route_removal_counter_event <= 1'b0;
             threshold_crossings <= '0;
             telemetry_clear <= 1'b1;
             rejection_event_valid <= 1'b0;
@@ -1312,6 +1318,15 @@ module qshell_route_dispatcher #(
             telemetry_clear <= 1'b0;
             rejection_event_valid <= 1'b0;
             route_change_event_valid <= 1'b0;
+            route_install_counter_event <= 1'b0;
+            route_commit_counter_event <= 1'b0;
+            route_removal_counter_event <= 1'b0;
+            if (route_install_counter_event)
+                route_installs <= saturating_increment(route_installs);
+            if (route_commit_counter_event)
+                route_commits <= saturating_increment(route_commits);
+            if (route_removal_counter_event)
+                route_removals <= saturating_increment(route_removals);
             dispatch_latency_event_valid <= 1'b0;
             ownership_memory_write_valid <= 1'b0;
             ownership_memory_publish_valid <= 1'b0;
@@ -1575,7 +1590,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_CONFLICT;
                         end else begin
                             enforcement_active <= 1'b1;
-                            route_installs <= saturating_increment(route_installs);
+                            route_install_counter_event <= 1'b1;
                             route_valid[install_index] <= 1'b1;
                             route_enabled[install_index] <= 1'b1;
                             route_capability[install_index] <= config_request_capability_id;
@@ -1664,7 +1679,7 @@ module qshell_route_dispatcher #(
                         else if (route_round_open[found_index])
                             route_config.result <= RESULT_CONFLICT;
                         else begin
-                            route_removals <= saturating_increment(route_removals);
+                            route_removal_counter_event <= 1'b1;
                             route_enabled[found_index] <= 1'b0;
                             route_pending_valid[found_index] <= 1'b0;
                             route_pending_endpoint[found_index] <= '0;

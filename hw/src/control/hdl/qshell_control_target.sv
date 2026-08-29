@@ -174,6 +174,7 @@ module qshell_control_target #(
     logic [SERVICE_INDEX_W-1:0] service_update_slot;
     logic service_update_create;
     logic service_update_increment_generation;
+    logic [31:0] service_update_next_generation;
     logic [2:0] service_update_lifecycle;
     logic [511:0] response_buffer;
     logic [511:0] response_staging;
@@ -776,6 +777,14 @@ module qshell_control_target #(
                                      service_request_available[0] ||
                                  service_desired_quarantined[slot] !=
                                      service_request_quarantined[0]);
+                            service_update_next_generation <=
+                                !service_lookup_match_valid ? 32'd1 :
+                                ((service_desired_available[slot] !=
+                                      service_request_available[0] ||
+                                  service_desired_quarantined[slot] !=
+                                      service_request_quarantined[0]) ?
+                                     service_generation[slot] + 1'b1 :
+                                     service_generation[slot]);
                             if (service_request_quarantined[0])
                                 service_update_lifecycle <= SERVICE_FAULTY;
                             else if (!service_request_available[0])
@@ -867,6 +876,9 @@ module qshell_control_target #(
                         service_update_slot <= service_lookup_match_slot;
                         service_update_increment_generation <=
                             scheduler_changed;
+                        service_update_next_generation <= scheduler_changed ?
+                            service_generation[slot] + 1'b1 :
+                            service_generation[slot];
                         state <= STATE_SERVICE_APPLY;
                     end
                 end
@@ -964,7 +976,7 @@ module qshell_control_target #(
                     if (service_update_create) begin
                         service_state_valid[slot] <= 1'b1;
                         service_endpoint_id[slot] <= service_request_endpoint;
-                        service_generation[slot] <= 32'd1;
+                        service_generation[slot] <= service_update_next_generation;
                         service_scheduler_configured[slot] <= 1'b0;
                         service_scheduler_shared[slot] <= 1'b0;
                         service_scheduler_max_streams[slot] <= 32'd1;
@@ -972,8 +984,7 @@ module qshell_control_target #(
                         service_scheduler_max_record_beats[slot] <= 32'd1;
                         service_scheduler_interval_cycles[slot] <= 32'd1;
                     end else if (service_update_increment_generation) begin
-                        service_generation[slot] <=
-                            service_generation[slot] + 1'b1;
+                        service_generation[slot] <= service_update_next_generation;
                     end
                     service_desired_available[slot] <=
                         service_request_available[0];
@@ -994,8 +1005,7 @@ module qshell_control_target #(
 
                 SERVICE_UPDATE_SCHEDULER: begin
                     if (service_update_increment_generation)
-                        service_generation[slot] <=
-                            service_generation[slot] + 1'b1;
+                        service_generation[slot] <= service_update_next_generation;
                     service_scheduler_configured[slot] <= 1'b1;
                     service_scheduler_shared[slot] <=
                         service_request_scheduler_mode[0];
@@ -1955,6 +1965,7 @@ module qshell_control_target #(
             service_update_slot <= '0;
             service_update_create <= 1'b0;
             service_update_increment_generation <= 1'b0;
+            service_update_next_generation <= 32'd1;
             service_update_lifecycle <= SERVICE_EMPTY;
             service_state_valid <= '0;
             service_endpoint_id <= '0;

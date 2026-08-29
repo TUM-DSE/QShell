@@ -1249,9 +1249,9 @@
               };
             }
             ''
-              if grep -F '$countones' \
+              if grep -E '\$countones|function automatic int low_valid_bytes' \
                    "$src/hw/src/abi/hdl/qshell_record_parser.sv"; then
-                echo 'record parser regressed to a wide keep popcount' >&2
+                echo 'record parser regressed to wide keep-byte arithmetic' >&2
                 exit 1
               fi
               verilator --binary --timing --top-module tb -Wno-fatal \
@@ -1313,6 +1313,12 @@
                 echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
                 exit 1
               fi
+              grep -F 'state <= ST_ROUTE_SCAN;' "$route_dispatcher" >/dev/null
+              grep -F 'state <= ST_SERVICE_SCAN;' "$route_dispatcher" >/dev/null
+              grep -F 'ingress_route_scan_index <= ingress_route_scan_index + 1' \
+                "$route_dispatcher" >/dev/null
+              grep -F 'ingress_service_scan_index + 1' \
+                "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_CHECK_BEAT;' "$route_dispatcher" >/dev/null
@@ -1339,10 +1345,14 @@
                 "$route_dispatcher" >/dev/null
               grep -F 'ownership_memory_write_data.expected_sequence <= ' \
                 "$route_dispatcher" >/dev/null
-              grep -F 'ownership_memory[ownership_memory_write_address] <=' \
+              grep -F ') inst_ownership_memory (' "$route_dispatcher" >/dev/null
+              grep -F '.DATA_W(OWNERSHIP_RECORD_W)' \
                 "$route_dispatcher" >/dev/null
-              grep -F 'ownership_memory_read_data <=' \
-                "$route_dispatcher" >/dev/null
+              if grep -E 'ownership_record_t ownership_memory[[:space:]]*$' \
+                "$route_dispatcher" >/dev/null; then
+                echo 'ownership metadata regressed to inferred struct-field LUTRAM' >&2
+                exit 1
+              fi
               grep -F 'OWNERSHIP_LOOKUP_WAIT' "$route_dispatcher" >/dev/null
               grep -F 'always_ff @(posedge aclk) begin : scan_release_context' \
                 "$route_dispatcher" >/dev/null
@@ -1858,8 +1868,11 @@
                 exit 1
               fi
               grep -F 'finish_datapath_snapshot();' "$control_target" >/dev/null
-              grep -F 'logic event_command_valid' "$event_counters" >/dev/null
-              grep -F 'event_memory[event_command_bank][event_command_index] <=' \
+              grep -F 'module qshell_event_delta_memory' \
+                "$event_counters" >/dev/null
+              grep -F '(* ram_style = "block" *) logic [COUNTER_W-1:0] memory' \
+                "$event_counters" >/dev/null
+              grep -F 'snapshot_drain_count <= 2' \
                 "$event_counters" >/dev/null
               grep -F 'snapshot_memory[snapshot_scan_index] <=' \
                 "$event_counters" >/dev/null
@@ -1879,6 +1892,13 @@
               ' "$control_target")"
               if printf '%s\n' "$service_apply" | grep -F 'execution_command'; then
                 echo 'service mutation regressed to the full command payload' >&2
+                exit 1
+              fi
+              grep -F 'service_update_next_generation <=' \
+                "$control_target" >/dev/null
+              if printf '%s\n' "$service_apply" | \
+                   grep -F 'service_generation[slot] +'; then
+                echo 'service mutation regressed to apply-cycle generation arithmetic' >&2
                 exit 1
               fi
               grep -F 'response_buffer[response_build_word*64 +: 64]' \
@@ -1914,6 +1934,11 @@
               fi
               if grep -F '$countones' "$dispatcher" "$correction"; then
                 echo 'record byte decoding regressed to a wide keep popcount' >&2
+                exit 1
+              fi
+              if grep -F 'function automatic int low_valid_bytes' \
+                   "$dispatcher" "$correction"; then
+                echo 'record byte decoding regressed to signed 32-bit arithmetic' >&2
                 exit 1
               fi
               if grep -F 'for (int accept_route' "$dispatcher"; then

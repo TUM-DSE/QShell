@@ -305,7 +305,14 @@ module qshell_correction_router #(
         end
     endfunction
 
-    function automatic int low_valid_bytes(input logic [63:0] keep_value);
+    function automatic logic keep_is_contiguous(input logic [63:0] keep_value);
+        keep_is_contiguous =
+            !(|(keep_value[63:1] & ~keep_value[62:0]));
+    endfunction
+
+    function automatic logic [6:0] low_valid_bytes(
+        input logic [63:0] keep_value
+    );
         logic [5:0] lower_half;
         logic [5:0] upper_half;
         begin
@@ -319,8 +326,7 @@ module qshell_correction_router #(
                  6'(keep_octet_bytes(keep_value[47:40]))) +
                 (6'(keep_octet_bytes(keep_value[55:48])) +
                  6'(keep_octet_bytes(keep_value[63:56])));
-            low_valid_bytes = |(keep_value[63:1] & ~keep_value[62:0]) ?
-                              -1 : 7'(lower_half) + 7'(upper_half);
+            low_valid_bytes = 7'(lower_half) + 7'(upper_half);
         end
     endfunction
 
@@ -449,8 +455,10 @@ module qshell_correction_router #(
     // BRAM write pins therefore depend only on registered command fields, not
     // on upstream ready, keep decoding, parser results, or ownership state.
     always_comb begin : incoming_record_write
-        int valid_bytes;
+        logic [6:0] valid_bytes;
+        logic keep_valid;
         valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
+        keep_valid = keep_is_contiguous(captured_stream_beat[575:512]);
         incoming_memory_write_valid = 1'b0;
         incoming_memory_write_address = '0;
         incoming_memory_write_data = captured_first_beat;
@@ -458,11 +466,12 @@ module qshell_correction_router #(
         if (state == ST_CHECK_FIRST && first_valid &&
             first_payload_bytes <= MAX_PAYLOAD_BYTES) begin
             incoming_memory_write_valid = 1'b1;
-        end else if (state == ST_CHECK_BEAT && valid_bytes > 0 &&
+        end else if (state == ST_CHECK_BEAT && keep_valid &&
+                     valid_bytes != 0 &&
                      ((remaining_payload <= 64 &&
-                       valid_bytes == remaining_payload &&
+                       valid_bytes == remaining_payload[6:0] &&
                        captured_stream_beat[576]) ||
-                      (remaining_payload > 64 && valid_bytes == 64 &&
+                      (remaining_payload > 64 && valid_bytes == 7'd64 &&
                        !captured_stream_beat[576]))) begin
             incoming_memory_write_valid = 1'b1;
             incoming_memory_write_address = capture_index;
@@ -649,16 +658,20 @@ module qshell_correction_router #(
             end
 
             if (state == ST_CHECK_BEAT) begin : check_captured_beat
-                int valid_bytes;
+                logic [6:0] valid_bytes;
+                logic keep_valid;
                 valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
-                if (valid_bytes <= 0) begin
+                keep_valid = keep_is_contiguous(
+                    captured_stream_beat[575:512]);
+                if (!keep_valid || valid_bytes == 0) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
                                     captured_first_beat[
                                         QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                    valid_bytes, remaining_payload,
+                                    keep_valid ? 32'(valid_bytes) : 32'hffff_ffff,
+                                    remaining_payload,
                                     captured_stream_beat[576]);
                 end else if (remaining_payload <= 64) begin
-                    if (valid_bytes != remaining_payload) begin
+                    if (valid_bytes != remaining_payload[6:0]) begin
                         queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
                                         captured_first_beat[
                                             QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
@@ -675,7 +688,7 @@ module qshell_correction_router #(
                         correction_input_complete_cycle <= captured_stream_cycle;
                         state <= ST_LOOKUP;
                     end
-                end else if (valid_bytes != 64) begin
+                end else if (valid_bytes != 7'd64) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
                                     captured_first_beat[
                                         QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],

@@ -272,7 +272,12 @@ module tb;
                 @(negedge aclk);
                 axis_host_in_user[1].tready = 1'b0;
             end else begin
-                repeat (6) @(posedge aclk);
+                int timeout;
+                timeout = 0;
+                while (dut.ingress_rejected == rejected_before && timeout < 32) begin
+                    @(posedge aclk);
+                    timeout++;
+                end
                 if (dut.ingress_rejected != rejected_before + 1 ||
                     axis_host_in_user[0].tvalid || axis_host_in_user[1].tvalid)
                     $fatal(1, "unavailable slot did not reject syndrome");

@@ -63,8 +63,16 @@ if(FDEV_NAME STREQUAL "u280")
         set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
     endif()
 elseif(FDEV_NAME STREQUAL "v80")
-    set(EN_SHELL_PBLOCK 0)
-    if(NOT QSHELL_STATIC_ONLY_BUILD)
+    if(QSHELL_STATIC_ONLY_BUILD)
+        # The reusable static checkpoint removes inst_shell after routing.
+        # Keep that partition physically isolated while producing the locked
+        # checkpoint; otherwise static and shell logic can share one Versal
+        # SLICE and update_design cannot safely black-box the shell.
+        set(EN_SHELL_PBLOCK 1)
+    else()
+        # Nested shell/application DFX is unsupported on Versal. The composed
+        # shell keeps only the application region reconfigurable.
+        set(EN_SHELL_PBLOCK 0)
         set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
     endif()
 else()

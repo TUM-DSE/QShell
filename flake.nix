@@ -411,7 +411,7 @@
               "-DBUILD_STATIC:STRING=1"
               "-DBUILD_SHELL:STRING=0"
               "-DEN_PR:STRING=0"
-              "-DEN_SHELL_PBLOCK:STRING=0"
+              "-DEN_SHELL_PBLOCK:STRING=1"
               "-DSCLK_F:STRING=333"
               "-DEN_V80_R5_PLATFORM:STRING=1"
               "-DEN_V80_R5_PROVIDER:STRING=1"
@@ -2017,7 +2017,7 @@
                 -DBUILD_STATIC:STRING=1 \
                 -DBUILD_SHELL:STRING=0 \
                 -DEN_PR:STRING=0 \
-                -DEN_SHELL_PBLOCK:STRING=0 \
+                -DEN_SHELL_PBLOCK:STRING=1 \
                 -DSCLK_F:STRING=333 \
                 -DEN_V80_R5_PLATFORM:STRING=1 \
                 -DEN_V80_R5_PROVIDER:STRING=1 \
@@ -2029,6 +2029,12 @@
               grep -F 'synth' "$TMPDIR/static-targets.txt" >/dev/null
               grep -F 'QSHELL_STATIC_ONLY_BUILD:BOOL=ON' \
                 "$TMPDIR/static/CMakeCache.txt" >/dev/null
+              grep -F 'EN_SHELL_PBLOCK:STRING=1' \
+                "$TMPDIR/static/CMakeCache.txt" >/dev/null
+              grep -E '^set cfg\(en_shell_pblock\)[[:space:]]+1$' \
+                "$TMPDIR/static/base.tcl" >/dev/null
+              grep -F '$hw_dir/constraints/$cfg(fdev)/fplan' \
+                "$TMPDIR/static/link.tcl" >/dev/null
 
               if cmake -S "$static_source" -B "$TMPDIR/invalid" \
                 -DCYT_DIR:PATH=${coyoteRoot} \

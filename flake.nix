@@ -1368,10 +1368,13 @@
               mkdir -p "$out" "$TMPDIR/home"
               export HOME="$TMPDIR/home"
               cat > synth.tcl <<'EOF'
+              create_project -in_memory -part xcu280-fsvh2892-2L-e
               read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_latency_statistics.sv
               read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_record_scheduler.sv
               synth_design -top qshell_record_scheduler \
                 -part xcu280-fsvh2892-2L-e -mode out_of_context
+              create_clock -name aclk -period 4.000 [get_ports aclk]
+              set_false_path -from [get_ports aresetn]
               set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
               set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
               set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
@@ -1385,12 +1388,63 @@
               if {[llength $luts] > 20000} {
                 error "scheduler synthesized to too many LUTs"
               }
+              set setup_path [get_timing_paths -delay_type max -max_paths 1]
+              set setup_wns [get_property SLACK $setup_path]
+              puts "QSHELL_SCHEDULER_TIMING setup_wns_ns=$setup_wns target_period_ns=4.000"
+              report_timing_summary -file $::env(out)/timing_summary.rpt
+              report_timing -delay_type max -max_paths 100 \
+                -file $::env(out)/setup_paths.rpt
               report_utilization -file $::env(out)/utilization.rpt
               write_checkpoint -force $::env(out)/scheduler_synthesized.dcp
               EOF
               vivado -mode batch -source synth.tcl 2>&1 | tee "$out/vivado.log"
-              grep -F 'QSHELL_SCHEDULER_SYNTHESIS' "$out/vivado.log" > "$out/summary.txt"
+              grep -E 'QSHELL_SCHEDULER_(SYNTHESIS|TIMING)' \
+                "$out/vivado.log" > "$out/summary.txt"
             '';
+
+        recordSchedulerPlacementCheck = pkgs.stdenvNoCC.mkDerivation {
+          pname = "qshell-u280-record-scheduler-placement-analysis";
+          version = "0.1.0";
+          dontUnpack = true;
+          dontConfigure = true;
+          dontFixup = true;
+          nativeBuildInputs = [
+            doctor.xilinxShell
+            tools.vivado
+          ];
+          COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+          COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+          COYOTE_NIX_XILINX_VERSION = qshellBoards.u280.xilinxVersion;
+          COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+          __impureHostDeps = [ (toString xilinxShareRoot) ];
+          buildPhase = ''
+            runHook preBuild
+            export HOME="$TMPDIR/home"
+            mkdir -p "$HOME" module-placement
+            vivado -mode batch \
+              -source "${qshellModuleTimingDefinitions.record-scheduler.source}/timing/place_module.tcl" \
+              -tclargs \
+                ${recordSchedulerSynthesisCheck}/scheduler_synthesized.dcp \
+                "$PWD/module-placement" 100 100
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out" "$out/logs"
+            cp -R module-placement/checkpoints module-placement/reports "$out/"
+            if [ -f vivado.log ]; then
+              install -m0644 vivado.log "$out/logs/vivado.log"
+            fi
+            if [ -f vivado.jou ]; then
+              install -m0644 vivado.jou "$out/logs/vivado.jou"
+            fi
+            runHook postInstall
+          '';
+          meta = {
+            description = "QShell U280 scheduler out-of-context placement analysis";
+            platforms = [ "x86_64-linux" ];
+          };
+        };
 
         correctionSystemVerilogCheck =
           pkgs.runCommand "qshell-correction-validator-systemverilog-check"
@@ -2326,6 +2380,7 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-record-scheduler-placement-analysis = recordSchedulerPlacementCheck;
             qshell-u280-shell-resident-synth = qshellShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;

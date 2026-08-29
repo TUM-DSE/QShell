@@ -268,8 +268,10 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0][63:0] output_queue_enqueue_cycle;
     logic [SERVICE_SLOTS-1:0] output_queue_backpressured;
     logic [SERVICE_SLOTS-1:0] output_queue_idle;
-    logic [ROUTE_SLOTS-1:0] buffered_record_complete;
-    logic [ROUTE_SLOTS-1:0] buffered_record_enqueued;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_record_complete;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_record_enqueued;
     logic enqueue_commit_valid;
     logic [ROUTE_INDEX_W-1:0] enqueue_commit_route;
     logic [SERVICE_INDEX_W-1:0] enqueue_commit_service;
@@ -591,11 +593,14 @@ module qshell_record_scheduler #(
             if (output_active[service] && scheduler_tvalid[service] &&
                 scheduler_tready[service] && scheduler_tlast[service]) begin
                 dequeue_record[output_route[service]] = 1'b1;
-                buffered_record_enqueued[output_route[service]] = 1'b1;
+                buffered_record_enqueued[output_route[service]] =
+                    buffered_record_enqueued[output_route[service]] + 1'b1;
             end
             if (output_queue_record_complete[service]) begin
                 buffered_record_complete[
-                    output_queue_completed_route[service]] = 1'b1;
+                    output_queue_completed_route[service]] =
+                    buffered_record_complete[
+                        output_queue_completed_route[service]] + 1'b1;
                 if (output_queue_record_delivered[service]) begin
                     telemetry_dequeue_record[
                         output_queue_completed_route[service]] = 1'b1;
@@ -686,20 +691,19 @@ module qshell_record_scheduler #(
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
-                case ({buffered_record_enqueued[route],
-                       buffered_record_complete[route]})
-                    2'b10: buffered_occupancy[route] <=
-                        buffered_occupancy[route] + 1'b1;
-                    2'b01: buffered_occupancy[route] <=
-                        buffered_occupancy[route] - 1'b1;
-                    default: begin end
-                endcase
+                if (buffered_record_enqueued[route] !=
+                    buffered_record_complete[route])
+                    buffered_occupancy[route] <= BUFFERED_OCCUPANCY_W'(
+                        buffered_occupancy[route] +
+                        buffered_record_enqueued[route] -
+                        buffered_record_complete[route]);
                 if (enqueue_record[route] &&
                     !buffered_record_complete[route] &&
                     total_occupancy[route] + 1'b1 >
                         route_high_water_occupancy[route])
-                    route_high_water_occupancy[route] <=
-                        32'(total_occupancy[route]) + 1'b1;
+                    route_high_water_occupancy[route] <= 32'(
+                        TOTAL_OCCUPANCY_W'(total_occupancy[route]) +
+                        TOTAL_OCCUPANCY_W'(1));
                 if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=

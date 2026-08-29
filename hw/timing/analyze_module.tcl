@@ -4,6 +4,7 @@ if {$argc != 8} {
 }
 
 lassign $argv source_root manifest top part clock_period_ns output_dir max_paths max_fanout_nets
+set architecture [expr {[string match "xcu*" [string tolower $part]] ? "ultrascale_plus" : "versal"}]
 source [file join [file dirname [info script]] synthesis_analysis_helpers.tcl]
 
 if {[catch {
@@ -110,7 +111,7 @@ if {[catch {
     puts $summary_fd "  \"predictiveOnly\": true,"
     puts $summary_fd "  \"assessmentScope\": \"module-out-of-context\","
     puts $summary_fd "  \"top\": [json_string $top],"
-    puts $summary_fd "  \"architecture\": \"versal\","
+    puts $summary_fd "  \"architecture\": \"$architecture\","
     puts $summary_fd "  \"part\": [json_string $part],"
     puts $summary_fd "  \"vivadoVersion\": [json_string [version -short]],"
     puts $summary_fd "  \"targetClockPeriodNs\": $clock_period_ns,"

@@ -412,8 +412,24 @@
           };
         };
 
-        mkQshellModuleTimingPackage =
-          moduleName: definition:
+        qshellModuleTimingPlatforms = {
+          v80 = {
+            board = "v80";
+            architecture = "versal";
+            part = "xcv80-lsva4737-2MHP-e-S";
+            clockPeriodNs = 3.003;
+            xilinxVersion = qshellBoards.v80.xilinxVersion;
+          };
+          u280 = {
+            board = "u280";
+            architecture = "ultrascale_plus";
+            part = "xcu280-fsvh2892-2L-e";
+            clockPeriodNs = 4.000;
+            xilinxVersion = qshellBoards.u280.xilinxVersion;
+          };
+        };
+        mkQshellModuleTimingPackageFor =
+          platform: moduleName: definition:
           let
             inherit (definition) top source manifest;
             policy = definition.policy or qshellModuleSynthesisPolicy;
@@ -423,7 +439,7 @@
             maximumLogicLevelsArg =
               if policy.maximumLogicLevels == null then "null" else toString policy.maximumLogicLevels;
             raw = pkgs.stdenvNoCC.mkDerivation {
-              pname = "qshell-v80-${moduleName}-synthesis-analysis-raw";
+              pname = "qshell-${platform.board}-${moduleName}-synthesis-analysis-raw";
               version = "0.1.0";
               src = source;
               dontUnpack = true;
@@ -436,7 +452,7 @@
               ];
               COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
               COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
-              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_XILINX_VERSION = platform.xilinxVersion;
               COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
               __impureHostDeps = [ (toString xilinxShareRoot) ];
               buildPhase = ''
@@ -449,8 +465,8 @@
                     "$src" \
                     ${rawManifest} \
                     '${top}' \
-                    'xcv80-lsva4737-2MHP-e-S' \
-                    '3.003' \
+                    '${platform.part}' \
+                    '${toString platform.clockPeriodNs}' \
                     "$PWD/module-analysis" \
                     '${toString policy.maxPaths}' \
                     '${toString policy.maxFanoutNets}'
@@ -477,7 +493,7 @@
               passthru.qshellModuleSynthesisAnalysis = {
                 schemaVersion = 1;
                 scope = "module-out-of-context";
-                board = "v80";
+                board = platform.board;
                 inherit
                   moduleName
                   top
@@ -487,7 +503,7 @@
                 rawMetadata = "metadata/raw-analysis.json";
               };
               meta = {
-                description = "QShell V80 ${moduleName} out-of-context synthesis analysis";
+                description = "QShell ${platform.board} ${moduleName} out-of-context synthesis analysis";
                 platforms = [ "x86_64-linux" ];
               };
             };
@@ -497,16 +513,16 @@
                 api = "qshell.module-synthesis-analysis/v1";
                 kind = "qshell-module-synthesis-assessment-package";
                 predictiveOnly = true;
-                board = "v80";
-                fpgaArchitecture = "versal";
-                fpgaPart = "xcv80-lsva4737-2MHP-e-S";
-                targetClockPeriodNs = 3.003;
+                board = platform.board;
+                fpgaArchitecture = platform.architecture;
+                fpgaPart = platform.part;
+                targetClockPeriodNs = platform.clockPeriodNs;
                 inherit moduleName top policy;
                 provenance.hardwareSource = toString source;
               }
             );
             analysis =
-              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis"
+              pkgs.runCommand "qshell-${platform.board}-${moduleName}-synthesis-analysis"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
@@ -515,7 +531,7 @@
                   passthru.qshellModuleSynthesisAnalysis = {
                     schemaVersion = 1;
                     api = "qshell.module-synthesis-analysis/v1";
-                    board = "v80";
+                    board = platform.board;
                     inherit
                       moduleName
                       top
@@ -550,7 +566,7 @@
                     > "$out/metadata/classification"
                 '';
             gate =
-              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis-gate"
+              pkgs.runCommand "qshell-${platform.board}-${moduleName}-synthesis-analysis-gate"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
@@ -568,7 +584,7 @@
                     "$out/metadata/classification"
                 '';
             placement = pkgs.stdenvNoCC.mkDerivation {
-              pname = "qshell-v80-${moduleName}-placement-analysis";
+              pname = "qshell-${platform.board}-${moduleName}-placement-analysis";
               version = "0.1.0";
               dontUnpack = true;
               dontConfigure = true;
@@ -579,7 +595,7 @@
               ];
               COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
               COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
-              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_XILINX_VERSION = platform.xilinxVersion;
               COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
               __impureHostDeps = [ (toString xilinxShareRoot) ];
               buildPhase = ''
@@ -610,7 +626,7 @@
               passthru.qshellModulePlacementAnalysis = {
                 schemaVersion = 1;
                 scope = "module-out-of-context-placement";
-                board = "v80";
+                board = platform.board;
                 inherit
                   moduleName
                   top
@@ -621,7 +637,7 @@
                 metadata = "reports/summary.json";
               };
               meta = {
-                description = "QShell V80 ${moduleName} out-of-context placement analysis";
+                description = "QShell ${platform.board} ${moduleName} out-of-context placement analysis";
                 platforms = [ "x86_64-linux" ];
               };
             };
@@ -639,7 +655,9 @@
             module = moduleName;
           };
 
+        mkQshellModuleTimingPackage = mkQshellModuleTimingPackageFor qshellModuleTimingPlatforms.v80;
         qshellModuleTimingPackages = lib.mapAttrs mkQshellModuleTimingPackage qshellModuleTimingDefinitions;
+        qshellU280ModuleTimingPackages = lib.mapAttrs (mkQshellModuleTimingPackageFor qshellModuleTimingPlatforms.u280) qshellModuleTimingDefinitions;
         qshellModuleTimingRetunedLatency = mkQshellModuleTimingPackage "latency-statistics" (
           qshellModuleTimingDefinitions.latency-statistics
           // {
@@ -2384,6 +2402,14 @@
             vitis_hls = tools.vitis_hls;
           }
           // lib.optionalAttrs isX86_64 {
+            qshell-u280-correction-router-synthesis-analysis =
+              qshellU280ModuleTimingPackages.correction-router.analysis;
+            qshell-u280-correction-router-placement-analysis =
+              qshellU280ModuleTimingPackages.correction-router.placement;
+            qshell-u280-route-dispatcher-synthesis-analysis =
+              qshellU280ModuleTimingPackages.route-dispatcher.analysis;
+            qshell-u280-route-dispatcher-placement-analysis =
+              qshellU280ModuleTimingPackages.route-dispatcher.placement;
             qshell-u280-record-scheduler-placement-analysis = recordSchedulerPlacementCheck;
             qshell-u280-shell-resident-synth = qshellShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;

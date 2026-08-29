@@ -113,6 +113,8 @@ module qshell_route_dispatcher #(
     localparam logic [15:0] RESULT_CONFLICT = 16'd6;
 
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
+    localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 :
+                                     $clog2(SERVICE_SLOTS);
     localparam int OWNER_INDEX_W = OWNERSHIP_SLOTS_PER_ROUTE <= 1 ?
                                    1 : $clog2(OWNERSHIP_SLOTS_PER_ROUTE);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
@@ -120,9 +122,9 @@ module qshell_route_dispatcher #(
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
     typedef enum logic [3:0] {
-        ST_IDLE, ST_VALIDATE, ST_CLASSIFY, ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE,
-        ST_CHECK_BEAT, ST_WRITE_BEAT, ST_REJECT, ST_DISCARD, ST_ACCEPT,
-        ST_COMMIT, ST_PREFETCH, ST_OUTPUT
+        ST_IDLE, ST_VALIDATE, ST_ROUTE_SCAN, ST_SERVICE_SCAN, ST_CLASSIFY,
+        ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE, ST_CHECK_BEAT, ST_WRITE_BEAT,
+        ST_REJECT, ST_DISCARD, ST_ACCEPT, ST_COMMIT, ST_PREFETCH, ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -225,8 +227,7 @@ module qshell_route_dispatcher #(
     logic ownership_valid[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic ownership_open[ROUTE_SLOTS][OWNERSHIP_SLOTS_PER_ROUTE];
     logic [31:0] ownership_open_count[ROUTE_SLOTS];
-    (* ram_style = "block" *) ownership_record_t ownership_memory
-        [0:OWNERSHIP_DEPTH-1];
+    localparam int OWNERSHIP_RECORD_W = $bits(ownership_record_t);
     logic ownership_memory_write_valid;
     logic [OWNERSHIP_ADDR_W-1:0] ownership_memory_write_address;
     ownership_record_t ownership_memory_write_data;
@@ -272,14 +273,20 @@ module qshell_route_dispatcher #(
     logic [BEAT_INDEX_W-1:0] memory_read_address;
     logic [STORED_BEAT_W-1:0] memory_read_data;
 
-    always_ff @(posedge aclk) begin : ownership_storage
-        if (ownership_memory_write_valid)
-            ownership_memory[ownership_memory_write_address] <=
-                ownership_memory_write_data;
-        if (ownership_lookup_state == OWNERSHIP_LOOKUP_OWNER)
-            ownership_memory_read_data <= ownership_memory[ownership_address(
-                ownership_lookup_matched_route, ownership_lookup_owner)];
-    end
+    qshell_route_record_memory #(
+        .DEPTH(OWNERSHIP_DEPTH),
+        .DATA_W(OWNERSHIP_RECORD_W),
+        .ADDR_W(OWNERSHIP_ADDR_W)
+    ) inst_ownership_memory (
+        .clk(aclk),
+        .write_enable(ownership_memory_write_valid),
+        .write_address(ownership_memory_write_address),
+        .write_data(ownership_memory_write_data),
+        .read_enable(ownership_lookup_state == OWNERSHIP_LOOKUP_OWNER),
+        .read_address(ownership_address(ownership_lookup_matched_route,
+                                        ownership_lookup_owner)),
+        .read_data(ownership_memory_read_data)
+    );
 
     qshell_route_record_memory #(
         .DEPTH(MAX_RECORD_BEATS),
@@ -306,7 +313,6 @@ module qshell_route_dispatcher #(
     logic [31:0] pending_rejection_expected;
     logic pending_rejection_ended;
     wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
-    logic [511:0] routed_first_data;
     logic [15:0] decision_error_code;
     logic [31:0] decision_error_capability;
     logic [31:0] decision_error_observed;
@@ -350,20 +356,11 @@ module qshell_route_dispatcher #(
     logic [31:0] first_route_version;
     logic [31:0] first_record_sequence;
 
-    logic lookup_found;
-    logic [ROUTE_INDEX_W-1:0] lookup_index;
     logic [15:0] framing_error_code;
     logic [31:0] framing_error_observed;
     logic [31:0] framing_error_expected;
-    logic [15:0] identity_error_code;
-    logic [31:0] identity_error_observed;
-    logic [31:0] identity_error_expected;
-    logic [15:0] progression_error_code;
-    logic [31:0] progression_error_observed;
-    logic [31:0] progression_error_expected;
-    logic [15:0] service_error_code;
-    logic [31:0] service_error_observed;
-    logic [31:0] service_error_expected;
+    logic [ROUTE_INDEX_W-1:0] ingress_route_scan_index;
+    logic [SERVICE_INDEX_W-1:0] ingress_service_scan_index;
     logic [15:0] checked_framing_error_code;
     logic [31:0] checked_framing_error_observed;
     logic [31:0] checked_framing_error_expected;
@@ -376,14 +373,11 @@ module qshell_route_dispatcher #(
     logic [15:0] checked_service_error_code;
     logic [31:0] checked_service_error_observed;
     logic [31:0] checked_service_error_expected;
-    logic active_service_found;
-    logic active_service_available;
-    logic active_service_quarantined;
-    logic [31:0] active_service_generation;
-    logic active_service_scheduler_configured;
-    logic [31:0] active_service_max_record_beats;
-    logic [31:0] active_service_slot;
-    logic [31:0] first_total_beats;
+    logic [31:0] decision_route_endpoint;
+    logic [31:0] decision_route_service_generation;
+    logic [31:0] decision_route_queue_limit;
+    logic [31:0] decision_route_occupancy;
+    logic [BEAT_COUNT_W-1:0] decision_total_beats;
 
     logic telemetry_clear;
     logic rejection_event_valid;
@@ -487,7 +481,14 @@ module qshell_route_dispatcher #(
         end
     endfunction
 
-    function automatic int low_valid_bytes(input logic [63:0] keep_value);
+    function automatic logic keep_is_contiguous(input logic [63:0] keep_value);
+        keep_is_contiguous =
+            !(|(keep_value[63:1] & ~keep_value[62:0]));
+    endfunction
+
+    function automatic logic [6:0] low_valid_bytes(
+        input logic [63:0] keep_value
+    );
         logic [5:0] lower_half;
         logic [5:0] upper_half;
         begin
@@ -501,8 +502,7 @@ module qshell_route_dispatcher #(
                  6'(keep_octet_bytes(keep_value[47:40]))) +
                 (6'(keep_octet_bytes(keep_value[55:48])) +
                  6'(keep_octet_bytes(keep_value[63:56])));
-            low_valid_bytes = |(keep_value[63:1] & ~keep_value[62:0]) ?
-                              -1 : 7'(lower_half) + 7'(upper_half);
+            low_valid_bytes = 7'(lower_half) + 7'(upper_half);
         end
     endfunction
 
@@ -568,7 +568,7 @@ module qshell_route_dispatcher #(
             if (insert_slot == OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE - 1))
                 ownership_insert_slot[index] <= '0;
             else
-                ownership_insert_slot[index] <= insert_slot + 1'b1;
+                ownership_insert_slot[index] <= 32'(insert_slot + 1'b1);
         end
     endtask
 
@@ -630,9 +630,7 @@ module qshell_route_dispatcher #(
         end
     endtask
 
-    always_comb begin : route_lookup_and_checks
-        lookup_found = 1'b0;
-        lookup_index = '0;
+    always_comb begin : route_status_and_framing
         route_config.table_nonempty = 1'b0;
         route_config.summary_capability_id = '0;
         route_config.summary_route_version = '0;
@@ -644,41 +642,10 @@ module qshell_route_dispatcher #(
             scheduler_route_queue_limit[index] = route_queue_limit[index];
             if (route_valid[index])
                 telemetry_route_capability_id[index] = route_capability[index];
-            if (!lookup_found && route_valid[index] &&
-                route_capability[index] == first_route_capability_id) begin
-                lookup_found = 1'b1;
-                lookup_index = index[ROUTE_INDEX_W-1:0];
-            end
             if (!route_config.table_nonempty && route_enabled[index]) begin
                 route_config.table_nonempty = 1'b1;
                 route_config.summary_capability_id = route_capability[index];
                 route_config.summary_route_version = route_active_version[index];
-            end
-        end
-
-        active_service_found = 1'b0;
-        active_service_available = 1'b0;
-        active_service_quarantined = 1'b0;
-        active_service_generation = '0;
-        active_service_scheduler_configured = 1'b0;
-        active_service_max_record_beats = '0;
-        active_service_slot = '0;
-        first_total_beats = first_payload_bytes <= 16 ? 32'd1 :
-                            32'd2 + (first_payload_bytes - 17) / 64;
-        if (lookup_found) begin
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (!active_service_found && service_state_valid[slot] &&
-                    service_endpoint_id[slot] == route_active_endpoint[lookup_index]) begin
-                    active_service_found = 1'b1;
-                    active_service_available = service_available[slot];
-                    active_service_quarantined = service_quarantined[slot];
-                    active_service_generation = service_generation[slot];
-                    active_service_scheduler_configured =
-                        service_scheduler_configured[slot];
-                    active_service_max_record_beats =
-                        service_scheduler_max_record_beats[slot];
-                    active_service_slot = slot;
-                end
             end
         end
 
@@ -693,80 +660,6 @@ module qshell_route_dispatcher #(
             framing_error_expected = MAX_PAYLOAD_BYTES;
         end
 
-        identity_error_code = '0;
-        identity_error_observed = '0;
-        identity_error_expected = '0;
-        if (first_record_class != QSHELL_CLASS_SYNDROME) begin
-            identity_error_code = QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
-            identity_error_observed = {24'd0, first_record_class};
-            identity_error_expected = {24'd0, QSHELL_CLASS_SYNDROME};
-        end else if (!lookup_found) begin
-            identity_error_code = QSHELL_ERROR_UNKNOWN_CAPABILITY;
-            identity_error_observed = first_route_capability_id;
-        end else if (!route_enabled[lookup_index] || quiesced) begin
-            identity_error_code = QSHELL_ERROR_ROUTE_DISABLED;
-            identity_error_observed = first_route_capability_id;
-        end else if (first_route_version != 0) begin
-            identity_error_code = QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO;
-            identity_error_observed = first_route_version;
-        end else if (first_source_endpoint_id != route_source_endpoint[lookup_index]) begin
-            identity_error_code = QSHELL_ERROR_SOURCE_MISMATCH;
-            identity_error_observed = first_source_endpoint_id;
-            identity_error_expected = route_source_endpoint[lookup_index];
-        end else if (first_destination_endpoint_id != 0) begin
-            identity_error_code = QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
-            identity_error_observed = first_destination_endpoint_id;
-        end else if (first_context_id != route_context[lookup_index]) begin
-            identity_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
-            identity_error_observed = first_context_id;
-            identity_error_expected = route_context[lookup_index];
-        end else if (first_schema_id != route_syndrome_schema[lookup_index]) begin
-            identity_error_code = QSHELL_ERROR_SCHEMA_MISMATCH;
-            identity_error_observed = first_schema_id;
-            identity_error_expected = route_syndrome_schema[lookup_index];
-        end
-
-        progression_error_code = '0;
-        progression_error_observed = '0;
-        progression_error_expected = '0;
-        if (first_round_id != route_expected_round[lookup_index]) begin
-            progression_error_code = QSHELL_ERROR_ROUND_REPLAY;
-            progression_error_observed = first_round_id;
-            progression_error_expected = route_expected_round[lookup_index];
-        end else if (first_record_sequence != route_expected_sequence[lookup_index]) begin
-            progression_error_code = QSHELL_ERROR_SEQUENCE_MISMATCH;
-            progression_error_observed = first_record_sequence;
-            progression_error_expected = route_expected_sequence[lookup_index];
-        end
-
-        service_error_code = '0;
-        service_error_observed = '0;
-        service_error_expected = '0;
-        if (!active_service_found || !active_service_available) begin
-            service_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            service_error_observed = route_active_endpoint[lookup_index];
-        end else if (route_service_generation[lookup_index] !=
-                     active_service_generation) begin
-            service_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            service_error_observed = active_service_generation;
-            service_error_expected = route_service_generation[lookup_index];
-        end else if (active_service_quarantined) begin
-            service_error_code = QSHELL_ERROR_SERVICE_QUARANTINED;
-            service_error_observed = route_active_endpoint[lookup_index];
-        end else if (active_service_scheduler_configured &&
-                     first_total_beats > active_service_max_record_beats) begin
-            service_error_code = QSHELL_ERROR_INVALID_LENGTH;
-            service_error_observed = first_total_beats;
-            service_error_expected = active_service_max_record_beats;
-        end else if (service_scheduler_shared[active_service_slot] &&
-                     (route_occupancy[lookup_index] >= QUEUE_DEPTH ||
-                      route_occupancy[lookup_index] >=
-                          route_queue_limit[lookup_index])) begin
-            service_error_code = QSHELL_ERROR_QUEUE_OVERFLOW;
-            service_error_observed = route_occupancy[lookup_index];
-            service_error_expected = route_queue_limit[lookup_index] < QUEUE_DEPTH ?
-                                     route_queue_limit[lookup_index] : QUEUE_DEPTH;
-        end
     end
 
     always_comb begin : qualify_automatic_fallback
@@ -1075,13 +968,6 @@ module qshell_route_dispatcher #(
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];
         m_tlast = output_beat[576];
-        routed_first_data = captured_first_beat[511:0];
-        if (lookup_found) begin
-            routed_first_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] =
-                route_active_endpoint[lookup_index];
-            routed_first_data[QSHELL_ROUTE_VERSION_LSB +: 32] =
-                route_active_version[lookup_index];
-        end
         m_service_slot = captured_service_slot;
         m_service_generation = captured_service_generation;
         m_route_slot = 32'(captured_route_index);
@@ -1167,6 +1053,8 @@ module qshell_route_dispatcher #(
             checked_service_error_code <= '0;
             checked_service_error_observed <= '0;
             checked_service_error_expected <= '0;
+            ingress_route_scan_index <= '0;
+            ingress_service_scan_index <= '0;
             captured_route_index <= '0;
             captured_service_slot <= '0;
             captured_service_generation <= '0;
@@ -1948,18 +1836,22 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_CHECK_BEAT) begin : check_captured_beat
-                int valid_bytes;
+                logic [6:0] valid_bytes;
+                logic keep_valid;
                 valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
-                if (valid_bytes <= 0) begin
+                keep_valid = keep_is_contiguous(
+                    captured_stream_beat[575:512]);
+                if (!keep_valid || valid_bytes == 0) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
                                     route_capability[captured_route_index],
-                                    valid_bytes, remaining_payload,
+                                    keep_valid ? 32'(valid_bytes) : 32'hffff_ffff,
+                                    remaining_payload,
                                     captured_stream_beat[576]);
                 end else if (remaining_payload <= 64) begin
-                    if (valid_bytes != remaining_payload) begin
+                    if (valid_bytes != remaining_payload[6:0]) begin
                         queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
                                         route_capability[captured_route_index],
-                                        valid_bytes, remaining_payload,
+                                        32'(valid_bytes), remaining_payload,
                                         captured_stream_beat[576]);
                     end else if (!captured_stream_beat[576]) begin
                         queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
@@ -1975,10 +1867,10 @@ module qshell_route_dispatcher #(
                         captured_stream_final <= 1'b1;
                         state <= ST_WRITE_BEAT;
                     end
-                end else if (valid_bytes != 64) begin
+                end else if (valid_bytes != 7'd64) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
                                     route_capability[captured_route_index],
-                                    valid_bytes, 64,
+                                    32'(valid_bytes), 64,
                                     captured_stream_beat[576]);
                 end else if (captured_stream_beat[576]) begin
                     queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
@@ -2011,31 +1903,183 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_VALIDATE) begin
+                // Capture parser results before walking route and service
+                // tables. No first-beat bit crosses both table searches into
+                // a decision register in one cycle.
                 checked_framing_error_code <= framing_error_code;
                 checked_framing_error_observed <= framing_error_observed;
                 checked_framing_error_expected <= framing_error_expected;
-                checked_identity_error_code <= identity_error_code;
-                checked_identity_error_observed <= identity_error_observed;
-                checked_identity_error_expected <= identity_error_expected;
-                checked_progression_error_code <= progression_error_code;
-                checked_progression_error_observed <= progression_error_observed;
-                checked_progression_error_expected <= progression_error_expected;
-                checked_service_error_code <= service_error_code;
-                checked_service_error_observed <= service_error_observed;
-                checked_service_error_expected <= service_error_expected;
+                checked_identity_error_code <= '0;
+                checked_identity_error_observed <= '0;
+                checked_identity_error_expected <= '0;
+                checked_progression_error_code <= '0;
+                checked_progression_error_observed <= '0;
+                checked_progression_error_expected <= '0;
+                checked_service_error_code <= '0;
+                checked_service_error_observed <= '0;
+                checked_service_error_expected <= '0;
                 decision_error_capability <= first_route_capability_id;
-                decision_lookup_found <= lookup_found;
+                decision_lookup_found <= 1'b0;
                 decision_record_complete <= first_record_complete;
                 decision_remaining_payload <= first_remaining_payload;
-                decision_route_index <= lookup_index;
-                decision_service_slot <= active_service_slot;
-                decision_service_generation <= active_service_generation;
                 decision_end_of_round <=
                     (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
                 decision_accept_cycle <= captured_first_accept_cycle;
-                decision_stored_beat <=
-                    {captured_first_beat[576:512], routed_first_data};
-                state <= ST_CLASSIFY;
+                decision_stored_beat <= captured_first_beat;
+                decision_total_beats <= first_payload_bytes <= 16 ?
+                    BEAT_COUNT_W'(1) :
+                    BEAT_COUNT_W'(2 + ((first_payload_bytes - 17) >> 6));
+                ingress_route_scan_index <= '0;
+                state <= ST_ROUTE_SCAN;
+            end
+
+            if (state == ST_ROUTE_SCAN) begin : scan_ingress_route
+                logic [ROUTE_INDEX_W-1:0] route_slot;
+                route_slot = ingress_route_scan_index;
+                if (route_valid[route_slot] &&
+                    route_capability[route_slot] == decision_error_capability) begin
+                    decision_lookup_found <= 1'b1;
+                    decision_route_index <= route_slot;
+                    decision_route_endpoint <= route_active_endpoint[route_slot];
+                    decision_route_service_generation <=
+                        route_service_generation[route_slot];
+                    decision_route_queue_limit <= route_queue_limit[route_slot];
+                    decision_route_occupancy <= route_occupancy[route_slot];
+                    decision_stored_beat[
+                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
+                        route_active_endpoint[route_slot];
+                    decision_stored_beat[
+                        QSHELL_ROUTE_VERSION_LSB +: 32] <=
+                        route_active_version[route_slot];
+
+                    if (first_record_class != QSHELL_CLASS_SYNDROME) begin
+                        checked_identity_error_code <=
+                            QSHELL_ERROR_UNKNOWN_RECORD_CLASS;
+                        checked_identity_error_observed <=
+                            {24'd0, first_record_class};
+                        checked_identity_error_expected <=
+                            {24'd0, QSHELL_CLASS_SYNDROME};
+                    end else if (!route_enabled[route_slot] || quiesced) begin
+                        checked_identity_error_code <=
+                            QSHELL_ERROR_ROUTE_DISABLED;
+                        checked_identity_error_observed <=
+                            decision_error_capability;
+                    end else if (first_route_version != 0) begin
+                        checked_identity_error_code <=
+                            QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO;
+                        checked_identity_error_observed <= first_route_version;
+                    end else if (first_source_endpoint_id !=
+                                 route_source_endpoint[route_slot]) begin
+                        checked_identity_error_code <= QSHELL_ERROR_SOURCE_MISMATCH;
+                        checked_identity_error_observed <= first_source_endpoint_id;
+                        checked_identity_error_expected <=
+                            route_source_endpoint[route_slot];
+                    end else if (first_destination_endpoint_id != 0) begin
+                        checked_identity_error_code <=
+                            QSHELL_ERROR_CORRECTION_DESTINATION_MISMATCH;
+                        checked_identity_error_observed <=
+                            first_destination_endpoint_id;
+                    end else if (first_context_id != route_context[route_slot]) begin
+                        checked_identity_error_code <= QSHELL_ERROR_CONTEXT_MISMATCH;
+                        checked_identity_error_observed <= first_context_id;
+                        checked_identity_error_expected <= route_context[route_slot];
+                    end else if (first_schema_id !=
+                                 route_syndrome_schema[route_slot]) begin
+                        checked_identity_error_code <= QSHELL_ERROR_SCHEMA_MISMATCH;
+                        checked_identity_error_observed <= first_schema_id;
+                        checked_identity_error_expected <=
+                            route_syndrome_schema[route_slot];
+                    end
+
+                    if (first_round_id != route_expected_round[route_slot]) begin
+                        checked_progression_error_code <= QSHELL_ERROR_ROUND_REPLAY;
+                        checked_progression_error_observed <= first_round_id;
+                        checked_progression_error_expected <=
+                            route_expected_round[route_slot];
+                    end else if (first_record_sequence !=
+                                 route_expected_sequence[route_slot]) begin
+                        checked_progression_error_code <=
+                            QSHELL_ERROR_SEQUENCE_MISMATCH;
+                        checked_progression_error_observed <= first_record_sequence;
+                        checked_progression_error_expected <=
+                            route_expected_sequence[route_slot];
+                    end
+
+                    ingress_service_scan_index <= '0;
+                    state <= ST_SERVICE_SCAN;
+                end else if (route_slot == ROUTE_INDEX_W'(ROUTE_SLOTS - 1)) begin
+                    checked_identity_error_code <=
+                        first_record_class != QSHELL_CLASS_SYNDROME ?
+                            QSHELL_ERROR_UNKNOWN_RECORD_CLASS :
+                            QSHELL_ERROR_UNKNOWN_CAPABILITY;
+                    checked_identity_error_observed <=
+                        first_record_class != QSHELL_CLASS_SYNDROME ?
+                            {24'd0, first_record_class} :
+                            decision_error_capability;
+                    checked_identity_error_expected <=
+                        first_record_class != QSHELL_CLASS_SYNDROME ?
+                            {24'd0, QSHELL_CLASS_SYNDROME} : 32'd0;
+                    state <= ST_CLASSIFY;
+                end else begin
+                    ingress_route_scan_index <= ingress_route_scan_index + 1'b1;
+                end
+            end
+
+            if (state == ST_SERVICE_SCAN) begin : scan_ingress_service
+                logic [SERVICE_INDEX_W-1:0] service_slot;
+                service_slot = ingress_service_scan_index;
+                if (service_state_valid[service_slot] &&
+                    service_endpoint_id[service_slot] == decision_route_endpoint) begin
+                    decision_service_slot <= 32'(service_slot);
+                    decision_service_generation <= service_generation[service_slot];
+                    if (!service_available[service_slot]) begin
+                        checked_service_error_code <=
+                            QSHELL_ERROR_SERVICE_UNAVAILABLE;
+                        checked_service_error_observed <= decision_route_endpoint;
+                    end else if (decision_route_service_generation !=
+                                 service_generation[service_slot]) begin
+                        checked_service_error_code <=
+                            QSHELL_ERROR_SERVICE_UNAVAILABLE;
+                        checked_service_error_observed <=
+                            service_generation[service_slot];
+                        checked_service_error_expected <=
+                            decision_route_service_generation;
+                    end else if (service_quarantined[service_slot]) begin
+                        checked_service_error_code <=
+                            QSHELL_ERROR_SERVICE_QUARANTINED;
+                        checked_service_error_observed <= decision_route_endpoint;
+                    end else if (service_scheduler_configured[service_slot] &&
+                                 32'(decision_total_beats) >
+                                     service_scheduler_max_record_beats[
+                                         service_slot]) begin
+                        checked_service_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                        checked_service_error_observed <=
+                            32'(decision_total_beats);
+                        checked_service_error_expected <=
+                            service_scheduler_max_record_beats[service_slot];
+                    end else if (service_scheduler_shared[service_slot] &&
+                                 (decision_route_occupancy >= QUEUE_DEPTH ||
+                                  decision_route_occupancy >=
+                                      decision_route_queue_limit)) begin
+                        checked_service_error_code <= QSHELL_ERROR_QUEUE_OVERFLOW;
+                        checked_service_error_observed <= decision_route_occupancy;
+                        checked_service_error_expected <=
+                            decision_route_queue_limit < QUEUE_DEPTH ?
+                                decision_route_queue_limit : QUEUE_DEPTH;
+                    end
+                    state <= ST_CLASSIFY;
+                end else if (service_slot ==
+                             SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                    checked_service_error_code <=
+                        QSHELL_ERROR_SERVICE_UNAVAILABLE;
+                    checked_service_error_observed <= decision_route_endpoint;
+                    decision_service_slot <= '0;
+                    decision_service_generation <= '0;
+                    state <= ST_CLASSIFY;
+                end else begin
+                    ingress_service_scan_index <=
+                        ingress_service_scan_index + 1'b1;
+                end
             end
 
             if (state == ST_CLASSIFY) begin

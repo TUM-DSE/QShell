@@ -75,7 +75,11 @@ function automatic logic [3:0] keep_octet_bytes(input logic [7:0] keep);
     end
 endfunction
 
-function automatic int low_valid_bytes(input logic [63:0] keep);
+function automatic logic keep_is_contiguous(input logic [63:0] keep);
+    keep_is_contiguous = !(|(keep[63:1] & ~keep[62:0]));
+endfunction
+
+function automatic logic [6:0] low_valid_bytes(input logic [63:0] keep);
     logic [5:0] lower_half;
     logic [5:0] upper_half;
     begin
@@ -89,8 +93,7 @@ function automatic int low_valid_bytes(input logic [63:0] keep);
              6'(keep_octet_bytes(keep[47:40]))) +
             (6'(keep_octet_bytes(keep[55:48])) +
              6'(keep_octet_bytes(keep[63:56])));
-        low_valid_bytes = |(keep[63:1] & ~keep[62:0]) ?
-                          -1 : 7'(lower_half) + 7'(upper_half);
+        low_valid_bytes = 7'(lower_half) + 7'(upper_half);
     end
 endfunction
 
@@ -121,7 +124,7 @@ always_ff @(posedge aclk) begin
         end
 
         if (input_fire) begin : parse_beat
-            int valid_bytes;
+            logic [6:0] valid_bytes;
 
             valid_bytes = low_valid_bytes(s_tkeep);
             event_valid <= 1'b1;
@@ -137,7 +140,7 @@ always_ff @(posedge aclk) begin
                 if (s_tlast) begin
                     state <= ST_FIRST;
                 end
-            end else if (valid_bytes < 0) begin
+            end else if (!keep_is_contiguous(s_tkeep)) begin
                 fail_beat(QSHELL_ERROR_INVALID_KEEP);
             end else if (state == ST_FIRST) begin
                 event_payload_bytes <= first_payload_bytes;

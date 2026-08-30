@@ -111,6 +111,7 @@ module qshell_control_target #(
     localparam logic [4:0] STATE_SERVICE_LOOKUP = 5'd14;
     localparam logic [4:0] STATE_SERVICE_POLICY = 5'd15;
     localparam logic [4:0] STATE_SERVICE_APPLY = 5'd16;
+    localparam logic [4:0] STATE_SERVICE_SCHEDULER_POLICY = 5'd17;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -173,12 +174,11 @@ module qshell_control_target #(
     logic [SERVICE_INDEX_W-1:0] service_update_slot;
     logic service_update_create;
     logic service_update_increment_generation;
+    logic service_scheduler_changed;
     logic [31:0] service_update_next_generation;
     logic [2:0] service_update_lifecycle;
     logic [511:0] response_buffer;
-    // Keep operation completion off one shared, high-fanout clock-enable cone.
-    // Each staging bit instead absorbs the hold-value mux on its local D path.
-    (* extract_enable = "no" *) logic [511:0] response_staging;
+    logic [511:0] response_staging;
     logic [2:0] response_build_word;
     logic [15:0] submitted_bytes;
     logic [15:0] response_bytes;
@@ -821,22 +821,7 @@ module qshell_control_target #(
                 end
 
                 16'd18: begin
-                    scheduler_changed = 1'b0;
-                    if (service_lookup_match_valid) begin
-                        slot = int'(service_lookup_match_slot);
-                        scheduler_changed =
-                            !service_scheduler_configured[slot] ||
-                            service_scheduler_shared[slot] !=
-                                service_request_scheduler_mode[0] ||
-                            service_scheduler_max_streams[slot] !=
-                                service_request_max_streams ||
-                            service_scheduler_max_records[slot] !=
-                                service_request_max_records ||
-                            service_scheduler_max_record_beats[slot] !=
-                                service_request_max_record_beats ||
-                            service_scheduler_interval_cycles[slot] !=
-                                service_request_interval_cycles;
-                    end
+                    scheduler_changed = service_scheduler_changed;
                     if (service_request_body_bytes !=
                             QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
                         service_request_endpoint == 0 ||
@@ -2099,6 +2084,29 @@ module qshell_control_target #(
                     service_lookup_slot <= service_lookup_slot + 1'b1;
                 end
             end else if (state == STATE_SERVICE_POLICY) begin
+                if (service_request_opcode == 16'd18) begin : capture_scheduler_change
+                    int slot;
+                    service_scheduler_changed <= 1'b0;
+                    if (service_lookup_match_valid) begin
+                        slot = int'(service_lookup_match_slot);
+                        service_scheduler_changed <=
+                            !service_scheduler_configured[slot] ||
+                            service_scheduler_shared[slot] !=
+                                service_request_scheduler_mode[0] ||
+                            service_scheduler_max_streams[slot] !=
+                                service_request_max_streams ||
+                            service_scheduler_max_records[slot] !=
+                                service_request_max_records ||
+                            service_scheduler_max_record_beats[slot] !=
+                                service_request_max_record_beats ||
+                            service_scheduler_interval_cycles[slot] !=
+                                service_request_interval_cycles;
+                    end
+                    state <= STATE_SERVICE_SCHEDULER_POLICY;
+                end else begin
+                    execute_service_policy();
+                end
+            end else if (state == STATE_SERVICE_SCHEDULER_POLICY) begin
                 execute_service_policy();
             end else if (state == STATE_SERVICE_APPLY) begin
                 apply_service_update();

@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/peer-endpoints";
+      url = "github:taugoust/Coyote/u280-narrow-retry";
       flake = false;
     };
     coyote-nix = {

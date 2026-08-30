@@ -323,6 +323,32 @@
           v80 = mkQshellShellPackage "v80";
         };
 
+        # Implement the U280 resident service and its seed application together,
+        # matching the proven Aurora reference flow. This preserves the logical
+        # service/application hierarchy without a second nested-DFX replacement
+        # pass that would discard the timing-clean shell implementation.
+        qshellU280IntegratedPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellShellHwSource;
+          pnamePrefix = "qshell-u280-integrated";
+          projectName = "qshell-fpga";
+          boards.u280 = qshellBoards.u280 // {
+            staticSynthPname = "qshell-u280-integrated-static-synth";
+            staticRoutedPname = "qshell-u280-integrated-static-routed";
+            staticPname = "qshell-u280-integrated-static";
+            synthPname = "qshell-u280-integrated-synth";
+            routedPname = "qshell-u280-integrated-routed";
+            finalPname = "qshell-u280-integrated";
+            skipIntermediateRouteCheckpoints = true;
+          };
+        };
+
         qshellModuleSynthesisPolicy = {
           rejectSetupWnsBelow = 0.0;
           passSetupWnsAtLeast = 0.5;
@@ -2430,6 +2456,7 @@
               qshellShells.u280.coyoteTwoStage.physical.units.config_0.gate;
             qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
+            qshell-u280-integrated = qshellU280IntegratedPackages.qshell-u280-integrated;
             qshell-v80-shell-resident-synth = qshellShells.v80.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-v80-shell-synthesis-analysis = qshellShells.v80.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-shell-synthesis-check = qshellShells.v80.coyoteTwoStage.stages.synthesisGate;

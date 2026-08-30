@@ -486,6 +486,10 @@
             "-DEN_V80_R5_PLATFORM:STRING=0"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
+          # Vivado 2025.1 can crash while constructing the multithreaded HART
+          # routing netlist for this DFX design. Keep physical implementation
+          # single-threaded so the routed image remains reproducible.
+          implementation.resources.cores = 1;
           implementation.directives = {
             place = "";
             physOpt = "";

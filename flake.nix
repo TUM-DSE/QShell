@@ -434,6 +434,9 @@
         qshellV80CoprocessorStaticPackages = mkQshellV80CoprocessorStaticPackages {
           pnamePrefix = "qshell-v80-coprocessor-static";
           finalPname = "qshell-v80-coprocessor-static-build";
+          routedCmakeFlags = [
+            "-DIMPLEMENTATION_ROUTE_DIRECTIVE:STRING=AlternateCLBRouting"
+          ];
         };
         qshellV80CoprocessorStaticSynthesis =
           qshellV80CoprocessorStaticPackages.qshell-v80-coprocessor-static-v80-synth;
@@ -482,6 +485,7 @@
             "-DEN_V80_R5_PROVIDER:STRING=1"
             "-DEN_V80_R5_PLATFORM:STRING=0"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
+            "-DIMPLEMENTATION_ROUTE_DIRECTIVE:STRING=AlternateCLBRouting"
           ];
           synthesisAnalysis = {
             enable = true;

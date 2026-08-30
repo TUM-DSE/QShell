@@ -485,8 +485,14 @@
             "-DEN_V80_R5_PROVIDER:STRING=1"
             "-DEN_V80_R5_PLATFORM:STRING=0"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
-            "-DIMPLEMENTATION_ROUTE_DIRECTIVE:STRING=AlternateCLBRouting"
           ];
+          implementation.directives = {
+            place = "";
+            physOpt = "";
+            route = "AlternateCLBRouting";
+            postRoutePhysOpt = "";
+            finalRoute = "";
+          };
           synthesisAnalysis = {
             enable = true;
             enforce = false;

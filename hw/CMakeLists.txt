@@ -35,7 +35,14 @@ set(EN_RDMA 0)
 set(EN_TCP 0)
 set(N_REGIONS 1)
 set(N_CONFIG 1)
-set(EN_PR 1)
+# The static prerequisite is implemented as a monolithic design. Application
+# partial reconfiguration is enabled only after that routed static checkpoint
+# is imported by the shell build.
+if(BUILD_STATIC)
+    set(EN_PR 0)
+else()
+    set(EN_PR 1)
+endif()
 set(BUILD_OPT 1)
 set(EN_TIMING_CHECK 1)
 

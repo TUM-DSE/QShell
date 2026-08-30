@@ -176,7 +176,9 @@ module qshell_control_target #(
     logic [31:0] service_update_next_generation;
     logic [2:0] service_update_lifecycle;
     logic [511:0] response_buffer;
-    logic [511:0] response_staging;
+    // Keep operation completion off one shared, high-fanout clock-enable cone.
+    // Each staging bit instead absorbs the hold-value mux on its local D path.
+    (* extract_enable = "no" *) logic [511:0] response_staging;
     logic [2:0] response_build_word;
     logic [15:0] submitted_bytes;
     logic [15:0] response_bytes;

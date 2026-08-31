@@ -309,8 +309,21 @@
               mkdir -p "$out/scenarios/dynamic" "$out/results/dynamic" \
                 "$out/scenarios/routing" "$out/results/routing" "$out/plot-data"
 
-              for workload in relaxed standard stressed; do
+              for workload in low nominal overload; do
+                case "$workload" in
+                  low) request_spacing_ns=6400 ;;
+                  nominal) request_spacing_ns=3200 ;;
+                  overload) request_spacing_ns=1600 ;;
+                esac
                 source=${./tests/fixtures/evaluation}/paper-$workload.json
+                jq -e --argjson spacing "$request_spacing_ns" '
+                  .platform.slots == 10 and
+                  .workload.contexts == 64 and
+                  .workload.rounds_per_context == 32 and
+                  .workload.round_spacing_ns == 1000 and
+                  .workload.deadline_ns == 1000 and
+                  .workload.request_spacing_ns == $spacing
+                ' "$source" >/dev/null
                 for policy in static generic qshell qshell-timeshare qshell-fallback; do
                   scenario="$out/scenarios/dynamic/$workload-$policy.json"
                   result="$out/results/dynamic/$workload-$policy.json"
@@ -367,7 +380,7 @@
                       .workload.request_spacing_ns = 0 |
                       .workload.fallback_trigger_round = 4 |
                       .workload.primary_failure_round = 4
-                    ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
+                    ' ${./tests/fixtures/evaluation/paper-overload.json} > "$scenario"
                   echo "evaluating routing $mode $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
                   jq --arg experiment "$mode" --argjson contexts "$contexts" \
@@ -399,7 +412,7 @@
                       .workload.request_spacing_ns = 0 |
                       .workload.fallback_trigger_round = 4 |
                       .workload.primary_failure_round = 4
-                    ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
+                    ' ${./tests/fixtures/evaluation/paper-overload.json} > "$scenario"
                   echo "evaluating routing $fallback fallback $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
                   jq --arg experiment "$fallback-fallback" \
@@ -430,8 +443,8 @@
                 {
                   format: 1,
                   qshell_revision: $qshell_revision,
-                  experiment: "stressed-backlog",
-                  results: [.results[] | select(.scenario == "paper-stressed")]
+                  experiment: "overload-backlog",
+                  results: [.results[] | select(.scenario == "paper-overload")]
                 }
               ' "$out/plot-data/dynamic.json" > "$out/plot-data/backlog.json"
               jq -e '

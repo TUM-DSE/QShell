@@ -105,7 +105,7 @@ int main() {
   assert(unprotected_failure_result.fallback_activations == 0);
 
   const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
-                             "/tests/fixtures/evaluation/paper-stressed.json";
+                             "/tests/fixtures/evaluation/paper-overload.json";
   const auto paper = load_scenario(paper_fixture);
   assert(paper.fleet.artifacts[0].service_name == "helios-d9");
   assert(paper.fleet.artifacts[0].code_family == "surface");
@@ -144,6 +144,18 @@ int main() {
   assert(pipelined_result.rounds_completed == 2);
   assert(pipelined_result.latencies_ns ==
          std::vector<std::uint64_t>({552, 552}));
+
+  auto sequential = input;
+  sequential.name = "sequential-route-reuse";
+  auto later_context = sequential.contexts.front();
+  later_context.request.context_id = 2;
+  later_context.request_time_ns = 1000;
+  later_context.syndrome_arrivals_ns = {1000, 1050, 1100};
+  sequential.contexts.push_back(later_context);
+  const auto sequential_result = simulator{}.run(sequential);
+  assert(sequential_result.requests_admitted == 2);
+  assert(sequential_result.requests_rejected == 0);
+  assert(sequential_result.rounds_completed == 6);
 
   auto blocked = input;
   blocked.name = "admission-rejection";

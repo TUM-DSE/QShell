@@ -330,6 +330,7 @@ simulation_result simulator::run(const scenario &input) const {
 
   os::admission_planner planner;
   std::vector<std::optional<admitted_context>> admitted(input.contexts.size());
+  std::vector<std::uint64_t> terminal_rounds(input.contexts.size(), 0);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> arrivals;
   std::uint32_t next_capability = 1;
   std::uint32_t next_service = 1;
@@ -443,6 +444,44 @@ simulation_result simulator::run(const scenario &input) const {
             }),
         primary->admitted_routes.end());
     ++result.fallback_activations;
+  };
+
+  auto release_route = [&](std::size_t context_index) {
+    auto &context = admitted.at(context_index);
+    if (!context.has_value() || context->baseline) {
+      return;
+    }
+    model::failure failure;
+    if (!datapath.remove_route(context->capability_id, &failure)) {
+      throw simulation_error("completed route could not be released");
+    }
+    for (auto &service : fleet.services) {
+      const auto capability = context->capability_id;
+      service.admitted_routes.erase(
+          std::remove_if(service.admitted_routes.begin(),
+                         service.admitted_routes.end(),
+                         [&](const auto &route) {
+                           return route.hardware_capability_id == capability;
+                         }),
+          service.admitted_routes.end());
+      service.fallback_reservations.erase(
+          std::remove_if(service.fallback_reservations.begin(),
+                         service.fallback_reservations.end(),
+                         [&](const auto &route) {
+                           return route.hardware_capability_id == capability;
+                         }),
+          service.fallback_reservations.end());
+    }
+    context.reset();
+  };
+
+  auto finish_round = [&](std::size_t context_index) {
+    auto &terminal = terminal_rounds.at(context_index);
+    ++terminal;
+    if (terminal ==
+        input.contexts.at(context_index).syndrome_arrivals_ns.size()) {
+      release_route(context_index);
+    }
   };
 
   auto sample_backlog = [&](std::uint64_t now) {
@@ -725,6 +764,7 @@ simulation_result simulator::run(const scenario &input) const {
         if (*active == context->decoder_endpoint_id) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          finish_round(current.context_index);
           break;
         }
       }
@@ -733,6 +773,7 @@ simulation_result simulator::run(const scenario &input) const {
         if (runtime.baseline_queue.size() >= runtime.queue_limit_records) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          finish_round(current.context_index);
           break;
         }
         current.record.header.destination_endpoint_id =
@@ -745,6 +786,7 @@ simulation_result simulator::run(const scenario &input) const {
         if (!dispatch.accepted) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          finish_round(current.context_index);
           break;
         }
         start_ready_services(current.time_ns);
@@ -822,6 +864,9 @@ simulation_result simulator::run(const scenario &input) const {
           ++result.completed_deadline_misses;
         }
       }
+      const auto context_index =
+          static_cast<std::size_t>(std::distance(admitted.begin(), context));
+      finish_round(context_index);
       break;
     }
     }

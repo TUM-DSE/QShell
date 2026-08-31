@@ -58,7 +58,7 @@ rounds, and includes a timestamped waiting-record backlog series.
 ## Paper evaluation bundle
 
 `qshell-paper-evaluation-results` is the deliberately narrow RQ4--RQ6 result
-producer. It replays identical relaxed, standard, and stressed scenarios through
+producer. It replays identical low, nominal, and overload scenarios through
 all five policies, retains every generated scenario and raw result, and emits
 `plot-data/{dynamic,backlog,routing}.json` plus a combined `results.json`:
 
@@ -66,12 +66,17 @@ all five policies, retains every generated scenario and raw result, and emits
 nix build .#qshell-paper-evaluation-results
 ```
 
-The workloads use 16, 32, and 64 contexts with request spacing of eight, two,
-and one 1 us rounds respectively. Each context contributes 32 rounds. The fixed
-V80 scenario has ten slots and a 1 us deadline. Its representative service is
+Each workload contains 64 contexts of 32 one-microsecond rounds. Only request
+spacing changes: 6.4 us for low load, 3.2 us for nominal load, and 1.6 us for
+overload. Since a route is released after its final correction, these produce
+approximately 0.5x, 1x, and 2x peak active-context demand relative to the fixed
+ten-slot V80 capacity. The scenarios are deterministic synthetic traces, not
+application traces or decoder-noise simulation. Each round has a 1 us deadline.
+The representative service is
 explicitly identified as Helios d9, matching the distance that can use the
 scenario's ten-slot V80 cap. Pending direct measurements, it uses a modeled
-160 ns decoder latency, near the public Helios d9 phenomenological-noise mean,
+160 ns decoder latency, near the public Helios d9 phenomenological-noise mean
+at `p=0.001`,
 and a conservative non-pipelined 160 ns service interval. The 16 ns peer,
 8 ns dispatch, and 6 ns return components also remain modeled inputs until the
 FPGA evaluation replaces them. Static uses an explicit 2,048-record
@@ -91,7 +96,7 @@ satisfaction, so rejected or failed rounds cannot disappear behind a
 completed-only latency percentile. Completed-work p99 remains available in the
 raw JSON but is not presented as an offered-load outcome. Nix checks enforce
 round conservation, nonempty backlog and latency fields, identical per-policy
-workload input, the complete 15-cell dynamic matrix, five stressed backlog
+workload input, the complete 15-cell dynamic matrix, five overload backlog
 series, the complete routing matrix, fixed routing capacity, and improved
 fault-period satisfaction with fallback.
 
@@ -103,7 +108,7 @@ bundle:
 nix build .#qshell-evaluation-figures
 ```
 
-The output contains dynamic latency, deadline-miss, stressed-backlog, and
+The output contains dynamic latency, deadline-miss, overload-backlog, and
 routing/fallback figures under `figures/`. This plotting path is self-contained
 in QShell and neither reads nor modifies the separate paper repository.
 

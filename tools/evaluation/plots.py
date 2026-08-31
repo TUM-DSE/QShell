@@ -103,8 +103,8 @@ def result_index(bundle, *keys):
     return index
 
 
-workload_names = ["relaxed", "standard", "stressed"]
-workload_titles = ["Relaxed", "Standard", "Stressed"]
+workload_names = ["low", "nominal", "overload"]
+workload_titles = ["Low (0.5×)", "Nominal (1×)", "Overload (2×)"]
 policy_order = ["static", "generic", "qshell", "qshell-timeshare", "qshell-fallback"]
 policy_labels = ["Static", "Generic", "QShell", "+Timeshare", "+Fallback"]
 policy_colors = {
@@ -158,7 +158,7 @@ for ax, workload, title in zip(axes, workload_names, workload_titles):
     ax.set_ylim(0.1, 200)
     apply_paper_axis_style(
         ax,
-        ylabel="Latency (µs)" if workload == "relaxed" else None,
+        ylabel="Latency (µs)" if workload == "low" else None,
         grid_axis="y",
     )
     ax.spines["top"].set_visible(False)
@@ -206,7 +206,7 @@ ax.set_yticks(range(0, 101, 20))
 ax.legend(loc="upper left", ncol=2, frameon=False, fontsize=5, handlelength=0.9)
 save_pdf(fig, "dynamic_workload_deadline_misses.pdf")
 
-# Waiting-record backlog for the common stressed trace.
+# Waiting-record backlog for the common overload trace.
 backlog = result_index(load_plot_data("backlog.json"), "policy")
 line_markers = {
     "static": "o",

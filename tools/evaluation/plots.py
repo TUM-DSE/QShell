@@ -230,11 +230,8 @@ line_styles = {
     "qshell-timeshare": ":",
     "qshell-fallback": "-",
 }
-fig, ax = create_figure(
-    ax_width=2.85, ax_height=1.10, top_margin=0.36, bottom_margin=0.40
-)
 backlog_lines = {}
-for policy, label in zip(policy_order, policy_labels):
+for policy in policy_order:
     samples = backlog[(policy,)]["backlog"]
     peak_by_round = {}
     for sample in samples:
@@ -243,55 +240,99 @@ for policy, label in zip(policy_order, policy_labels):
             peak_by_round.get(round_index, 0), sample["queued_rounds"]
         )
     rounds = sorted(peak_by_round)
-    queued = [peak_by_round[round_index] for round_index in rounds]
-    backlog_lines[policy] = (rounds, queued)
-    ax.plot(
+    backlog_lines[policy] = (
         rounds,
-        queued,
-        label=label,
-        color=policy_colors[policy],
-        marker=line_markers[policy],
-        markevery=max(1, len(rounds) // 18),
-        linestyle=line_styles[policy],
-        linewidth=LINE_WIDTH,
-        markersize=2.4,
-        markeredgecolor="black",
-        markeredgewidth=0.35,
+        [peak_by_round[round_index] for round_index in rounds],
     )
-apply_paper_axis_style(
-    ax, xlabel="QEC rounds", ylabel="Queued syndrome rounds", grid_axis="both"
+
+fig, (ax_high, ax_low) = plt.subplots(
+    2,
+    1,
+    figsize=(3.35, 1.85),
+    sharex=True,
+    gridspec_kw={"height_ratios": [1.15, 0.75]},
 )
-ax.set_yscale("symlog", linthresh=1)
-ax.set_xlim(left=0)
-ax.set_ylim(bottom=0)
-ax.legend(
+fig.subplots_adjust(left=0.16, right=0.99, bottom=0.24, top=0.84, hspace=0.08)
+for ax in (ax_high, ax_low):
+    for policy, label in zip(policy_order, policy_labels):
+        rounds, queued = backlog_lines[policy]
+        ax.plot(
+            rounds,
+            queued,
+            label=label,
+            color=policy_colors[policy],
+            marker=line_markers[policy],
+            markevery=max(1, len(rounds) // 18),
+            linestyle=line_styles[policy],
+            linewidth=LINE_WIDTH,
+            markersize=2.4,
+            markeredgecolor="black",
+            markeredgewidth=0.35,
+        )
+    apply_paper_axis_style(ax, grid_axis="both")
+    ax.set_xlim(left=0)
+
+ax_high.set_yscale("log")
+ax_high.set_ylim(10, 2000)
+ax_high.set_yticks([10, 100, 1000])
+ax_high.spines["bottom"].set_visible(False)
+ax_high.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
+ax_low.set_ylim(-0.1, 2)
+ax_low.set_yticks([0, 1, 2])
+ax_low.spines["top"].set_visible(False)
+ax_low.set_xlabel("QEC rounds")
+fig.text(
+    0.035,
+    0.52,
+    "Queued syndrome rounds",
+    rotation="vertical",
+    va="center",
+    fontsize=7,
+)
+ax_high.legend(
     loc="lower center",
-    bbox_to_anchor=(0.5, 1.01),
+    bbox_to_anchor=(0.5, 1.02),
     ncol=5,
     frameon=False,
     fontsize=5,
     handlelength=1.0,
     columnspacing=0.45,
 )
-zoom = ax.inset_axes([0.57, 0.47, 0.40, 0.45])
-for policy in policy_order[1:]:
-    rounds, queued = backlog_lines[policy]
-    zoom.plot(
-        rounds,
-        queued,
-        color=policy_colors[policy],
-        linestyle=line_styles[policy],
-        linewidth=LINE_WIDTH,
-    )
-zoom.set_xlim(ax.get_xlim())
-zoom.set_ylim(-0.05, 2)
-zoom.set_yticks([0, 1, 2])
-zoom.set_xticks([])
-zoom.tick_params(axis="y", labelsize=5, pad=1, length=2)
-zoom.grid(True, axis="y", linestyle="--", alpha=GRID_ALPHA, linewidth=GRID_LINE_WIDTH)
-zoom.set_title("Non-static zoom", fontsize=5, pad=1)
-for spine in zoom.spines.values():
-    spine.set_linewidth(BORDER_LINE_WIDTH)
+ax_low.text(
+    0.98,
+    0.12,
+    "Generic/QShell/Timeshare: 0",
+    transform=ax_low.transAxes,
+    ha="right",
+    va="bottom",
+    fontsize=5,
+)
+break_size = 0.012
+break_style = {"color": "black", "clip_on": False, "linewidth": 0.6}
+ax_high.plot(
+    (-break_size, +break_size),
+    (-break_size, +break_size),
+    transform=ax_high.transAxes,
+    **break_style,
+)
+ax_high.plot(
+    (1 - break_size, 1 + break_size),
+    (-break_size, +break_size),
+    transform=ax_high.transAxes,
+    **break_style,
+)
+ax_low.plot(
+    (-break_size, +break_size),
+    (1 - break_size, 1 + break_size),
+    transform=ax_low.transAxes,
+    **break_style,
+)
+ax_low.plot(
+    (1 - break_size, 1 + break_size),
+    (1 - break_size, 1 + break_size),
+    transform=ax_low.transAxes,
+    **break_style,
+)
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 
 # Fixed-capacity admission and fallback protection under offered load. Rejected

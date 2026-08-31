@@ -14,7 +14,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/peer-metadata";
+      url = "github:TUM-DSE/coyote-nix/u280-static-checkpoint-reuse";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -345,6 +345,7 @@
             synthPname = "qshell-u280-integrated-synth";
             routedPname = "qshell-u280-integrated-routed";
             finalPname = "qshell-u280-integrated";
+            staticCheckpointDirectory = "${coyoteRoot}/hw/checkpoints";
             skipIntermediateRouteCheckpoints = true;
           };
         };

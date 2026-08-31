@@ -231,8 +231,9 @@ line_styles = {
     "qshell-fallback": "-",
 }
 fig, ax = create_figure(
-    ax_width=2.85, ax_height=0.95, top_margin=0.36, bottom_margin=0.40
+    ax_width=2.85, ax_height=1.10, top_margin=0.36, bottom_margin=0.40
 )
+backlog_lines = {}
 for policy, label in zip(policy_order, policy_labels):
     samples = backlog[(policy,)]["backlog"]
     peak_by_round = {}
@@ -243,6 +244,7 @@ for policy, label in zip(policy_order, policy_labels):
         )
     rounds = sorted(peak_by_round)
     queued = [peak_by_round[round_index] for round_index in rounds]
+    backlog_lines[policy] = (rounds, queued)
     ax.plot(
         rounds,
         queued,
@@ -271,6 +273,25 @@ ax.legend(
     handlelength=1.0,
     columnspacing=0.45,
 )
+zoom = ax.inset_axes([0.57, 0.47, 0.40, 0.45])
+for policy in policy_order[1:]:
+    rounds, queued = backlog_lines[policy]
+    zoom.plot(
+        rounds,
+        queued,
+        color=policy_colors[policy],
+        linestyle=line_styles[policy],
+        linewidth=LINE_WIDTH,
+    )
+zoom.set_xlim(ax.get_xlim())
+zoom.set_ylim(-0.05, 2)
+zoom.set_yticks([0, 1, 2])
+zoom.set_xticks([])
+zoom.tick_params(axis="y", labelsize=5, pad=1, length=2)
+zoom.grid(True, axis="y", linestyle="--", alpha=GRID_ALPHA, linewidth=GRID_LINE_WIDTH)
+zoom.set_title("Non-static zoom", fontsize=5, pad=1)
+for spine in zoom.spines.values():
+    spine.set_linewidth(BORDER_LINE_WIDTH)
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 
 # Fixed-capacity admission and fallback protection under offered load. Rejected

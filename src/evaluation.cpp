@@ -304,6 +304,17 @@ simulation_result simulator::run(const scenario &input) const {
              context.syndrome_arrivals_ns.size())) {
       throw simulation_error("fallback trigger rounds are invalid");
     }
+    if (!std::is_sorted(context.primary_failure_rounds.begin(),
+                        context.primary_failure_rounds.end()) ||
+        std::adjacent_find(context.primary_failure_rounds.begin(),
+                           context.primary_failure_rounds.end()) !=
+            context.primary_failure_rounds.end() ||
+        context.primary_failure_rounds.size() > 1 ||
+        (!context.primary_failure_rounds.empty() &&
+         context.primary_failure_rounds.back() >=
+             context.syndrome_arrivals_ns.size())) {
+      throw simulation_error("primary failure rounds are invalid");
+    }
   }
 
   std::priority_queue<event, std::vector<event>, later_event> events;
@@ -702,6 +713,20 @@ simulation_result simulator::run(const scenario &input) const {
                              relative_round) &&
           activated_fallbacks.count(context->capability_id) == 0) {
         activate_fallback(current.context_index);
+      }
+      const bool primary_failed =
+          !trace.primary_failure_rounds.empty() &&
+          relative_round >= trace.primary_failure_rounds.front();
+      if (primary_failed && !context->baseline) {
+        const auto active = datapath.active_endpoint(context->capability_id);
+        if (!active.has_value()) {
+          throw simulation_error("failed primary route has no active endpoint");
+        }
+        if (*active == context->decoder_endpoint_id) {
+          ++result.rounds_rejected;
+          ++result.deadline_misses;
+          break;
+        }
       }
       if (context->baseline) {
         auto &runtime = services.at(context->decoder_endpoint_id);

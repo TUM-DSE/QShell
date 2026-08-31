@@ -41,9 +41,13 @@ and one workload-level `fallback_trigger_round`; the compact generator applies
 that boundary to every generated context. The engine pre-admits the fallback
 and activates it through the reference model after the preceding end-of-round
 has been accepted, independent of overlapping peer transit. Programmatic traces
-may select a different single boundary per context. General heterogeneous
-traces, health-derived triggers, and stochastic workload generation are outside
-the narrow paper-evaluation slice.
+may select a different single boundary per context. A compact workload may also
+declare one `primary_failure_round`; rounds at and after that boundary fail when
+the route still targets its original primary, while a route switched to its
+pre-admitted fallback remains serviceable. This deterministic fault injection
+measures policy behavior and is not a decoder reliability model. General
+heterogeneous traces, health-derived triggers, and stochastic workload
+generation are outside the narrow paper-evaluation slice.
 
 The simulator uses integer nanoseconds and orders simultaneous events by stable
 insertion sequence. Scenario parsing rejects unknown fields and invalid or
@@ -78,10 +82,18 @@ boundary. It is a policy mechanism input, not a measured Helios or
 MicroBlossom service. These are checked experiment assumptions, not values
 fitted to the prior paper plots or hardware measurements.
 
-The package also produces the routed-context and paired with/without-fallback
-sweeps. Nix checks enforce round conservation, nonempty backlog and latency
-fields, identical per-policy workload input, the complete 15-cell dynamic
-matrix, five stressed backlog series, and the complete routing matrix.
+The package also produces fixed-capacity routed-context and paired
+with/without-fallback sweeps. Every routing point retains the ten-slot V80 cap.
+The paired sweep injects a primary failure at round 4; the protected policy
+switches each admitted route to its pre-admitted fallback at that boundary.
+The routing figure reports admitted-context fraction and offered-work deadline
+satisfaction, so rejected or failed rounds cannot disappear behind a
+completed-only latency percentile. Completed-work p99 remains available in the
+raw JSON but is not presented as an offered-load outcome. Nix checks enforce
+round conservation, nonempty backlog and latency fields, identical per-policy
+workload input, the complete 15-cell dynamic matrix, five stressed backlog
+series, the complete routing matrix, fixed routing capacity, and improved
+fault-period satisfaction with fallback.
 
 `qshell-evaluation-figures` uses the QShell-owned copy of the paper plotting
 style in `tools/evaluation/` to render four PDFs directly from the immutable

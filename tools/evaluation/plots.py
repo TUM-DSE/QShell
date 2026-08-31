@@ -265,31 +265,35 @@ ax.legend(
 )
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 
-# Routing latency and fallback protection under load.
+# Fixed-capacity admission and fallback protection under offered load. Rejected
+# work remains visible in both panels instead of disappearing from a
+# completed-work latency percentile.
 routing = result_index(load_plot_data("routing.json"), "experiment", "contexts")
 routed_contexts = [1, 2, 4, 8, 16, 32, 64]
-routing_series = {
+admission_series = {
     "Dedicated": "dedicated",
-    "Fallback": "fallback",
     "Time-shared": "timeshared",
+    "Fallback": "fallback",
 }
 runtime_colors = {
     "Dedicated": pastel[1],
-    "Fallback": pastel[2],
     "Time-shared": pastel[3],
+    "Fallback": pastel[2],
 }
-runtime_markers = {"Dedicated": "s", "Fallback": "^", "Time-shared": "D"}
-runtime_linestyles = {"Dedicated": "--", "Fallback": "-.", "Time-shared": ":"}
+runtime_markers = {"Dedicated": "s", "Time-shared": "D", "Fallback": "^"}
+runtime_linestyles = {"Dedicated": "--", "Time-shared": ":", "Fallback": "-."}
 fallback_contexts = [8, 16, 32, 48, 64]
 
-fig, (ax_routes, ax_fallback) = plt.subplots(1, 2, figsize=(3.4, 1.35), sharey=True)
-fig.subplots_adjust(left=0.125, right=0.99, bottom=0.28, top=0.84, wspace=0.10)
-for label, experiment in routing_series.items():
+fig, (ax_admission, ax_fallback) = plt.subplots(1, 2, figsize=(3.4, 1.35), sharey=True)
+fig.subplots_adjust(left=0.125, right=0.99, bottom=0.28, top=0.78, wspace=0.10)
+for label, experiment in admission_series.items():
     values = [
-        routing[(experiment, contexts)]["latency_ns"]["p99"] / 1000
+        100
+        * routing[(experiment, contexts)]["requests"]["admitted"]
+        / routing[(experiment, contexts)]["requests"]["total"]
         for contexts in routed_contexts
     ]
-    ax_routes.plot(
+    ax_admission.plot(
         routed_contexts,
         values,
         label=label,
@@ -305,10 +309,14 @@ for label, experiment, color, marker, linestyle in [
     ("Without fallback", "without-fallback", pastel[3], "D", ":"),
     ("With fallback", "with-fallback", pastel[2], "^", "-."),
 ]:
-    values = [
-        routing[(experiment, contexts)]["latency_ns"]["p99"] / 1000
-        for contexts in fallback_contexts
-    ]
+    values = []
+    for contexts in fallback_contexts:
+        result = routing[(experiment, contexts)]
+        values.append(
+            100
+            * (result["rounds"]["offered"] - result["rounds"]["deadline_misses"])
+            / result["rounds"]["offered"]
+        )
     ax_fallback.plot(
         fallback_contexts,
         values,
@@ -321,33 +329,31 @@ for label, experiment, color, marker, linestyle in [
         markeredgecolor="black",
         markeredgewidth=0.35,
     )
-for ax in (ax_routes, ax_fallback):
-    ax.axhline(1, color="red", linestyle=":", linewidth=LINE_WIDTH)
+for ax in (ax_admission, ax_fallback):
     apply_paper_axis_style(
         ax,
-        xlabel="Routed decode contexts",
-        ylabel="p99 latency (µs)" if ax is ax_routes else None,
+        xlabel="Offered decode contexts",
+        ylabel="Fraction of offered load (%)" if ax is ax_admission else None,
         grid_axis="both",
     )
     ax.set_xscale("log", base=2)
-    ax.set_ylim(0, 1.1)
+    ax.set_ylim(0, 105)
+    ax.set_yticks(range(0, 101, 25))
     ax.legend(
         loc="lower center",
         bbox_to_anchor=(0.5, 1.0),
-        ncol=3 if ax is ax_routes else 2,
+        ncol=3 if ax is ax_admission else 2,
         frameon=False,
         fontsize=4.5,
         handlelength=1.2,
         columnspacing=0.5,
     )
-ax_routes.set_xlim(0.9, 72)
-ax_routes.set_xticks([1, 4, 16, 64])
-ax_routes.set_xticklabels(["1", "4", "16", "64"])
+ax_admission.set_xlim(0.9, 72)
+ax_admission.set_xticks([1, 4, 16, 64])
+ax_admission.set_xticklabels(["1", "4", "16", "64"])
+ax_admission.set_title("Admitted contexts (10 slots)", fontsize=6, pad=2)
 ax_fallback.set_xlim(7, 72)
 ax_fallback.set_xticks([8, 16, 32, 64])
 ax_fallback.set_xticklabels(["8", "16", "32", "64"])
-ax_routes.set_yticks([0, 0.5, 1.0])
-ax_routes.text(
-    1.15, 1.02, "1 µs deadline", color="red", ha="left", va="bottom", fontsize=5
-)
+ax_fallback.set_title("Deadline satisfaction after primary failure", fontsize=6, pad=2)
 save_pdf(fig, "routing_fallback.pdf")

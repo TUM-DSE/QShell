@@ -89,6 +89,21 @@ int main() {
          std::vector<std::uint64_t>({152, 102, 102}));
   assert(fallback_result.deadline_misses == 0);
 
+  auto protected_failure = fallback;
+  protected_failure.contexts[0].primary_failure_rounds = {1};
+  const auto protected_failure_result = simulator{}.run(protected_failure);
+  assert(protected_failure_result.rounds_completed == 3);
+  assert(protected_failure_result.deadline_misses == 0);
+  assert(protected_failure_result.fallback_activations == 1);
+
+  auto unprotected_failure = protected_failure;
+  unprotected_failure.policy = deployment_policy::qshell_time_share;
+  const auto unprotected_failure_result = simulator{}.run(unprotected_failure);
+  assert(unprotected_failure_result.rounds_completed == 1);
+  assert(unprotected_failure_result.rounds_rejected == 2);
+  assert(unprotected_failure_result.deadline_misses == 2);
+  assert(unprotected_failure_result.fallback_activations == 0);
+
   const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
                              "/tests/fixtures/evaluation/paper-stressed.json";
   const auto paper = load_scenario(paper_fixture);

@@ -264,10 +264,23 @@ scenario load_scenario(const std::string &path) {
   const auto &workload = root.at("workload");
   const bool has_fallback_trigger_round =
       workload.contains("fallback_trigger_round");
-  if (has_fallback_trigger_round) {
+  const bool has_primary_failure_round =
+      workload.contains("primary_failure_round");
+  if (has_fallback_trigger_round && has_primary_failure_round) {
+    require_keys(workload,
+                 {"contexts", "rounds_per_context", "request_spacing_ns",
+                  "round_spacing_ns", "deadline_ns", "fallback_trigger_round",
+                  "primary_failure_round"},
+                 "workload");
+  } else if (has_fallback_trigger_round) {
     require_keys(workload,
                  {"contexts", "rounds_per_context", "request_spacing_ns",
                   "round_spacing_ns", "deadline_ns", "fallback_trigger_round"},
+                 "workload");
+  } else if (has_primary_failure_round) {
+    require_keys(workload,
+                 {"contexts", "rounds_per_context", "request_spacing_ns",
+                  "round_spacing_ns", "deadline_ns", "primary_failure_round"},
                  "workload");
   } else {
     require_keys(workload,
@@ -294,6 +307,12 @@ scenario load_scenario(const std::string &path) {
     fallback_trigger_rounds.push_back(
         unsigned_value<std::uint32_t>(workload.at("fallback_trigger_round"),
                                       "workload.fallback_trigger_round"));
+  }
+  std::vector<std::uint32_t> primary_failure_rounds;
+  if (has_primary_failure_round) {
+    primary_failure_rounds.push_back(
+        unsigned_value<std::uint32_t>(workload.at("primary_failure_round"),
+                                      "workload.primary_failure_round"));
   }
 
   const auto capacity_streams =
@@ -417,6 +436,7 @@ scenario load_scenario(const std::string &path) {
       trace.request.fallback.quality_classes = {fallback_quality_class};
       trace.fallback_trigger_rounds = fallback_trigger_rounds;
     }
+    trace.primary_failure_rounds = primary_failure_rounds;
     trace.request_time_ns =
         checked_multiply(static_cast<std::uint64_t>(index), request_spacing,
                          "workload request time");

@@ -338,17 +338,17 @@
                   case "$mode" in
                     dedicated)
                       policy=qshell
-                      slots=$contexts
+                      slots=10
                       streams=1
                       ;;
                     fallback)
                       policy=qshell-fallback
-                      slots=2
+                      slots=10
                       streams=$contexts
                       ;;
                     timeshared)
                       policy=qshell-timeshare
-                      slots=1
+                      slots=10
                       streams=$contexts
                       ;;
                   esac
@@ -365,7 +365,8 @@
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.fallback_trigger_round = 8
+                      .workload.fallback_trigger_round = 4 |
+                      .workload.primary_failure_round = 4
                     ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
                   echo "evaluating routing $mode $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
@@ -390,19 +391,20 @@
                     --argjson contexts "$contexts" '
                       .name = ("routing-" + $fallback + "-fallback-" + ($contexts | tostring)) |
                       .policy = $policy |
-                      .platform.slots = 2 |
+                      .platform.slots = 10 |
                       .service.max_streams = $contexts |
                       .fallback_service.max_streams = $contexts |
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.fallback_trigger_round = 8
+                      .workload.fallback_trigger_round = 4 |
+                      .workload.primary_failure_round = 4
                     ' ${./tests/fixtures/evaluation/paper-stressed.json} > "$scenario"
                   echo "evaluating routing $fallback fallback $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
                   jq --arg experiment "$fallback-fallback" \
                     --argjson contexts "$contexts" \
-                    '. + {experiment: $experiment, contexts: $contexts, slots: 2}' \
+                    '. + {experiment: $experiment, contexts: $contexts, slots: 10}' \
                     "$result.raw" > "$result"
                   rm "$result.raw"
                 done
@@ -440,11 +442,22 @@
                   .fallback_activations] | all(. > 0))
               ' "$out/plot-data/dynamic.json" >/dev/null
               jq -e '
+                . as $root |
                 (.results | length) == 31 and
                 ([.results[] | [.experiment, .contexts]] | unique | length) == 31 and
                 ([.results[] |
                   select(.rounds.offered != (.rounds.completed + .rounds.rejected))] |
-                  length) == 0
+                  length) == 0 and
+                ([.results[].slots] | all(. == 10)) and
+                ([8, 16, 32, 48, 64] | all(. as $contexts |
+                  ([ $root.results[] |
+                    select(.experiment == "with-fallback" and
+                           .contexts == $contexts) |
+                    .rounds.deadline_misses ][0]) <
+                  ([ $root.results[] |
+                    select(.experiment == "without-fallback" and
+                           .contexts == $contexts) |
+                    .rounds.deadline_misses ][0])))
               ' "$out/plot-data/routing.json" >/dev/null
               jq -e '(.results | length) == 5' \
                 "$out/plot-data/backlog.json" >/dev/null

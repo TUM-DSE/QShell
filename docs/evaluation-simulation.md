@@ -20,7 +20,7 @@ result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
 ```
 
 `qshell-evaluation-fixture-results` runs one compact regression workload through
-Static, Generic, QShell, and QShell+TimeShare, runs the fallback fixture
+Static, Generic, QShell, and QShell+Timeshare, runs the fallback fixture
 separately, and installs normalized scenarios, per-policy raw results, and a
 source-revision-bound `results.json` bundle. It is also a normal flake check:
 

@@ -106,7 +106,7 @@ def result_index(bundle, *keys):
 workload_names = ["relaxed", "standard", "stressed"]
 workload_titles = ["Relaxed", "Standard", "Stressed"]
 policy_order = ["static", "generic", "qshell", "qshell-timeshare", "qshell-fallback"]
-policy_labels = ["Static", "Generic", "QShell", "+TimeShare", "+Fallback"]
+policy_labels = ["Static", "Generic", "QShell", "+Timeshare", "+Fallback"]
 policy_colors = {
     "static": pastel[0],
     "generic": pastel[4],

@@ -117,7 +117,30 @@ int main() {
   assert(paper.fleet.artifacts[0].timing.service_rate_records_per_second ==
          6250000);
   assert(paper.contexts[0].request.problem_size == 9);
-  assert(paper.fleet.artifacts[1].decoder_class == "modeled-fast-fallback");
+  assert(paper.fleet.artifacts[1].service_name == "helios-d9-spare");
+  assert(paper.fleet.artifacts[1].code_family ==
+         paper.fleet.artifacts[0].code_family);
+  assert(paper.fleet.artifacts[1].problem_sizes ==
+         paper.fleet.artifacts[0].problem_sizes);
+  assert(paper.fleet.artifacts[1].decoder_class ==
+         paper.fleet.artifacts[0].decoder_class);
+  assert(paper.fleet.artifacts[1].quality_class ==
+         paper.fleet.artifacts[0].quality_class);
+  assert(paper.fleet.artifacts[1].timing.decoder_latency_ns == 160);
+  assert(paper.fleet.artifacts[1].timing.service_rate_records_per_second ==
+         6250000);
+  assert(paper.contexts[0].fallback_on_predicted_miss);
+  assert(paper.contexts[0].fallback_trigger_rounds.empty());
+
+  auto predicted_fallback = fallback;
+  predicted_fallback.contexts[0].fallback_trigger_rounds.clear();
+  predicted_fallback.contexts[0].fallback_on_predicted_miss = true;
+  predicted_fallback.contexts[0].syndrome_arrivals_ns = {0, 10, 20};
+  const auto predicted_fallback_result = simulator{}.run(predicted_fallback);
+  assert(predicted_fallback_result.rounds_completed == 3);
+  assert(predicted_fallback_result.rounds_rejected == 0);
+  assert(predicted_fallback_result.fallback_activations == 1);
+  assert(predicted_fallback_result.deadline_misses == 0);
 
   auto overlapping_fallback = fallback;
   overlapping_fallback.contexts[0].syndrome_arrivals_ns = {0, 10};

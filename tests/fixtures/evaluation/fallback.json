@@ -18,6 +18,9 @@
     "output_window_rounds": 4
   },
   "fallback_service": {
+    "service_name": "evaluation-fallback-decoder",
+    "code_family": "surface",
+    "problem_size": 3,
     "decoder_class": "union-find",
     "quality_class": "bounded",
     "decoder_latency_ns": 50,

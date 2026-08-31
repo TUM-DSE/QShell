@@ -24,10 +24,13 @@
     "output_window_rounds": 4
   },
   "fallback_service": {
-    "decoder_class": "modeled-fast-fallback",
+    "service_name": "helios-d9-spare",
+    "code_family": "surface",
+    "problem_size": 9,
+    "decoder_class": "union-find",
     "quality_class": "bounded",
-    "decoder_latency_ns": 60,
-    "service_rate_records_per_second": 100000000,
+    "decoder_latency_ns": 160,
+    "service_rate_records_per_second": 6250000,
     "max_streams": 64,
     "queue_records": 4,
     "output_window_rounds": 4
@@ -38,6 +41,6 @@
     "request_spacing_ns": 6400,
     "round_spacing_ns": 1000,
     "deadline_ns": 1000,
-    "fallback_trigger_round": 16
+    "fallback_on_predicted_miss": true
   }
 }

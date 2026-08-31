@@ -322,7 +322,16 @@
                   .workload.rounds_per_context == 32 and
                   .workload.round_spacing_ns == 1000 and
                   .workload.deadline_ns == 1000 and
-                  .workload.request_spacing_ns == $spacing
+                  .workload.request_spacing_ns == $spacing and
+                  .fallback_service.service_name == "helios-d9-spare" and
+                  .fallback_service.code_family == .service.code_family and
+                  .fallback_service.problem_size == .service.problem_size and
+                  .fallback_service.decoder_class == .service.decoder_class and
+                  .fallback_service.quality_class == .service.quality_class and
+                  .fallback_service.decoder_latency_ns == .service.decoder_latency_ns and
+                  .fallback_service.service_rate_records_per_second ==
+                    .service.service_rate_records_per_second and
+                  .workload.fallback_on_predicted_miss == true
                 ' "$source" >/dev/null
                 for policy in static generic qshell qshell-timeshare qshell-fallback; do
                   scenario="$out/scenarios/dynamic/$workload-$policy.json"
@@ -374,12 +383,16 @@
                       .policy = $policy |
                       .platform.slots = $slots |
                       .service.max_streams = $streams |
+                      .service.queue_records = 1 |
                       .fallback_service.max_streams = $streams |
+                      .fallback_service.queue_records = 1 |
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.fallback_trigger_round = 4 |
-                      .workload.primary_failure_round = 4
+                      .workload.round_spacing_ns = 800 |
+                      del(.workload.fallback_trigger_round) |
+                      del(.workload.primary_failure_round) |
+                      .workload.fallback_on_predicted_miss = true
                     ' ${./tests/fixtures/evaluation/paper-overload.json} > "$scenario"
                   echo "evaluating routing $mode $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
@@ -406,12 +419,16 @@
                       .policy = $policy |
                       .platform.slots = 10 |
                       .service.max_streams = $contexts |
+                      .service.queue_records = 1 |
                       .fallback_service.max_streams = $contexts |
+                      .fallback_service.queue_records = 1 |
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.fallback_trigger_round = 4 |
-                      .workload.primary_failure_round = 4
+                      .workload.round_spacing_ns = 800 |
+                      del(.workload.fallback_trigger_round) |
+                      del(.workload.primary_failure_round) |
+                      .workload.fallback_on_predicted_miss = true
                     ' ${./tests/fixtures/evaluation/paper-overload.json} > "$scenario"
                   echo "evaluating routing $fallback fallback $contexts" >&2
                   qshell-evaluate "$scenario" "$result.raw"
@@ -450,27 +467,25 @@
               jq -e '
                 (.results | length) == 15 and
                 ([.results[].scenario] | unique | length) == 3 and
-                ([.results[].policy] | unique | length) == 5 and
-                ([.results[] | select(.policy == "qshell-fallback") |
-                  .fallback_activations] | all(. > 0))
+                ([.results[].policy] | unique | length) == 5
               ' "$out/plot-data/dynamic.json" >/dev/null
               jq -e '
-                . as $root |
                 (.results | length) == 31 and
                 ([.results[] | [.experiment, .contexts]] | unique | length) == 31 and
                 ([.results[] |
                   select(.rounds.offered != (.rounds.completed + .rounds.rejected))] |
                   length) == 0 and
                 ([.results[].slots] | all(. == 10)) and
-                ([8, 16, 32, 48, 64] | all(. as $contexts |
-                  ([ $root.results[] |
-                    select(.experiment == "with-fallback" and
-                           .contexts == $contexts) |
-                    .rounds.deadline_misses ][0]) <
-                  ([ $root.results[] |
-                    select(.experiment == "without-fallback" and
-                           .contexts == $contexts) |
-                    .rounds.deadline_misses ][0])))
+                ([.results[] | select(.experiment == "with-fallback") |
+                  .fallback_activations] | all(. > 0)) and
+                ([.results[] | select(.experiment == "with-fallback") |
+                  (.rounds.deadline_misses -
+                   (.requests.rejected *
+                    (.rounds.offered / .requests.total)))] | all(. == 0)) and
+                ([.results[] | select(.experiment == "without-fallback") |
+                  (.rounds.deadline_misses -
+                   (.requests.rejected *
+                    (.rounds.offered / .requests.total)))] | all(. > 0))
               ' "$out/plot-data/routing.json" >/dev/null
               jq -e '(.results | length) == 5' \
                 "$out/plot-data/backlog.json" >/dev/null

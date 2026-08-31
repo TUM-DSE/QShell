@@ -73,6 +73,7 @@ struct service_runtime {
   std::uint64_t decoder_latency_ns = 0;
   std::uint64_t service_interval_ns = 0;
   bool busy = false;
+  std::uint64_t next_start_ns = 0;
   bool baseline = false;
   std::size_t queue_limit_records = 1;
   std::deque<abi::record> baseline_queue;
@@ -255,6 +256,7 @@ simulation_result simulator::run(const scenario &input) const {
               cycles_to_ns(service.scheduler.service_interval_cycles,
                            fleet.shell.clock_hz),
               false,
+              0,
               baseline_endpoints.count(service.endpoint_id) != 0,
               input.policy == deployment_policy::static_full_device
                   ? input.static_queue_records
@@ -289,7 +291,8 @@ simulation_result simulator::run(const scenario &input) const {
     }
     if (input.policy == deployment_policy::qshell_fallback &&
         (!context.request.fallback.required ||
-         context.fallback_trigger_rounds.empty())) {
+         (context.fallback_trigger_rounds.empty() &&
+          !context.fallback_on_predicted_miss))) {
       throw simulation_error(
           "fallback policy requires a fallback request and trigger");
     }
@@ -384,10 +387,12 @@ simulation_result simulator::run(const scenario &input) const {
       return;
     }
     runtime.busy = true;
+    runtime.next_start_ns =
+        checked_add(now, runtime.service_interval_ns, "service");
     schedule({checked_add(now, runtime.decoder_latency_ns, "decoder"), 0,
               event_kind::decoder_done, 0, endpoint, *record});
-    schedule({checked_add(now, runtime.service_interval_ns, "service"), 0,
-              event_kind::service_release, 0, endpoint});
+    schedule(
+        {runtime.next_start_ns, 0, event_kind::service_release, 0, endpoint});
   };
 
   auto start_ready_services = [&](std::uint64_t now) {
@@ -745,11 +750,45 @@ simulation_result simulator::run(const scenario &input) const {
       }
       const auto relative_round =
           current.record.header.round_id - initial_round;
+      bool predicted_primary_miss = false;
+      if (input.policy == deployment_policy::qshell_fallback &&
+          !context->baseline && trace.fallback_on_predicted_miss &&
+          activated_fallbacks.count(context->capability_id) == 0) {
+        const auto active = datapath.active_endpoint(context->capability_id);
+        if (!active.has_value()) {
+          throw simulation_error("predicted fallback route has no endpoint");
+        }
+        if (*active == context->decoder_endpoint_id) {
+          const auto &runtime = services.at(*active);
+          const auto queued = datapath.queued_records(*active);
+          auto service_start =
+              runtime.busy ? runtime.next_start_ns : current.time_ns;
+          if (queued != 0) {
+            if (runtime.service_interval_ns >
+                std::numeric_limits<std::uint64_t>::max() / queued) {
+              throw simulation_error("predicted queue delay overflow");
+            }
+            service_start =
+                checked_add(service_start, queued * runtime.service_interval_ns,
+                            "predicted queue delay");
+          }
+          const auto completion = checked_add(
+              checked_add(service_start, runtime.decoder_latency_ns,
+                          "predicted decoder"),
+              context->timing.return_ns, "predicted correction return");
+          const auto arrival = arrivals.at(
+              {context->capability_id, current.record.header.round_id});
+          const auto deadline =
+              checked_add(arrival, context->deadline_ns, "round deadline");
+          predicted_primary_miss = completion >= deadline;
+        }
+      }
       if (input.policy == deployment_policy::qshell_fallback &&
           !context->baseline &&
-          std::binary_search(trace.fallback_trigger_rounds.begin(),
-                             trace.fallback_trigger_rounds.end(),
-                             relative_round) &&
+          (predicted_primary_miss ||
+           std::binary_search(trace.fallback_trigger_rounds.begin(),
+                              trace.fallback_trigger_rounds.end(),
+                              relative_round)) &&
           activated_fallbacks.count(context->capability_id) == 0) {
         activate_fallback(current.context_index);
       }

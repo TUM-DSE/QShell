@@ -76,6 +76,13 @@ std::string string_value(const json &value, const std::string &path) {
   return value.get<std::string>();
 }
 
+bool boolean_value(const json &value, const std::string &path) {
+  if (!value.is_boolean()) {
+    throw simulation_error(path + " must be a boolean");
+  }
+  return value.get<bool>();
+}
+
 deployment_policy parse_policy(const std::string &value) {
   if (value == "static") {
     return deployment_policy::static_full_device;
@@ -228,6 +235,9 @@ scenario load_scenario(const std::string &path) {
   const auto output_window_rounds = unsigned_value<std::uint32_t>(
       service.at("output_window_rounds"), "service.output_window_rounds");
 
+  std::string fallback_service_name;
+  std::string fallback_code_family;
+  std::uint32_t fallback_problem_size = 0;
   std::string fallback_decoder_class;
   std::string fallback_quality_class;
   std::uint64_t fallback_decoder_latency_ns = 0;
@@ -238,10 +248,17 @@ scenario load_scenario(const std::string &path) {
   if (has_fallback_service) {
     const auto &fallback = root.at("fallback_service");
     require_keys(fallback,
-                 {"decoder_class", "quality_class", "decoder_latency_ns",
+                 {"service_name", "code_family", "problem_size",
+                  "decoder_class", "quality_class", "decoder_latency_ns",
                   "service_rate_records_per_second", "max_streams",
                   "queue_records", "output_window_rounds"},
                  "fallback_service");
+    fallback_service_name = string_value(fallback.at("service_name"),
+                                         "fallback_service.service_name");
+    fallback_code_family = string_value(fallback.at("code_family"),
+                                        "fallback_service.code_family");
+    fallback_problem_size = unsigned_value<std::uint32_t>(
+        fallback.at("problem_size"), "fallback_service.problem_size", 1);
     fallback_decoder_class = string_value(fallback.at("decoder_class"),
                                           "fallback_service.decoder_class");
     fallback_quality_class = string_value(fallback.at("quality_class"),
@@ -264,33 +281,37 @@ scenario load_scenario(const std::string &path) {
   const auto &workload = root.at("workload");
   const bool has_fallback_trigger_round =
       workload.contains("fallback_trigger_round");
+  const bool has_fallback_on_predicted_miss =
+      workload.contains("fallback_on_predicted_miss");
   const bool has_primary_failure_round =
       workload.contains("primary_failure_round");
-  if (has_fallback_trigger_round && has_primary_failure_round) {
-    require_keys(workload,
-                 {"contexts", "rounds_per_context", "request_spacing_ns",
-                  "round_spacing_ns", "deadline_ns", "fallback_trigger_round",
-                  "primary_failure_round"},
-                 "workload");
-  } else if (has_fallback_trigger_round) {
-    require_keys(workload,
-                 {"contexts", "rounds_per_context", "request_spacing_ns",
-                  "round_spacing_ns", "deadline_ns", "fallback_trigger_round"},
-                 "workload");
-  } else if (has_primary_failure_round) {
-    require_keys(workload,
-                 {"contexts", "rounds_per_context", "request_spacing_ns",
-                  "round_spacing_ns", "deadline_ns", "primary_failure_round"},
-                 "workload");
-  } else {
-    require_keys(workload,
-                 {"contexts", "rounds_per_context", "request_spacing_ns",
-                  "round_spacing_ns", "deadline_ns"},
-                 "workload");
+  std::set<std::string> workload_keys = {"contexts", "rounds_per_context",
+                                         "request_spacing_ns",
+                                         "round_spacing_ns", "deadline_ns"};
+  if (has_fallback_trigger_round) {
+    workload_keys.insert("fallback_trigger_round");
   }
-  if (has_fallback_service != has_fallback_trigger_round) {
+  if (has_fallback_on_predicted_miss) {
+    workload_keys.insert("fallback_on_predicted_miss");
+  }
+  if (has_primary_failure_round) {
+    workload_keys.insert("primary_failure_round");
+  }
+  if (!workload.is_object()) {
+    throw simulation_error("workload must be an object");
+  }
+  std::set<std::string> actual_workload_keys;
+  for (const auto &[key, unused] : workload.items()) {
+    (void)unused;
+    actual_workload_keys.insert(key);
+  }
+  if (actual_workload_keys != workload_keys) {
+    throw simulation_error("workload has missing or unknown fields");
+  }
+  if (has_fallback_service !=
+      (has_fallback_trigger_round || has_fallback_on_predicted_miss)) {
     throw simulation_error(
-        "fallback_service and fallback_trigger_round must appear together");
+        "fallback_service requires an explicit or predicted-miss trigger");
   }
   const auto context_count = unsigned_value<std::uint32_t>(
       workload.at("contexts"), "workload.contexts", 1);
@@ -307,6 +328,15 @@ scenario load_scenario(const std::string &path) {
     fallback_trigger_rounds.push_back(
         unsigned_value<std::uint32_t>(workload.at("fallback_trigger_round"),
                                       "workload.fallback_trigger_round"));
+  }
+  const bool fallback_on_predicted_miss =
+      has_fallback_on_predicted_miss
+          ? boolean_value(workload.at("fallback_on_predicted_miss"),
+                          "workload.fallback_on_predicted_miss")
+          : false;
+  if (has_fallback_on_predicted_miss && !fallback_on_predicted_miss) {
+    throw simulation_error(
+        "fallback_on_predicted_miss must be true when present");
   }
   std::vector<std::uint32_t> primary_failure_rounds;
   if (has_primary_failure_round) {
@@ -376,8 +406,10 @@ scenario load_scenario(const std::string &path) {
   result.fleet.artifacts.push_back(artifact);
   if (has_fallback_service) {
     auto fallback_artifact = artifact;
-    fallback_artifact.artifact_id = "evaluation-fallback-decoder";
-    fallback_artifact.service_name = "evaluation-fallback-decoder";
+    fallback_artifact.artifact_id = fallback_service_name;
+    fallback_artifact.service_name = fallback_service_name;
+    fallback_artifact.code_family = fallback_code_family;
+    fallback_artifact.problem_sizes = {fallback_problem_size};
     fallback_artifact.quality_class = fallback_quality_class;
     fallback_artifact.decoder_class = fallback_decoder_class;
     fallback_artifact.contexts = {fallback_maximum_streams > 1
@@ -435,6 +467,7 @@ scenario load_scenario(const std::string &path) {
       trace.request.fallback.decoder_classes = {fallback_decoder_class};
       trace.request.fallback.quality_classes = {fallback_quality_class};
       trace.fallback_trigger_rounds = fallback_trigger_rounds;
+      trace.fallback_on_predicted_miss = fallback_on_predicted_miss;
     }
     trace.primary_failure_rounds = primary_failure_rounds;
     trace.request_time_ns =

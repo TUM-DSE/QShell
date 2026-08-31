@@ -25,6 +25,7 @@ struct context_trace {
   std::uint64_t request_time_ns = 0;
   std::vector<std::uint64_t> syndrome_arrivals_ns;
   std::vector<std::uint32_t> fallback_trigger_rounds;
+  bool fallback_on_predicted_miss = false;
   std::vector<std::uint32_t> primary_failure_rounds;
 };
 

@@ -309,9 +309,10 @@ ax.text(
 )
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 
-# Fixed-capacity admission and fallback protection under offered load. Rejected
-# work remains visible in both panels instead of disappearing from a
-# completed-work latency percentile.
+# Fixed-capacity admission and fallback protection. The left panel exposes the
+# reservation cost over all offered contexts. The right isolates deadline
+# protection for admitted work, subtracting request-level rejection from both
+# its numerator and denominator rather than mixing admission and execution.
 routing = result_index(load_plot_data("routing.json"), "experiment", "contexts")
 routed_contexts = [1, 2, 4, 8, 16, 32, 64]
 admission_series = {
@@ -356,11 +357,11 @@ for label, experiment, color, marker, linestyle in [
     values = []
     for contexts in fallback_contexts:
         result = routing[(experiment, contexts)]
-        values.append(
-            100
-            * (result["rounds"]["offered"] - result["rounds"]["deadline_misses"])
-            / result["rounds"]["offered"]
-        )
+        rounds_per_request = result["rounds"]["offered"] / result["requests"]["total"]
+        request_rejected_rounds = result["requests"]["rejected"] * rounds_per_request
+        admitted_rounds = result["rounds"]["offered"] - request_rejected_rounds
+        admitted_misses = result["rounds"]["deadline_misses"] - request_rejected_rounds
+        values.append(100 * (admitted_rounds - admitted_misses) / admitted_rounds)
     ax_fallback.plot(
         fallback_contexts,
         values,

@@ -90,14 +90,15 @@ def apply_paper_axis_style(ax, xlabel=None, ylabel=None, grid_axis="both"):
 
 def add_direction_label(ax, text):
     ax.text(
-        0.98,
-        0.90,
+        0.5,
+        1.005,
         text,
         transform=ax.transAxes,
-        ha="right",
-        va="top",
+        ha="center",
+        va="bottom",
+        color="#1155cc",
         fontsize=5,
-        fontstyle="italic",
+        fontweight="bold",
     )
 
 
@@ -176,12 +177,12 @@ for ax, workload, title in zip(axes, workload_names, workload_titles):
     )
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.set_title(title, fontsize=7, pad=2)
+    ax.set_title(title, fontsize=7, pad=2, y=1.13)
     ax.set_xticks(x_positions)
     ax.set_xticklabels(policy_labels, rotation=25, ha="right")
 axes[0].legend(loc="upper left", frameon=False, fontsize=5, handlelength=0.9)
 axes[-1].text(4.45, 1.08, "1 µs", color="red", ha="right", va="bottom", fontsize=6)
-add_direction_label(axes[-1], "Lower is better")
+add_direction_label(axes[1], r"Lower is better $\downarrow$")
 save_pdf(fig, "dynamic_workload_latency.pdf")
 
 # Offered-work deadline miss rate, including rejected or otherwise unserved
@@ -219,14 +220,14 @@ ax.set_ylim(0, 100)
 ax.set_yticks(range(0, 101, 20))
 ax.legend(
     loc="lower center",
-    bbox_to_anchor=(0.5, 1.01),
+    bbox_to_anchor=(0.5, 1.10),
     ncol=5,
     frameon=False,
     fontsize=5,
     handlelength=0.9,
     columnspacing=0.7,
 )
-add_direction_label(ax, "Lower is better")
+add_direction_label(ax, r"Lower is better $\downarrow$")
 save_pdf(fig, "dynamic_workload_deadline_misses.pdf")
 
 # Waiting-record backlog for the common overload trace.
@@ -304,10 +305,10 @@ fig.text(
     va="center",
     fontsize=7,
 )
-add_direction_label(ax_high, "Lower is better")
+add_direction_label(ax_high, r"Lower is better $\downarrow$")
 ax_high.legend(
     loc="lower center",
-    bbox_to_anchor=(0.5, 1.02),
+    bbox_to_anchor=(0.5, 1.10),
     ncol=5,
     frameon=False,
     fontsize=5,
@@ -427,7 +428,7 @@ for ax in (ax_admission, ax_fallback):
     ax.set_yticks(range(0, 101, 25))
     ax.legend(
         loc="lower center",
-        bbox_to_anchor=(0.5, 1.0),
+        bbox_to_anchor=(0.5, 1.25),
         ncol=3 if ax is ax_admission else 2,
         frameon=False,
         fontsize=4.5,
@@ -437,10 +438,12 @@ for ax in (ax_admission, ax_fallback):
 ax_admission.set_xlim(0.9, 72)
 ax_admission.set_xticks([1, 4, 16, 64])
 ax_admission.set_xticklabels(["1", "4", "16", "64"])
-ax_admission.set_title("Admitted contexts (10 slots)", fontsize=6, pad=2)
+ax_admission.set_title("Admitted contexts (10 slots)", fontsize=6, pad=2, y=1.13)
 ax_fallback.set_xlim(7, 72)
 ax_fallback.set_xticks([8, 16, 32, 64])
 ax_fallback.set_xticklabels(["8", "16", "32", "64"])
-ax_fallback.set_title("Deadline satisfaction after primary failure", fontsize=6, pad=2)
-add_direction_label(ax_fallback, "Higher is better")
+ax_fallback.set_title(
+    "Deadline satisfaction after primary failure", fontsize=6, pad=2, y=1.13
+)
+add_direction_label(ax_fallback, r"Higher is better $\uparrow$")
 save_pdf(fig, "routing_fallback.pdf")

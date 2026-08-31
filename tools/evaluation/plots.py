@@ -261,94 +261,76 @@ for policy in policy_order:
         [peak_by_round[round_index] for round_index in rounds],
     )
 
-fig, (ax_high, ax_low) = plt.subplots(
-    2,
-    1,
-    figsize=(3.35, 1.85),
-    sharex=True,
-    gridspec_kw={"height_ratios": [1.15, 0.75]},
+fig, (ax_static, ax_managed) = plt.subplots(
+    1, 2, figsize=(3.4, 1.45), gridspec_kw={"width_ratios": [1, 1]}
 )
-fig.subplots_adjust(left=0.16, right=0.99, bottom=0.24, top=0.84, hspace=0.08)
-for ax in (ax_high, ax_low):
-    for policy, label in zip(policy_order, policy_labels):
-        rounds, queued = backlog_lines[policy]
-        ax.plot(
-            rounds,
-            queued,
-            label=label,
-            color=policy_colors[policy],
-            marker=line_markers[policy],
-            markevery=max(1, len(rounds) // 18),
-            linestyle=line_styles[policy],
-            linewidth=LINE_WIDTH,
-            markersize=2.4,
-            markeredgecolor="black",
-            markeredgewidth=0.35,
-        )
-    apply_paper_axis_style(ax, grid_axis="both")
-    ax.set_xlim(left=0)
+fig.subplots_adjust(left=0.15, right=0.99, bottom=0.28, top=0.76, wspace=0.22)
 
-ax_high.set_yscale("log")
-ax_high.set_ylim(10, 2000)
-ax_high.set_yticks([10, 100, 1000])
-ax_high.spines["bottom"].set_visible(False)
-ax_high.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
-ax_low.set_ylim(-0.1, 2)
-ax_low.set_yticks([0, 1, 2])
-ax_low.spines["top"].set_visible(False)
-ax_low.set_xlabel("QEC rounds")
-fig.text(
-    0.035,
-    0.52,
-    "Queued syndrome rounds",
-    rotation="vertical",
-    va="center",
-    fontsize=7,
+rounds, queued = backlog_lines["static"]
+ax_static.plot(
+    rounds,
+    queued,
+    label="Static",
+    color=policy_colors["static"],
+    marker=line_markers["static"],
+    markevery=max(1, len(rounds) // 18),
+    linestyle=line_styles["static"],
+    linewidth=LINE_WIDTH,
+    markersize=2.4,
+    markeredgecolor="black",
+    markeredgewidth=0.35,
 )
-add_direction_label(ax_high, r"Lower is better $\downarrow$")
-ax_high.legend(
+for policy, label in zip(policy_order[1:], policy_labels[1:]):
+    rounds, queued = backlog_lines[policy]
+    ax_managed.plot(
+        rounds,
+        queued,
+        label=label,
+        color=policy_colors[policy],
+        marker=line_markers[policy],
+        markevery=max(1, len(rounds) // 18),
+        linestyle=line_styles[policy],
+        linewidth=LINE_WIDTH,
+        markersize=2.4,
+        markeredgecolor="black",
+        markeredgewidth=0.35,
+    )
+
+for ax in (ax_static, ax_managed):
+    apply_paper_axis_style(ax, xlabel="QEC rounds", grid_axis="both")
+    ax.set_xlim(left=0)
+    add_direction_label(ax, r"Lower is better $\downarrow$")
+
+ax_static.set_ylabel("Queued syndrome rounds")
+ax_static.set_ylim(0, 1400)
+ax_static.set_yticks([0, 500, 1000, 1400])
+ax_managed.set_ylim(-0.05, 2)
+ax_managed.set_yticks([0, 1, 2])
+ax_static.legend(
     loc="lower center",
-    bbox_to_anchor=(0.5, 1.10),
-    ncol=5,
+    bbox_to_anchor=(0.5, 1.18),
+    ncol=1,
     frameon=False,
     fontsize=5,
     handlelength=1.0,
+)
+ax_managed.legend(
+    loc="lower center",
+    bbox_to_anchor=(0.5, 1.18),
+    ncol=2,
+    frameon=False,
+    fontsize=4.5,
+    handlelength=1.0,
     columnspacing=0.45,
 )
-ax_low.text(
-    0.98,
-    0.12,
-    "Generic/QShell/Timeshare: 0",
-    transform=ax_low.transAxes,
+ax_managed.text(
+    0.97,
+    0.90,
+    "Generic/QShell/Timeshare remain at 0",
+    transform=ax_managed.transAxes,
     ha="right",
-    va="bottom",
-    fontsize=5,
-)
-break_size = 0.012
-break_style = {"color": "black", "clip_on": False, "linewidth": 0.6}
-ax_high.plot(
-    (-break_size, +break_size),
-    (-break_size, +break_size),
-    transform=ax_high.transAxes,
-    **break_style,
-)
-ax_high.plot(
-    (1 - break_size, 1 + break_size),
-    (-break_size, +break_size),
-    transform=ax_high.transAxes,
-    **break_style,
-)
-ax_low.plot(
-    (-break_size, +break_size),
-    (1 - break_size, 1 + break_size),
-    transform=ax_low.transAxes,
-    **break_style,
-)
-ax_low.plot(
-    (1 - break_size, 1 + break_size),
-    (1 - break_size, 1 + break_size),
-    transform=ax_low.transAxes,
-    **break_style,
+    va="top",
+    fontsize=4.5,
 )
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 

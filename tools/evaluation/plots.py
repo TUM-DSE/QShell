@@ -289,6 +289,16 @@ fig.text(
     va="center",
     fontsize=7,
 )
+ax_high.text(
+    0.98,
+    0.90,
+    "Lower is better",
+    transform=ax_high.transAxes,
+    ha="right",
+    va="top",
+    fontsize=5,
+    fontstyle="italic",
+)
 ax_high.legend(
     loc="lower center",
     bbox_to_anchor=(0.5, 1.02),

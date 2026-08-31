@@ -2380,6 +2380,47 @@
             EOF
           '';
 
+        v80DfxResourceContractCheck =
+          pkgs.runCommand "qshell-v80-dfx-resource-contract"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+              floorplan = ./hw/floorplans/qshell_v80.xdc;
+              linkTemplate = "${coyoteRoot}/scripts/dyn/flow_dyn_link_versal.tcl.in";
+            }
+            ''
+              python3 - <<'PY'
+              import os
+              from pathlib import Path
+
+              floorplan = Path(os.environ["floorplan"]).read_text()
+              required = (
+                  "BUFGCE_DIV_X6Y0:BUFGCE_DIV_X6Y3",
+                  "set_property NOC_HIGH_ID_MIN 6 $application_pblock",
+                  "set_property NOC_HIGH_ID_MAX 63 $application_pblock",
+              )
+              for text in required:
+                  if floorplan.count(text) != 1:
+                      raise SystemExit(f"missing or duplicate V80 DFX resource contract: {text}")
+              if "BUFGCE_DIV_X5" in floorplan or "BUFGCE_DIV_X7" in floorplan:
+                  raise SystemExit("V80 application pblock captures a static clock tile")
+
+              link_template = Path(os.environ["linkTemplate"]).read_text()
+              floorplan_load = 'add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"'
+              processing_order = (
+                  'set_property PROCESSING_ORDER LATE '
+                  '[get_files [file tail $cfg(fplan_path)]]'
+              )
+              initial_link = "link_design -mode default -reconfig_partitions"
+              positions = tuple(
+                  link_template.find(text)
+                  for text in (floorplan_load, processing_order, initial_link)
+              )
+              if any(position < 0 for position in positions) or positions != tuple(sorted(positions)):
+                  raise SystemExit("V80 floorplan is not loaded before the initial parent link")
+              PY
+              touch "$out"
+            '';
+
         moduleTimingTclContractCheck =
           pkgs.runCommand "qshell-module-timing-tcl-contract"
             {
@@ -2932,6 +2973,7 @@
             qshell-correction-validator = correctionSystemVerilogCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
             qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
+            qshell-v80-dfx-resource-contract = v80DfxResourceContractCheck;
             qshell-module-timing-tcl = moduleTimingTclContractCheck;
             qshell-module-timing-wrappers = moduleTimingWrapperCheck;
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;

@@ -261,30 +261,16 @@ for policy in policy_order:
         [peak_by_round[round_index] for round_index in rounds],
     )
 
-fig, (ax_static, ax_managed) = plt.subplots(
-    1, 2, figsize=(3.4, 1.45), gridspec_kw={"width_ratios": [1, 1]}
+fig, ax = create_figure(
+    ax_width=2.85, ax_height=1.05, top_margin=0.42, bottom_margin=0.40
 )
-fig.subplots_adjust(left=0.15, right=0.99, bottom=0.28, top=0.76, wspace=0.22)
-
-rounds, queued = backlog_lines["static"]
-ax_static.plot(
-    rounds,
-    queued,
-    label="Static",
-    color=policy_colors["static"],
-    marker=line_markers["static"],
-    markevery=max(1, len(rounds) // 18),
-    linestyle=line_styles["static"],
-    linewidth=LINE_WIDTH,
-    markersize=2.4,
-    markeredgecolor="black",
-    markeredgewidth=0.35,
-)
-for policy, label in zip(policy_order[1:], policy_labels[1:]):
+static_clip = 2
+for policy, label in zip(policy_order, policy_labels):
     rounds, queued = backlog_lines[policy]
-    ax_managed.plot(
+    plotted = [min(value, static_clip) for value in queued]
+    ax.plot(
         rounds,
-        queued,
+        plotted,
         label=label,
         color=policy_colors[policy],
         marker=line_markers[policy],
@@ -295,42 +281,31 @@ for policy, label in zip(policy_order[1:], policy_labels[1:]):
         markeredgecolor="black",
         markeredgewidth=0.35,
     )
-
-for ax in (ax_static, ax_managed):
-    apply_paper_axis_style(ax, xlabel="QEC rounds", grid_axis="both")
-    ax.set_xlim(left=0)
-    add_direction_label(ax, r"Lower is better $\downarrow$")
-
-ax_static.set_ylabel("Queued syndrome rounds")
-ax_static.set_ylim(0, 1400)
-ax_static.set_yticks([0, 500, 1000, 1400])
-ax_managed.set_ylim(-0.05, 2)
-ax_managed.set_yticks([0, 1, 2])
-ax_static.legend(
+apply_paper_axis_style(
+    ax, xlabel="QEC rounds", ylabel="Queued syndrome rounds", grid_axis="both"
+)
+ax.set_xlim(left=0)
+ax.set_ylim(-0.05, 2.1)
+ax.set_yticks([0, 0.5, 1, 1.5, 2])
+add_direction_label(ax, r"Lower is better $\downarrow$")
+ax.legend(
     loc="lower center",
-    bbox_to_anchor=(0.5, 1.18),
-    ncol=1,
+    bbox_to_anchor=(0.5, 1.12),
+    ncol=5,
     frameon=False,
     fontsize=5,
     handlelength=1.0,
-)
-ax_managed.legend(
-    loc="lower center",
-    bbox_to_anchor=(0.5, 1.18),
-    ncol=2,
-    frameon=False,
-    fontsize=4.5,
-    handlelength=1.0,
     columnspacing=0.45,
 )
-ax_managed.text(
-    0.97,
-    0.90,
-    "Generic/QShell/Timeshare remain at 0",
-    transform=ax_managed.transAxes,
+static_peak = backlog[("static",)]["maximum_backlog"]
+ax.text(
+    0.98,
+    0.92,
+    f"Static clipped at {static_clip}; peak = {static_peak:,}",
+    transform=ax.transAxes,
     ha="right",
     va="top",
-    fontsize=4.5,
+    fontsize=5,
 )
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 

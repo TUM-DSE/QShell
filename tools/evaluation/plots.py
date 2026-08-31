@@ -419,8 +419,8 @@ for label, experiment, color, marker, linestyle in [
 for ax in (ax_admission, ax_fallback):
     apply_paper_axis_style(
         ax,
-        xlabel="Offered decode contexts",
-        ylabel="Fraction of offered load (%)" if ax is ax_admission else None,
+        xlabel="Requested contexts",
+        ylabel="Load (%)" if ax is ax_admission else None,
         grid_axis="both",
     )
     ax.set_xscale("log", base=2)
@@ -442,9 +442,7 @@ ax_admission.set_title("Admitted contexts (10 slots)", fontsize=6, pad=2, y=1.13
 ax_fallback.set_xlim(7, 72)
 ax_fallback.set_xticks([8, 16, 32, 64])
 ax_fallback.set_xticklabels(["8", "16", "32", "64"])
-ax_fallback.set_title(
-    "Deadline satisfaction after primary failure", fontsize=6, pad=2, y=1.13
-)
+ax_fallback.set_title("Deadlines met after primary miss", fontsize=6, pad=2, y=1.13)
 add_direction_label(ax_admission, r"Higher is better $\uparrow$")
 add_direction_label(ax_fallback, r"Higher is better $\uparrow$")
 save_pdf(fig, "routing_fallback.pdf")

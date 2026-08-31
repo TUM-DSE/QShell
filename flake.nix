@@ -347,6 +347,9 @@
             finalPname = "qshell-u280-integrated";
             staticCheckpointDirectory = "${coyoteRoot}/hw/checkpoints";
             skipIntermediateRouteCheckpoints = true;
+            # This aggregate flow already implements its seed application in the
+            # routed checkpoint; final packaging emits only the full image.
+            finalEnablePr = false;
           };
         };
 

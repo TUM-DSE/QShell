@@ -445,5 +445,6 @@ ax_fallback.set_xticklabels(["8", "16", "32", "64"])
 ax_fallback.set_title(
     "Deadline satisfaction after primary failure", fontsize=6, pad=2, y=1.13
 )
+add_direction_label(ax_admission, r"Higher is better $\uparrow$")
 add_direction_label(ax_fallback, r"Higher is better $\uparrow$")
 save_pdf(fig, "routing_fallback.pdf")

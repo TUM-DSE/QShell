@@ -89,6 +89,21 @@ int main() {
          std::vector<std::uint64_t>({152, 102, 102}));
   assert(fallback_result.deadline_misses == 0);
 
+  const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
+                             "/tests/fixtures/evaluation/paper-stressed.json";
+  const auto paper = load_scenario(paper_fixture);
+  assert(paper.fleet.artifacts[0].service_name == "helios-d9");
+  assert(paper.fleet.artifacts[0].code_family == "surface");
+  assert(paper.fleet.artifacts[0].problem_sizes ==
+         std::vector<std::uint32_t>({9}));
+  assert(paper.fleet.artifacts[0].decoder_class == "union-find");
+  assert(paper.fleet.artifacts[0].quality_class == "bounded");
+  assert(paper.fleet.artifacts[0].timing.decoder_latency_ns == 160);
+  assert(paper.fleet.artifacts[0].timing.service_rate_records_per_second ==
+         6250000);
+  assert(paper.contexts[0].request.problem_size == 9);
+  assert(paper.fleet.artifacts[1].decoder_class == "modeled-fast-fallback");
+
   auto overlapping_fallback = fallback;
   overlapping_fallback.contexts[0].syndrome_arrivals_ns = {0, 10};
   const auto overlapping_result = simulator{}.run(overlapping_fallback);

@@ -159,11 +159,30 @@ scenario load_scenario(const std::string &path) {
   const auto &service = root.at("service");
   const bool has_static_queue_records =
       service.contains("static_queue_records");
-  if (has_static_queue_records) {
+  const bool has_service_identity =
+      service.contains("service_name") || service.contains("code_family") ||
+      service.contains("problem_size") || service.contains("decoder_class") ||
+      service.contains("quality_class");
+  if (has_static_queue_records && has_service_identity) {
+    require_keys(service,
+                 {"service_name", "code_family", "problem_size",
+                  "decoder_class", "quality_class", "decoder_latency_ns",
+                  "service_rate_records_per_second", "max_streams",
+                  "queue_records", "static_queue_records",
+                  "output_window_rounds"},
+                 "service");
+  } else if (has_static_queue_records) {
     require_keys(service,
                  {"decoder_latency_ns", "service_rate_records_per_second",
                   "max_streams", "queue_records", "static_queue_records",
                   "output_window_rounds"},
+                 "service");
+  } else if (has_service_identity) {
+    require_keys(service,
+                 {"service_name", "code_family", "problem_size",
+                  "decoder_class", "quality_class", "decoder_latency_ns",
+                  "service_rate_records_per_second", "max_streams",
+                  "queue_records", "output_window_rounds"},
                  "service");
   } else {
     require_keys(service,
@@ -171,6 +190,27 @@ scenario load_scenario(const std::string &path) {
                   "max_streams", "queue_records", "output_window_rounds"},
                  "service");
   }
+  const auto service_name =
+      has_service_identity
+          ? string_value(service.at("service_name"), "service.service_name")
+          : "evaluation-decoder";
+  const auto code_family =
+      has_service_identity
+          ? string_value(service.at("code_family"), "service.code_family")
+          : "surface";
+  const auto problem_size =
+      has_service_identity
+          ? unsigned_value<std::uint32_t>(service.at("problem_size"),
+                                          "service.problem_size", 1)
+          : 3;
+  const auto decoder_class =
+      has_service_identity
+          ? string_value(service.at("decoder_class"), "service.decoder_class")
+          : "mwpm";
+  const auto quality_class =
+      has_service_identity
+          ? string_value(service.at("quality_class"), "service.quality_class")
+          : "exact";
   const auto decoder_latency_ns = unsigned_value<std::uint64_t>(
       service.at("decoder_latency_ns"), "service.decoder_latency_ns", 1);
   const auto service_rate = unsigned_value<std::uint64_t>(
@@ -283,15 +323,15 @@ scenario load_scenario(const std::string &path) {
   };
 
   os::decoder_contract artifact;
-  artifact.artifact_id = "evaluation-decoder";
+  artifact.artifact_id = service_name;
   artifact.source_revision = "scenario";
   artifact.shell_compatibility_id = "evaluation-shell";
-  artifact.service_name = "evaluation-decoder";
+  artifact.service_name = service_name;
   artifact.service_family = "evaluation";
-  artifact.quality_class = "exact";
-  artifact.code_family = "surface";
-  artifact.problem_sizes = {3};
-  artifact.decoder_class = "mwpm";
+  artifact.quality_class = quality_class;
+  artifact.code_family = code_family;
+  artifact.problem_sizes = {problem_size};
+  artifact.decoder_class = decoder_class;
   artifact.targets = {target};
   artifact.slot_classes = {"evaluation-slot"};
   artifact.resources = {1, 1, 0, 0, 0};
@@ -354,10 +394,10 @@ scenario load_scenario(const std::string &path) {
   for (std::uint32_t index = 0; index < context_count; ++index) {
     context_trace trace;
     trace.request.context_id = index + 1;
-    trace.request.code_family = "surface";
-    trace.request.problem_size = 3;
-    trace.request.decoder_class = "mwpm";
-    trace.request.quality_classes = {"exact"};
+    trace.request.code_family = code_family;
+    trace.request.problem_size = problem_size;
+    trace.request.decoder_class = decoder_class;
+    trace.request.quality_classes = {quality_class};
     trace.request.syndrome_schema_id = 0x10001;
     trace.request.correction_schema_id = 0x30001;
     trace.request.maximum_syndrome_payload_bytes = 16;

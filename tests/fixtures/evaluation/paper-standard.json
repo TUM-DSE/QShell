@@ -11,15 +11,20 @@
     "peer_ns": 16
   },
   "service": {
-    "decoder_latency_ns": 120,
-    "service_rate_records_per_second": 10000000,
+    "service_name": "helios-d9",
+    "code_family": "surface",
+    "problem_size": 9,
+    "decoder_class": "union-find",
+    "quality_class": "bounded",
+    "decoder_latency_ns": 160,
+    "service_rate_records_per_second": 6250000,
     "max_streams": 8,
     "queue_records": 4,
     "static_queue_records": 2048,
     "output_window_rounds": 4
   },
   "fallback_service": {
-    "decoder_class": "union-find",
+    "decoder_class": "modeled-fast-fallback",
     "quality_class": "bounded",
     "decoder_latency_ns": 60,
     "service_rate_records_per_second": 100000000,

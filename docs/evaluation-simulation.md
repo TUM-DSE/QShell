@@ -64,13 +64,19 @@ nix build .#qshell-paper-evaluation-results
 
 The workloads use 16, 32, and 64 contexts with request spacing of eight, two,
 and one 1 us rounds respectively. Each context contributes 32 rounds. The fixed
-V80 scenario has ten slots, a 1 us deadline, 120 ns decoder latency, 100 ns
-service interval, and the paper's 16 ns peer, 8 ns dispatch, and 6 ns return
-components. Static uses an explicit 2,048-record whole-device input buffer;
-the other policies retain the service contract's four-record queue. The
-fallback service uses a fixed 60 ns decoder latency and 10 ns
-service interval and activates at the round-16 boundary. These are checked
-experiment inputs, not values fitted to the prior paper plots.
+V80 scenario has ten slots and a 1 us deadline. Its representative service is
+explicitly identified as Helios d9, matching the distance that can use the
+scenario's ten-slot V80 cap. Pending direct measurements, it uses a modeled
+160 ns decoder latency, near the public Helios d9 phenomenological-noise mean,
+and a conservative non-pipelined 160 ns service interval. The 16 ns peer,
+8 ns dispatch, and 6 ns return components also remain modeled inputs until the
+FPGA evaluation replaces them. Static uses an explicit 2,048-record
+whole-device input buffer; the other policies retain the service contract's
+four-record queue. The independently named modeled fallback uses a fixed 60 ns
+decoder latency and 10 ns service interval and activates at the round-16
+boundary. It is a policy mechanism input, not a measured Helios or
+MicroBlossom service. These are checked experiment assumptions, not values
+fitted to the prior paper plots or hardware measurements.
 
 The package also produces the routed-context and paired with/without-fallback
 sweeps. Nix checks enforce round conservation, nonempty backlog and latency

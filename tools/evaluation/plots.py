@@ -203,7 +203,15 @@ ax.set_xticks(scenario_positions)
 ax.set_xticklabels(workload_titles)
 ax.set_ylim(0, 100)
 ax.set_yticks(range(0, 101, 20))
-ax.legend(loc="upper left", ncol=2, frameon=False, fontsize=5, handlelength=0.9)
+ax.legend(
+    loc="lower center",
+    bbox_to_anchor=(0.5, 1.01),
+    ncol=5,
+    frameon=False,
+    fontsize=5,
+    handlelength=0.9,
+    columnspacing=0.7,
+)
 save_pdf(fig, "dynamic_workload_deadline_misses.pdf")
 
 # Waiting-record backlog for the common overload trace.

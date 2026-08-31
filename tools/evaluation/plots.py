@@ -264,13 +264,11 @@ for policy in policy_order:
 fig, ax = create_figure(
     ax_width=2.85, ax_height=1.05, top_margin=0.42, bottom_margin=0.40
 )
-static_clip = 2
 for policy, label in zip(policy_order, policy_labels):
     rounds, queued = backlog_lines[policy]
-    plotted = [min(value, static_clip) for value in queued]
     ax.plot(
         rounds,
-        plotted,
+        queued,
         label=label,
         color=policy_colors[policy],
         marker=line_markers[policy],
@@ -285,8 +283,9 @@ apply_paper_axis_style(
     ax, xlabel="QEC rounds", ylabel="Queued syndrome rounds", grid_axis="both"
 )
 ax.set_xlim(left=0)
-ax.set_ylim(-0.05, 2.1)
-ax.set_yticks([0, 0.5, 1, 1.5, 2])
+ax.set_yscale("symlog", base=10, linthresh=1, linscale=0.5)
+ax.set_ylim(0, 2000)
+ax.set_yticks([0, 1, 10, 100, 1000])
 add_direction_label(ax, r"Lower is better $\downarrow$")
 ax.legend(
     loc="lower center",
@@ -296,16 +295,6 @@ ax.legend(
     fontsize=5,
     handlelength=1.0,
     columnspacing=0.45,
-)
-static_peak = backlog[("static",)]["maximum_backlog"]
-ax.text(
-    0.98,
-    0.92,
-    f"Static clipped at {static_clip}; peak = {static_peak:,}",
-    transform=ax.transAxes,
-    ha="right",
-    va="top",
-    fontsize=5,
 )
 save_pdf(fig, "dynamic_workload_backlog.pdf")
 

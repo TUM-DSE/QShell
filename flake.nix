@@ -339,6 +339,7 @@
           pnamePrefix = "qshell-u280-integrated";
           projectName = "qshell-fpga";
           boards.u280 = qshellBoards.u280 // {
+            appCmakeFlags = [ "-DBUILD_OPT:BOOL=ON" ];
             staticSynthPname = "qshell-u280-integrated-static-synth";
             staticRoutedPname = "qshell-u280-integrated-static-routed";
             staticPname = "qshell-u280-integrated-static";

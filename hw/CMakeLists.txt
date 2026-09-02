@@ -48,7 +48,6 @@ if(NOT BUILD_APP)
         CONTROL_ABI qshell-control
         SLOT_STATUS
         SOURCES
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/00_qshell_pkg.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"

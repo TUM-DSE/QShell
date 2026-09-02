@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/r5-coprocessor-provider";
+      url = "git+ssh://git@github.com/taugoust/Coyote.git?ref=debug-hub-strobe-width&rev=c6aeb63e29e4ef63661bfce402999572b5916fbc";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/master";
+      url = "git+ssh://git@github.com/TUM-DSE/coyote-nix.git?ref=current-base-u280-stage-patch&rev=1e944ded10f210059c30244467e892b80c9c3cae";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

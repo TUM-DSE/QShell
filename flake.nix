@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "git+ssh://git@github.com/taugoust/Coyote.git?ref=debug-hub-strobe-width&rev=c6aeb63e29e4ef63661bfce402999572b5916fbc";
+      url = "git+ssh://git@github.com/taugoust/Coyote.git?ref=debug-hub-strobe-width&rev=8314f9183be8d22ab66920c3b2d6eca70bfea425";
       flake = false;
     };
     coyote-nix = {

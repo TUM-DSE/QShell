@@ -3,17 +3,17 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1788361227,
-        "narHash": "sha256-F2NpIr1+n63Imi6Yu08Q3+Z9+TZoUH0cdXiZDZk8T0Y=",
+        "lastModified": 1788362058,
+        "narHash": "sha256-8ukMnaXG/BOftUnYP/xyrNvKBYB2fVn9k413U7K18WU=",
         "ref": "debug-hub-strobe-width",
-        "rev": "c6aeb63e29e4ef63661bfce402999572b5916fbc",
-        "revCount": 832,
+        "rev": "8314f9183be8d22ab66920c3b2d6eca70bfea425",
+        "revCount": 833,
         "type": "git",
         "url": "ssh://git@github.com/taugoust/Coyote.git"
       },
       "original": {
         "ref": "debug-hub-strobe-width",
-        "rev": "c6aeb63e29e4ef63661bfce402999572b5916fbc",
+        "rev": "8314f9183be8d22ab66920c3b2d6eca70bfea425",
         "type": "git",
         "url": "ssh://git@github.com/taugoust/Coyote.git"
       }

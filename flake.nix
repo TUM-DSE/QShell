@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/u280-narrow-retry";
+      url = "github:taugoust/Coyote/aurora-record-framing-repair";
       flake = false;
     };
     coyote-nix = {

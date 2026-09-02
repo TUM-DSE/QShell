@@ -1365,6 +1365,32 @@
               touch "$out"
             '';
 
+        loopbackServiceSystemVerilogCheck =
+          pkgs.runCommand "qshell-loopback-service-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl/qshell_abi_generated.svh
+                  ./hw/src/app/service/hdl/qshell_loopback_service.sv
+                  ./hw/tests/qshell_loopback_service_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
+                -I"$src/hw/src/abi/hdl" \
+                -I"$src/hw/src/app/service/hdl" \
+                "$src/hw/tests/qshell_loopback_service_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         routeDispatcherSystemVerilogCheck =
           pkgs.runCommand "qshell-route-dispatcher-systemverilog-check"
             {
@@ -2306,6 +2332,7 @@
             evaluation-figures = evaluationFigures;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
+            qshell-loopback-service = loopbackServiceSystemVerilogCheck;
             decoder-contracts = decoderContractCheck;
             contract-formatting = contractFormattingCheck;
             formatting = treefmtEval.config.build.check inputs.self;

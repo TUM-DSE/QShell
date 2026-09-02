@@ -14,7 +14,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "git+ssh://git@github.com/TUM-DSE/coyote-nix.git?ref=current-base-u280-stage-patch&rev=1e944ded10f210059c30244467e892b80c9c3cae";
+      url = "git+ssh://git@github.com/TUM-DSE/coyote-nix.git?ref=peer-backend-guard&rev=9b6fec6d7c5223a821e209c2d3b4f3d75eb603b2";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

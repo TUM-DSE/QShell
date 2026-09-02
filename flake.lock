@@ -31,17 +31,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1788361222,
-        "narHash": "sha256-iqj/QGTPBHFYc8Ohjy496M7694tnoKEXuiK1LulQeSw=",
-        "ref": "current-base-u280-stage-patch",
-        "rev": "1e944ded10f210059c30244467e892b80c9c3cae",
-        "revCount": 64,
+        "lastModified": 1788366622,
+        "narHash": "sha256-uwoXuDn29UQfwNGCGp7PVBDNPkWkICKcJ5nG3xq1qyw=",
+        "ref": "peer-backend-guard",
+        "rev": "9b6fec6d7c5223a821e209c2d3b4f3d75eb603b2",
+        "revCount": 65,
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/coyote-nix.git"
       },
       "original": {
-        "ref": "current-base-u280-stage-patch",
-        "rev": "1e944ded10f210059c30244467e892b80c9c3cae",
+        "ref": "peer-backend-guard",
+        "rev": "9b6fec6d7c5223a821e209c2d3b4f3d75eb603b2",
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/coyote-nix.git"
       }

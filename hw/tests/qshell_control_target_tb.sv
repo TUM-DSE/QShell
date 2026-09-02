@@ -18,6 +18,7 @@ module tb;
     logic [511:0] response;
     logic [351:0] installed_route;
     logic [63:0] value;
+    logic [63:0] aligned_value;
     logic [N_REGIONS-1:0] slot_decoupled = '0;
 
     qshell_dynamic_service dut (
@@ -414,10 +415,32 @@ module tb;
         read64(64'h000, 2'b00, value);
         if (value != 64'h0000_0000_3143_5351)
             $fatal(1, "control identity mismatch");
+        aligned_value = value;
+        for (int byte_lane = 1; byte_lane < 8; byte_lane++) begin
+            read64(byte_lane, 2'b00, value);
+            if (value != aligned_value)
+                $fatal(1, "subword identity read changed the containing word");
+        end
+
         read64(64'h008, 2'b00, value);
         if (value[15:0] != 16'd1 || value[31:16] != 16'd64 ||
             value[47:32] != 16'd64)
             $fatal(1, "control version/dimensions mismatch");
+        aligned_value = value;
+        for (int byte_lane = 1; byte_lane < 8; byte_lane++) begin
+            read64(64'h008 + byte_lane, 2'b00, value);
+            if (value != aligned_value)
+                $fatal(1, "subword version read changed the containing word");
+        end
+
+        read64(64'h010, 2'b00, aligned_value);
+        for (int byte_lane = 1; byte_lane < 8; byte_lane++) begin
+            read64(64'h010 + byte_lane, 2'b00, value);
+            if (value != aligned_value)
+                $fatal(1, "subword status read changed the containing word");
+        end
+        read64(64'h040, 2'b10, value);
+        read64(64'h044, 2'b10, value);
 
         // Exercise the typed resident-frame lifecycle before routes can retain
         // correction authority.

@@ -228,6 +228,9 @@ module qshell_control_target #(
     logic rvalid;
     logic [1:0] rresp;
     logic [AXIL_DATA_BITS-1:0] rdata;
+    logic [11:0] read_word_address;
+    logic [AXIL_DATA_BITS-1:0] read_word_data;
+    logic [1:0] read_word_response;
 
     logic aw_accept;
     logic w_accept;
@@ -256,6 +259,57 @@ module qshell_control_target #(
     );
         saturating_increment = &value ? value : value + 1'b1;
     endfunction
+
+    // AXI-Lite managers may issue a narrow read at any byte lane of a 64-bit
+    // register. Decode the containing word, then publish data and response
+    // together from one combinational result. Besides making subword accesses
+    // legal, this avoids overlapping whole-vector and part-select assignments
+    // to the registered read response.
+    always_comb begin
+        read_word_address = {s_axi_ctrl.araddr[11:3], 3'b000};
+        read_word_data = '0;
+        read_word_response = 2'b00;
+        case (read_word_address)
+            REG_MAGIC:
+                read_word_data = CONTROL_MAGIC;
+            REG_VERSION:
+                read_word_data = {8'd1, 8'd1, RESPONSE_BYTES[15:0],
+                                  COMMAND_BYTES[15:0], CONTROL_ABI_VERSION};
+            REG_STATUS:
+                read_word_data = {
+                    reset_generation,
+                    25'd0,
+                    (|service_state_valid),
+                    route_config.table_nonempty,
+                    faulted,
+                    quiesced,
+                    state == STATE_DONE,
+                    state == STATE_IDLE ? 2'd0 :
+                    state == STATE_DONE ? 2'd2 : 2'd1
+                };
+            REG_RESPONSE_INFO:
+                read_word_data = {
+                    response_request_id, response_bytes, response_result
+                };
+            REG_LIVE_ROUTE:
+                read_word_data = {
+                    route_config.summary_route_version,
+                    route_config.summary_capability_id
+                };
+            REG_SNAPSHOT_GENERATION:
+                read_word_data = snapshot_generation;
+            default: begin
+                if (is_command_word(read_word_address))
+                    read_word_data = command_buffer[
+                        (read_word_address - COMMAND_BASE) * 8 +: 64];
+                else if (is_response_word(read_word_address))
+                    read_word_data = response_buffer[
+                        (read_word_address - RESPONSE_BASE) * 8 +: 64];
+                else
+                    read_word_response = 2'b10;
+            end
+        endcase
+    end
 
     function automatic logic command_header_valid;
         logic [15:0] body_bytes;
@@ -1994,39 +2048,8 @@ module qshell_control_target #(
 
             if (!rvalid && s_axi_ctrl.arvalid && s_axi_ctrl.arready) begin
                 rvalid <= 1'b1;
-                rresp <= 2'b00;
-                rdata <= '0;
-                case (s_axi_ctrl.araddr[11:0])
-                    REG_MAGIC: rdata <= CONTROL_MAGIC;
-                    REG_VERSION:
-                        rdata <= {8'd1, 8'd1, RESPONSE_BYTES[15:0],
-                                  COMMAND_BYTES[15:0], CONTROL_ABI_VERSION};
-                    REG_STATUS: begin
-                        rdata[1:0] <= state == STATE_IDLE ? 2'd0 :
-                                      state == STATE_DONE ? 2'd2 : 2'd1;
-                        rdata[2] <= state == STATE_DONE;
-                        rdata[3] <= quiesced;
-                        rdata[4] <= faulted;
-                        rdata[5] <= route_config.table_nonempty;
-                        rdata[6] <= |service_state_valid;
-                        rdata[63:32] <= reset_generation;
-                    end
-                    REG_RESPONSE_INFO:
-                        rdata <= {response_request_id, response_bytes, response_result};
-                    REG_LIVE_ROUTE:
-                        rdata <= {route_config.summary_route_version,
-                                  route_config.summary_capability_id};
-                    REG_SNAPSHOT_GENERATION:
-                        rdata <= snapshot_generation;
-                    default: begin
-                        if (is_command_word(s_axi_ctrl.araddr[11:0]))
-                            rdata <= command_buffer[(s_axi_ctrl.araddr[11:0] - COMMAND_BASE) * 8 +: 64];
-                        else if (is_response_word(s_axi_ctrl.araddr[11:0]))
-                            rdata <= response_buffer[(s_axi_ctrl.araddr[11:0] - RESPONSE_BASE) * 8 +: 64];
-                        else
-                            rresp <= 2'b10;
-                    end
-                endcase
+                rresp <= read_word_response;
+                rdata <= read_word_data;
             end else if (rvalid && s_axi_ctrl.rready) begin
                 rvalid <= 1'b0;
             end

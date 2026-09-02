@@ -1100,6 +1100,12 @@
                 echo "version-suffixed QShell ABI symbol remains" >&2
                 exit 1
               fi
+              if grep -R -n -E '\bqshell_pkg\b|QSHELL_RECORD_ABI_VERSION|QSHELL_ABI_(LSB|W)|QSHELL_FLAG_CORRECTION' \
+                  "$src/abi" "$src/contracts" "$src/docs/contracts" \
+                  "$src/include" "$src/hw" "$src/tests" "$src/tools"; then
+                echo "legacy QShell ABI compatibility definition remains" >&2
+                exit 1
+              fi
               touch "$out"
             '';
 

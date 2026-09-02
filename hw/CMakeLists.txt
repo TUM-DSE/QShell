@@ -10,7 +10,7 @@ list(APPEND CMAKE_MODULE_PATH "${CYT_DIR}/cmake")
 find_package(CoyoteHW REQUIRED)
 
 project(qshell-fpga)
-message("*** QShell resident pass-through service with loopback vFPGA ***")
+message("*** QShell resident QSH2 service with loopback vFPGA ***")
 
 # The resident service uses one aggregate host stream, one privileged control
 # target, and one reconfigurable application. Card memory and networking
@@ -42,9 +42,9 @@ endif()
 # package. Only shell/static builds own and register the implementation sources.
 if(NOT BUILD_APP)
     register_dynamic_service(
-        NAME qshell-pass-through
+        NAME qshell
         TOP qshell_dynamic_service
-        ABI 1
+        ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
         SOURCES

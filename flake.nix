@@ -612,8 +612,8 @@
             };
             provenance = {
               inherit qshellRevision;
-              service = "qshell-pass-through";
-              serviceAbi = "1";
+              service = "qshell";
+              serviceAbi = "2";
               seedApplication = "qshell-loopback";
               slotTopology = {
                 gatewayRegion = 0;
@@ -939,8 +939,8 @@
             shellPackage = qshellShells.${board};
             provenance = {
               inherit qshellRevision;
-              qshellService = "qshell-pass-through";
-              qshellServiceAbi = "1";
+              qshellService = "qshell";
+              qshellServiceAbi = "2";
               caller = provenance;
             };
             inherit implementation;
@@ -1077,7 +1077,7 @@
                 coyote = coyoteRevision;
                 xdb = xdbRevision;
               };
-              residentService = "qshell-pass-through";
+              residentService = "qshell";
               residentServiceControlAbi = "qshell-control";
             };
           in
@@ -1096,7 +1096,7 @@
                   provenance
                   ;
                 applicationHwSource = hwSource;
-                residentService = "qshell-pass-through";
+                residentService = "qshell";
                 residentServiceControlAbi = "qshell-control";
               };
             };
@@ -2376,9 +2376,9 @@
               ;
             boards = qshellBoards;
             applicationContract = {
-              serviceName = "qshell-pass-through";
-              serviceAbi = "1";
-              recordAbi = 1;
+              serviceName = "qshell";
+              serviceAbi = "2";
+              recordAbi = 2;
               controlPayloadAbi = 2;
               coyoteExternalServiceInterface = 1;
               coyoteResidentControlInterface = 1;

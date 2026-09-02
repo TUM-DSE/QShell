@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "git+ssh://git@github.com/taugoust/Coyote.git?ref=debug-hub-strobe-width&rev=8314f9183be8d22ab66920c3b2d6eca70bfea425";
+      url = "git+ssh://git@github.com/taugoust/Coyote.git?ref=debug-hub-checkpoint-abi&rev=d0e293778b2e14c3b69c3e9e6295b10dabafe24e";
       flake = false;
     };
     coyote-nix = {
@@ -2394,6 +2394,7 @@
 
               floorplan = Path(os.environ["floorplan"]).read_text()
               required = (
+                  "SLICE_X204Y192:SLICE_X323Y767",
                   "BUFGCE_DIV_X6Y0:BUFGCE_DIV_X6Y3",
                   "set_property NOC_HIGH_ID_MIN 6 $application_pblock",
                   "set_property NOC_HIGH_ID_MAX 63 $application_pblock",
@@ -2403,6 +2404,13 @@
                       raise SystemExit(f"missing or duplicate V80 DFX resource contract: {text}")
               if "BUFGCE_DIV_X5" in floorplan or "BUFGCE_DIV_X7" in floorplan:
                   raise SystemExit("V80 application pblock captures a static clock tile")
+              for forbidden in (
+                  "SLICE_X176Y192:SLICE_X203Y383",
+                  "SLICE_X204Y96:SLICE_X323Y191",
+                  "SLICE_X324Y192:SLICE_X351Y383",
+              ):
+                  if forbidden in floorplan:
+                      raise SystemExit(f"V80 application pblock captures occupied shell sites: {forbidden}")
 
               link_template = Path(os.environ["linkTemplate"]).read_text()
               floorplan_load = 'add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"'

@@ -3,7 +3,10 @@
 
 create_pblock pblock_inst_user_wrapper_0
 add_cells_to_pblock [get_pblocks pblock_inst_user_wrapper_0] [get_cells -quiet [list inst_shell/inst_dynamic/inst_user_wrapper_0]]
-resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {SLICE_X204Y192:SLICE_X323Y383}
+# Keep the proven east-side footprint and extend it only into the measured-empty
+# north clock regions. This provides 552,960 logic LUT sites for larger decoder
+# applications without capturing the fixed shell immediately south or west.
+resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {SLICE_X204Y192:SLICE_X323Y767}
 resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {DSP58_CPLX_X6Y96:DSP58_CPLX_X11Y191}
 resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {DSP_X12Y96:DSP_X23Y191}
 resize_pblock [get_pblocks pblock_inst_user_wrapper_0] -add {RAMB18_X9Y98:RAMB18_X13Y193}

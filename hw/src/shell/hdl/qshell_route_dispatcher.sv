@@ -379,7 +379,7 @@ module qshell_route_dispatcher #(
     logic [31:0] decision_route_occupancy;
     logic [BEAT_COUNT_W-1:0] decision_total_beats;
 
-    logic telemetry_clear;
+    (* max_fanout = 32 *) logic telemetry_clear;
     logic rejection_event_valid;
     logic [15:0] rejection_event_code;
     logic route_change_event_valid;

@@ -13,14 +13,24 @@ project(qshell-fpga)
 message("*** QShell resident QSH2 service with loopback vFPGA ***")
 
 # The resident service uses one aggregate host stream, one privileged control
-# target, and one reconfigurable application. Card memory and networking
-# (including peer streams) remain absent.
+# target, and one or two simulated application services. Board packages remain
+# fixed to the proven single-region topology; the second region is a structural
+# simulation boundary only until a physical topology is separately defined.
+set(QSHELL_SERVICE_SLOTS 1 CACHE STRING
+    "Number of QShell application-service slots (one, or two in simulation)")
+if(NOT QSHELL_SERVICE_SLOTS MATCHES "^[12]$")
+    message(FATAL_ERROR "QSHELL_SERVICE_SLOTS must be 1 or 2")
+endif()
+if(QSHELL_SERVICE_SLOTS GREATER 1 AND NOT SIM_EXTERNAL_DYNAMIC_SERVICE)
+    message(FATAL_ERROR
+        "Multi-service QShell topology is simulation-only; no board floorplan is defined")
+endif()
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
 set(EN_MEM 0)
 set(EN_RDMA 0)
 set(EN_TCP 0)
-set(N_REGIONS 1)
+set(N_REGIONS ${QSHELL_SERVICE_SLOTS})
 set(N_CONFIG 1)
 set(EN_PR 1)
 set(BUILD_OPT 1)
@@ -76,10 +86,23 @@ set(
     QSHELL_APPLICATION_SOURCE_DIRS
     "src/app/service src/abi"
     CACHE STRING
-    "Space-separated Coyote application source directories for config 0"
+    "Space-separated Coyote application source directories for config 0, slot 0"
+)
+set(
+    QSHELL_APPLICATION_SOURCE_DIRS_SLOT_1
+    "${QSHELL_APPLICATION_SOURCE_DIRS}"
+    CACHE STRING
+    "Space-separated Coyote application source directories for config 0, simulated slot 1"
 )
 validation_checks_hw()
-load_apps(
-    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
-)
+if(QSHELL_SERVICE_SLOTS EQUAL 1)
+    load_apps(
+        VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
+    )
+else()
+    load_apps(
+        VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
+        VFPGA_C0_1 "${QSHELL_APPLICATION_SOURCE_DIRS_SLOT_1}"
+    )
+endif()
 create_hw()

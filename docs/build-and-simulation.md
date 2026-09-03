@@ -43,6 +43,11 @@ application synthesis outputs. `applicationSourceDirs` names the downstream
 Coyote source directories relative to its hardware-source root and defaults to
 `[ "src" ]`. Every runtime includes `qshell-simulation.json` with exact QShell,
 Coyote, XDB, board, application-source selection, and caller provenance.
+Simulation callers may set `serviceSlots = 2` and optionally provide
+`slot1ApplicationSourceDirs`; the hardware CMake boundary maps these to two
+config-0 applications. More than one slot is rejected outside
+`SIM_EXTERNAL_DYNAMIC_SERVICE`, so this parameter does not imply a board
+floorplan or physical multi-region support.
 
 ## Cheap validation
 
@@ -58,6 +63,26 @@ nix eval --raw .#packages.x86_64-linux.qshell-loopback-v80-app.coyoteTwoStage.bo
 ```
 
 These commands evaluate the two-stage graphs; they do not route either shell.
+
+## Device-free two-service regression
+
+`qshell-two-service-simulation` is a CPU/Verilator package that composes the
+resident datapath with two flow-controllable loopback decoder stubs. Its
+self-checking run covers slot-local lifecycle changes, progress on one service
+while the other is stalled, activation of an already-healthy second service,
+complete-record routing to the new owner, draining records retained by the old
+owner, and the declared two-route/two-record/three-beat test caps. The installed
+`topology.json` explicitly marks the topology as non-physical.
+
+```sh
+nix build .#checks.x86_64-linux.qshell-two-service-simulation --no-link
+nix build .#checks.x86_64-linux.two-stage-package-api --no-link
+```
+
+`qshell-u280-two-service-sim` also exposes the two-config-0-application Coyote
+simulation package graph for downstream package composition. Evaluating its
+package contract is device-free; realizing that XSim runtime is a separate
+Xilinx-backed operation and is not part of this regression.
 
 ## Service-aware packaged simulation
 

@@ -1017,14 +1017,18 @@
             board,
             version ? "0.1.0",
             applicationSourceDirs ? [ "src" ],
+            serviceSlots ? 1,
+            slot1ApplicationSourceDirs ? applicationSourceDirs,
             cmakeFlags ? [ ],
             provenance ? { },
           }:
           assert builtins.hasAttr board qshellBoards;
+          assert serviceSlots == 1 || serviceSlots == 2;
           assert applicationSourceDirs != [ ];
+          assert serviceSlots == 1 || slot1ApplicationSourceDirs != [ ];
           assert lib.all (
             path: path != "" && !lib.hasPrefix "/" path && !lib.hasInfix ".." path && !lib.hasInfix " " path
-          ) applicationSourceDirs;
+          ) (applicationSourceDirs ++ lib.optionals (serviceSlots == 2) slot1ApplicationSourceDirs);
           let
             combinedHwSource = pkgs.runCommand "${pname}-combined-hw-source" { } ''
               mkdir -p "$out/application"
@@ -1034,6 +1038,9 @@
             '';
             applicationSourceSpec = lib.concatStringsSep " " (
               map (path: "application/${path}") applicationSourceDirs
+            );
+            slot1ApplicationSourceSpec = lib.concatStringsSep " " (
+              map (path: "application/${path}") slot1ApplicationSourceDirs
             );
             boardPackages = coyoteNix.lib.mkCoyoteBoardPackages {
               inherit
@@ -1057,8 +1064,12 @@
                     "-DEN_PR:STRING=1"
                     "-DEN_SHELL_PBLOCK:STRING=${if board == "u280" then "1" else "0"}"
                     "-DSIM_EXTERNAL_DYNAMIC_SERVICE:STRING=1"
+                    "-DQSHELL_SERVICE_SLOTS:STRING=${toString serviceSlots}"
                     "-DQSHELL_APPLICATION_SOURCE_DIRS:STRING=${applicationSourceSpec}"
                   ]
+                  ++ lib.optional (
+                    serviceSlots == 2
+                  ) "-DQSHELL_APPLICATION_SOURCE_DIRS_SLOT_1:STRING=${slot1ApplicationSourceSpec}"
                   ++ cmakeFlags;
                 };
               };
@@ -1079,6 +1090,11 @@
               };
               residentService = "qshell";
               residentServiceControlAbi = "qshell-control";
+              topology = {
+                inherit serviceSlots;
+                gatewayRegion = 0;
+                simulationOnly = serviceSlots > 1;
+              };
             };
           in
           runtime.overrideAttrs (old: {
@@ -1094,6 +1110,8 @@
                   board
                   combinedHwSource
                   provenance
+                  serviceSlots
+                  slot1ApplicationSourceDirs
                   ;
                 applicationHwSource = hwSource;
                 residentService = "qshell";
@@ -1116,6 +1134,18 @@
             board = "v80";
             applicationSourceDirs = [ "src/app/service" ];
             provenance.application = "stable-loopback-config-0";
+          };
+          qshell-u280-two-service-sim = mkQshellSimulationPackage {
+            pname = "qshell-u280-two-service-sim";
+            hwSource = qshellLoopbackAppHwSource;
+            board = "u280";
+            applicationSourceDirs = [ "src/app/service" ];
+            serviceSlots = 2;
+            slot1ApplicationSourceDirs = [ "src/app/service" ];
+            provenance = {
+              application = "two-loopback-service-stubs";
+              physicalTopology = false;
+            };
           };
         };
 
@@ -1740,6 +1770,118 @@
               touch "$out"
             '';
 
+        twoServiceSimulationPackage =
+          let
+            topology = {
+              format = 1;
+              kind = "qshell-device-free-multi-service-simulation";
+              physicalTopology = false;
+              gatewayRegion = 0;
+              serviceSlots = 2;
+              routeSlots = 2;
+              hardCaps = {
+                recordsPerRoute = 2;
+                beatsPerRecord = 3;
+              };
+              scenarios = [
+                "independent-lifecycle"
+                "independent-progress"
+                "warm-activation"
+                "complete-future-record-reroute"
+                "backlog-drain"
+                "hard-cap-enforcement"
+              ];
+              revisions = {
+                qshell = qshellRevision;
+                coyote = coyoteRevision;
+              };
+            };
+          in
+          pkgs.stdenv.mkDerivation {
+            pname = "qshell-two-service-simulation";
+            version = "0.1.0";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./hw/src/abi/hdl/qshell_abi_generated.svh
+                ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                ./hw/src/app/service/hdl/qshell_loopback_service.sv
+                ./hw/src/control/hdl/qshell_route_config.sv
+                ./hw/src/control/hdl/qshell_frame_config.sv
+                ./hw/src/control/hdl/qshell_control_target.sv
+                ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                ./hw/src/shell/hdl/qshell_correction_router.sv
+                ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                ./hw/tests/qshell_slot_test_pkg.sv
+                ./hw/tests/qshell_two_service_stub.sv
+                ./hw/tests/qshell_two_service_integration_tb.sv
+              ];
+            };
+            nativeBuildInputs = [
+              pkgs.stdenv.cc
+              pkgs.verilator
+            ];
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              verilator --binary --timing --assert --top-module tb \
+                -Wno-fatal -Wno-MULTIDRIVEN \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                -I"$src/hw/src/abi/hdl" \
+                "$src/hw/tests/qshell_slot_test_pkg.sv" \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
+                "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
+                "$src/hw/tests/qshell_two_service_stub.sv" \
+                "$src/hw/tests/qshell_two_service_integration_tb.sv"
+              runHook postBuild
+            '';
+            doCheck = true;
+            checkPhase = ''
+              runHook preCheck
+              ./obj_dir/Vtb | tee simulation.raw.log
+              grep -Fx 'qshell_two_service_integration_tb: PASS' \
+                simulation.raw.log > simulation.log
+              test "$(wc -l < simulation.log)" -eq 1
+              runHook postCheck
+            '';
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out/bin" "$out/share/qshell-two-service-simulation"
+              install -m755 obj_dir/Vtb "$out/bin/qshell-two-service-simulation"
+              install -m644 simulation.log \
+                "$out/share/qshell-two-service-simulation/simulation.log"
+              cat > "$out/share/qshell-two-service-simulation/topology.json" <<'EOF'
+              ${builtins.toJSON topology}
+              EOF
+              runHook postInstall
+            '';
+            passthru.qshellSimulationTopology = topology;
+            meta = {
+              description = "Device-free QShell two-service integration simulation";
+              mainProgram = "qshell-two-service-simulation";
+              platforms = lib.platforms.linux;
+            };
+          };
+
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
             {
@@ -1898,17 +2040,22 @@
           assert qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation != null;
           assert qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.board == "u280";
           assert qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.board == "v80";
+          assert qshellSimulationPackages.qshell-u280-two-service-sim.qshellSimulation.serviceSlots == 2;
+          assert
+            qshellSimulationPackages.qshell-u280-two-service-sim.qshellSimulation.slot1ApplicationSourceDirs
+            == [ "src/app/service" ];
           assert
             qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.residentServiceControlAbi
             == "qshell-control";
           pkgs.runCommand "qshell-two-stage-package-api" { } ''
             test -f ${qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
             test -f ${qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
+            test -f ${qshellSimulationPackages.qshell-u280-two-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
             mkdir -p "$out"
             cat > "$out/contract" <<'EOF'
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
-            mkQshellSimulationPackage(resident service, downstream application)
+            mkQshellSimulationPackage(resident service, one/two downstream simulation applications)
             EOF
           '';
 
@@ -2182,6 +2329,7 @@
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
+            qshell-two-service-simulation = twoServiceSimulationPackage;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -2237,6 +2385,7 @@
               qshellLoopbackApps.v80.coyoteTwoStage.stages.placementRecommendation;
             inherit (qshellSimulationPackages)
               qshell-u280-service-sim
+              qshell-u280-two-service-sim
               qshell-v80-service-sim
               ;
             qshell-xdb-u280 = qshellXdbU280;
@@ -2355,6 +2504,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-two-service-simulation = twoServiceSimulationPackage;
             architecture-diagram = architectureDiagram;
           }
           // lib.optionalAttrs isX86_64 {

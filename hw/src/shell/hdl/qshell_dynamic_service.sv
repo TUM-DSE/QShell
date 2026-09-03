@@ -2,7 +2,12 @@
 
 import lynxTypes::*;
 
-module qshell_dynamic_service (
+module qshell_dynamic_service #(
+    parameter int ROUTE_SLOTS = 4,
+    parameter int QUEUE_DEPTH = 8,
+    parameter int MAX_RECORD_BEATS = 65,
+    parameter int SERVICE_INIT_CYCLES = 2
+) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
     AXI4S.m     m_axis_host_in  [N_REGIONS],
@@ -44,29 +49,29 @@ module qshell_dynamic_service (
     logic [31:0] dispatcher_service_slot;
     logic [31:0] dispatcher_service_generation;
     logic [31:0] dispatcher_route_slot;
-    logic [3:0][31:0] scheduler_route_occupancy;
-    logic [3:0][31:0] scheduler_route_high_water_occupancy;
-    logic [3:0][63:0] scheduler_route_enqueued_records;
-    logic [3:0][63:0] scheduler_route_dequeued_records;
-    logic [3:0][63:0] scheduler_route_backpressure_cycles;
+    logic [ROUTE_SLOTS-1:0][31:0] scheduler_route_occupancy;
+    logic [ROUTE_SLOTS-1:0][31:0] scheduler_route_high_water_occupancy;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_enqueued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_dequeued_records;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_backpressure_cycles;
     logic [N_REGIONS-1:0][63:0] scheduler_service_request_records;
     logic [N_REGIONS-1:0][63:0] scheduler_service_output_beats;
     logic [N_REGIONS-1:0][63:0] scheduler_service_backpressure_cycles;
     logic [N_REGIONS-1:0][63:0] scheduler_service_invalidated_records;
-    logic [3:0][31:0] telemetry_route_capability_id;
-    logic [3:0][63:0] telemetry_route_overflow_attempts;
-    logic [3:0][63:0] dispatcher_route_latency_samples;
-    logic [3:0][63:0] dispatcher_route_latency_minimum;
-    logic [3:0][63:0] dispatcher_route_latency_maximum;
-    logic [3:0][63:0] dispatcher_route_latency_total;
-    logic [3:0][63:0] scheduler_route_latency_samples;
-    logic [3:0][63:0] scheduler_route_latency_minimum;
-    logic [3:0][63:0] scheduler_route_latency_maximum;
-    logic [3:0][63:0] scheduler_route_latency_total;
-    logic [3:0][63:0] return_route_latency_samples;
-    logic [3:0][63:0] return_route_latency_minimum;
-    logic [3:0][63:0] return_route_latency_maximum;
-    logic [3:0][63:0] return_route_latency_total;
+    logic [ROUTE_SLOTS-1:0][31:0] telemetry_route_capability_id;
+    logic [ROUTE_SLOTS-1:0][63:0] telemetry_route_overflow_attempts;
+    logic [ROUTE_SLOTS-1:0][63:0] dispatcher_route_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] dispatcher_route_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] dispatcher_route_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] dispatcher_route_latency_total;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] scheduler_route_latency_total;
+    logic [ROUTE_SLOTS-1:0][63:0] return_route_latency_samples;
+    logic [ROUTE_SLOTS-1:0][63:0] return_route_latency_minimum;
+    logic [ROUTE_SLOTS-1:0][63:0] return_route_latency_maximum;
+    logic [ROUTE_SLOTS-1:0][63:0] return_route_latency_total;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_samples;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_minimum;
     logic [N_REGIONS-1:0][63:0] service_round_trip_latency_maximum;
@@ -76,14 +81,14 @@ module qshell_dynamic_service (
     logic [31:0] round_trip_event_route_version;
     logic [31:0] round_trip_event_service_generation;
     logic [63:0] round_trip_event_latency;
-    logic [3:0] route_health_event_valid;
-    logic [3:0][31:0] route_health_event_route_version;
-    logic [3:0][31:0] route_health_event_service_generation;
-    logic [3:0][63:0] route_health_event_observed_cycles;
-    logic [3:0][63:0] route_health_event_threshold_cycles;
-    logic [3:0][63:0] route_health_event_cycle;
-    logic [3:0] scheduler_route_enabled;
-    logic [3:0][31:0] scheduler_route_queue_limit;
+    logic [ROUTE_SLOTS-1:0] route_health_event_valid;
+    logic [ROUTE_SLOTS-1:0][31:0] route_health_event_route_version;
+    logic [ROUTE_SLOTS-1:0][31:0] route_health_event_service_generation;
+    logic [ROUTE_SLOTS-1:0][63:0] route_health_event_observed_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] route_health_event_threshold_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] route_health_event_cycle;
+    logic [ROUTE_SLOTS-1:0] scheduler_route_enabled;
+    logic [ROUTE_SLOTS-1:0][31:0] scheduler_route_queue_limit;
     logic [N_REGIONS-1:0][511:0] scheduler_m_data;
     logic [N_REGIONS-1:0][63:0] scheduler_m_keep;
     logic [N_REGIONS-1:0] scheduler_m_last;
@@ -190,7 +195,9 @@ module qshell_dynamic_service (
     end
 
     qshell_control_target #(
-        .SERVICE_SLOTS(N_REGIONS)
+        .SERVICE_SLOTS(N_REGIONS),
+        .ROUTE_SLOTS(ROUTE_SLOTS),
+        .SERVICE_INIT_CYCLES(SERVICE_INIT_CYCLES)
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(route_config),
@@ -269,7 +276,10 @@ module qshell_dynamic_service (
                                  !s_axis_host_out[0].tvalid);
 
     qshell_route_dispatcher #(
-        .SERVICE_SLOTS(N_REGIONS)
+        .ROUTE_SLOTS(ROUTE_SLOTS),
+        .MAX_RECORD_BEATS(MAX_RECORD_BEATS),
+        .SERVICE_SLOTS(N_REGIONS),
+        .QUEUE_DEPTH(QUEUE_DEPTH)
     ) inst_route_dispatcher (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -352,10 +362,10 @@ module qshell_dynamic_service (
     qshell_record_scheduler #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
-        .ROUTE_SLOTS(4),
+        .ROUTE_SLOTS(ROUTE_SLOTS),
         .SERVICE_SLOTS(N_REGIONS),
-        .QUEUE_DEPTH(8),
-        .MAX_RECORD_BEATS(65)
+        .QUEUE_DEPTH(QUEUE_DEPTH),
+        .MAX_RECORD_BEATS(MAX_RECORD_BEATS)
     ) inst_record_scheduler (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -435,7 +445,7 @@ module qshell_dynamic_service (
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
-        .ROUTE_SLOTS(4),
+        .ROUTE_SLOTS(ROUTE_SLOTS),
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
         .aclk(aclk),
@@ -597,6 +607,10 @@ module qshell_dynamic_service (
     initial begin
         if (N_REGIONS < 1)
             $fatal(1, "QShell requires at least one application region");
+        if (ROUTE_SLOTS < 1 || QUEUE_DEPTH < 1 || MAX_RECORD_BEATS < 1)
+            $fatal(1, "QShell topology bounds must be positive");
+        if (SERVICE_INIT_CYCLES < 1)
+            $fatal(1, "QShell service initialization bound must be positive");
         if (AXI_DATA_BITS != 512)
             $fatal(1, "QShell requires a 512-bit stream");
     end

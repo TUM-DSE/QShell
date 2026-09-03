@@ -113,9 +113,13 @@
         evaluationShardRunnerSource = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
+            ./contracts/evaluation-provider-manifest-2.schema.json
+            ./contracts/evaluation-run-manifest-2.schema.json
             ./contracts/evaluation-run-manifest.schema.json
             ./contracts/evaluation-run-plan.schema.json
+            ./contracts/evaluation-shard-manifest-2.schema.json
             ./contracts/evaluation-shard-manifest.schema.json
+            ./contracts/evaluation-shard-request-2.schema.json
             ./contracts/evaluation-shard-request.schema.json
             ./contracts/evaluation-shard-schedules.json
             ./contracts/evaluation-shard-schedules.schema.json
@@ -126,7 +130,7 @@
         };
         evaluationShardRunner = pkgs.stdenvNoCC.mkDerivation {
           pname = "qshell-evaluation-shard-runner";
-          version = "0.1.0";
+          version = "0.2.0";
           src = evaluationShardRunnerSource;
 
           nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -136,7 +140,10 @@
 
           checkPhase = ''
             runHook preCheck
-            python3 -m py_compile tools/evaluation/run_shards.py
+            python3 -m py_compile \
+              tools/evaluation/run_shards.py \
+              tests/evaluation_shard_runner_test.py \
+              tests/fixtures/evaluation/shard-provider.py
             runHook postCheck
           '';
 

@@ -29,9 +29,11 @@ nix build .#checks.x86_64-linux.evaluation-shard-plans
 nix build .#checks.x86_64-linux.evaluation-shard-runner-smoke
 ```
 
-The evaluation shard runner is CPU-only and never invokes FPGA tooling or
-manufactures hardware timing. See [the evaluation documentation](docs/evaluation-simulation.md)
-for the frozen replay/LER schedules and provider protocol.
+The format-2 evaluation shard runner is CPU-only, streams provider rows through
+hash-bound JSONL artifacts, supports atomic resume and bounded shard
+concurrency, and never invokes FPGA tooling or manufactures hardware timing.
+See [the evaluation documentation](docs/evaluation-simulation.md) for the
+frozen replay/LER seed plans and provider protocol.
 
 ## Fast timing iteration
 

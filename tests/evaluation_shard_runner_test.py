@@ -330,33 +330,69 @@ def runner_arguments(
     )
 
 
-def validate_workspace(source: pathlib.Path, workspace: pathlib.Path) -> None:
+def has_forbidden_inline_rows(value: Any) -> bool:
+    if isinstance(value, dict):
+        if set(value) & {"events", "predictions", "outcomes"}:
+            return True
+        return any(has_forbidden_inline_rows(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_forbidden_inline_rows(item) for item in value)
+    return False
+
+
+def validate_workspace(
+    source: pathlib.Path, workspace: pathlib.Path, *, require_complete: bool = True
+) -> None:
     validate_file(
         schema_validator(source, "evaluation-run-plan.schema.json"),
         workspace / "plan.json",
     )
-    validate_file(
-        schema_validator(source, "evaluation-run-manifest.schema.json"),
-        workspace / "run-manifest.json",
+    run_manifest = read_json(workspace / "run-manifest.json")
+    schema_validator(source, "evaluation-run-manifest-2.schema.json").validate(
+        run_manifest
     )
-    request_validator = schema_validator(source, "evaluation-shard-request.schema.json")
-    shard_validator = schema_validator(source, "evaluation-shard-manifest.schema.json")
+    require(run_manifest["format"] == 2, "format-2 run manifest")
+    require(
+        run_manifest["execution"]["inline_event_arrays"] is False,
+        "artifact-backed run contract",
+    )
+    require(not has_forbidden_inline_rows(run_manifest), "no inline rows in run")
+    request_validator = schema_validator(
+        source, "evaluation-shard-request-2.schema.json"
+    )
+    shard_validator = schema_validator(
+        source, "evaluation-shard-manifest-2.schema.json"
+    )
+    provider_validator = schema_validator(
+        source, "evaluation-provider-manifest-2.schema.json"
+    )
     for path in sorted((workspace / "requests").glob("*.json")):
-        validate_file(request_validator, path)
+        request = read_json(path)
+        request_validator.validate(request)
+        require(request["format"] == 2, "format-2 shard request")
+        require(
+            request["stream_contract"]["record_count"] == request["shard"]["shots"],
+            "request stream count",
+        )
+        require(not has_forbidden_inline_rows(request), "no inline rows in request")
     for path in sorted((workspace / "shards").glob("*/manifest.json")):
-        validate_file(shard_validator, path)
+        shard_validator.validate(read_json(path))
         value = read_json(path)
-        require(value["status"] == "complete", "completed smoke shard")
+        expected_status = "complete" if require_complete else "pending"
+        require(value["status"] == expected_status, "expected shard status")
+        require(value["format"] == 2, "format-2 shard checkpoint")
         require(
             value["hardware_timing"] == {"status": "not-produced", "manifest": None},
             "shard timing boundary",
         )
         require(
-            list(value["inputs"]) == ["decoder-results", "reference", "stim"]
-            or set(value["inputs"]) == {"stim", "reference", "decoder-results"},
+            set(value["inputs"]) == {"stim", "reference", "decoder-results"},
             "three input classes",
         )
-        for descriptor in value["inputs"].values():
+        for stage, descriptor in value["inputs"].items():
+            if not require_complete:
+                require(descriptor is None, "dry-run input remains pending")
+                continue
             require(descriptor is not None, "completed input descriptor")
             require(
                 descriptor["tree_sha256"]
@@ -368,6 +404,20 @@ def validate_workspace(source: pathlib.Path, workspace: pathlib.Path) -> None:
                     ).encode("utf-8")
                 ).hexdigest(),
                 "exact tree hash",
+            )
+            provider_path = path.parent / stage / "manifest.json"
+            provider = read_json(provider_path)
+            provider_validator.validate(provider)
+            require(provider["format"] == 2, "format-2 provider manifest")
+            require(not has_forbidden_inline_rows(provider), "no inline provider rows")
+            require(
+                provider["streams"][0]["record_count"] == value["shard"]["shots"],
+                "provider stream count",
+            )
+            require(
+                descriptor["provider_manifest"]["manifest_id"]
+                == provider["manifest_id"],
+                "provider checkpoint identity",
             )
 
 
@@ -453,9 +503,9 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
         validate_workspace(source, workspace)
 
         first_shard = workspace / "shards/replay-smoke-0000"
-        payload = first_shard / "stim/payload.bin"
-        original = payload.read_bytes()
-        payload.write_bytes(original + b"tampered")
+        records = first_shard / "stim/records.jsonl"
+        original_records = records.read_bytes()
+        records.write_bytes(original_records + b"{}\n")
         rejected = invoke(
             runner,
             schedule,
@@ -464,8 +514,25 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
             str(workspace),
             expected=1,
         )
-        require("hashes" in rejected.stderr, "tampered artifact diagnostic")
-        payload.write_bytes(original)
+        require("hashes or chunks" in rejected.stderr, "tampered stream diagnostic")
+        records.write_bytes(original_records)
+
+        request_path = workspace / "requests/replay-smoke-0000.json"
+        original_request = request_path.read_bytes()
+        request_path.write_bytes(original_request + b" \n")
+        rejected_request = invoke(
+            runner,
+            schedule,
+            "status",
+            "--workspace",
+            str(workspace),
+            expected=1,
+        )
+        require(
+            "request byte hash differs" in rejected_request.stderr,
+            "tampered request diagnostic",
+        )
+        request_path.write_bytes(original_request)
         invoke(
             runner,
             schedule,
@@ -495,6 +562,10 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
         require(partial["status"] == "stim-complete", "stage checkpoint status")
         require(partial["inputs"]["stim"] is not None, "Stim checkpoint retained")
         require(partial["inputs"]["reference"] is None, "failed stage not committed")
+        require(
+            (interrupted / "shards/replay-smoke-0000/.reference.partial").is_dir(),
+            "failed streamed output remains uncommitted",
+        )
         run(
             list(runner_arguments(runner, schedule, plan, interrupted, provider)),
             env=interrupted_env,
@@ -510,9 +581,130 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
         )
         validate_workspace(source, interrupted)
         require(
+            not (interrupted / "shards/replay-smoke-0000/.reference.partial").exists(),
+            "resume removes stale partial stream",
+        )
+        require(
             workspace_hashes(workspace) == workspace_hashes(interrupted),
             "resumed and uninterrupted manifests must have exact equal hashes",
         )
+
+        concurrency_workspace = root / "concurrency-run"
+        concurrency_state = root / "concurrency.json"
+        concurrency_env = os.environ.copy()
+        concurrency_env.update(
+            {
+                "QSHELL_PROVIDER_CONCURRENCY_STATE": str(concurrency_state),
+                "QSHELL_PROVIDER_DELAY_MS": "200",
+            }
+        )
+        concurrent_result = run(
+            list(
+                runner_arguments(
+                    runner,
+                    schedule,
+                    plan,
+                    concurrency_workspace,
+                    provider,
+                    "--jobs",
+                    "2",
+                )
+            ),
+            env=concurrency_env,
+        )
+        concurrent_summary = json.loads(concurrent_result.stdout)
+        concurrency = read_json(concurrency_state)
+        require(concurrency == {"active": 0, "maximum": 2}, "bounded concurrency")
+        require(
+            concurrent_summary["maximum_concurrency"] == 2,
+            "manifest-bound concurrency",
+        )
+        validate_workspace(source, concurrency_workspace)
+        changed_limit = run(
+            list(
+                runner_arguments(
+                    runner,
+                    schedule,
+                    plan,
+                    concurrency_workspace,
+                    provider,
+                    "--jobs",
+                    "1",
+                )
+            ),
+            expected=1,
+        )
+        require(
+            "maximum concurrency differs" in changed_limit.stderr,
+            "resume rejects changed concurrency",
+        )
+        invoke(
+            runner,
+            schedule,
+            "run",
+            "--plan",
+            str(plan),
+            "--workspace",
+            str(root / "invalid-concurrency"),
+            "--stim-provider",
+            str(provider),
+            "--reference-provider",
+            str(provider),
+            "--decoder-results-provider",
+            str(provider),
+            "--jobs",
+            "33",
+            expected=2,
+        )
+
+        dry_plan = root / "replay-d3-100k-plan.json"
+        generate_plan(runner, schedule, dry_plan, "replay", 3)
+        dry_workspace = root / "dry-100k"
+        dry_log = root / "dry-provider.log"
+        dry_env = os.environ.copy()
+        dry_env["QSHELL_PROVIDER_LOG"] = str(dry_log)
+        dry_result = run(
+            list(
+                runner_arguments(
+                    runner,
+                    schedule,
+                    dry_plan,
+                    dry_workspace,
+                    provider,
+                    "--jobs",
+                    "2",
+                    "--max-shards",
+                    "1",
+                    "--dry-run",
+                )
+            ),
+            env=dry_env,
+        )
+        dry_summary = json.loads(dry_result.stdout)
+        require(dry_summary["dry_run"], "100k path is explicitly dry")
+        require(dry_summary["selected_shards"] == 1, "one selected 100k shard")
+        require(dry_summary["complete_shards"] == 0, "dry run executes no shard")
+        require(not dry_log.exists(), "dry run invokes no provider")
+        dry_request = read_json(dry_workspace / "requests/replay-base-0000.json")
+        require(dry_request["shard"]["shots"] == 100_000, "100k request size")
+        require(
+            dry_request["stream_contract"]["record_count"] == 100_000,
+            "100k streamed record contract",
+        )
+        require(not has_forbidden_inline_rows(dry_request), "100k request is compact")
+        require(
+            (dry_workspace / "requests/replay-base-0000.json").stat().st_size < 8192,
+            "100k request has constant-size metadata",
+        )
+        require(
+            not any(
+                (dry_workspace / "shards" / shard["shard_id"] / stage).exists()
+                for shard in read_json(dry_plan)["sampling"]["shards"]
+                for stage in ("stim", "reference", "decoder-results")
+            ),
+            "100k dry run materializes no provider output",
+        )
+        validate_workspace(source, dry_workspace, require_complete=False)
 
         changed_provider = root / "changed-provider"
         shutil.copy2(provider, changed_provider)

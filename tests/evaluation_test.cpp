@@ -243,6 +243,48 @@ int main() {
   assert(saturated_result.rounds_rejected == 0);
   assert(saturated_result.maximum_backlog == 5);
 
+  auto explicit_trace = input;
+  explicit_trace.trace_id = "sha256:explicit-test";
+  explicit_trace.contexts[0].patch_id = "patch-0000";
+  explicit_trace.contexts[0].request.deadline_ns = 1000;
+  explicit_trace.contexts[0].explicit_events = {
+      {"event-0000", "shard-0000/shot-000000", 0, 0, 1000},
+      {"event-0001", "shard-0000/shot-000001", 1, 50, 1050},
+      {"event-0002", "shard-0000/shot-000002", 2, 100, 1100},
+  };
+  const auto explicit_result = simulator{}.run(explicit_trace);
+  assert(explicit_result.trace_id == explicit_trace.trace_id);
+  assert(explicit_result.events.size() == 3);
+  assert(explicit_result.events[0].event_id == "event-0000");
+  assert(explicit_result.events[0].sample_id == "shard-0000/shot-000000");
+  assert(explicit_result.events[0].patch_id == "patch-0000");
+  assert(explicit_result.events[0].context_id == 1);
+  assert(explicit_result.events[0].round_id == 0);
+  assert(explicit_result.events[0].arrival_ns == 0);
+  assert(explicit_result.events[0].deadline_ns == 1000);
+  assert(explicit_result.events[0].status == "completed");
+  assert(explicit_result.events[0].completion_ns == 152);
+  assert(explicit_result.events[0].latency_ns == 152);
+  assert(!explicit_result.events[0].deadline_missed);
+
+  auto exact_deadline = explicit_trace;
+  exact_deadline.policy = deployment_policy::static_full_device;
+  exact_deadline.fleet.artifacts[0].timing.decoder_latency_ns = 980;
+  exact_deadline.contexts[0].syndrome_arrivals_ns = {0};
+  exact_deadline.contexts[0].explicit_events.resize(1);
+  const auto exact_deadline_result = simulator{}.run(exact_deadline);
+  assert(exact_deadline_result.rounds_completed == 1);
+  assert(exact_deadline_result.completed_deadline_misses == 1);
+  assert(exact_deadline_result.events[0].completion_ns == 1000);
+  assert(exact_deadline_result.events[0].deadline_missed);
+
+  std::ostringstream explicit_encoded;
+  write_result_json(explicit_result, explicit_encoded);
+  assert(explicit_encoded.str().find("\"event_id\": \"event-0000\"") !=
+         std::string::npos);
+  assert(explicit_encoded.str().find(
+             "\"sample_id\": \"shard-0000/shot-000000\"") != std::string::npos);
+
   auto malformed = input;
   malformed.contexts[0].syndrome_arrivals_ns = {10, 5};
   bool rejected = false;

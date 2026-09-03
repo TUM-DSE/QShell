@@ -9,12 +9,13 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 ## Repository layout
 
 - `abi/` — source record and control ABI
-- `contracts/` — decoder contract schema and fixtures
+- `contracts/` — decoder, Stim trace, mapping, outcome, timing, and metric schemas
 - `include/`, `src/` — host library, admission logic, and control client
 - `hw/src/` — resident QShell RTL and loopback application
 - `hw/tests/`, `tests/` — RTL and host tests
 - `hw/timing/` — predictive focused-module synthesis wrappers and analysis flow
 - `docs/contracts/` — wire, control, and admission semantics
+- `tools/evaluation/` — deterministic Stim trace, reference decoding, metric, and plotting tools
 
 ## Development
 
@@ -25,6 +26,21 @@ nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
 ```
+
+The pinned Stim generator, PyMatching 2.3.1 reference decoder, small d3/d9
+memory traces, and versioned logical-failure joins are exposed as normal flake
+outputs:
+
+```sh
+nix run .#qshell-stim-trace -- --help
+nix run .#qshell-stim-evaluation -- --help
+nix build .#qshell-stim-reference-d3
+nix build .#qshell-stim-reference-d9
+```
+
+See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
+manifest and decoder-owner interfaces, packing order, complete-correction
+deadline boundary, and failure-accounting semantics.
 
 ## Fast timing iteration
 

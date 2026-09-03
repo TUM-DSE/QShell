@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-correction-timings-1.json",
+  "title": "QShell complete-correction timings",
+  "description": "Version 1 terminal timing observations measured from final syndrome availability through complete usable correction availability.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "timings_id",
+    "trace_id",
+    "producer",
+    "boundary",
+    "events"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-correction-timings-1.json"
+    },
+    "schema": {
+      "const": "qshell-complete-correction-timings"
+    },
+    "format": {
+      "const": 1
+    },
+    "timings_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "trace_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source",
+        "source_sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "completion",
+        "deadline_ns",
+        "late_rule"
+      ],
+      "properties": {
+        "start": {
+          "const": "final-syndrome-available"
+        },
+        "completion": {
+          "const": "complete-correction-usable"
+        },
+        "deadline_ns": {
+          "const": 1000
+        },
+        "late_rule": {
+          "const": "completion-at-or-after-deadline-is-late"
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/timing"
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "eventIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._/-]*$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "uint32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "optionalUint64": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/uint64"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "optionalReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "sample_id",
+        "patch_id",
+        "context_id",
+        "round_id",
+        "arrival_ns",
+        "deadline_ns",
+        "status",
+        "complete_correction_ns",
+        "complete_correction_latency_ns",
+        "reason"
+      ],
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/eventIdentifier"
+        },
+        "sample_id": {
+          "$ref": "#/$defs/eventIdentifier"
+        },
+        "patch_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "context_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "round_id": {
+          "$ref": "#/$defs/uint32"
+        },
+        "arrival_ns": {
+          "$ref": "#/$defs/uint64"
+        },
+        "deadline_ns": {
+          "$ref": "#/$defs/uint64"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "rejected",
+            "dropped"
+          ]
+        },
+        "complete_correction_ns": {
+          "$ref": "#/$defs/optionalUint64"
+        },
+        "complete_correction_latency_ns": {
+          "$ref": "#/$defs/optionalUint64"
+        },
+        "reason": {
+          "$ref": "#/$defs/optionalReason"
+        }
+      }
+    }
+  }
+}

@@ -5,12 +5,13 @@ QShell evaluation. It reuses the host admission planner and executable datapath
 reference model; it does not simulate RTL timing or replace FPGA measurements.
 Measured platform and decoder values enter through a versioned scenario file.
 
-The initial scenario format describes one homogeneous decoder service and a
-regular multi-context round trace. The engine models request admission, service
-placement or sharing, peer and shell transit, bounded record queues, decoder
-service time, trusted correction return, backlog, and deadline accounting.
-Results are stable JSON containing admission outcomes, latency samples, mean and
-p99 latency, deadline misses, and maximum backlog.
+Scenario format 1 supports both the original homogeneous, regular synthetic
+workload and an explicit event workload referenced by a trace manifest. The
+engine models request admission, service placement or sharing, peer and shell
+transit, bounded record queues, decoder service time, trusted correction return,
+backlog, and deadline accounting. Results are stable JSON containing admission
+outcomes, latency samples, mean and p99 latency, deadline misses, maximum
+backlog, and (for explicit traces) stable event/sample/patch associations.
 
 Run the checked fixture with the Nix-packaged executable:
 
@@ -18,6 +19,107 @@ Run the checked fixture with the Nix-packaged executable:
 nix build .#qshell-host
 result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
 ```
+
+## Stim memory traces
+
+`qshell-stim-trace` is a Nix-packaged generator and validator using Stim from
+the flake's locked Nixpkgs (currently Stim 1.15.0). The checked smoke corpus is
+available directly as `qshell-stim-evaluation-trace`:
+
+```sh
+nix build .#qshell-stim-evaluation-trace
+jq . result/manifest.json
+jq . result/evaluator-result.json
+```
+
+To generate another small corpus, use the versioned configuration and manifest
+schema:
+
+```sh
+nix run .#qshell-stim-trace -- generate \
+  --config tests/fixtures/evaluation/stim-memory-config.json \
+  --output trace
+nix run .#qshell-stim-trace -- validate \
+  --manifest trace/manifest.json \
+  --schema contracts/evaluation-trace-manifest.schema.json \
+  --expected-stim-version 1.15.0
+nix run .#qshell-evaluate -- trace/scenario.json trace/result.json
+```
+
+Manifest format 1 freezes this first public boundary:
+
+- the circuit is `surface_code:rotated_memory_z`, with d3 or d9 and
+  `rounds = distance`;
+- all four Stim circuit-level noise probabilities are exactly `0.001`;
+- one sampled Stim shot is one complete distance-round decoder window;
+- one memory patch maps one-to-one to a persistent QShell context and logical
+  qubit;
+- each event carries an absolute arrival and an absolute deadline exactly
+  1000 ns later, and completion at or after that deadline is late;
+- detector and observable samples are shot-major, bit-packed bytes with detector
+  or observable index 0 in the least-significant bit; unused high bits are zero.
+
+The manifest records the exact Stim version, canonical configuration hash,
+circuit and detector-error-model text, detector coordinates, dimensions,
+per-shard seeds, every artifact size/SHA-256, and every event slice SHA-256. The
+packaged smoke corpus also carries `SHA256SUMS` for its manifest, scenario,
+schema, evaluator result, and artifacts. The
+validator checks the JSON schema, regenerates the declared circuit and DEM,
+replays each pinned-seed sample, checks bit padding and all hashes, and requires
+that every shot is associated with exactly one event. The small checked fixture
+uses four shots from each of the first two replay seeds
+`0x515348454c4c0000` and `0x515348454c4c0001`; it is a regression corpus, not
+the publication-scale corpus.
+
+An explicit scenario uses only `{"trace_manifest": "manifest.json"}` in its
+`workload`. The path is relative to the scenario. The evaluator keeps detector
+and observable payloads opaque, but emits the `trace_id` plus raw event rows
+carrying `event_id`, `sample_id`, `patch_id`, context, QShell window/round ID,
+arrival, deadline, completion, latency, terminal status, and deadline result.
+Here `round_id` sequences complete decoder windows; it does not split a Stim
+shot into its physical measurement rounds.
+
+### Reference decoding and logical-failure joins
+
+`qshell-stim-evaluation` supplies the separate correctness boundary. Its
+PyMatching 2.3.1 package is built from a pinned source archive and the exact
+Stim revision embedded by that release. Reference manifests record both source
+identities, the regenerated matching detector-error model, packed observable
+predictions, dimensions, per-shard associations, and per-event slice hashes.
+The checked, self-contained smoke bundles are:
+
+```sh
+nix build .#qshell-stim-reference-d3
+nix build .#qshell-stim-reference-d9
+nix build .#checks.x86_64-linux.stim-reference-ler-d3
+nix build .#checks.x86_64-linux.stim-reference-ler-d9
+```
+
+Five strict format-1 schemas define the reference-prediction, decoder-mapping,
+decoder-outcome, complete-correction-timing, and logical-metric artifacts.
+Decoder owners provide mapping and outcome artifacts; QShell neither invents a
+Helios/MicroBlossom mapping nor interprets native correction payloads. A mapping
+binds exact circuit, detector-error-model, detector-coordinate, dimension, and
+packing hashes and carries opaque, checksummed detector-input and
+correction-output maps. Outcomes bind that mapping and express native
+corrections in Stim observable order.
+
+Every join requires an exact one-to-one match on the stable tuple
+`(event_id, sample_id, patch_id, context_id, round_id)` and is independent of
+producer row order. Timing starts when the final syndrome for the complete Stim
+window is available and ends only when the complete correction is usable. A
+completion with latency greater than or equal to 1000 ns is late; a first beat
+does not count as completion.
+
+The metric report keeps intrinsic decoder LER (decoded outcomes only) separate
+from reference PyMatching LER and from operational failures. Operational
+failure is the per-event set union of intrinsic logical error, lateness,
+rejection, and drop. It reports all intersections and the 16 exclusive flag
+combinations, so overlapping causes are never added as percentages. Every rate
+retains integer failures/trials and an exact two-sided 95% Clopper--Pearson
+interval. The d3/d9 check fixtures use a clearly labeled contract-test mapping
+to exercise joins and accounting only; they are not evidence for either
+hardware decoder.
 
 `qshell-evaluation-fixture-results` runs one compact regression workload through
 Static, Generic, QShell, and QShell+Timeshare, runs the fallback fixture

@@ -1,0 +1,481 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-logical-metrics-1.json",
+  "title": "QShell logical and operational failure metrics",
+  "description": "Version 1 exact-count report joining decoder outcomes with complete-correction timing observations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "evaluation_id",
+    "inputs",
+    "deadline",
+    "counts",
+    "metrics",
+    "failure_accounting",
+    "events"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-logical-metrics-1.json"
+    },
+    "schema": {
+      "const": "qshell-logical-failure-metrics"
+    },
+    "format": {
+      "const": 1
+    },
+    "evaluation_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace_id",
+        "reference_id",
+        "mapping_id",
+        "outcomes_id",
+        "timings_id",
+        "trace_manifest_sha256",
+        "reference_manifest_sha256",
+        "mapping_manifest_sha256",
+        "outcomes_manifest_sha256",
+        "timings_manifest_sha256"
+      ],
+      "properties": {
+        "trace_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "reference_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "mapping_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "outcomes_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "timings_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "trace_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "reference_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "mapping_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "outcomes_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "timings_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "deadline": {
+      "$ref": "#/$defs/deadlineBoundary"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offered",
+        "decoder_outcomes",
+        "intrinsic_evaluated"
+      ],
+      "properties": {
+        "offered": {
+          "$ref": "#/$defs/uint64"
+        },
+        "decoder_outcomes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decoded",
+            "rejected",
+            "dropped"
+          ],
+          "properties": {
+            "decoded": {
+              "$ref": "#/$defs/uint64"
+            },
+            "rejected": {
+              "$ref": "#/$defs/uint64"
+            },
+            "dropped": {
+              "$ref": "#/$defs/uint64"
+            }
+          }
+        },
+        "intrinsic_evaluated": {
+          "$ref": "#/$defs/uint64"
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reference_logical_error",
+        "intrinsic_logical_error",
+        "late",
+        "rejected",
+        "dropped",
+        "operational_failure"
+      ],
+      "properties": {
+        "reference_logical_error": {
+          "$ref": "#/$defs/binomialMetric"
+        },
+        "intrinsic_logical_error": {
+          "$ref": "#/$defs/binomialMetric"
+        },
+        "late": {
+          "$ref": "#/$defs/binomialMetric"
+        },
+        "rejected": {
+          "$ref": "#/$defs/binomialMetric"
+        },
+        "dropped": {
+          "$ref": "#/$defs/binomialMetric"
+        },
+        "operational_failure": {
+          "$ref": "#/$defs/binomialMetric"
+        }
+      }
+    },
+    "failure_accounting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "set_union",
+        "sum_of_individual_counts",
+        "union_count",
+        "intersections",
+        "exclusive_combinations"
+      ],
+      "properties": {
+        "set_union": {
+          "const": [
+            "logical_error",
+            "late",
+            "rejected",
+            "dropped"
+          ]
+        },
+        "sum_of_individual_counts": {
+          "$ref": "#/$defs/uint64"
+        },
+        "union_count": {
+          "$ref": "#/$defs/uint64"
+        },
+        "intersections": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/uint64"
+          }
+        },
+        "exclusive_combinations": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/failureCombination"
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/eventMetric"
+      }
+    }
+  },
+  "$defs": {
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "uint32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "eventIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._/-]*$"
+    },
+    "optionalUint64": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/uint64"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "optionalBoolean": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "optionalHex": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{2})+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "optionalProbability": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/probability"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deadlineBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "completion",
+        "deadline_ns",
+        "late_rule"
+      ],
+      "properties": {
+        "start": {
+          "const": "final-syndrome-available"
+        },
+        "completion": {
+          "const": "complete-correction-usable"
+        },
+        "deadline_ns": {
+          "const": 1000
+        },
+        "late_rule": {
+          "const": "completion-at-or-after-deadline-is-late"
+        }
+      }
+    },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "confidence",
+        "lower",
+        "upper"
+      ],
+      "properties": {
+        "method": {
+          "const": "clopper-pearson-exact"
+        },
+        "confidence": {
+          "const": 0.95
+        },
+        "lower": {
+          "$ref": "#/$defs/optionalProbability"
+        },
+        "upper": {
+          "$ref": "#/$defs/optionalProbability"
+        }
+      }
+    },
+    "binomialMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "failures",
+        "trials",
+        "rate",
+        "interval"
+      ],
+      "properties": {
+        "failures": {
+          "$ref": "#/$defs/uint64"
+        },
+        "trials": {
+          "$ref": "#/$defs/uint64"
+        },
+        "rate": {
+          "$ref": "#/$defs/optionalProbability"
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        }
+      }
+    },
+    "failureCombination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_error",
+        "late",
+        "rejected",
+        "dropped",
+        "count"
+      ],
+      "properties": {
+        "logical_error": {
+          "type": "boolean"
+        },
+        "late": {
+          "type": "boolean"
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "dropped": {
+          "type": "boolean"
+        },
+        "count": {
+          "$ref": "#/$defs/uint64"
+        }
+      }
+    },
+    "eventMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "sample_id",
+        "patch_id",
+        "context_id",
+        "round_id",
+        "arrival_ns",
+        "deadline_ns",
+        "complete_correction_ns",
+        "complete_correction_latency_ns",
+        "decoder_status",
+        "timing_status",
+        "actual_observables",
+        "reference_predicted_observables",
+        "decoder_predicted_observables",
+        "reference_logical_error",
+        "intrinsic_logical_error",
+        "logical_error",
+        "late",
+        "rejected",
+        "dropped",
+        "operational_failure"
+      ],
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/eventIdentifier"
+        },
+        "sample_id": {
+          "$ref": "#/$defs/eventIdentifier"
+        },
+        "patch_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "context_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "round_id": {
+          "$ref": "#/$defs/uint32"
+        },
+        "arrival_ns": {
+          "$ref": "#/$defs/uint64"
+        },
+        "deadline_ns": {
+          "$ref": "#/$defs/uint64"
+        },
+        "complete_correction_ns": {
+          "$ref": "#/$defs/optionalUint64"
+        },
+        "complete_correction_latency_ns": {
+          "$ref": "#/$defs/optionalUint64"
+        },
+        "decoder_status": {
+          "enum": [
+            "decoded",
+            "rejected",
+            "dropped"
+          ]
+        },
+        "timing_status": {
+          "enum": [
+            "completed",
+            "rejected",
+            "dropped"
+          ]
+        },
+        "actual_observables": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{2})+$"
+        },
+        "reference_predicted_observables": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{2})+$"
+        },
+        "decoder_predicted_observables": {
+          "$ref": "#/$defs/optionalHex"
+        },
+        "reference_logical_error": {
+          "type": "boolean"
+        },
+        "intrinsic_logical_error": {
+          "$ref": "#/$defs/optionalBoolean"
+        },
+        "logical_error": {
+          "type": "boolean"
+        },
+        "late": {
+          "type": "boolean"
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "dropped": {
+          "type": "boolean"
+        },
+        "operational_failure": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

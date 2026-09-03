@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-decoder-mapping-1.json",
+  "title": "QShell decoder mapping artifact",
+  "description": "Version 1 provenance envelope for decoder-owner detector and correction mappings. Mapping payloads remain decoder-owned and opaque to QShell.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "mapping_id",
+    "producer",
+    "trace_contract",
+    "interfaces",
+    "validation"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-decoder-mapping-1.json"
+    },
+    "schema": {
+      "const": "qshell-decoder-mapping-artifact"
+    },
+    "format": {
+      "const": 1
+    },
+    "mapping_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "producer": {
+      "$ref": "#/$defs/producer"
+    },
+    "trace_contract": {
+      "$ref": "#/$defs/traceContract"
+    },
+    "interfaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detector_input",
+        "correction_output"
+      ],
+      "properties": {
+        "detector_input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/mappingInterface"
+            },
+            {
+              "properties": {
+                "interface": {
+                  "const": "stim-detectors-to-native-request/v1"
+                }
+              }
+            }
+          ]
+        },
+        "correction_output": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/mappingInterface"
+            },
+            {
+              "properties": {
+                "interface": {
+                  "const": "native-correction-to-stim-observables/v1"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "detector_mapping_complete",
+        "observable_mapping_complete",
+        "elementary_faults_checked",
+        "sampled_shots_checked"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detector_mapping_complete": {
+          "const": true
+        },
+        "observable_mapping_complete": {
+          "const": true
+        },
+        "elementary_faults_checked": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sampled_shots_checked": {
+          "$ref": "#/$defs/uint64"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decoder_family",
+        "implementation",
+        "artifact_id",
+        "source_revision"
+      ],
+      "properties": {
+        "decoder_family": {
+          "$ref": "#/$defs/identifier"
+        },
+        "implementation": {
+          "$ref": "#/$defs/identifier"
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_revision": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "traceContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "circuit_family",
+        "basis",
+        "distance",
+        "rounds",
+        "circuit_sha256",
+        "detector_error_model_sha256",
+        "detector_coordinates_sha256",
+        "detectors",
+        "observables",
+        "detector_encoding",
+        "observable_encoding"
+      ],
+      "properties": {
+        "circuit_family": {
+          "const": "surface_code:rotated_memory_z"
+        },
+        "basis": {
+          "const": "z"
+        },
+        "distance": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "rounds": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "circuit_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "detector_error_model_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "detector_coordinates_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "detectors": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observables": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "detector_encoding": {
+          "const": "packed-little-endian-bits"
+        },
+        "observable_encoding": {
+          "const": "packed-little-endian-bits"
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*$"
+        },
+        "bytes": {
+          "$ref": "#/$defs/uint64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "mappingInterface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interface",
+        "artifact"
+      ],
+      "properties": {
+        "interface": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    }
+  }
+}

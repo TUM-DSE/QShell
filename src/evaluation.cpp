@@ -276,18 +276,80 @@ simulation_result simulator::run(const scenario &input) const {
 
   simulation_result result;
   result.scenario_name = input.name;
+  result.trace_id = input.trace_id;
   result.policy = input.policy;
   result.requests = input.contexts.size();
-  for (const auto &context : input.contexts) {
+  const bool explicit_trace = input.trace_id.has_value();
+  if (explicit_trace && (input.trace_id->empty() ||
+                         input.policy == deployment_policy::qshell_fallback)) {
+    throw simulation_error("explicit trace identity or policy is invalid");
+  }
+  std::set<std::string> explicit_event_ids;
+  std::set<std::string> explicit_sample_ids;
+  std::map<std::pair<std::size_t, std::uint32_t>, std::size_t>
+      explicit_result_indices;
+  for (std::size_t context_index = 0; context_index < input.contexts.size();
+       ++context_index) {
+    const auto &context = input.contexts[context_index];
+    if (context.syndrome_arrivals_ns.empty()) {
+      throw simulation_error("each context must contain at least one event");
+    }
     result.rounds_offered =
         checked_add(result.rounds_offered, context.syndrome_arrivals_ns.size(),
                     "offered round count");
     if (!std::is_sorted(context.syndrome_arrivals_ns.begin(),
                         context.syndrome_arrivals_ns.end()) ||
-        (!context.syndrome_arrivals_ns.empty() &&
-         context.syndrome_arrivals_ns.front() < context.request_time_ns)) {
+        context.syndrome_arrivals_ns.front() < context.request_time_ns) {
       throw simulation_error(
           "context arrivals must be ordered after its request");
+    }
+    if (explicit_trace != !context.explicit_events.empty()) {
+      throw simulation_error(
+          "explicit trace metadata must cover every scenario context");
+    }
+    if (explicit_trace) {
+      if (context.patch_id.empty() ||
+          context.explicit_events.size() !=
+              context.syndrome_arrivals_ns.size() ||
+          !context.fallback_trigger_rounds.empty() ||
+          context.fallback_on_predicted_miss ||
+          !context.primary_failure_rounds.empty()) {
+        throw simulation_error("explicit trace context metadata is invalid");
+      }
+      for (std::size_t event_index = 0;
+           event_index < context.explicit_events.size(); ++event_index) {
+        const auto &trace_event = context.explicit_events[event_index];
+        if (event_index > std::numeric_limits<std::uint32_t>::max() -
+                              context.request.initial_round_id) {
+          throw simulation_error("explicit trace round identifiers overflow");
+        }
+        const auto expected_round = context.request.initial_round_id +
+                                    static_cast<std::uint32_t>(event_index);
+        if (trace_event.event_id.empty() || trace_event.sample_id.empty() ||
+            !explicit_event_ids.insert(trace_event.event_id).second ||
+            !explicit_sample_ids.insert(trace_event.sample_id).second ||
+            trace_event.round_id != expected_round ||
+            trace_event.arrival_ns !=
+                context.syndrome_arrivals_ns[event_index] ||
+            trace_event.deadline_ns <= trace_event.arrival_ns ||
+            trace_event.deadline_ns - trace_event.arrival_ns !=
+                context.request.deadline_ns) {
+          throw simulation_error("explicit trace event metadata is invalid");
+        }
+        const auto result_index = result.events.size();
+        if (!explicit_result_indices
+                 .emplace(std::make_pair(context_index, expected_round),
+                          result_index)
+                 .second) {
+          throw simulation_error(
+              "explicit trace event association is duplicate");
+        }
+        result.events.push_back({trace_event.event_id, trace_event.sample_id,
+                                 context.patch_id, context.request.context_id,
+                                 trace_event.round_id, trace_event.arrival_ns,
+                                 trace_event.deadline_ns, "pending",
+                                 std::nullopt, std::nullopt, false, ""});
+      }
     }
     if (input.policy == deployment_policy::qshell_fallback &&
         (!context.request.fallback.required ||
@@ -337,6 +399,34 @@ simulation_result simulator::run(const scenario &input) const {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> arrivals;
   std::uint32_t next_capability = 1;
   std::uint32_t next_service = 1;
+
+  auto explicit_result_for =
+      [&](std::size_t context_index,
+          std::uint32_t round_id) -> trace_event_result * {
+    if (!explicit_trace) {
+      return nullptr;
+    }
+    const auto found = explicit_result_indices.find({context_index, round_id});
+    if (found == explicit_result_indices.end()) {
+      throw simulation_error("explicit trace result association is missing");
+    }
+    return &result.events.at(found->second);
+  };
+
+  auto reject_explicit_event = [&](std::size_t context_index,
+                                   std::uint32_t round_id,
+                                   const std::string &reason) {
+    auto *event_result = explicit_result_for(context_index, round_id);
+    if (event_result == nullptr) {
+      return;
+    }
+    if (event_result->status != "pending") {
+      throw simulation_error("explicit trace event completed more than once");
+    }
+    event_result->status = "rejected";
+    event_result->deadline_missed = true;
+    event_result->rejection_reason = reason;
+  };
 
   auto materialize = [&](const os::service_plan &plan) {
     auto existing = std::find_if(
@@ -635,6 +725,11 @@ simulation_result simulator::run(const scenario &input) const {
             result.rounds_rejected, rejected_rounds, "rejected round count");
         result.deadline_misses = checked_add(
             result.deadline_misses, rejected_rounds, "deadline miss count");
+        for (const auto &trace_event :
+             input.contexts[current.context_index].explicit_events) {
+          reject_explicit_event(current.context_index, trace_event.round_id,
+                                "request_rejected:" + rejection);
+        }
         result.request_rejections.push_back(std::move(rejection));
         break;
       }
@@ -803,6 +898,9 @@ simulation_result simulator::run(const scenario &input) const {
         if (*active == context->decoder_endpoint_id) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          reject_explicit_event(current.context_index,
+                                current.record.header.round_id,
+                                "primary_service_failed");
           finish_round(current.context_index);
           break;
         }
@@ -812,6 +910,9 @@ simulation_result simulator::run(const scenario &input) const {
         if (runtime.baseline_queue.size() >= runtime.queue_limit_records) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          reject_explicit_event(current.context_index,
+                                current.record.header.round_id,
+                                "baseline_queue_full");
           finish_round(current.context_index);
           break;
         }
@@ -825,6 +926,9 @@ simulation_result simulator::run(const scenario &input) const {
         if (!dispatch.accepted) {
           ++result.rounds_rejected;
           ++result.deadline_misses;
+          reject_explicit_event(current.context_index,
+                                current.record.header.round_id,
+                                "syndrome_rejected");
           finish_round(current.context_index);
           break;
         }
@@ -882,11 +986,15 @@ simulation_result simulator::run(const scenario &input) const {
       if (context == admitted.end()) {
         throw simulation_error("correction has no admitted context");
       }
+      const auto context_index =
+          static_cast<std::size_t>(std::distance(admitted.begin(), context));
       const bool accepted = (*context)->baseline ||
                             datapath.accept_correction(current.record).accepted;
       if (!accepted) {
         ++result.rounds_rejected;
         ++result.deadline_misses;
+        reject_explicit_event(context_index, current.record.header.round_id,
+                              "correction_rejected");
       } else {
         const auto key =
             std::make_pair(current.record.header.route_capability_id,
@@ -898,18 +1006,43 @@ simulation_result simulator::run(const scenario &input) const {
         const auto latency = current.time_ns - arrival->second;
         result.latencies_ns.push_back(latency);
         ++result.rounds_completed;
-        if (latency >= (*context)->deadline_ns) {
+        auto *event_result =
+            explicit_result_for(context_index, current.record.header.round_id);
+        const bool deadline_missed =
+            event_result != nullptr
+                ? current.time_ns >= event_result->deadline_ns
+                : latency >= (*context)->deadline_ns;
+        if (deadline_missed) {
           ++result.deadline_misses;
           ++result.completed_deadline_misses;
         }
+        if (event_result != nullptr) {
+          if (event_result->status != "pending") {
+            throw simulation_error(
+                "explicit trace event completed more than once");
+          }
+          event_result->status = "completed";
+          event_result->completion_ns = current.time_ns;
+          event_result->latency_ns = latency;
+          event_result->deadline_missed = deadline_missed;
+        }
       }
-      const auto context_index =
-          static_cast<std::size_t>(std::distance(admitted.begin(), context));
       finish_round(context_index);
       break;
     }
     }
     sample_backlog(current.time_ns);
+  }
+
+  if (std::any_of(result.events.begin(), result.events.end(),
+                  [](const auto &trace_event) {
+                    return trace_event.status == "pending";
+                  })) {
+    throw simulation_error("explicit trace contains an unterminated event");
+  }
+  if (result.rounds_completed + result.rounds_rejected !=
+      result.rounds_offered) {
+    throw simulation_error("offered event accounting is not conserved");
   }
 
   if (!result.latencies_ns.empty()) {

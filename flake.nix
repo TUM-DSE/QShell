@@ -110,6 +110,179 @@
           ];
         };
 
+        pymatchingVersion = "2.3.1";
+        pymatchingSourceSha256 = "dac1afab0a190a003a3689a18c3afc5c99a5beaa6a099d79e3d4c8b24c1fa7c5";
+        pymatchingStimRevision = "1320ad7eac7de34d2e9c70daa44fbc6d84174450";
+        pymatchingStimSource = pkgs.fetchFromGitHub {
+          owner = "quantumlib";
+          repo = "Stim";
+          rev = pymatchingStimRevision;
+          hash = "sha256-9scEDOdrd41kDjv80RVqagdVUz9bYylD2XcGE1bmN0E=";
+        };
+        pymatching = pkgs.python3Packages.buildPythonPackage rec {
+          pname = "pymatching";
+          version = pymatchingVersion;
+          pyproject = true;
+
+          src = pkgs.fetchurl {
+            url = "https://files.pythonhosted.org/packages/c5/92/60f1419500b49afb0925b0536538c352ef71b4bf182c28b0e3861141fc81/pymatching-2.3.1.tar.gz";
+            hash = "sha256-2sGvqwoZCgA6NomhjDr8XJmlvqpqCZ1549TIskwfp8U=";
+          };
+
+          build-system = with pkgs.python3Packages; [
+            setuptools
+            cmake
+            ninja
+          ];
+          dependencies = with pkgs.python3Packages; [
+            scipy
+            numpy
+            networkx
+            matplotlib
+          ];
+          dontUseCmakeConfigure = true;
+
+          postPatch = ''
+            sed -i \
+              -e '/include(FetchContent)/,/FetchContent_MakeAvailable(stim)/c add_subdirectory(${pymatchingStimSource} stim EXCLUDE_FROM_ALL)' \
+              -e '/enable_testing()/d' \
+              -e '/add_executable(pymatching_tests/,/target_link_libraries(pymatching_tests/d' \
+              -e '/include(GoogleTest)/,/gtest_discover_tests/d' \
+              CMakeLists.txt
+          '';
+
+          pythonImportsCheck = [ "pymatching" ];
+
+          passthru = {
+            sourceSha256 = pymatchingSourceSha256;
+            embeddedStimRevision = pymatchingStimRevision;
+          };
+
+          meta = {
+            description = "Minimum-weight perfect matching decoder for quantum error correction";
+            homepage = "https://github.com/oscarhiggott/PyMatching";
+            license = lib.licenses.asl20;
+            platforms = lib.platforms.unix;
+          };
+        };
+        stimPython = pkgs.python3.withPackages (ps: [
+          ps.jsonschema
+          ps.stim
+        ]);
+        stimEvaluationPython = pkgs.python3.withPackages (ps: [
+          ps.jsonschema
+          ps.numpy
+          ps.scipy
+          ps.stim
+          pymatching
+        ]);
+        stimVersion = pkgs.python3Packages.stim.version;
+        stimTraceSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./contracts/evaluation-trace-manifest.schema.json
+            ./tests/evaluation_stim_trace_test.py
+            ./tests/fixtures/evaluation/stim-memory-config.json
+            ./tools/evaluation/generate_stim_trace.py
+          ];
+        };
+        stimTraceTools = pkgs.stdenvNoCC.mkDerivation {
+          pname = "qshell-stim-trace-tools";
+          version = "0.1.0";
+          src = stimTraceSource;
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeCheckInputs = [ stimPython ];
+          dontBuild = true;
+          doCheck = true;
+
+          checkPhase = ''
+            runHook preCheck
+            python3 -m py_compile tools/evaluation/generate_stim_trace.py
+            runHook postCheck
+          '';
+
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/libexec/qshell" "$out/share/qshell"
+            install -m644 tools/evaluation/generate_stim_trace.py \
+              "$out/libexec/qshell/generate_stim_trace.py"
+            install -m644 contracts/evaluation-trace-manifest.schema.json \
+              "$out/share/qshell/evaluation-trace-manifest.schema.json"
+            makeWrapper ${stimPython}/bin/python3 "$out/bin/qshell-stim-trace" \
+              --add-flags "$out/libexec/qshell/generate_stim_trace.py"
+            runHook postInstall
+          '';
+
+          meta = {
+            description = "Pinned Stim trace generator and validator for QShell evaluation";
+            mainProgram = "qshell-stim-trace";
+            platforms = lib.platforms.unix;
+          };
+        };
+
+        stimContractSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./contracts/evaluation-correction-timings.schema.json
+            ./contracts/evaluation-decoder-mapping.schema.json
+            ./contracts/evaluation-decoder-outcomes.schema.json
+            ./contracts/evaluation-logical-metrics.schema.json
+            ./contracts/evaluation-reference-predictions.schema.json
+            ./contracts/evaluation-trace-manifest.schema.json
+            ./tests/evaluation_stim_contract_test.py
+            ./tools/evaluation/evaluate_stim_contract.py
+            ./tools/evaluation/generate_stim_trace.py
+          ];
+        };
+        stimContractTools = pkgs.stdenvNoCC.mkDerivation {
+          pname = "qshell-stim-evaluation-tools";
+          version = "0.1.0";
+          src = stimContractSource;
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeCheckInputs = [ stimEvaluationPython ];
+          dontBuild = true;
+          doCheck = true;
+
+          checkPhase = ''
+            runHook preCheck
+            export MPLCONFIGDIR="$TMPDIR/matplotlib"
+            mkdir -p "$MPLCONFIGDIR"
+            python3 -m py_compile \
+              tools/evaluation/evaluate_stim_contract.py \
+              tools/evaluation/generate_stim_trace.py \
+              tests/evaluation_stim_contract_test.py
+            python3 - <<'PY'
+            import pymatching
+
+            assert pymatching.__version__ == "${pymatchingVersion}"
+            PY
+            runHook postCheck
+          '';
+
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/libexec/qshell" "$out/share/qshell/schemas"
+            install -m644 tools/evaluation/evaluate_stim_contract.py \
+              "$out/libexec/qshell/evaluate_stim_contract.py"
+            install -m644 tools/evaluation/generate_stim_trace.py \
+              "$out/libexec/qshell/generate_stim_trace.py"
+            install -m644 contracts/evaluation-*.schema.json \
+              "$out/share/qshell/schemas/"
+            makeWrapper ${stimEvaluationPython}/bin/python3 \
+              "$out/bin/qshell-stim-evaluation" \
+              --add-flags "$out/libexec/qshell/evaluate_stim_contract.py"
+            runHook postInstall
+          '';
+
+          meta = {
+            description = "Reference decoding and logical-failure tools for QShell Stim traces";
+            mainProgram = "qshell-stim-evaluation";
+            platforms = lib.platforms.unix;
+          };
+        };
+
         qshellEvaluationSource = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -170,6 +343,243 @@
             description = "Portable QShell trace-driven evaluator";
             mainProgram = "qshell-evaluate";
             platforms = lib.platforms.unix;
+          };
+        };
+
+        stimD9Config =
+          pkgs.runCommand "qshell-stim-memory-d9-small-config.json" { nativeBuildInputs = [ pkgs.jq ]; }
+            ''
+              jq '
+                .experiment.distance = 9 |
+                .experiment.rounds = 9 |
+                .evaluation.name = "stim-rotated-memory-z-d9-small" |
+                .evaluation.service.service_name = "stim-opaque-d9" |
+                .evaluation.service.problem_size = 9
+              ' ${./tests/fixtures/evaluation/stim-memory-config.json} > "$out"
+            '';
+        mkStimEvaluationTrace =
+          {
+            distance,
+            config,
+          }:
+          pkgs.runCommand
+            (
+              if distance == 3 then
+                "qshell-stim-evaluation-trace-small"
+              else
+                "qshell-stim-evaluation-trace-d${toString distance}-small"
+            )
+            {
+              nativeBuildInputs = [
+                pkgs.jq
+                qshellEvaluation
+                stimTraceTools
+              ];
+            }
+            ''
+              set -euo pipefail
+              qshell-stim-trace generate \
+                --config ${config} \
+                --output "$out"
+              mkdir -p "$out/schema"
+              cp ${./contracts/evaluation-trace-manifest.schema.json} \
+                "$out/schema/evaluation-trace-manifest.schema.json"
+              qshell-stim-trace validate \
+                --manifest "$out/manifest.json" \
+                --schema "$out/schema/evaluation-trace-manifest.schema.json" \
+                --expected-stim-version ${lib.escapeShellArg stimVersion}
+              qshell-evaluate "$out/scenario.json" "$out/evaluator-result.json"
+
+              jq -e \
+                --arg stim_version ${lib.escapeShellArg stimVersion} \
+                --argjson distance ${toString distance} '
+                .schema == "qshell-stim-trace-manifest" and
+                .format == 1 and
+                .generator.stim_version == $stim_version and
+                .experiment.circuit_family == "surface_code:rotated_memory_z" and
+                .experiment.distance == $distance and
+                .experiment.rounds == .experiment.distance and
+                ([.experiment.noise[]] | all(. == 0.001)) and
+                .workload_contract.deadline_ns == 1000 and
+                .workload_contract.deadline_boundary ==
+                  "completion-at-or-after-deadline-is-late" and
+                .workload_contract.patch_context_mapping ==
+                  "one-memory-patch-per-context-and-logical-qubit" and
+                .sampling.total_shots == 8 and
+                (.events | length) == .sampling.total_shots and
+                ([.events[] | .deadline_ns - .arrival_ns] | all(. == 1000)) and
+                ([.artifacts[].sha256] | all(test("^[0-9a-f]{64}$")))
+              ' "$out/manifest.json" >/dev/null
+              jq -s -e '
+                .[0].trace_id == .[1].trace_id and
+                (.[0].patches | length) == .[1].requests.total and
+                .[1].rounds.offered == .[0].sampling.total_shots and
+                .[1].rounds.offered ==
+                  (.[1].rounds.completed + .[1].rounds.rejected) and
+                .[1].rounds.deadline_misses == 0 and
+                ([.[0].events[] |
+                  [.event_id, .sample_id, .patch_id, .context_id, .round_id,
+                   .arrival_ns, .deadline_ns]]) ==
+                ([.[1].events[] |
+                  [.event_id, .sample_id, .patch_id, .context_id, .round_id,
+                   .arrival_ns, .deadline_ns]]) and
+                ([.[1].events[].status] | all(. == "completed"))
+              ' "$out/manifest.json" "$out/evaluator-result.json" >/dev/null
+              (
+                cd "$out"
+                sha256sum manifest.json scenario.json evaluator-result.json \
+                  schema/evaluation-trace-manifest.schema.json artifacts/* \
+                  > SHA256SUMS
+                sha256sum --check SHA256SUMS >/dev/null
+              )
+            '';
+        stimEvaluationTraces = {
+          d3 = mkStimEvaluationTrace {
+            distance = 3;
+            config = ./tests/fixtures/evaluation/stim-memory-config.json;
+          };
+          d9 = mkStimEvaluationTrace {
+            distance = 9;
+            config = stimD9Config;
+          };
+        };
+        stimEvaluationTrace = stimEvaluationTraces.d3;
+
+        stimEvaluationTraceCheck =
+          pkgs.runCommand "qshell-stim-evaluation-trace-check"
+            {
+              nativeBuildInputs = [
+                pkgs.jq
+                stimPython
+                stimTraceTools
+              ];
+              src = stimTraceSource;
+            }
+            ''
+              set -euo pipefail
+              python3 "$src/tests/evaluation_stim_trace_test.py"
+              qshell-stim-trace validate \
+                --manifest ${stimEvaluationTrace}/manifest.json \
+                --schema ${stimEvaluationTrace}/schema/evaluation-trace-manifest.schema.json \
+                --expected-stim-version ${lib.escapeShellArg stimVersion}
+              jq -e '
+                .trace_id != null and
+                (.events | length) == .rounds.offered and
+                ([.events[] | select(.status == "pending")] | length) == 0
+              ' ${stimEvaluationTrace}/evaluator-result.json >/dev/null
+              touch "$out"
+            '';
+
+        mkStimReferenceBundle =
+          {
+            distance,
+            trace,
+          }:
+          pkgs.runCommand "qshell-stim-reference-evaluation-d${toString distance}-small"
+            {
+              nativeBuildInputs = [
+                pkgs.jq
+                stimContractTools
+              ];
+            }
+            ''
+              set -euo pipefail
+              export MPLCONFIGDIR="$TMPDIR/matplotlib"
+              mkdir -p "$MPLCONFIGDIR"
+              mkdir -p "$out/trace" "$out/reference" "$out/schema"
+              cp -R ${trace}/. "$out/trace/"
+              install -m644 \
+                ${./contracts/evaluation-correction-timings.schema.json} \
+                "$out/schema/evaluation-correction-timings.schema.json"
+              install -m644 \
+                ${./contracts/evaluation-decoder-mapping.schema.json} \
+                "$out/schema/evaluation-decoder-mapping.schema.json"
+              install -m644 \
+                ${./contracts/evaluation-decoder-outcomes.schema.json} \
+                "$out/schema/evaluation-decoder-outcomes.schema.json"
+              install -m644 \
+                ${./contracts/evaluation-logical-metrics.schema.json} \
+                "$out/schema/evaluation-logical-metrics.schema.json"
+              install -m644 \
+                ${./contracts/evaluation-reference-predictions.schema.json} \
+                "$out/schema/evaluation-reference-predictions.schema.json"
+              install -m644 \
+                ${./contracts/evaluation-trace-manifest.schema.json} \
+                "$out/schema/evaluation-trace-manifest.schema.json"
+              qshell-stim-evaluation reference \
+                --trace-manifest "$out/trace/manifest.json" \
+                --trace-schema "$out/schema/evaluation-trace-manifest.schema.json" \
+                --reference-schema "$out/schema/evaluation-reference-predictions.schema.json" \
+                --output "$out/reference"
+              qshell-stim-evaluation validate-reference \
+                --trace-manifest "$out/trace/manifest.json" \
+                --trace-schema "$out/schema/evaluation-trace-manifest.schema.json" \
+                --reference-manifest "$out/reference/manifest.json" \
+                --reference-schema "$out/schema/evaluation-reference-predictions.schema.json"
+              jq -e \
+                --argjson distance ${toString distance} \
+                --arg pymatching_version ${lib.escapeShellArg pymatchingVersion} \
+                --arg source_sha256 ${lib.escapeShellArg pymatchingSourceSha256} \
+                --arg stim_revision ${lib.escapeShellArg pymatchingStimRevision} '
+                .format == 1 and
+                .decoder.name == "pymatching" and
+                .decoder.version == $pymatching_version and
+                .decoder.source_sha256 == $source_sha256 and
+                .decoder.embedded_stim_revision == $stim_revision and
+                .dimensions.detectors > 0 and
+                .dimensions.observables > 0 and
+                (.predictions | length) == .sampling.total_shots
+              ' "$out/reference/manifest.json" >/dev/null
+              jq -e --argjson distance ${toString distance} \
+                '.experiment.distance == $distance' \
+                "$out/trace/manifest.json" >/dev/null
+              (
+                cd "$out"
+                find reference schema trace -type f -print0 \
+                  | sort -z \
+                  | xargs -0 sha256sum > SHA256SUMS
+                sha256sum --check SHA256SUMS >/dev/null
+              )
+            '';
+        stimReferenceBundles = {
+          d3 = mkStimReferenceBundle {
+            distance = 3;
+            trace = stimEvaluationTraces.d3;
+          };
+          d9 = mkStimReferenceBundle {
+            distance = 9;
+            trace = stimEvaluationTraces.d9;
+          };
+        };
+
+        mkStimReferenceContractCheck =
+          {
+            distance,
+            bundle,
+          }:
+          pkgs.runCommand "qshell-stim-reference-ler-d${toString distance}-check"
+            {
+              nativeBuildInputs = [ stimEvaluationPython ];
+              src = stimContractSource;
+            }
+            ''
+              set -euo pipefail
+              export MPLCONFIGDIR="$TMPDIR/matplotlib"
+              mkdir -p "$MPLCONFIGDIR"
+              export PYTHONPATH="$src/tools/evaluation"
+              python3 "$src/tests/evaluation_stim_contract_test.py" \
+                --distance ${toString distance} \
+                --bundle ${bundle}
+              touch "$out"
+            '';
+        stimReferenceContractChecks = {
+          d3 = mkStimReferenceContractCheck {
+            distance = 3;
+            bundle = stimReferenceBundles.d3;
+          };
+          d9 = mkStimReferenceContractCheck {
+            distance = 9;
+            bundle = stimReferenceBundles.d9;
           };
         };
 
@@ -1185,6 +1595,8 @@
             withXilinx = true;
             packages = [
               qshellHost
+              stimPython
+              stimTraceTools
               xdbWrapper
               tools.checkXilinxEnv
               tools.program-cli
@@ -2149,6 +2561,14 @@
           packages = diagramOutputs.packages // {
             default = qshellEvaluation;
             qshell-evaluator = qshellEvaluation;
+            pymatching = pymatching;
+            qshell-stim-trace-tools = stimTraceTools;
+            qshell-stim-evaluation-tools = stimContractTools;
+            qshell-stim-evaluation-trace = stimEvaluationTrace;
+            qshell-stim-evaluation-trace-d3 = stimEvaluationTraces.d3;
+            qshell-stim-evaluation-trace-d9 = stimEvaluationTraces.d9;
+            qshell-stim-reference-d3 = stimReferenceBundles.d3;
+            qshell-stim-reference-d9 = stimReferenceBundles.d9;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
@@ -2160,14 +2580,40 @@
               program = "${qshellEvaluation}/bin/qshell-evaluate";
               meta.description = "Run the QShell trace-driven evaluator";
             };
+
+            qshell-stim-trace = {
+              type = "app";
+              program = "${stimTraceTools}/bin/qshell-stim-trace";
+              meta.description = "Generate or validate a QShell Stim trace corpus";
+            };
+
+            qshell-stim-evaluation = {
+              type = "app";
+              program = "${stimContractTools}/bin/qshell-stim-evaluation";
+              meta.description = "Decode references and assess QShell Stim outcomes";
+            };
           };
 
           checks = diagramOutputs.checks // {
             portable-evaluator = qshellEvaluation;
+            stim-evaluation-trace = stimEvaluationTraceCheck;
+            stim-reference-ler-d3 = stimReferenceContractChecks.d3;
+            stim-reference-ler-d9 = stimReferenceContractChecks.d9;
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
             formatting = treefmtEval.config.build.check inputs.self;
+          };
+
+          devShells.default = pkgs.mkShell {
+            packages = [
+              qshellEvaluation
+              stimPython
+              stimEvaluationPython
+              stimTraceTools
+              stimContractTools
+              treefmtEval.config.build.wrapper
+            ];
           };
 
           formatter = treefmtEval.config.build.wrapper;
@@ -2179,6 +2625,14 @@
             default = qshellHost;
             qshell-host = qshellHost;
             qshell-evaluator = qshellEvaluation;
+            pymatching = pymatching;
+            qshell-stim-trace-tools = stimTraceTools;
+            qshell-stim-evaluation-tools = stimContractTools;
+            qshell-stim-evaluation-trace = stimEvaluationTrace;
+            qshell-stim-evaluation-trace-d3 = stimEvaluationTraces.d3;
+            qshell-stim-evaluation-trace-d9 = stimEvaluationTraces.d9;
+            qshell-stim-reference-d3 = stimReferenceBundles.d3;
+            qshell-stim-reference-d9 = stimReferenceBundles.d9;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
@@ -2263,6 +2717,18 @@
               meta.description = "Run the QShell trace-driven evaluator";
             };
 
+            qshell-stim-trace = {
+              type = "app";
+              program = "${stimTraceTools}/bin/qshell-stim-trace";
+              meta.description = "Generate or validate a QShell Stim trace corpus";
+            };
+
+            qshell-stim-evaluation = {
+              type = "app";
+              program = "${stimContractTools}/bin/qshell-stim-evaluation";
+              meta.description = "Decode references and assess QShell Stim outcomes";
+            };
+
             update-generated-abi = {
               type = "app";
               program = "${updateGeneratedAbi}/bin/update-generated-abi";
@@ -2309,7 +2775,10 @@
                 pkgs.pkg-config
                 pkgs.stdenv.cc
                 pkgs.clang-tools
-                pkgs.python3
+                stimPython
+                stimEvaluationPython
+                stimTraceTools
+                stimContractTools
                 pkgs.verilator
                 pkgs.gdb
                 tools.checkXilinxEnv
@@ -2333,6 +2802,9 @@
           checks = {
             cpp-tests = qshellHost;
             portable-evaluator = qshellEvaluation;
+            stim-evaluation-trace = stimEvaluationTraceCheck;
+            stim-reference-ler-d3 = stimReferenceContractChecks.d3;
+            stim-reference-ler-d9 = stimReferenceContractChecks.d9;
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;

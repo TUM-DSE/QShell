@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-logical-metrics-1.json",
   "title": "QShell logical and operational failure metrics",
-  "description": "Version 1 exact-count report joining decoder outcomes with complete-correction timing observations.",
+  "description": "Version 1 exact-count report with authoritative two-sided 95% Wilson score intervals, joining decoder outcomes with complete-correction timing observations.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -297,27 +297,49 @@
         }
       }
     },
-    "interval": {
+    "canonicalDecimalProbability": {
+      "type": "string",
+      "pattern": "^(?:0|1|0\\.[0-9]*[1-9])$"
+    },
+    "optionalCanonicalDecimalProbability": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/canonicalDecimalProbability"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wilsonScoreInterval": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "method",
         "confidence",
+        "z",
+        "decimal_precision",
         "lower",
         "upper"
       ],
       "properties": {
         "method": {
-          "const": "clopper-pearson-exact"
+          "const": "wilson-score"
         },
         "confidence": {
-          "const": 0.95
+          "const": "0.95"
+        },
+        "z": {
+          "const": "1.959963984540054"
+        },
+        "decimal_precision": {
+          "const": 80
         },
         "lower": {
-          "$ref": "#/$defs/optionalProbability"
+          "$ref": "#/$defs/optionalCanonicalDecimalProbability"
         },
         "upper": {
-          "$ref": "#/$defs/optionalProbability"
+          "$ref": "#/$defs/optionalCanonicalDecimalProbability"
         }
       }
     },
@@ -341,7 +363,7 @@
           "$ref": "#/$defs/optionalProbability"
         },
         "interval": {
-          "$ref": "#/$defs/interval"
+          "$ref": "#/$defs/wilsonScoreInterval"
         }
       }
     },

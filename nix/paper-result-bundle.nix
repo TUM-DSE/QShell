@@ -19,10 +19,10 @@ let
   fixture =
     pkgs.runCommand "qshell-paper-result-bundle-fixture"
       {
-        nativeBuildInputs = [ pkgs.python3 ];
+        nativeBuildInputs = [ python ];
       }
       ''
-        ${pkgs.python3}/bin/python3 \
+        ${python}/bin/python3 \
           ${sourceRoot}/tests/paper_result_bundle_test.py \
           --program ${program}/bin/qshell-paper-result-bundle \
           --fixture ${sourceRoot}/tests/fixtures/paper-result-bundle \

@@ -8,7 +8,6 @@ import contextlib
 import copy
 import io
 import json
-import math
 import pathlib
 import shutil
 import sys
@@ -250,39 +249,70 @@ def assert_schema_is_closed(
 
 
 def assert_intervals(metrics: dict[str, Any]) -> None:
+    interval_fields = {
+        "method",
+        "confidence",
+        "z",
+        "decimal_precision",
+        "lower",
+        "upper",
+    }
     for name, metric in metrics["metrics"].items():
         interval = metric["interval"]
-        require(interval["method"] == "clopper-pearson-exact", f"{name} method")
-        require(interval["confidence"] == 0.95, f"{name} confidence")
+        require(set(interval) == interval_fields, f"{name} interval fields")
+        require(
+            interval
+            == contract.wilson_score_interval(metric["failures"], metric["trials"]),
+            f"{name} authoritative interval",
+        )
+        require(interval["method"] == "wilson-score", f"{name} method")
+        require(interval["confidence"] == "0.95", f"{name} confidence")
+        require(interval["z"] == "1.959963984540054", f"{name} z")
+        require(interval["decimal_precision"] == 80, f"{name} decimal precision")
         if metric["trials"] == 0:
             require(metric["rate"] is None, f"{name} empty rate")
             require(interval["lower"] is None, f"{name} empty lower interval")
             require(interval["upper"] is None, f"{name} empty upper interval")
         else:
             require(
-                math.isclose(metric["rate"], metric["failures"] / metric["trials"]),
+                metric["rate"] == metric["failures"] / metric["trials"],
                 f"{name} rate",
             )
             require(
-                interval["lower"] <= metric["rate"] <= interval["upper"],
+                float(interval["lower"]) <= metric["rate"] <= float(interval["upper"]),
                 f"{name} interval coverage",
             )
 
-    alpha_tail = 0.025
-    zero = contract.clopper_pearson(0, 8)
-    all_failed = contract.clopper_pearson(8, 8)
-    require(zero["lower"] == 0.0, "zero-failure exact lower endpoint")
-    require(
-        math.isclose(zero["upper"], 1 - alpha_tail ** (1 / 8), rel_tol=1e-13),
-        "zero-failure exact upper endpoint",
-    )
-    require(all_failed["upper"] == 1.0, "all-failure exact upper endpoint")
-    require(
-        math.isclose(all_failed["lower"], alpha_tail ** (1 / 8), rel_tol=1e-13),
-        "all-failure exact lower endpoint",
-    )
-    empty = contract.clopper_pearson(0, 0)
+    expected_endpoints = {
+        (1, 2): (
+            "0.09453120573423072979332660090049532876811514151649068727915753710879728153327306",
+            "0.90546879426576927020667339909950467123188485848350931272084246289120271846672694",
+        ),
+        (1, 4): (
+            "0.04558726080970056642121090355018197371995913737469492717608346582434258305249401",
+            "0.69935815741759808443505739137605354951009979595993213754901420635683233743665791",
+        ),
+        (3, 4): (
+            "0.30064184258240191556494260862394645048990020404006786245098579364316766256334209",
+            "0.95441273919029943357878909644981802628004086262530507282391653417565741694750599",
+        ),
+    }
+    for counts, endpoints in expected_endpoints.items():
+        interval = contract.wilson_score_interval(*counts)
+        require(
+            (interval["lower"], interval["upper"]) == endpoints,
+            f"known Wilson endpoints for {counts}",
+        )
+
+    zero = contract.wilson_score_interval(0, 8)
+    all_failed = contract.wilson_score_interval(8, 8)
+    require(zero["lower"] == "0", "zero-failure Wilson lower endpoint")
+    require(all_failed["upper"] == "1", "all-failure Wilson upper endpoint")
+    empty = contract.wilson_score_interval(0, 0)
     require(empty["lower"] is None and empty["upper"] is None, "empty interval")
+    expect_value_error(
+        lambda: contract.wilson_score_interval(2, 1), "invalid Wilson counts"
+    )
 
 
 def exercise_contract(distance: int, bundle: pathlib.Path) -> None:
@@ -425,6 +455,16 @@ def exercise_contract(distance: int, bundle: pathlib.Path) -> None:
             "joined metrics must retain trace order",
         )
         assert_intervals(metrics)
+        non_wilson_metrics = copy.deepcopy(metrics)
+        non_wilson_metrics["metrics"]["late"]["interval"]["method"] = (
+            "legacy-publication-interval"
+        )
+        expect_value_error(
+            lambda: contract.validate_schema(
+                non_wilson_metrics, schemas["metrics"], "non-Wilson logical metrics"
+            ),
+            "non-Wilson publication interval",
+        )
 
         expected_reference_failures = sum(
             contract.reference_observable_bytes(

@@ -25,6 +25,27 @@ EXPECTED_PLAN_HASHES = {
     ("ler", 3): "4a46f469783d1ec6312bdc3c443dd152034e17974729c81d1fc05821390d1594",
     ("ler", 9): "0228c26ff0847428dd1a0aaccc643390ee11222ef3281e4eb470a76470772182",
 }
+EXPECTED_LER_CAMPAIGN = {
+    "purpose": "independent-logical-error-rate",
+    "base": {
+        "shards": 10,
+        "shots_per_shard": 2_500_000,
+        "seed_first": "0x515348454c4c1000",
+        "seed_last": "0x515348454c4c1009",
+    },
+    "extension": {
+        "maximum_shards": 256,
+        "shots_per_shard": 2_500_000,
+        "seed_first": "0x515348454c4c1100",
+        "seed_last": "0x515348454c4c11ff",
+    },
+    "smoke": {
+        "shards": 2,
+        "shots_per_shard": 4,
+        "seed_first": "0x515348454c4cf100",
+        "seed_last": "0x515348454c4cf101",
+    },
+}
 EXPECTED_PLAN_IDS = {
     (
         "replay",
@@ -158,6 +179,13 @@ def check_plans(
     schema_validator(source, "evaluation-shard-schedules.schema.json").validate(
         schedule
     )
+    ler_campaign = schedule["campaigns"]["ler"]
+    require(ler_campaign == EXPECTED_LER_CAMPAIGN, "frozen LER campaign")
+    require(
+        ler_campaign["base"]["shards"] * ler_campaign["base"]["shots_per_shard"]
+        == 25_000_000,
+        "LER base must contain exactly 25,000,000 shots",
+    )
     seed_intervals = intervals(schedule)
     for previous, current in zip(seed_intervals, seed_intervals[1:], strict=False):
         require(
@@ -263,6 +291,11 @@ def check_plans(
             ),
             "base and extension seeds are disjoint",
         )
+        if campaign == "ler":
+            require(
+                extension["sampling"]["total_shots"] == 32_500_000,
+                "LER extension augments the exact base by reserved full shards",
+            )
 
         smoke_path = output / f"{campaign}-smoke.json"
         generate_plan(runner, schedule_path, smoke_path, campaign, 3, "--smoke")

@@ -15,10 +15,11 @@ import shutil
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Any
 
 import jsonschema
+
+from publication_statistics import exact_rate, wilson_score_interval
 
 FORMAT = 1
 EVENT_IDENTITY_FIELDS = (
@@ -30,11 +31,11 @@ EVENT_IDENTITY_FIELDS = (
 )
 FAILURE_CAUSES = ("logical_error", "late", "rejected", "dropped")
 PACKED_ENCODING = "packed-little-endian-bits"
-WILSON_CONFIDENCE = "0.95"
-WILSON_Z = Decimal("1.959963984540054")
-DECIMAL_CONTEXT = Context(prec=80, rounding=ROUND_HALF_EVEN)
 HEX_RE = re.compile(r"^(?:[0-9a-f]{2})+$")
 SUM_LINE_RE = re.compile(r"^([0-9a-f]{64})  ([A-Za-z0-9._/-]+)$")
+PUBLICATION_STATISTICS_SOURCE = pathlib.Path(__file__).with_name(
+    "publication_statistics.py"
+)
 
 
 @dataclass(frozen=True)
@@ -343,63 +344,32 @@ def validate_versioned_provenance(path: pathlib.Path, subject: str) -> dict[str,
     return value
 
 
-def decimal_text(value: Decimal) -> str:
-    text = format(value, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text in {"", "-0"} else text
-
-
-def exact_rate(failures: int, trials: int) -> dict[str, Any]:
-    if failures < 0 or trials < 0 or failures > trials:
-        raise ValueError("binomial counts are invalid")
-    if trials == 0:
-        return {"numerator": failures, "denominator": trials, "decimal": None}
-    with localcontext(DECIMAL_CONTEXT):
-        decimal = Decimal(failures) / Decimal(trials)
-    return {
-        "numerator": failures,
-        "denominator": trials,
-        "decimal": decimal_text(decimal),
-    }
-
-
-def wilson_95(failures: int, trials: int) -> dict[str, Any]:
-    """Return a deterministic high-precision two-sided Wilson score interval."""
-    if failures < 0 or trials < 0 or failures > trials:
-        raise ValueError("binomial counts are invalid")
-    result: dict[str, Any] = {
-        "method": "wilson-score",
-        "confidence": WILSON_CONFIDENCE,
-        "z": decimal_text(WILSON_Z),
-        "decimal_precision": DECIMAL_CONTEXT.prec,
-        "lower": None,
-        "upper": None,
-    }
-    if trials == 0:
-        return result
-    with localcontext(DECIMAL_CONTEXT):
-        n = Decimal(trials)
-        p = Decimal(failures) / n
-        z2 = WILSON_Z * WILSON_Z
-        denominator = Decimal(1) + z2 / n
-        center = (p + z2 / (Decimal(2) * n)) / denominator
-        radicand = p * (Decimal(1) - p) / n + z2 / (Decimal(4) * n * n)
-        half_width = WILSON_Z * radicand.sqrt() / denominator
-        lower = max(Decimal(0), center - half_width)
-        upper = min(Decimal(1), center + half_width)
-    result["lower"] = decimal_text(lower)
-    result["upper"] = decimal_text(upper)
-    return result
-
-
 def binomial_metric(failures: int, trials: int) -> dict[str, Any]:
     return {
         "failures": failures,
         "trials": trials,
         "rate": exact_rate(failures, trials),
-        "interval": wilson_95(failures, trials),
+        "interval": wilson_score_interval(failures, trials),
     }
+
+
+def validate_publication_intervals(metrics: Any) -> None:
+    if not isinstance(metrics, dict) or not metrics:
+        raise ValueError("aggregate metrics must be a nonempty object")
+    for name, metric in metrics.items():
+        if not isinstance(metric, dict):
+            raise ValueError(f"aggregate metric {name!r} must be an object")
+        try:
+            expected = wilson_score_interval(metric["failures"], metric["trials"])
+        except KeyError as error:
+            raise ValueError(
+                f"aggregate metric {name!r} lacks exact binomial counts"
+            ) from error
+        if metric.get("interval") != expected:
+            raise ValueError(
+                f"aggregate metric {name!r} does not carry its authoritative "
+                "two-sided 95% Wilson score interval"
+            )
 
 
 def failure_intersections(rows: Sequence[dict[str, Any]]) -> dict[str, int]:
@@ -647,6 +617,7 @@ def aggregate_document(
     provenance: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     metrics = metric_table(rows)
+    validate_publication_intervals(metrics)
     document: dict[str, Any] = {
         "schema": "qshell-paper-result-aggregate",
         "format": FORMAT,
@@ -940,6 +911,9 @@ def build_bundle(args: argparse.Namespace) -> None:
                 "name": "qshell-paper-result-bundle",
                 "format": FORMAT,
                 "source_sha256": sha256_file(pathlib.Path(__file__)),
+                "publication_statistics_sha256": sha256_file(
+                    PUBLICATION_STATISTICS_SOURCE
+                ),
             },
             "evaluation_id": aggregate["evaluation_id"],
             "raw_id": raw["raw_id"],
@@ -1013,6 +987,7 @@ def validate_bundle(bundle: pathlib.Path) -> None:
 
     raw = read_json(bundle / "raw.json", "raw result")
     aggregate = read_json(bundle / "aggregate.json", "aggregate result")
+    validate_publication_intervals(aggregate.get("metrics"))
     if raw.get("raw_id") != content_identity(raw, "raw_id"):
         raise ValueError("raw result identity is invalid")
     if aggregate.get("evaluation_id") != content_identity(aggregate, "evaluation_id"):

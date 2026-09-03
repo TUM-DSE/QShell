@@ -97,7 +97,28 @@
           "$ref": "#/$defs/campaign"
         },
         "ler": {
-          "$ref": "#/$defs/campaign"
+          "description": "The immutable 25,000,000-shot LER base schedule and its only reserved publication extension range.",
+          "const": {
+            "purpose": "independent-logical-error-rate",
+            "base": {
+              "shards": 10,
+              "shots_per_shard": 2500000,
+              "seed_first": "0x515348454c4c1000",
+              "seed_last": "0x515348454c4c1009"
+            },
+            "extension": {
+              "maximum_shards": 256,
+              "shots_per_shard": 2500000,
+              "seed_first": "0x515348454c4c1100",
+              "seed_last": "0x515348454c4c11ff"
+            },
+            "smoke": {
+              "shards": 2,
+              "shots_per_shard": 4,
+              "seed_first": "0x515348454c4cf100",
+              "seed_last": "0x515348454c4cf101"
+            }
+          }
         }
       }
     }

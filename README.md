@@ -45,9 +45,12 @@ nix build .#qshell-stim-reference-d9
 See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
 manifest and decoder-owner interfaces, packing order, frozen replay/LER shard
 schedules and provider protocol, complete-correction deadline boundary,
-failure-accounting semantics, and immutable result format. These evaluation
-paths are CPU-only; the shard runner never invokes FPGA tooling or manufactures
-hardware timing.
+failure-accounting semantics, and immutable result format. Publication metrics
+retain exact integer counts, use overlap-aware set unions, and report only
+two-sided 95% Wilson score intervals. The LER base schedule is exactly
+25,000,000 shots, with additional shots limited to its predeclared disjoint
+extension range. These evaluation paths are CPU-only; the shard runner never
+invokes FPGA tooling or manufactures hardware timing.
 
 ## Fast timing iteration
 

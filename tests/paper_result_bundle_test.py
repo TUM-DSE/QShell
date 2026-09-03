@@ -4,15 +4,24 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import hashlib
 import json
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterable
 from typing import Any
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools/evaluation"))
+
+import aggregate_paper_results as aggregator  # noqa: E402
+
 
 EXPECTED_COUNTS = {
     "reference_ler": (1, 4),
@@ -127,13 +136,35 @@ def assert_metrics(
             metric["rate"]["denominator"] == expected[1], f"{name} exact denominator"
         )
         interval = metric["interval"]
+        require(
+            set(interval)
+            == {
+                "method",
+                "confidence",
+                "z",
+                "decimal_precision",
+                "lower",
+                "upper",
+            },
+            f"{name} interval fields",
+        )
         require(interval["method"] == "wilson-score", f"{name} interval method")
         require(interval["confidence"] == "0.95", f"{name} confidence")
         require(interval["z"] == "1.959963984540054", f"{name} z")
+        require(interval["decimal_precision"] == 80, f"{name} decimal precision")
         require(
             (interval["lower"], interval["upper"]) == EXPECTED_INTERVALS[expected],
             f"{name} exact interval",
         )
+
+    non_wilson = copy.deepcopy(aggregate["metrics"])
+    non_wilson["late_rate"]["interval"]["method"] = "legacy-publication-interval"
+    try:
+        aggregator.validate_publication_intervals(non_wilson)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("non-Wilson bundle interval was accepted")
 
     accounting = aggregate["failure_accounting"]
     require(accounting["operation"] == "set-union", "set-union declaration")
@@ -174,6 +205,13 @@ def assert_metrics(
 
     manifest = read_json(output / "manifest.json")
     require(manifest["bundle_id"] == identity(manifest, "bundle_id"), "bundle identity")
+    require(
+        manifest["aggregator"]["publication_statistics_sha256"]
+        == hashlib.sha256(
+            (ROOT / "tools/evaluation/publication_statistics.py").read_bytes()
+        ).hexdigest(),
+        "publication-statistics source identity",
+    )
     require(
         (output / "inputs/build-provenance.json").read_bytes()
         == (fixture / "build-provenance.json").read_bytes(),

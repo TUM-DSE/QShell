@@ -116,10 +116,11 @@ from reference PyMatching LER and from operational failures. Operational
 failure is the per-event set union of intrinsic logical error, lateness,
 rejection, and drop. It reports all intersections and the 16 exclusive flag
 combinations, so overlapping causes are never added as percentages. Every rate
-retains integer failures/trials and an exact two-sided 95% Clopper--Pearson
-interval. The d3/d9 check fixtures use a clearly labeled contract-test mapping
-to exercise joins and accounting only; they are not evidence for either
-hardware decoder.
+retains integer failures/trials and carries the sole publication interval: a
+deterministic, 80-decimal-digit, two-sided 95% Wilson score interval with
+`z=1.959963984540054`. No alternate publication interval is emitted. The d3/d9
+check fixtures use a clearly labeled contract-test mapping to exercise joins
+and accounting only; they are not evidence for either hardware decoder.
 
 `qshell-evaluation-fixture-results` runs one compact regression workload through
 Static, Generic, QShell, and QShell+Timeshare, runs the fallback fixture
@@ -190,10 +191,12 @@ paths, so identical evidence produces identical bytes.
 
 Intrinsic LER uses only events with a decoded observable prediction. Reference
 LER and operational late/rejected/dropped rates retain their explicit integer
-numerators and denominators. Every binomial metric carries a deterministic
-80-decimal-digit two-sided 95% Wilson score interval using the recorded
-`z=1.959963984540054`. Operational failure is computed event by event as the
-set union of intrinsic logical error, lateness, rejection, and drop. The bundle
+numerators and denominators. Every binomial metric carries the same authoritative,
+deterministic 80-decimal-digit two-sided 95% Wilson score interval as the Stim logical-metric
+report, using the recorded `z=1.959963984540054`. Bundle validation recomputes
+that interval from the retained integer counts and rejects alternate interval
+surfaces. Operational failure is computed event by event as the set union of
+intrinsic logical error, lateness, rejection, and drop. The bundle
 retains intersections and all sixteen exclusive cause combinations; it never
 adds cause probabilities. Completion exactly at the absolute 1000 ns deadline
 is late.
@@ -277,13 +280,16 @@ publication plan selects one of these base schedules:
 | replay | 10 | 100,000 | 1,000,000 | `0x515348454c4c0000` |
 | LER | 10 | 2,500,000 | 25,000,000 | `0x515348454c4c1000` |
 
-Seeds increase by one within each schedule. The versioned contract in
-`contracts/evaluation-shard-schedules.json` also reserves replay extension
-seeds `0x515348454c4c0100`--`0x515348454c4c01ff` and LER extension seeds
-`0x515348454c4c1100`--`0x515348454c4c11ff`. Extensions are absent by default
-and must be predeclared with `--extension-shards` when the immutable plan is
-created. Base, extension, and smoke namespaces are pairwise disjoint. The
-runner rejects the schedule unless its exact SHA-256 is
+Seeds increase by one within each schedule. The LER base is fixed at exactly
+25,000,000 shots; it is not adaptively shortened or expanded in place. The
+versioned contract in `contracts/evaluation-shard-schedules.json` also reserves
+replay extension seeds `0x515348454c4c0100`--`0x515348454c4c01ff` and LER
+extension seeds `0x515348454c4c1100`--`0x515348454c4c11ff`. Extensions are
+absent by default and must be predeclared with `--extension-shards` when the
+immutable plan is created. Additional LER publication shots may come only from
+its existing 2,500,000-shot extension shards in that reserved range. Base,
+extension, and smoke namespaces are pairwise disjoint. The runner rejects the
+schedule unless its exact SHA-256 is
 `0e8dd18251e78f51690207ce146589da93786731e7b396f1dcf65b7545a20155`.
 
 Creating a plan performs no sampling or decoding:

@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import itertools
 import json
-import math
 import pathlib
 import re
 import sys
@@ -17,10 +16,10 @@ from typing import Any
 import jsonschema
 import numpy as np
 import pymatching
-import scipy.stats
 import stim
 
 import generate_stim_trace as trace_generator
+from publication_statistics import wilson_score_interval
 
 REFERENCE_SCHEMA_ID = (
     "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-1.json"
@@ -887,43 +886,12 @@ def reference_observable_bytes(
     )
 
 
-def clopper_pearson(failures: int, trials: int) -> dict[str, Any]:
-    if failures < 0 or trials < 0 or failures > trials:
-        raise ValueError("binomial counts are invalid")
-    if trials == 0:
-        return {
-            "method": "clopper-pearson-exact",
-            "confidence": 0.95,
-            "lower": None,
-            "upper": None,
-        }
-    alpha = 0.05
-    lower = (
-        0.0
-        if failures == 0
-        else float(scipy.stats.beta.ppf(alpha / 2, failures, trials - failures + 1))
-    )
-    upper = (
-        1.0
-        if failures == trials
-        else float(scipy.stats.beta.ppf(1 - alpha / 2, failures + 1, trials - failures))
-    )
-    if not (math.isfinite(lower) and math.isfinite(upper)):
-        raise ValueError("exact binomial interval is not finite")
-    return {
-        "method": "clopper-pearson-exact",
-        "confidence": 0.95,
-        "lower": lower,
-        "upper": upper,
-    }
-
-
 def binomial_metric(failures: int, trials: int) -> dict[str, Any]:
     return {
         "failures": failures,
         "trials": trials,
         "rate": None if trials == 0 else failures / trials,
-        "interval": clopper_pearson(failures, trials),
+        "interval": wilson_score_interval(failures, trials),
     }
 
 

@@ -176,7 +176,6 @@
         stimEvaluationPython = pkgs.python3.withPackages (ps: [
           ps.jsonschema
           ps.numpy
-          ps.scipy
           ps.stim
           pymatching
         ]);
@@ -237,6 +236,7 @@
             ./tests/evaluation_stim_contract_test.py
             ./tools/evaluation/evaluate_stim_contract.py
             ./tools/evaluation/generate_stim_trace.py
+            ./tools/evaluation/publication_statistics.py
           ];
         };
         stimContractTools = pkgs.stdenvNoCC.mkDerivation {
@@ -256,6 +256,7 @@
             python3 -m py_compile \
               tools/evaluation/evaluate_stim_contract.py \
               tools/evaluation/generate_stim_trace.py \
+              tools/evaluation/publication_statistics.py \
               tests/evaluation_stim_contract_test.py
             python3 - <<'PY'
             import pymatching
@@ -272,6 +273,8 @@
               "$out/libexec/qshell/evaluate_stim_contract.py"
             install -m644 tools/evaluation/generate_stim_trace.py \
               "$out/libexec/qshell/generate_stim_trace.py"
+            install -m644 tools/evaluation/publication_statistics.py \
+              "$out/libexec/qshell/publication_statistics.py"
             install -m644 contracts/evaluation-*.schema.json \
               "$out/share/qshell/schemas/"
             makeWrapper ${stimEvaluationPython}/bin/python3 \

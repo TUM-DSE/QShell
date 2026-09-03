@@ -3,16 +3,16 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1788372399,
-        "narHash": "sha256-fgOTTAzydJWBXi3Vvir/xHCfd3ZX+bZKVaR4KjHNt5Y=",
+        "lastModified": 1788445984,
+        "narHash": "sha256-LfwU4gWG5Qy55cbi1GOm4fsYjvvvg2Tp7P1/11I1GRs=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "d7ca2663be6d5625e8da44839c492011f48e709d",
+        "rev": "dc614541f6e060232489dfcfd0e037363f16f48e",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
-        "ref": "develop",
+        "ref": "aurora-runtime-stack",
         "repo": "Coyote",
         "type": "github"
       }
@@ -30,16 +30,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1788372525,
-        "narHash": "sha256-8vm/CJAer8RXhSs2Zd5hSzLyO2ZcPoqtyJoJ6mx6ZZA=",
+        "lastModified": 1788444670,
+        "narHash": "sha256-5MrqmNKKkPjdCqMxyNyZj/IE2ChzLAma94jBBdQFfQU=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "8cc4710016c871920aa75975c9494e9273b3ea3f",
+        "rev": "4f05f2e47282df3c0f9e004021df1bb9fd76132a",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
-        "ref": "master",
+        "ref": "driver-vermagic-preflight",
         "repo": "coyote-nix",
         "type": "github"
       }

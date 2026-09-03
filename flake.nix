@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/develop";
+      url = "github:taugoust/Coyote/aurora-runtime-stack";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/master";
+      url = "github:TUM-DSE/coyote-nix/driver-vermagic-preflight";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

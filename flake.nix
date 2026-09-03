@@ -1478,6 +1478,26 @@
               };
             }
             ''
+              python3 - "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" <<'PY'
+              import pathlib
+              import re
+              import sys
+
+              source = pathlib.Path(sys.argv[1]).read_text()
+              writes = [
+                  (route.strip(), slot.strip())
+                  for route, slot in re.findall(
+                      r"queue_enqueue_cycle\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*<=",
+                      source,
+                  )
+              ]
+              if writes != [("route", "slot")]:
+                  raise SystemExit(
+                      "enqueue timestamps must have one generated fixed-index writer; "
+                      f"found {writes}"
+                  )
+              PY
+
               verilator --binary --timing --top-module tb -Wno-fatal \
                 "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                 "$src/hw/tests/qshell_record_scheduler_tb.sv"

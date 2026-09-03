@@ -40,6 +40,12 @@ module tb;
     logic [SERVICE_SLOTS-1:0] m_tlast;
     logic [SERVICE_SLOTS-1:0] m_tvalid;
     logic [SERVICE_SLOTS-1:0] m_tready;
+    logic [63:0] simultaneous_enqueued_before;
+    logic [63:0] simultaneous_dequeued_before;
+    logic [63:0] isolated_enqueued_before;
+    logic [63:0] isolated_dequeued_before;
+    logic [63:0] isolated_timestamp_0_before;
+    logic [63:0] isolated_timestamp_1_before;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -171,7 +177,7 @@ module tb;
 
     initial begin
         route_enabled = '1;
-        route_queue_limit[0] = 2;
+        route_queue_limit[0] = 32'hffff_ffff;
         route_queue_limit[1] = 2;
         service_shared = '1;
         service_available = '1;
@@ -197,8 +203,9 @@ module tb;
         if (route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
             route_high_water_occupancy[0] != 2 ||
             route_high_water_occupancy[1] != 2 ||
-            route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2)
-            $fatal(1, "queue telemetry did not reach installed limits");
+            route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2 ||
+            dut.installed_queue_limit[0] != 2)
+            $fatal(1, "queue telemetry or clamped installed limit mismatch");
 
         // A third route-0 record is backpressured before its first beat.
         @(negedge aclk);
@@ -227,6 +234,67 @@ module tb;
         if (route_occupancy != '0 || route_dequeued_records[0] != 2 ||
             route_dequeued_records[1] != 2)
             $fatal(1, "shared queue dequeue telemetry mismatch");
+
+        // A one-beat enqueue can commit on the same edge that the same route
+        // retires its prior record. The replacement timestamp write is local
+        // to exactly one route and queue slot.
+        send_record(0, 0, 32'h9100, 1);
+        while (!m_tvalid[0]) @(negedge aclk);
+        simultaneous_enqueued_before = route_enqueued_records[0];
+        simultaneous_dequeued_before = route_dequeued_records[0];
+        isolated_enqueued_before = route_enqueued_records[1];
+        isolated_dequeued_before = route_dequeued_records[1];
+        isolated_timestamp_0_before = dut.queue_enqueue_cycle[1][0];
+        isolated_timestamp_1_before = dut.queue_enqueue_cycle[1][1];
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_service_generation = 32'd1;
+        s_tdata = beat_data(32'h9101, 0);
+        s_tkeep = 64'hffff;
+        s_tlast = 1'b1;
+        s_tvalid = 1'b1;
+        m_tready[0] = 1'b1;
+        #1;
+        if (!s_tready || m_tdata[0] !== beat_data(32'h9100, 0) ||
+            !m_tlast[0] || dut.enqueue_commit_enable[1] != '0 ||
+            !$onehot(dut.enqueue_commit_enable[0]))
+            $fatal(1, "simultaneous enqueue/retire did not select one local slot");
+        @(posedge aclk);
+        #1;
+        if (route_occupancy[0] != 1 ||
+            route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
+            route_dequeued_records[0] != simultaneous_dequeued_before + 1 ||
+            route_enqueued_records[1] != isolated_enqueued_before ||
+            route_dequeued_records[1] != isolated_dequeued_before ||
+            dut.queue_enqueue_cycle[1][0] != isolated_timestamp_0_before ||
+            dut.queue_enqueue_cycle[1][1] != isolated_timestamp_1_before)
+            $fatal(1, "simultaneous occupancy or route isolation mismatch");
+        @(negedge aclk);
+        s_tvalid = 1'b0;
+        s_tlast = 1'b0;
+        m_tready[0] = 1'b0;
+        receive_record(0, 32'h9101, 1, 0);
+        if (route_occupancy[0] != 0 ||
+            route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
+            route_dequeued_records[0] != simultaneous_dequeued_before + 2 ||
+            route_enqueued_records[1] != isolated_enqueued_before ||
+            route_dequeued_records[1] != isolated_dequeued_before)
+            $fatal(1, "simultaneous replacement record did not drain in order");
+
+        // Quiescing an available service retains a complete queued record;
+        // reopening the same generation releases it without invalidation.
+        send_record(0, 0, 32'h9200, 1);
+        service_available[0] = 1'b0;
+        repeat (3) @(posedge aclk);
+        #1;
+        if (route_occupancy[0] != 1 || m_tvalid[0] ||
+            service_invalidated_records[0] != 0)
+            $fatal(1, "quiesce did not retain queued lifecycle state");
+        @(negedge aclk);
+        service_available[0] = 1'b1;
+        receive_record(0, 32'h9200, 1, 0);
+        if (route_occupancy[0] != 0 || service_invalidated_records[0] != 0)
+            $fatal(1, "quiesced record did not resume under its generation");
 
         // Independent service arbiters may make progress concurrently.
         send_record(0, 0, 32'hc0, 1);
@@ -261,9 +329,9 @@ module tb;
         service_generation[1] = 32'd2;
         repeat (3) @(posedge aclk);
         if (route_occupancy[1] != 0 || m_tvalid[1] ||
-            service_request_records[0] != 7 ||
+            service_request_records[0] != 10 ||
             service_request_records[1] != 3 ||
-            service_output_beats[0] != 8 || service_output_beats[1] != 3 ||
+            service_output_beats[0] != 11 || service_output_beats[1] != 3 ||
             service_backpressure_cycles[0] == 0 ||
             service_backpressure_cycles[1] == 0 ||
             service_invalidated_records[0] != 2 ||

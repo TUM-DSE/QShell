@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
   top.aclk = 0;
   top.aresetn = 0;
   top.route_enabled = 0x3;
-  top.route_queue_limit_0 = 4;
+  top.route_queue_limit_0 = std::numeric_limits<std::uint32_t>::max();
   top.route_queue_limit_1 = 4;
   top.service_shared = 0x3;
   top.service_available = 0x3;
@@ -158,19 +158,21 @@ int main(int argc, char **argv) {
 
   std::mt19937 random(0x51534835U);
   std::unordered_map<std::uint32_t, std::uint64_t> enqueue_cycles;
-  for (std::uint32_t round = 0; round < 4; ++round) {
-    const auto accepted = model.accept_syndrome(syndrome(route0, round));
-    if (!accepted.accepted) {
-      throw std::runtime_error("route 0 model enqueue failed");
+  std::array<std::uint32_t, 2> next_round{};
+  for (std::uint32_t record_index = 0; record_index < 8; ++record_index) {
+    std::uint32_t route_slot = random() & 1U;
+    if (next_round[route_slot] == 4) {
+      route_slot ^= 1U;
     }
-    enqueue_cycles[tag(0, round)] = enqueue(top, 0, round, random);
-  }
-  for (std::uint32_t round = 0; round < 4; ++round) {
-    const auto accepted = model.accept_syndrome(syndrome(route1, round));
+    const auto round = next_round[route_slot]++;
+    const auto &installed_route = route_slot == 0 ? route0 : route1;
+    const auto accepted =
+        model.accept_syndrome(syndrome(installed_route, round));
     if (!accepted.accepted) {
-      throw std::runtime_error("route 1 model enqueue failed");
+      throw std::runtime_error("randomized model enqueue failed");
     }
-    enqueue_cycles[tag(1, round)] = enqueue(top, 1, round, random);
+    enqueue_cycles[tag(route_slot, round)] =
+        enqueue(top, route_slot, round, random);
   }
   top.eval();
   if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4 ||

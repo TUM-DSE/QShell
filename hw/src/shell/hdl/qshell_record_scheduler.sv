@@ -50,6 +50,7 @@ module qshell_record_scheduler #(
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
+    localparam int QUEUE_COUNT_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH + 1);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int RECORD_BEAT_W = DATA_W + KEEP_W + 1;
     localparam int ROUTE_MEMORY_DEPTH = QUEUE_DEPTH * MAX_RECORD_BEATS;
@@ -57,6 +58,8 @@ module qshell_record_scheduler #(
                                       1 : $clog2(ROUTE_MEMORY_DEPTH);
     localparam logic [ROUTE_INDEX_W-1:0] LAST_ROUTE = ROUTE_INDEX_W'(ROUTE_SLOTS - 1);
     localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
+    localparam logic [QUEUE_COUNT_W-1:0] QUEUE_DEPTH_COUNT =
+        QUEUE_COUNT_W'(QUEUE_DEPTH);
     localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
 
     logic                                      memory_write_enable;
@@ -73,7 +76,9 @@ module qshell_record_scheduler #(
 
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_head;
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_tail;
-    logic [ROUTE_SLOTS-1:0][31:0] occupancy;
+    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] installed_queue_limit;
+    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy;
+    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy_next;
 
     logic capture_active;
     logic drop_active;
@@ -93,6 +98,10 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_latency_sampled;
     logic [SERVICE_SLOTS-1:0] candidate_valid;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
+    logic [ROUTE_SLOTS-1:0] input_route_select;
+    logic [ROUTE_SLOTS-1:0] route_enqueue_ready;
+    logic [ROUTE_SLOTS-1:0] route_enqueue_accept;
+    logic [ROUTE_SLOTS-1:0][QUEUE_DEPTH-1:0] enqueue_commit_enable;
     logic [ROUTE_SLOTS-1:0] enqueue_record;
     logic [ROUTE_SLOTS-1:0] dequeue_record;
     logic [ROUTE_SLOTS-1:0] telemetry_enqueue_record;
@@ -105,6 +114,7 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0] stale_head;
 
     logic input_route_valid;
+    logic input_route_enabled;
     logic input_service_valid;
     logic [ROUTE_INDEX_W-1:0] input_route;
     logic [SERVICE_INDEX_W-1:0] input_service;
@@ -157,12 +167,46 @@ module qshell_record_scheduler #(
         end
     end
 
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_enqueue_timestamp
+        for (genvar slot = 0; slot < QUEUE_DEPTH; slot++) begin : queue_slot
+            always_ff @(posedge aclk) begin
+                if (enqueue_commit_enable[route][slot])
+                    queue_enqueue_cycle[route][slot] <= telemetry_cycle;
+            end
+        end
+    end
+
     always_comb begin : input_metadata
         input_route_valid = s_route_slot < ROUTE_SLOTS;
         input_service_valid = s_service_slot < SERVICE_SLOTS;
         input_route = s_route_slot[ROUTE_INDEX_W-1:0];
         input_service = s_service_slot[SERVICE_INDEX_W-1:0];
         input_shared = input_service_valid && service_shared[input_service];
+    end
+
+    always_comb begin : route_admission
+        installed_queue_limit = '0;
+        input_route_select = '0;
+        route_enqueue_ready = '0;
+        route_enqueue_accept = '0;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            if (route_queue_limit[route] >= 32'(QUEUE_DEPTH))
+                installed_queue_limit[route] = QUEUE_DEPTH_COUNT;
+            else
+                installed_queue_limit[route] =
+                    QUEUE_COUNT_W'(route_queue_limit[route]);
+            input_route_select[route] = input_route_valid &&
+                input_route == ROUTE_INDEX_W'(route);
+            route_enqueue_ready[route] = route_enabled[route] &&
+                installed_queue_limit[route] != 0 &&
+                occupancy[route] < installed_queue_limit[route];
+            route_enqueue_accept[route] = s_tvalid &&
+                input_route_select[route] && route_enqueue_ready[route] &&
+                input_service_valid && input_shared &&
+                service_available[input_service] &&
+                s_service_generation == service_generation[input_service];
+        end
+        input_route_enabled = |(input_route_select & route_enabled);
     end
 
     always_comb begin : select_candidates
@@ -198,7 +242,9 @@ module qshell_record_scheduler #(
         m_tkeep = '0;
         m_tlast = '0;
         m_tvalid = '0;
-        route_occupancy = occupancy;
+        route_occupancy = '0;
+        for (int route = 0; route < ROUTE_SLOTS; route++)
+            route_occupancy[route] = 32'(occupancy[route]);
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service] && service_available[service] &&
@@ -229,14 +275,11 @@ module qshell_record_scheduler #(
                        service_available[bypass_service] &&
                        bypass_generation == service_generation[bypass_service];
         end else if (input_route_valid && input_service_valid &&
-                     route_enabled[input_route] &&
-                     service_available[input_service]) begin
+                     input_route_enabled && service_available[input_service]) begin
             if (s_service_generation != service_generation[input_service]) begin
                 s_tready = 1'b1;
             end else if (input_shared) begin
-                s_tready = route_queue_limit[input_route] != 0 &&
-                           occupancy[input_route] < QUEUE_DEPTH &&
-                           occupancy[input_route] < route_queue_limit[input_route];
+                s_tready = |(input_route_select & route_enqueue_ready);
             end else if (!output_active[input_service]) begin
                 m_tdata[input_service] = s_tdata;
                 m_tkeep[input_service] = s_tkeep;
@@ -291,8 +334,34 @@ module qshell_record_scheduler #(
         end
     end
 
-    always_comb begin : occupancy_events
+    always_comb begin : enqueue_commits
+        enqueue_commit_enable = '0;
         enqueue_record = '0;
+        if (s_tlast && !drop_active) begin
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                if ((capture_active && s_tvalid &&
+                     capture_route == ROUTE_INDEX_W'(route)) ||
+                    (!capture_active && !bypass_active &&
+                     route_enqueue_accept[route])) begin
+                    for (int slot = 0; slot < QUEUE_DEPTH; slot++) begin
+                        if (queue_tail[route] == QUEUE_INDEX_W'(slot))
+                            enqueue_commit_enable[route][slot] = 1'b1;
+                    end
+                end
+                enqueue_record[route] = |enqueue_commit_enable[route];
+            end
+        end
+    end
+
+    always_comb begin : occupancy_transition
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            occupancy_next[route] = occupancy[route] +
+                QUEUE_COUNT_W'(enqueue_record[route]) -
+                QUEUE_COUNT_W'(dequeue_record[route]);
+        end
+    end
+
+    always_comb begin : occupancy_events
         dequeue_record = stale_head;
         telemetry_enqueue_record = '0;
         telemetry_dequeue_record = stale_head;
@@ -322,7 +391,6 @@ module qshell_record_scheduler #(
         end
         if (s_tvalid && s_tready && s_tlast && !drop_active) begin
             if (capture_active) begin
-                telemetry_enqueue_record[capture_route] = 1'b1;
                 telemetry_service_request_record[
                     queue_service[capture_route][queue_tail[capture_route]]] = 1'b1;
             end else if (bypass_active) begin
@@ -331,20 +399,12 @@ module qshell_record_scheduler #(
                 telemetry_service_request_record[bypass_service] = 1'b1;
             end else if (input_route_valid && input_service_valid &&
                          s_service_generation == service_generation[input_service]) begin
-                telemetry_enqueue_record[input_route] = 1'b1;
                 telemetry_service_request_record[input_service] = 1'b1;
-                if (!input_shared)
+                if (!input_shared) begin
+                    telemetry_enqueue_record[input_route] = 1'b1;
                     telemetry_dequeue_record[input_route] = 1'b1;
+                end
             end
-        end
-        if (s_tvalid && s_tready && s_tlast && !drop_active &&
-            (capture_active ||
-             (input_shared && input_service_valid &&
-              s_service_generation == service_generation[input_service]))) begin
-            if (capture_active)
-                enqueue_record[capture_route] = 1'b1;
-            else if (input_route_valid)
-                enqueue_record[input_route] = 1'b1;
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             telemetry_service_output_beat[service] =
@@ -357,6 +417,8 @@ module qshell_record_scheduler #(
                 telemetry_dequeue_record[output_route[service]] = 1'b1;
             end
         end
+        telemetry_enqueue_record |= enqueue_record;
+        telemetry_dequeue_record |= dequeue_record;
     end
 
     always_ff @(posedge aclk) begin : scheduler_state
@@ -393,17 +455,11 @@ module qshell_record_scheduler #(
                 round_robin_cursor[service] <= LAST_ROUTE;
         end else begin
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                case ({enqueue_record[route], dequeue_record[route]})
-                    2'b10: begin
-                        occupancy[route] <= occupancy[route] + 1'b1;
-                        if (occupancy[route] + 1'b1 >
-                            route_high_water_occupancy[route])
-                            route_high_water_occupancy[route] <=
-                                occupancy[route] + 1'b1;
-                    end
-                    2'b01: occupancy[route] <= occupancy[route] - 1'b1;
-                    default: begin end
-                endcase
+                occupancy[route] <= occupancy_next[route];
+                if (32'(occupancy_next[route]) >
+                    route_high_water_occupancy[route])
+                    route_high_water_occupancy[route] <=
+                        32'(occupancy_next[route]);
                 if (telemetry_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=
@@ -434,8 +490,6 @@ module qshell_record_scheduler #(
                         drop_active <= 1'b0;
                 end else if (capture_active) begin
                     if (s_tlast) begin
-                        queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
-                            telemetry_cycle;
                         capture_active <= 1'b0;
                         capture_beat <= '0;
                         if (queue_tail[capture_route] == LAST_QUEUE)
@@ -461,8 +515,6 @@ module qshell_record_scheduler #(
                     queue_generation[input_route][queue_tail[input_route]] <=
                         s_service_generation;
                     if (s_tlast) begin
-                        queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
-                            telemetry_cycle;
                         if (queue_tail[input_route] == LAST_QUEUE)
                             queue_tail[input_route] <= '0;
                         else

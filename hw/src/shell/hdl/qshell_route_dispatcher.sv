@@ -113,6 +113,7 @@ module qshell_route_dispatcher #(
 
     typedef enum logic [1:0] {ST_IDLE, ST_CAPTURE, ST_DISCARD, ST_OUTPUT} state_t;
     state_t state;
+    logic route_binding_read;
 
     logic route_valid[ROUTE_SLOTS];
     logic route_enabled[ROUTE_SLOTS];
@@ -676,10 +677,16 @@ module qshell_route_dispatcher #(
     end
 
     always_comb begin
+        route_binding_read = route_config.valid &&
+                             route_config.op == CFG_READ_BINDING;
         correction_ownership.accept_ready = state == ST_IDLE &&
                                             !route_config.response_valid &&
                                             !error_valid;
-        route_config.ready = state == ST_IDLE && configuration_safe &&
+        // A binding read is diagnostic and cannot alter route or lifecycle
+        // state, so it must not wait forever for a stalled record boundary.
+        // Every mutating operation retains the complete-record fence.
+        route_config.ready = ((state == ST_IDLE && configuration_safe) ||
+                              route_binding_read) &&
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;

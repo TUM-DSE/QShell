@@ -111,10 +111,15 @@ module tb;
     endtask
 
     task automatic submit_command(input logic [15:0] bytes);
+        int status_reads;
         write64(64'h018, 64'h8000_0000_0000_0000 | bytes,
                 8'hff, 1'b1, 2'b00);
+        status_reads = 0;
         do begin
             read64(64'h010, 2'b00, value);
+            status_reads++;
+            if (status_reads == 256 && !value[2])
+                $fatal(1, "control command did not complete within 256 status reads");
         end while (!value[2]);
     endtask
 
@@ -371,11 +376,88 @@ module tb;
         command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
     endtask
 
+    task automatic read_binding_while_partial(
+        input logic [31:0] capability_id,
+        input logic [31:0] request_id,
+        input logic [15:0] expected_result,
+        input logic [31:0] expected_endpoint,
+        input logic [31:0] expected_route_version,
+        input logic [31:0] expected_service_generation
+    );
+        initialize_command(16'd51, request_id,
+                           QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = capability_id;
+        stage_command(command);
+        submit_command(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != expected_result || value[63:32] != request_id)
+            $fatal(1, "partial-record route-binding response mismatch");
+        if (expected_result == 0) begin
+            read_response();
+            if (response[128 + QSHELL_ROUTE_BINDING_CAPABILITY_ID_LSB +: 32] !=
+                    capability_id ||
+                response[128 + QSHELL_ROUTE_BINDING_ACTIVE_ENDPOINT_ID_LSB +: 32] !=
+                    expected_endpoint ||
+                response[128 + QSHELL_ROUTE_BINDING_ACTIVE_ROUTE_VERSION_LSB +: 32] !=
+                    expected_route_version ||
+                response[128 + QSHELL_ROUTE_BINDING_ACTIVE_SERVICE_GENERATION_LSB +: 32] !=
+                    expected_service_generation)
+                $fatal(1, "partial-record route binding was incoherent");
+        end
+        acknowledge(request_id, 2'b00);
+    endtask
+
+    task automatic enqueue_partial_routed_record_with_binding_read;
+        logic [511:0] first;
+        logic [511:0] continuation;
+        begin
+            first = '0;
+            first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd24;
+            first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h11;
+            first[QSHELL_ROUND_ID_LSB +: 32] = 32'd0;
+            first[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h21;
+            first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+            first[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 32'd4;
+            first[384 +: 128] = 128'h01234567_89abcdef_fedcba98_76543210;
+            continuation = '0;
+            continuation[0 +: 64] = 64'h55aa00ff_aa5500ff;
+
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = first;
+            axis_host_in_shell[0].tkeep = '1;
+            axis_host_in_shell[0].tlast = 1'b0;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+
+            if (dut.scheduler_route_occupancy[1] != 0)
+                $fatal(1, "partial routed record became scheduler-visible");
+            read_binding_while_partial(32'hbeef, 32'h64, 16'd0,
+                                       32'h30, 32'd3, 32'd3);
+            if (dut.scheduler_route_occupancy[1] != 0)
+                $fatal(1, "route-binding read exposed a partial record");
+
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = continuation;
+            axis_host_in_shell[0].tkeep = 64'hff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+        end
+    endtask
+
     initial begin
         logic [511:0] shared_a0;
         logic [511:0] shared_b0;
         logic [511:0] shared_a1;
-        logic [511:0] quiesced_record;
         logic [511:0] snapshot_response;
         logic [511:0] snapshot_traffic;
 
@@ -441,6 +523,50 @@ module tb;
         end
         read64(64'h040, 2'b10, value);
         read64(64'h044, 2'b10, value);
+
+        // A non-mutating binding query must remain live while an empty-table
+        // pass-through record is incomplete. Mutating route commands remain
+        // fenced until the record boundary.
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = 512'h1122;
+        axis_host_in_shell[0].tkeep = '1;
+        axis_host_in_shell[0].tlast = 1'b0;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_user[0].tready = 1'b1;
+        #1;
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata != 512'h1122 ||
+            axis_host_in_user[0].tlast)
+            $fatal(1, "partial pass-through first beat mismatch");
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+        if (!dut.passthrough_record_active || dut.configuration_safe)
+            $fatal(1, "partial pass-through did not fence configuration");
+
+        read_binding_while_partial(32'hface, 32'h63, 16'd5,
+                                   32'd0, 32'd0, 32'd0);
+        if (!dut.passthrough_record_active)
+            $fatal(1, "binding read changed partial pass-through state");
+
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = 512'h3344;
+        axis_host_in_shell[0].tkeep = 64'hff;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_user[0].tready = 1'b1;
+        #1;
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata != 512'h3344 ||
+            !axis_host_in_user[0].tlast)
+            $fatal(1, "partial pass-through final beat mismatch");
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+        if (dut.passthrough_record_active)
+            $fatal(1, "completed pass-through record remained active");
 
         // Exercise the typed resident-frame lifecycle before routes can retain
         // correction authority.
@@ -1303,10 +1429,13 @@ module tb;
             $fatal(1, "live scheduler policy change did not fail closed");
         acknowledge(32'h23, 2'b00);
 
+        // A read-only binding query completes while a routed record is held
+        // incomplete, without admitting any prefix. The finished record then
+        // supplies the occupied queue used by the lifecycle/reset regression.
+        enqueue_partial_routed_record_with_binding_read();
+
         // Quiesce blocks an occupied scheduler without releasing its record;
         // epoch reset below must flush the retained occupancy.
-        enqueue_routed_record(32'hbeef, 32'h11, 32'h21, 32'd0, 32'd4,
-                              16'd0, 32'd3, quiesced_record);
         for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
             if (timeout > 32)
                 $fatal(1, "quiesce fixture did not reach scheduler");

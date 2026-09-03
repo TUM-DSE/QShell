@@ -46,8 +46,9 @@ See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
 manifest and decoder-owner interfaces, packing order, frozen replay/LER shard
 schedules and provider protocol, complete-correction deadline boundary,
 failure-accounting semantics, and immutable result format. These evaluation
-paths are CPU-only; the shard runner never invokes FPGA tooling or manufactures
-hardware timing.
+paths are CPU-only; the shard runner can stop after an atomically committed
+Stim or reference boundary, and it never invokes FPGA tooling, fabricates
+decoder outcomes, or manufactures hardware timing.
 
 ## Fast timing iteration
 

@@ -322,19 +322,41 @@ runner does not reinterpret decoder-native mappings.
 ```sh
 nix run .#qshell-evaluation-shard-runner -- run \
   --plan replay-d3.json --workspace replay-d3-run \
+  --through reference \
   --stim-provider ./stim-provider \
   --reference-provider ./reference-provider \
   --decoder-results-provider ./decoder-results-provider
 ```
 
-Provider executables are bound by exact byte hash. After each successful stage,
-the runner atomically updates `shards/<shard-id>/manifest.json` with every
-regular output file's size and SHA-256, a canonical tree hash, upstream input
-hashes, and the current stage boundary. Repeating the same command verifies and
-skips completed stages. It rejects changed plans, providers, requests, prior
-stage files, symbolic links, or hash-invalid manifests. `--max-shards` and
-repeatable `--shard` selections support bounded runs; `status
---require-complete` verifies the complete workspace.
+`--through` accepts `stim`, `reference`, or `decoder` and defaults to
+`decoder`, preserving the complete three-stage behavior. All three provider
+executables remain required and are bound by exact byte hash before a workspace
+is created, even when the selected boundary does not execute a later provider.
+The selected boundary is not part of the run identity. A later invocation with
+the same plan, workspace, and provider bytes can therefore advance the same
+`run_id` from `--through reference` to `--through decoder`; provider drift is
+rejected before execution.
+
+After each successful stage, the runner atomically updates
+`shards/<shard-id>/manifest.json` with every regular output file's size and
+SHA-256, a canonical tree hash, upstream input hashes, and the current stage
+boundary. Repeating the same command verifies and skips completed stages. A
+reference-bound run leaves each shard at `reference-complete`, keeps the
+`decoder-results` descriptor `null`, and creates no decoder-result directory.
+It does not synthesize a placeholder outcome. The status command distinguishes
+the requested stage boundary from final run completion:
+
+```sh
+nix run .#qshell-evaluation-shard-runner -- status \
+  --workspace replay-d3-run --through reference
+```
+
+Its JSON reports `stage_complete` for the selected boundary, `run_complete` for
+all three stages, and per-stage progress in `stage_completion`.
+`--require-complete` continues to require final decoder-result completion. The
+runner rejects changed plans, providers, requests, prior stage files, symbolic
+links, or hash-invalid manifests. `--max-shards` and repeatable `--shard`
+selections support bounded runs.
 
 The runner neither requests, accepts, derives, nor emits hardware completion
 timing. Every plan and run manifest records this explicitly. Complete-correction

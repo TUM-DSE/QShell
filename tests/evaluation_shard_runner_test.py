@@ -336,12 +336,12 @@ def check_plans(
     print("EVALUATION_SHARD_PLANS_PASS")
 
 
-def runner_arguments(
+def runner_arguments_for_providers(
     runner: pathlib.Path,
     schedule: pathlib.Path,
     plan: pathlib.Path,
     workspace: pathlib.Path,
-    provider: pathlib.Path,
+    providers: dict[str, pathlib.Path],
     *extra: str,
 ) -> tuple[str, ...]:
     return (
@@ -354,16 +354,38 @@ def runner_arguments(
         "--workspace",
         str(workspace),
         "--stim-provider",
-        str(provider),
+        str(providers["stim"]),
         "--reference-provider",
-        str(provider),
+        str(providers["reference"]),
         "--decoder-results-provider",
-        str(provider),
+        str(providers["decoder"]),
         *extra,
     )
 
 
-def validate_workspace(source: pathlib.Path, workspace: pathlib.Path) -> None:
+def runner_arguments(
+    runner: pathlib.Path,
+    schedule: pathlib.Path,
+    plan: pathlib.Path,
+    workspace: pathlib.Path,
+    provider: pathlib.Path,
+    *extra: str,
+) -> tuple[str, ...]:
+    return runner_arguments_for_providers(
+        runner,
+        schedule,
+        plan,
+        workspace,
+        {"stim": provider, "reference": provider, "decoder": provider},
+        *extra,
+    )
+
+
+def validate_workspace(
+    source: pathlib.Path,
+    workspace: pathlib.Path,
+    expected_status: str = "complete",
+) -> None:
     validate_file(
         schema_validator(source, "evaluation-run-plan.schema.json"),
         workspace / "plan.json",
@@ -379,7 +401,7 @@ def validate_workspace(source: pathlib.Path, workspace: pathlib.Path) -> None:
     for path in sorted((workspace / "shards").glob("*/manifest.json")):
         validate_file(shard_validator, path)
         value = read_json(path)
-        require(value["status"] == "complete", "completed smoke shard")
+        require(value["status"] == expected_status, "expected smoke shard status")
         require(
             value["hardware_timing"] == {"status": "not-produced", "manifest": None},
             "shard timing boundary",
@@ -389,8 +411,18 @@ def validate_workspace(source: pathlib.Path, workspace: pathlib.Path) -> None:
             or set(value["inputs"]) == {"stim", "reference", "decoder-results"},
             "three input classes",
         )
-        for descriptor in value["inputs"].values():
-            require(descriptor is not None, "completed input descriptor")
+        completed_count = {
+            "pending": 0,
+            "stim-complete": 1,
+            "reference-complete": 2,
+            "complete": 3,
+        }[expected_status]
+        for index, stage in enumerate(("stim", "reference", "decoder-results")):
+            descriptor = value["inputs"][stage]
+            if index >= completed_count:
+                require(descriptor is None, f"{stage} remains explicitly pending")
+                continue
+            require(descriptor is not None, f"completed {stage} descriptor")
             require(
                 descriptor["tree_sha256"]
                 == hashlib.sha256(
@@ -412,6 +444,19 @@ def workspace_hashes(workspace: pathlib.Path) -> dict[str, str]:
     return result
 
 
+def write_fixture_provider(
+    path: pathlib.Path, fixture: pathlib.Path, role: str
+) -> None:
+    path.write_text(
+        f"#!{sys.executable}\n"
+        f"# frozen provider role: {role}\n"
+        "import runpy\n"
+        f"runpy.run_path({str(fixture)!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
 def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
     schedule = source / "contracts/evaluation-shard-schedules.json"
     provider_fixture = source / "tests/fixtures/evaluation/shard-provider.py"
@@ -422,13 +467,7 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = pathlib.Path(temporary)
         provider = root / "fixture-provider"
-        provider.write_text(
-            f"#!{sys.executable}\n"
-            "import runpy\n"
-            f"runpy.run_path({str(provider_fixture)!r}, run_name='__main__')\n",
-            encoding="utf-8",
-        )
-        provider.chmod(provider.stat().st_mode | stat.S_IXUSR)
+        write_fixture_provider(provider, provider_fixture, "all")
         plan = root / "smoke-plan.json"
         generate_plan(runner, schedule, plan, "replay", 3, "--smoke")
 
@@ -472,7 +511,11 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
             str(workspace),
             "--require-complete",
         )
-        require(json.loads(complete_status.stdout)["complete"], "complete smoke run")
+        complete_summary = json.loads(complete_status.stdout)
+        require(complete_summary["through"] == "decoder", "default decoder boundary")
+        require(complete_summary["stage_complete"], "default stage completion")
+        require(complete_summary["run_complete"], "complete smoke run")
+        require(complete_summary["complete"], "legacy complete summary")
         calls = log.read_text(encoding="utf-8").splitlines()
         require(len(calls) == 6, "exactly three providers per smoke shard")
         run(
@@ -507,6 +550,205 @@ def check_smoke(runner: pathlib.Path, source: pathlib.Path) -> None:
             str(workspace),
             "--require-complete",
         )
+
+        staged_providers = {
+            role: root / f"{role}-provider" for role in ("stim", "reference", "decoder")
+        }
+        for role, path in staged_providers.items():
+            write_fixture_provider(path, provider_fixture, role)
+        staged = root / "staged"
+        staged_log = root / "staged.log"
+        staged_env = os.environ.copy()
+        staged_env["QSHELL_PROVIDER_LOG"] = str(staged_log)
+
+        stim_run = run(
+            list(
+                runner_arguments_for_providers(
+                    runner,
+                    schedule,
+                    plan,
+                    staged,
+                    staged_providers,
+                    "--through",
+                    "stim",
+                )
+            ),
+            env=staged_env,
+        )
+        stim_summary = json.loads(stim_run.stdout)
+        staged_run_id = stim_summary["run_id"]
+        require(stim_summary["through"] == "stim", "Stim target summary")
+        require(stim_summary["stage_complete"], "Stim stage complete")
+        require(not stim_summary["run_complete"], "Stim is not run completion")
+        require(stim_summary["completed_through"] == "stim", "Stim boundary")
+        require(
+            stim_summary["stage_completion"]["reference"]["complete"] is False,
+            "reference stage pending after Stim",
+        )
+        require(
+            staged_log.read_text(encoding="utf-8").splitlines()
+            == ["replay-smoke-0000 stim", "replay-smoke-0001 stim"],
+            "through Stim invokes no later provider",
+        )
+        validate_workspace(source, staged, "stim-complete")
+
+        reference_run = run(
+            list(
+                runner_arguments_for_providers(
+                    runner,
+                    schedule,
+                    plan,
+                    staged,
+                    staged_providers,
+                    "--through",
+                    "reference",
+                )
+            ),
+            env=staged_env,
+        )
+        reference_summary = json.loads(reference_run.stdout)
+        require(reference_summary["run_id"] == staged_run_id, "stable staged run ID")
+        require(reference_summary["stage_complete"], "reference stage complete")
+        require(
+            not reference_summary["run_complete"],
+            "reference completion is not run completion",
+        )
+        require(
+            reference_summary["completed_through"] == "reference",
+            "reference boundary",
+        )
+        staged_calls = staged_log.read_text(encoding="utf-8").splitlines()
+        require(
+            staged_calls
+            == [
+                "replay-smoke-0000 stim",
+                "replay-smoke-0001 stim",
+                "replay-smoke-0000 reference",
+                "replay-smoke-0001 reference",
+            ],
+            "through reference invokes only missing reference stages",
+        )
+        validate_workspace(source, staged, "reference-complete")
+        for shard_root in sorted((staged / "shards").iterdir()):
+            require(
+                not (shard_root / "decoder-results").exists(),
+                "reference-only run has no decoder outcome directory",
+            )
+        frozen_root = read_json(staged / "run-manifest.json")
+        frozen_providers = frozen_root["providers"]
+
+        reference_status = json.loads(
+            invoke(
+                runner,
+                schedule,
+                "status",
+                "--workspace",
+                str(staged),
+                "--through",
+                "reference",
+            ).stdout
+        )
+        require(reference_status["stage_complete"], "status reports stage complete")
+        require(
+            not reference_status["run_complete"],
+            "status reports run explicitly incomplete",
+        )
+        require(
+            reference_status["stage_completion"]["decoder"]["complete"] is False,
+            "status reports decoder pending",
+        )
+        invoke(
+            runner,
+            schedule,
+            "status",
+            "--workspace",
+            str(staged),
+            "--require-complete",
+            expected=1,
+        )
+        run(
+            list(
+                runner_arguments_for_providers(
+                    runner,
+                    schedule,
+                    plan,
+                    staged,
+                    staged_providers,
+                    "--through",
+                    "reference",
+                )
+            ),
+            env=staged_env,
+        )
+        require(
+            staged_log.read_text(encoding="utf-8").splitlines() == staged_calls,
+            "completed reference resume is a no-op",
+        )
+
+        decoder_provider = staged_providers["decoder"]
+        decoder_bytes = decoder_provider.read_bytes()
+        frozen_manifest_hash = sha256_file(staged / "run-manifest.json")
+        with decoder_provider.open("ab") as output:
+            output.write(b"# changed decoder provider\n")
+        drift = run(
+            list(
+                runner_arguments_for_providers(
+                    runner,
+                    schedule,
+                    plan,
+                    staged,
+                    staged_providers,
+                    "--through",
+                    "decoder",
+                )
+            ),
+            env=staged_env,
+            expected=1,
+        )
+        require("provider hashes differ" in drift.stderr, "frozen decoder provider")
+        require(
+            sha256_file(staged / "run-manifest.json") == frozen_manifest_hash,
+            "provider drift leaves the run manifest unchanged",
+        )
+        require(
+            staged_log.read_text(encoding="utf-8").splitlines() == staged_calls,
+            "provider drift fails before decoder execution",
+        )
+        decoder_provider.write_bytes(decoder_bytes)
+
+        decoder_run = run(
+            list(
+                runner_arguments_for_providers(
+                    runner,
+                    schedule,
+                    plan,
+                    staged,
+                    staged_providers,
+                    "--through",
+                    "decoder",
+                )
+            ),
+            env=staged_env,
+        )
+        decoder_summary = json.loads(decoder_run.stdout)
+        require(decoder_summary["run_id"] == staged_run_id, "final stable run ID")
+        require(decoder_summary["stage_complete"], "decoder stage complete")
+        require(decoder_summary["run_complete"], "decoder completes the run")
+        require(decoder_summary["completed_through"] == "decoder", "final boundary")
+        require(
+            read_json(staged / "run-manifest.json")["providers"] == frozen_providers,
+            "all provider hashes remain frozen",
+        )
+        require(
+            staged_log.read_text(encoding="utf-8").splitlines()
+            == staged_calls
+            + [
+                "replay-smoke-0000 decoder-results",
+                "replay-smoke-0001 decoder-results",
+            ],
+            "later resume invokes only decoder results",
+        )
+        validate_workspace(source, staged)
 
         interrupted = root / "interrupted"
         interrupted_log = root / "interrupted.log"

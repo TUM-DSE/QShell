@@ -49,8 +49,9 @@ failure-accounting semantics, and immutable result format. Publication metrics
 retain exact integer counts, use overlap-aware set unions, and report only
 two-sided 95% Wilson score intervals. The LER base schedule is exactly
 25,000,000 shots, with additional shots limited to its predeclared disjoint
-extension range. These evaluation paths are CPU-only; the shard runner never
-invokes FPGA tooling or manufactures hardware timing.
+extension range. These evaluation paths are CPU-only; the shard runner can stop
+after an atomically committed Stim or reference boundary, and it never invokes
+FPGA tooling, fabricates decoder outcomes, or manufactures hardware timing.
 
 ## Fast timing iteration
 

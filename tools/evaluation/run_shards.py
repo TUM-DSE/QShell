@@ -36,6 +36,12 @@ SHARD_SCHEMA_ID = (
 )
 SHARD_SCHEMA = "qshell-evaluation-shard-manifest"
 REQUIRED_INPUTS = ("stim", "reference", "decoder-results")
+THROUGH_STAGES = ("stim", "reference", "decoder")
+THROUGH_INPUT = {
+    "stim": "stim",
+    "reference": "reference",
+    "decoder": "decoder-results",
+}
 STAGE_STATUS = {
     "stim": "stim-complete",
     "reference": "reference-complete",
@@ -1004,12 +1010,34 @@ def refresh_root(
     return root
 
 
-def summary(root: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+def input_count_for(through: str) -> int:
+    return REQUIRED_INPUTS.index(THROUGH_INPUT[through]) + 1
+
+
+def summary(root: dict[str, Any], plan: dict[str, Any], through: str) -> dict[str, Any]:
     counts = {status: 0 for status in STATUS_INPUT_COUNT}
+    completed_input_counts: list[int] = []
     for shard in root["shards"]:
-        counts[shard["status"]] += 1
-    completed = counts["complete"]
+        status = shard["status"]
+        counts[status] += 1
+        completed_input_counts.append(STATUS_INPUT_COUNT[status])
     total = len(root["shards"])
+    stage_completion: dict[str, dict[str, Any]] = {}
+    for stage in THROUGH_STAGES:
+        required_count = input_count_for(stage)
+        completed = sum(count >= required_count for count in completed_input_counts)
+        stage_completion[stage] = {
+            "complete_shards": completed,
+            "pending_shards": total - completed,
+            "complete": completed == total,
+        }
+    target = stage_completion[through]
+    run_completed = stage_completion["decoder"]["complete_shards"]
+    completed_through = None
+    for stage in THROUGH_STAGES:
+        if stage_completion[stage]["complete"]:
+            completed_through = stage
+    run_complete = run_completed == total
     return {
         "run_id": root["run_id"],
         "plan_id": plan["plan_id"],
@@ -1017,12 +1045,19 @@ def summary(root: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
         "campaign": plan["campaign"],
         "distance": plan["experiment"]["distance"],
         "total_shards": total,
-        "complete_shards": completed,
-        "pending_shards": total - completed,
+        "through": through,
+        "stage_complete_shards": target["complete_shards"],
+        "stage_pending_shards": target["pending_shards"],
+        "stage_complete": target["complete"],
+        "completed_through": completed_through,
+        "stage_completion": stage_completion,
+        "complete_shards": run_completed,
+        "pending_shards": total - run_completed,
         "status_counts": counts,
         "total_shots": plan["sampling"]["total_shots"],
         "hardware_timing_produced": False,
-        "complete": completed == total,
+        "run_complete": run_complete,
+        "complete": run_complete,
     }
 
 
@@ -1044,6 +1079,7 @@ def run_command(args: argparse.Namespace) -> int:
     if unknown:
         raise RunnerError(f"requested unknown shards: {sorted(unknown)}")
     maximum = args.max_shards
+    target_input_count = input_count_for(args.through)
     processed = 0
     for shard in plan["sampling"]["shards"]:
         shard_id = shard["shard_id"]
@@ -1053,11 +1089,11 @@ def run_command(args: argparse.Namespace) -> int:
         manifest = validate_shard_manifest(
             args.workspace, plan, plan_sha256, run_id, shard, manifest_path
         )
-        if manifest["status"] == "complete":
+        if STATUS_INPUT_COUNT[manifest["status"]] >= target_input_count:
             continue
         if maximum is not None and processed >= maximum:
             break
-        for stage in REQUIRED_INPUTS:
+        for stage in REQUIRED_INPUTS[:target_input_count]:
             if manifest["inputs"][stage] is None:
                 if provider_descriptor(paths[stage], stage) != descriptors[stage]:
                     raise RunnerError(
@@ -1069,7 +1105,7 @@ def run_command(args: argparse.Namespace) -> int:
                 refresh_root(args.workspace, plan, plan_sha256, descriptors, run_id)
         processed += 1
     root = refresh_root(args.workspace, plan, plan_sha256, descriptors, run_id)
-    print(json.dumps(summary(root, plan), sort_keys=True))
+    print(json.dumps(summary(root, plan, args.through), sort_keys=True))
     return 0
 
 
@@ -1100,9 +1136,9 @@ def status_command(args: argparse.Namespace) -> int:
     root, plan, _, _ = load_workspace(
         args.workspace, schedule, None, None, reconcile=False
     )
-    result = summary(root, plan)
+    result = summary(root, plan, args.through)
     print(json.dumps(result, sort_keys=True))
-    if args.require_complete and not result["complete"]:
+    if args.require_complete and not result["run_complete"]:
         return 1
     return 0
 
@@ -1129,6 +1165,12 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     )
     run_parser.add_argument("--plan", type=pathlib.Path, required=True)
     run_parser.add_argument("--workspace", type=pathlib.Path, required=True)
+    run_parser.add_argument(
+        "--through",
+        choices=THROUGH_STAGES,
+        default="decoder",
+        help="last provider stage to complete (default: decoder)",
+    )
     run_parser.add_argument("--stim-provider", type=pathlib.Path, required=True)
     run_parser.add_argument("--reference-provider", type=pathlib.Path, required=True)
     run_parser.add_argument(
@@ -1142,6 +1184,12 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
         "status", help="verify all hashes and report resumable run progress"
     )
     status_parser.add_argument("--workspace", type=pathlib.Path, required=True)
+    status_parser.add_argument(
+        "--through",
+        choices=THROUGH_STAGES,
+        default="decoder",
+        help="stage boundary reported by stage_complete (default: decoder)",
+    )
     status_parser.add_argument("--require-complete", action="store_true")
     status_parser.set_defaults(action=status_command)
 

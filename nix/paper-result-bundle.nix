@@ -30,7 +30,38 @@ let
           --output "$out"
         (cd "$out"; ${pkgs.coreutils}/bin/sha256sum --check SHA256SUMS >/dev/null)
       '';
+  format2Fixture =
+    pkgs.runCommand "qshell-paper-result-bundle-format-2-fixture"
+      {
+        nativeBuildInputs = [ python ];
+      }
+      ''
+        ${python}/bin/python3 \
+          ${sourceRoot}/tests/paper_result_bundle_stream_test.py \
+          --program ${program}/bin/qshell-paper-result-bundle \
+          --schema-dir ${sourceRoot}/contracts \
+          --output "$out"
+        (cd "$out"; ${pkgs.coreutils}/bin/sha256sum --check SHA256SUMS >/dev/null)
+      '';
+  format2MemoryCheck =
+    pkgs.runCommand "qshell-paper-result-bundle-format-2-memory-check"
+      {
+        nativeBuildInputs = [ python ];
+      }
+      ''
+        ${python}/bin/python3 \
+          ${sourceRoot}/tests/paper_result_bundle_stream_test.py \
+          --program ${program}/bin/qshell-paper-result-bundle \
+          --schema-dir ${sourceRoot}/contracts \
+          --memory-benchmark
+        touch "$out"
+      '';
 in
 {
-  inherit fixture program;
+  inherit
+    fixture
+    format2Fixture
+    format2MemoryCheck
+    program
+    ;
 }

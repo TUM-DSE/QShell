@@ -237,8 +237,10 @@
           root = ./.;
           fileset = lib.fileset.unions [
             ./contracts/evaluation-correction-timings.schema.json
+            ./contracts/evaluation-correction-timings-2.schema.json
             ./contracts/evaluation-decoder-mapping.schema.json
             ./contracts/evaluation-decoder-outcomes.schema.json
+            ./contracts/evaluation-decoder-outcomes-2.schema.json
             ./contracts/evaluation-logical-metrics.schema.json
             ./contracts/evaluation-reference-predictions.schema.json
             ./contracts/evaluation-reference-predictions-2.schema.json
@@ -2898,6 +2900,7 @@
             qshell-evaluation-figures = evaluationFigures;
             qshell-paper-result-bundle = paperResultBundle.program;
             qshell-paper-result-bundle-fixture = paperResultBundle.fixture;
+            qshell-paper-result-bundle-format-2-fixture = paperResultBundle.format2Fixture;
           };
 
           apps = diagramOutputs.apps // {
@@ -2946,6 +2949,8 @@
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
             paper-result-bundle = paperResultBundle.fixture;
+            paper-result-bundle-format-2 = paperResultBundle.format2Fixture;
+            paper-result-bundle-format-2-memory = paperResultBundle.format2MemoryCheck;
             formatting = treefmtEval.config.build.check inputs.self;
           };
 
@@ -2988,6 +2993,7 @@
             qshell-evaluation-figures = evaluationFigures;
             qshell-paper-result-bundle = paperResultBundle.program;
             qshell-paper-result-bundle-fixture = paperResultBundle.fixture;
+            qshell-paper-result-bundle-format-2-fixture = paperResultBundle.format2Fixture;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -3180,6 +3186,8 @@
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
             paper-result-bundle = paperResultBundle.fixture;
+            paper-result-bundle-format-2 = paperResultBundle.format2Fixture;
+            paper-result-bundle-format-2-memory = paperResultBundle.format2MemoryCheck;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             qshell-loopback-service = loopbackServiceSystemVerilogCheck;

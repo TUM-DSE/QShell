@@ -1473,8 +1473,7 @@ def run_command(args: argparse.Namespace) -> int:
         shard
         for shard in plan["sampling"]["shards"]
         if (not selected or shard["shard_id"] in selected)
-        and STATUS_INPUT_COUNT[status_by_shard[shard["shard_id"]]]
-        < target_input_count
+        and STATUS_INPUT_COUNT[status_by_shard[shard["shard_id"]]] < target_input_count
     ]
     if args.max_shards is not None:
         pending = pending[: args.max_shards]

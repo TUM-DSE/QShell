@@ -132,9 +132,13 @@ nix build .#checks.x86_64-linux.stim-reference-ler-d3
 nix build .#checks.x86_64-linux.stim-reference-ler-d9
 ```
 
-Five strict format-1 schemas define the reference-prediction, decoder-mapping,
-decoder-outcome, complete-correction-timing, and logical-metric artifacts.
-Decoder owners provide mapping and outcome artifacts; QShell neither invents a
+The original five strict format-1 schemas continue to define inline
+reference-prediction, decoder-mapping, decoder-outcome,
+complete-correction-timing, and logical-metric artifacts. Additive format-2
+schemas retain the artifact-backed reference manifest and place decoder
+outcomes and complete-correction timings in canonical NDJSON streams with exact
+row/file sizes, whole-file SHA-256, and bounded 1 MiB chunk hashes. Decoder
+owners provide mapping and outcome artifacts; QShell neither invents a
 Helios/MicroBlossom mapping nor interprets native correction payloads. A mapping
 binds exact circuit, detector-error-model, detector-coordinate, dimension, and
 packing hashes and carries opaque, checksummed detector-input and
@@ -143,9 +147,11 @@ corrections in Stim observable order.
 
 Every join requires an exact one-to-one match on the stable tuple
 `(event_id, sample_id, patch_id, context_id, round_id)` and is independent of
-producer row order. Timing starts when the final syndrome for the complete Stim
-window is available and ends only when the complete correction is usable. A
-completion with latency greater than or equal to 1000 ns is late; a first beat
+producer row order. Format-2 joins use bounded batches and disk-backed identity
+indexes rather than corpus-wide Python maps; output rows always follow the
+trace's manifest-shard/shot order. Timing starts when the final syndrome for the
+complete Stim window is available and ends only when the complete correction
+is usable. A completion at `arrival_ns + 1000` or later is late; a first beat
 does not count as completion.
 
 The metric report keeps intrinsic decoder LER (decoded outcomes only) separate
@@ -201,11 +207,14 @@ rounds, and includes a timestamped waiting-record backlog series.
 `qshell-paper-result-bundle` joins one versioned Stim trace with its reference
 observable predictions, decoder outcomes, and complete-correction timings. It
 also requires separate version-marked build and runtime provenance documents.
-The input manifests are validated against the checked format-1 schemas, their
-content identities and external artifact hashes are rechecked, and every event
-must join one-to-one on `(event_id, sample_id, patch_id, context_id, round_id)`.
-The schemas are inputs to the aggregator and are copied byte-for-byte into the
-result; the aggregator does not rewrite their definitions.
+Format-1 inputs retain their original inline compatibility path. Format-2
+inputs use the streamed Stim trace and reference manifests plus streamed
+decoder-outcome and complete-correction-timing manifests. Their content
+identities, fixed-record or NDJSON chunk layouts, whole-file hashes, and exact
+one-to-one joins on `(event_id, sample_id, patch_id, context_id, round_id)` are
+all rechecked. The schemas are inputs to the aggregator and are copied
+byte-for-byte into the result; the aggregator does not rewrite their
+definitions.
 
 ```sh
 nix run .#qshell-paper-result-bundle -- build \
@@ -220,11 +229,15 @@ nix run .#qshell-paper-result-bundle -- validate --bundle result-bundle
 ```
 
 The output contains `raw.json`, `raw.csv`, `aggregate.json`, `aggregate.csv`,
-exact copies of the consumed manifests, schemas, trace/reference payloads and
+exact copies of the consumed manifests, schemas, declared payloads and
 provenance documents, a content-identified `manifest.json`, and a sorted
-`SHA256SUMS` covering every file except the checksum inventory itself. Builds
-refuse to overwrite a nonempty directory and serialize no timestamps or host
-paths, so identical evidence produces identical bytes.
+`SHA256SUMS` covering every file except the checksum inventory itself. In a
+format-2 bundle, `raw.json` is a compact manifest for canonical NDJSON under
+`raw/` rather than a corpus-sized event array. The join uses a default
+4,096-row memory batch; `--chunk-rows` can lower that bound for validation
+without changing output bytes. Builds refuse to overwrite a nonempty directory
+and serialize no timestamps or host paths, so identical evidence produces
+identical bytes.
 
 Intrinsic LER uses only events with a decoded observable prediction. Reference
 LER and operational late/rejected/dropped rates retain their explicit integer
@@ -238,14 +251,18 @@ retains intersections and all sixteen exclusive cause combinations; it never
 adds cause probabilities. Completion exactly at the absolute 1000 ns deadline
 is late.
 
-The tiny four-event fixture deliberately overlaps one logical failure with one
+The tiny four-event fixtures deliberately overlap one logical failure with one
 late completion, so the set-union count differs from the sum of cause counts.
-It also checks deterministic bundle bytes, exact Wilson endpoints, provenance
-retention, complete checksums, strict event joins, and rejection of corrupted
-or cross-trace evidence:
+They check format-1 compatibility, deterministic format-2 bytes across join
+batch boundaries, stable trace ordering, exact Wilson endpoints, provenance
+retention, complete checksums, and rejection of corrupt chunks, duplicate or
+mismatched identities, and inconsistent timing. A separate 100,000-row check
+enforces the bounded join-memory ceiling:
 
 ```sh
 nix build .#checks.x86_64-linux.paper-result-bundle
+nix build .#checks.x86_64-linux.paper-result-bundle-format-2
+nix build .#checks.x86_64-linux.paper-result-bundle-format-2-memory
 ```
 
 ## Paper evaluation bundle

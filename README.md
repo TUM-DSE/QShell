@@ -26,6 +26,8 @@ nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
 nix build .#checks.x86_64-linux.paper-result-bundle
+nix build .#checks.x86_64-linux.paper-result-bundle-format-2
+nix build .#checks.x86_64-linux.paper-result-bundle-format-2-memory
 nix build .#checks.x86_64-linux.evaluation-shard-plans
 nix build .#checks.x86_64-linux.evaluation-shard-runner-smoke
 ```
@@ -46,9 +48,11 @@ nix build .#qshell-stim-reference-format-2-d9
 
 Format 1 remains the compact inline-event compatibility fixture. Format 2 uses
 fixed-record artifact streams for events, detector/observable samples, and
-reference predictions, with exact row/byte counts plus whole-file and bounded
-chunk SHA-256 hashes. Its generators and validators use a frozen 4,096-shot
-batch and bounded-memory I/O.
+reference predictions, plus canonical NDJSON decoder-outcome and
+complete-correction-timing streams. All carry exact row/byte counts plus
+whole-file and bounded chunk SHA-256 hashes. Generation uses a frozen
+4,096-shot batch, and immutable aggregation uses a bounded disk-backed join
+whose output order is fixed by the trace.
 
 See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
 manifest and decoder-owner interfaces, packing order, frozen replay/LER shard

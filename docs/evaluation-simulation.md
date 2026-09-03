@@ -292,7 +292,9 @@ extension, and smoke namespaces are pairwise disjoint. The runner rejects the
 schedule unless its exact SHA-256 is
 `0e8dd18251e78f51690207ce146589da93786731e7b396f1dcf65b7545a20155`.
 
-Creating a plan performs no sampling or decoding:
+Creating a plan performs no sampling or decoding. The byte-frozen schedule and
+seed plans remain format 1 so their published identities do not change; the
+provider, request, shard-checkpoint, and run manifests use format 2.
 
 ```sh
 nix run .#qshell-evaluation-shard-runner -- plan \
@@ -309,8 +311,8 @@ and is not publication evidence.
 
 A run requires three executable providers: `stim`, `reference`, and
 `decoder-results`. Each provider implements
-`qshell-evaluation-provider/v1`, creates an output directory containing a
-`manifest.json`, and accepts these arguments:
+`qshell-evaluation-provider/v2`, creates an output directory containing a
+format-2 `manifest.json`, and accepts these arguments:
 
 ```text
 --stage STAGE --request REQUEST.json --output OUTPUT
@@ -319,11 +321,15 @@ A run requires three executable providers: `stim`, `reference`, and
 ```
 
 The Stim provider receives the exact seed, shot count, circuit, distance,
-noise, and deadline contract in the shard request. The reference provider also
-receives the completed Stim manifest. The decoder-result provider receives both
-the Stim and reference manifests. This boundary is intended to orchestrate the
-versioned Stim trace, reference-prediction, and decoder-outcome producers; the
-runner does not reinterpret decoder-native mappings.
+noise, and deadline contract in the format-2 shard request. The reference
+provider also receives the completed Stim provider manifest. The decoder-result
+provider receives both the Stim and reference provider manifests. Every
+provider manifest inventories exactly one shot-indexed JSONL stream plus any
+opaque artifacts using whole-file and bounded 1 MiB chunk hashes. It carries
+only row counts and artifact descriptors: event, prediction, and outcome arrays
+must not be embedded in any request, provider, checkpoint, or run manifest.
+This narrow boundary orchestrates versioned Stim trace, reference-prediction,
+and decoder-outcome producers without reinterpreting decoder-native mappings.
 
 ```sh
 nix run .#qshell-evaluation-shard-runner -- run \
@@ -331,7 +337,8 @@ nix run .#qshell-evaluation-shard-runner -- run \
   --through reference \
   --stim-provider ./stim-provider \
   --reference-provider ./reference-provider \
-  --decoder-results-provider ./decoder-results-provider
+  --decoder-results-provider ./decoder-results-provider \
+  --jobs 4
 ```
 
 `--through` accepts `stim`, `reference`, or `decoder` and defaults to
@@ -343,10 +350,22 @@ the same plan, workspace, and provider bytes can therefore advance the same
 `run_id` from `--through reference` to `--through decoder`; provider drift is
 rejected before execution.
 
-After each successful stage, the runner atomically updates
-`shards/<shard-id>/manifest.json` with every regular output file's size and
-SHA-256, a canonical tree hash, upstream input hashes, and the current stage
-boundary. Repeating the same command verifies and skips completed stages. A
+`--jobs` (also accepted as `--max-concurrency`) is stored in the immutable run
+identity and is hard-limited to 32. Independent shards run concurrently, while
+the selected providers for one shard remain dependency ordered. Resuming a run
+with a different limit is rejected. `--dry-run` atomically materializes and
+validates the format-2 workspace and selected constant-size requests without
+invoking a provider; it is not evaluation evidence. For example, adding
+`--max-shards 1 --dry-run` to the command above exercises one exact 100,000-shot
+replay request without creating any per-shot rows.
+
+A provider writes only to a stage-local partial directory. The runner verifies
+its format-2 identity, request/upstream bindings, complete file inventory,
+JSONL row count and syntax, whole-file hashes, and every bounded chunk before
+atomically promoting that directory and checkpointing
+`shards/<shard-id>/manifest.json`. Repeating the same command verifies and skips
+stages already complete through the selected boundary; an interrupted partial
+stream is discarded and regenerated without touching prior checkpoints. A
 reference-bound run leaves each shard at `reference-complete`, keeps the
 `decoder-results` descriptor `null`, and creates no decoder-result directory.
 It does not synthesize a placeholder outcome. The status command distinguishes
@@ -360,9 +379,10 @@ nix run .#qshell-evaluation-shard-runner -- status \
 Its JSON reports `stage_complete` for the selected boundary, `run_complete` for
 all three stages, and per-stage progress in `stage_completion`.
 `--require-complete` continues to require final decoder-result completion. The
-runner rejects changed plans, providers, requests, prior stage files, symbolic
-links, or hash-invalid manifests. `--max-shards` and repeatable `--shard`
-selections support bounded runs.
+runner rejects changed plans, providers, concurrency limits, requests, provider
+manifests, prior stage files, symbolic links, extra files, or hash-invalid
+streams. `--max-shards` and repeatable `--shard` selections support bounded
+runs.
 
 The runner neither requests, accepts, derives, nor emits hardware completion
 timing. Every plan and run manifest records this explicitly. Complete-correction

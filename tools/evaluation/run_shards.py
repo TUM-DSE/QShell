@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -17,24 +19,43 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 RUNNER_NAME = "qshell-evaluation-shard-runner"
-FORMAT = 1
-PROVIDER_PROTOCOL = "qshell-evaluation-provider/v1"
+SCHEDULE_FORMAT = 1
+PLAN_FORMAT = 1
+FORMAT = 2
+PROVIDER_PROTOCOL = "qshell-evaluation-provider/v2"
 SCHEDULE_SCHEMA = "qshell-frozen-evaluation-shard-schedules"
 SCHEDULE_SHA256 = "0e8dd18251e78f51690207ce146589da93786731e7b396f1dcf65b7545a20155"
 PLAN_SCHEMA_ID = "https://tum-dse.github.io/qshell/schemas/evaluation-run-plan-1.json"
 PLAN_SCHEMA = "qshell-evaluation-run-plan"
 REQUEST_SCHEMA_ID = (
-    "https://tum-dse.github.io/qshell/schemas/evaluation-shard-request-1.json"
+    "https://tum-dse.github.io/qshell/schemas/evaluation-shard-request-2.json"
 )
 REQUEST_SCHEMA = "qshell-evaluation-shard-request"
 RUN_SCHEMA_ID = (
-    "https://tum-dse.github.io/qshell/schemas/evaluation-run-manifest-1.json"
+    "https://tum-dse.github.io/qshell/schemas/evaluation-run-manifest-2.json"
 )
 RUN_SCHEMA = "qshell-evaluation-run-manifest"
 SHARD_SCHEMA_ID = (
-    "https://tum-dse.github.io/qshell/schemas/evaluation-shard-manifest-1.json"
+    "https://tum-dse.github.io/qshell/schemas/evaluation-shard-manifest-2.json"
 )
 SHARD_SCHEMA = "qshell-evaluation-shard-manifest"
+PROVIDER_MANIFEST_SCHEMA_ID = (
+    "https://tum-dse.github.io/qshell/schemas/evaluation-provider-manifest-2.json"
+)
+PROVIDER_MANIFEST_SCHEMA = "qshell-evaluation-provider-manifest"
+STREAM_ENCODING = "application/x-ndjson"
+INTEGRITY_CHUNK_BYTES = 1024 * 1024
+MAXIMUM_RECORD_BYTES = 1024 * 1024
+MAXIMUM_CONCURRENCY = 32
+RELATIVE_PATH_PATTERN = re.compile(
+    r"[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*"
+)
+IDENTIFIER_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]*")
+RECORD_KINDS = {
+    "stim": "stim-events",
+    "reference": "reference-predictions",
+    "decoder-results": "decoder-outcomes",
+}
 REQUIRED_INPUTS = ("stim", "reference", "decoder-results")
 THROUGH_STAGES = ("stim", "reference", "decoder")
 THROUGH_INPUT = {
@@ -192,7 +213,7 @@ def validate_schedule(schedule: dict[str, Any], path: pathlib.Path) -> None:
         {"$schema", "schema", "format", "workload_contract", "campaigns"},
         "schedule contract",
     )
-    if schedule["schema"] != SCHEDULE_SCHEMA or schedule["format"] != FORMAT:
+    if schedule["schema"] != SCHEDULE_SCHEMA or schedule["format"] != SCHEDULE_FORMAT:
         raise RunnerError("unsupported schedule contract schema or format")
     workload = require_keys(
         schedule["workload_contract"],
@@ -372,12 +393,12 @@ def build_plan(
     plan = {
         "$schema": PLAN_SCHEMA_ID,
         "schema": PLAN_SCHEMA,
-        "format": FORMAT,
+        "format": PLAN_FORMAT,
         "plan_id": "pending",
-        "runner": {"name": RUNNER_NAME, "format": FORMAT},
+        "runner": {"name": RUNNER_NAME, "format": PLAN_FORMAT},
         "schedule": {
             "schema": SCHEDULE_SCHEMA,
-            "format": FORMAT,
+            "format": SCHEDULE_FORMAT,
             "sha256": SCHEDULE_SHA256,
         },
         "mode": "smoke" if smoke else "publication",
@@ -426,7 +447,7 @@ def validate_plan(plan: dict[str, Any], schedule: dict[str, Any]) -> None:
     if (
         plan["$schema"] != PLAN_SCHEMA_ID
         or plan["schema"] != PLAN_SCHEMA
-        or plan["format"] != FORMAT
+        or plan["format"] != PLAN_FORMAT
     ):
         raise RunnerError("unsupported run plan schema or format")
     validate_identity(plan, "plan_id", "run plan")
@@ -482,15 +503,28 @@ def provider_descriptor(path: pathlib.Path, subject: str) -> dict[str, Any]:
     }
 
 
+def execution_contract(maximum_concurrency: int) -> dict[str, Any]:
+    return {
+        "provider_protocol": PROVIDER_PROTOCOL,
+        "stream_encoding": STREAM_ENCODING,
+        "atomic_stage_commits": True,
+        "resume_granularity": "provider-stage",
+        "maximum_concurrency": maximum_concurrency,
+        "inline_event_arrays": False,
+    }
+
+
 def run_identity_content(
     plan_id: str,
     plan_sha256: str,
     providers: dict[str, dict[str, Any]],
+    maximum_concurrency: int,
 ) -> dict[str, Any]:
     return {
         "runner": {"name": RUNNER_NAME, "format": FORMAT},
         "plan": {"plan_id": plan_id, "sha256": plan_sha256},
         "providers": providers,
+        "execution": execution_contract(maximum_concurrency),
         "required_inputs": list(REQUIRED_INPUTS),
         "hardware_timing": {
             "produced_by_runner": False,
@@ -504,9 +538,12 @@ def run_id_for(
     plan_id: str,
     plan_sha256: str,
     providers: dict[str, dict[str, Any]],
+    maximum_concurrency: int,
 ) -> str:
     return "sha256:" + sha256_bytes(
-        canonical_bytes(run_identity_content(plan_id, plan_sha256, providers))
+        canonical_bytes(
+            run_identity_content(plan_id, plan_sha256, providers, maximum_concurrency)
+        )
     )
 
 
@@ -518,12 +555,20 @@ def build_request(
         "schema": REQUEST_SCHEMA,
         "format": FORMAT,
         "request_id": "pending",
+        "provider_protocol": PROVIDER_PROTOCOL,
         "plan": {"plan_id": plan["plan_id"], "sha256": plan_sha256},
         "mode": plan["mode"],
         "campaign": plan["campaign"],
         "experiment": plan["experiment"],
         "shard": shard,
         "required_outputs": list(REQUIRED_INPUTS),
+        "stream_contract": {
+            "encoding": STREAM_ENCODING,
+            "record_count": shard["shots"],
+            "maximum_record_bytes": MAXIMUM_RECORD_BYTES,
+            "integrity_chunk_bytes": INTEGRITY_CHUNK_BYTES,
+            "inline_event_arrays": False,
+        },
         "hardware_timing": {"requested": False},
     }
     return with_identity(request, "request_id")
@@ -612,6 +657,250 @@ def describe_tree(path: pathlib.Path, subject: str) -> dict[str, Any]:
     }
 
 
+def output_file(
+    root: pathlib.Path, relative_text: Any, subject: str
+) -> tuple[str, pathlib.Path]:
+    if not isinstance(relative_text, str):
+        raise RunnerError(f"{subject} path must be a string")
+    relative = pathlib.PurePosixPath(relative_text)
+    normalized = normalized_relative_path(
+        pathlib.Path(*relative.parts), f"{subject} path"
+    )
+    if (
+        normalized != relative_text
+        or RELATIVE_PATH_PATTERN.fullmatch(relative_text) is None
+    ):
+        raise RunnerError(f"{subject} path is not canonical")
+    path = root.joinpath(*relative.parts)
+    if path.is_symlink() or not path.is_file():
+        raise RunnerError(f"{subject} is missing or is not a regular file")
+    return relative_text, path
+
+
+def expected_provider_upstream(
+    shard_root: pathlib.Path, manifest: dict[str, Any], stage: str
+) -> list[dict[str, Any]]:
+    count = REQUIRED_INPUTS.index(stage)
+    result: list[dict[str, Any]] = []
+    for upstream_stage in REQUIRED_INPUTS[:count]:
+        descriptor = manifest["inputs"].get(upstream_stage)
+        if not isinstance(descriptor, dict):
+            raise RunnerError(
+                f"{stage} provider is missing completed {upstream_stage} input"
+            )
+        upstream_path = shard_root / upstream_stage / "manifest.json"
+        upstream = read_json(upstream_path, f"{upstream_stage} provider manifest")
+        result.append(
+            {
+                "stage": upstream_stage,
+                "manifest_id": upstream.get("manifest_id"),
+                "manifest_sha256": descriptor["manifest"]["sha256"],
+            }
+        )
+    return result
+
+
+def stream_chunks(path: pathlib.Path) -> tuple[str, int, list[dict[str, Any]]]:
+    whole = hashlib.sha256()
+    chunks: list[dict[str, Any]] = []
+    offset = 0
+    try:
+        with path.open("rb") as stream:
+            while data := stream.read(INTEGRITY_CHUNK_BYTES):
+                whole.update(data)
+                chunks.append(
+                    {
+                        "index": len(chunks),
+                        "byte_offset": offset,
+                        "bytes": len(data),
+                        "sha256": sha256_bytes(data),
+                    }
+                )
+                offset += len(data)
+    except OSError as error:
+        raise RunnerError(f"failed to hash provider stream {path}: {error}") from error
+    if not chunks:
+        raise RunnerError("provider record stream is empty")
+    return whole.hexdigest(), offset, chunks
+
+
+def validate_jsonl_records(path: pathlib.Path, expected_count: int) -> None:
+    count = 0
+    try:
+        with path.open("rb") as stream:
+            while True:
+                line = stream.readline(MAXIMUM_RECORD_BYTES + 1)
+                if not line:
+                    break
+                if len(line) > MAXIMUM_RECORD_BYTES:
+                    raise RunnerError(
+                        "provider JSONL record exceeds the request byte bound"
+                    )
+                if not line.endswith(b"\n"):
+                    raise RunnerError(
+                        "provider JSONL stream has an unterminated record"
+                    )
+                try:
+                    value = json.loads(line)
+                except (UnicodeError, json.JSONDecodeError) as error:
+                    raise RunnerError(
+                        f"provider JSONL record {count} is invalid: {error}"
+                    ) from error
+                if not isinstance(value, dict):
+                    raise RunnerError(
+                        f"provider JSONL record {count} must be an object"
+                    )
+                count += 1
+    except OSError as error:
+        raise RunnerError(f"failed to read provider stream {path}: {error}") from error
+    if count != expected_count:
+        raise RunnerError(
+            "provider JSONL record count differs from the shard request "
+            f"(expected {expected_count}, got {count})"
+        )
+
+
+def validate_provider_output(
+    output_root: pathlib.Path,
+    stage: str,
+    request_path: pathlib.Path,
+    request: dict[str, Any],
+    shard_manifest: dict[str, Any],
+) -> dict[str, Any]:
+    tree = describe_tree(output_root, stage)
+    provider_path = output_root / "manifest.json"
+    provider = read_json(provider_path, f"{stage} provider manifest")
+    require_keys(
+        provider,
+        {
+            "$schema",
+            "schema",
+            "format",
+            "manifest_id",
+            "protocol",
+            "stage",
+            "request",
+            "shard",
+            "upstream",
+            "streams",
+            "artifacts",
+            "hardware_timing",
+        },
+        f"{stage} provider manifest",
+    )
+    if (
+        provider["$schema"] != PROVIDER_MANIFEST_SCHEMA_ID
+        or provider["schema"] != PROVIDER_MANIFEST_SCHEMA
+        or provider["format"] != FORMAT
+        or provider["protocol"] != PROVIDER_PROTOCOL
+        or provider["stage"] != stage
+    ):
+        raise RunnerError(f"{stage} provider manifest schema or protocol differs")
+    validate_identity(provider, "manifest_id", f"{stage} provider manifest")
+    expected_request = {
+        "request_id": request["request_id"],
+        "sha256": sha256_file(request_path),
+    }
+    if provider["request"] != expected_request:
+        raise RunnerError(f"{stage} provider request binding differs")
+    if provider["shard"] != request["shard"]:
+        raise RunnerError(f"{stage} provider shard binding differs")
+    if provider["upstream"] != expected_provider_upstream(
+        output_root.parent, shard_manifest, stage
+    ):
+        raise RunnerError(f"{stage} provider upstream bindings differ")
+    if provider["hardware_timing"] != {"included": False}:
+        raise RunnerError(f"{stage} provider must not include hardware timing")
+
+    streams = provider["streams"]
+    if not isinstance(streams, list) or len(streams) != 1:
+        raise RunnerError(f"{stage} provider must declare exactly one record stream")
+    stream = require_keys(
+        streams[0],
+        {
+            "name",
+            "record_kind",
+            "encoding",
+            "path",
+            "record_count",
+            "bytes",
+            "sha256",
+            "integrity_chunk_bytes",
+            "chunks",
+        },
+        f"{stage} provider stream",
+    )
+    if (
+        stream["name"] != "records"
+        or stream["record_kind"] != RECORD_KINDS[stage]
+        or stream["encoding"] != STREAM_ENCODING
+        or stream["record_count"] != request["shard"]["shots"]
+        or stream["integrity_chunk_bytes"] != INTEGRITY_CHUNK_BYTES
+    ):
+        raise RunnerError(f"{stage} provider stream contract differs from the request")
+    stream_relative, stream_path = output_file(
+        output_root, stream["path"], f"{stage} provider stream"
+    )
+    stream_sha256, stream_bytes, chunks = stream_chunks(stream_path)
+    if (
+        stream["bytes"] != stream_bytes
+        or stream["sha256"] != stream_sha256
+        or stream["chunks"] != chunks
+    ):
+        raise RunnerError(f"{stage} provider stream hashes or chunks differ")
+    validate_jsonl_records(stream_path, request["shard"]["shots"])
+
+    artifacts = provider["artifacts"]
+    if not isinstance(artifacts, list):
+        raise RunnerError(f"{stage} provider artifacts must be an array")
+    declared_paths = {"manifest.json", stream_relative}
+    artifact_names: set[str] = set()
+    for index, raw_artifact in enumerate(artifacts):
+        artifact = require_keys(
+            raw_artifact,
+            {"name", "media_type", "path", "bytes", "sha256"},
+            f"{stage} provider artifact {index}",
+        )
+        if (
+            not isinstance(artifact["name"], str)
+            or IDENTIFIER_PATTERN.fullmatch(artifact["name"]) is None
+            or artifact["name"] in artifact_names
+            or not isinstance(artifact["media_type"], str)
+            or not artifact["media_type"]
+        ):
+            raise RunnerError(f"{stage} provider artifact identity is invalid")
+        artifact_names.add(artifact["name"])
+        relative, path = output_file(
+            output_root, artifact["path"], f"{stage} provider artifact {index}"
+        )
+        if relative in declared_paths:
+            raise RunnerError(f"{stage} provider declares a duplicate artifact path")
+        declared_paths.add(relative)
+        try:
+            size = path.stat().st_size
+        except OSError as error:
+            raise RunnerError(
+                f"failed to inspect {stage} provider artifact: {error}"
+            ) from error
+        if artifact["bytes"] != size or artifact["sha256"] != sha256_file(path):
+            raise RunnerError(f"{stage} provider artifact hash differs")
+
+    actual_paths = {item["path"] for item in tree["files"]}
+    if actual_paths != declared_paths:
+        raise RunnerError(
+            f"{stage} provider output inventory differs from its manifest"
+        )
+    tree["provider_manifest"] = {
+        "manifest_id": provider["manifest_id"],
+        "protocol": provider["protocol"],
+        "stage": stage,
+        "record_kind": stream["record_kind"],
+        "record_count": stream["record_count"],
+        "stream_sha256": stream["sha256"],
+    }
+    return tree
+
+
 def expected_dependencies(manifest: dict[str, Any], stage: str) -> dict[str, str]:
     dependencies = {"request": manifest["request"]["sha256"]}
     if stage in ("reference", "decoder-results"):
@@ -622,6 +911,7 @@ def expected_dependencies(manifest: dict[str, Any], stage: str) -> dict[str, str
 
 
 def validate_input_descriptor(
+    workspace: pathlib.Path,
     shard_root: pathlib.Path,
     manifest: dict[str, Any],
     stage: str,
@@ -629,10 +919,20 @@ def validate_input_descriptor(
 ) -> None:
     require_keys(
         descriptor,
-        {"manifest", "tree_sha256", "files", "depends_on"},
+        {
+            "manifest",
+            "provider_manifest",
+            "tree_sha256",
+            "files",
+            "depends_on",
+        },
         f"{stage} input descriptor",
     )
-    expected = describe_tree(shard_root / stage, stage)
+    request_path = workspace / manifest["request"]["path"]
+    request = read_json(request_path, "shard request")
+    expected = validate_provider_output(
+        shard_root / stage, stage, request_path, request, manifest
+    )
     expected["depends_on"] = expected_dependencies(manifest, stage)
     if descriptor != expected:
         raise RunnerError(f"{stage} input hashes or dependencies differ")
@@ -719,7 +1019,9 @@ def validate_shard_manifest(
         if index < completed_inputs:
             if descriptor is None:
                 raise RunnerError(f"{stage} input is missing at status {status_value}")
-            validate_input_descriptor(shard_root, manifest, stage, descriptor)
+            validate_input_descriptor(
+                workspace, shard_root, manifest, stage, descriptor
+            )
         elif descriptor is not None:
             raise RunnerError(f"{stage} input is present before its status boundary")
     return manifest
@@ -743,6 +1045,7 @@ def root_manifest_value(
     plan_sha256: str,
     providers: dict[str, dict[str, Any]],
     run_id: str,
+    maximum_concurrency: int,
 ) -> dict[str, Any]:
     summaries: list[dict[str, Any]] = []
     for shard in plan["sampling"]["shards"]:
@@ -771,6 +1074,7 @@ def root_manifest_value(
             "sha256": plan_sha256,
         },
         "providers": providers,
+        "execution": execution_contract(maximum_concurrency),
         "required_inputs": list(REQUIRED_INPUTS),
         "hardware_timing": {
             "produced_by_runner": False,
@@ -786,6 +1090,7 @@ def initialize_workspace(
     plan_path: pathlib.Path,
     plan: dict[str, Any],
     providers: dict[str, dict[str, Any]],
+    maximum_concurrency: int,
 ) -> None:
     if workspace.exists():
         raise RunnerError(
@@ -793,7 +1098,7 @@ def initialize_workspace(
         )
     plan_data = plan_path.read_bytes()
     plan_sha256 = sha256_bytes(plan_data)
-    run_id = run_id_for(plan["plan_id"], plan_sha256, providers)
+    run_id = run_id_for(plan["plan_id"], plan_sha256, providers, maximum_concurrency)
     workspace.parent.mkdir(parents=True, exist_ok=True)
     temporary = pathlib.Path(
         tempfile.mkdtemp(prefix=f".{workspace.name}.init-", dir=workspace.parent)
@@ -820,7 +1125,14 @@ def initialize_workspace(
                 temporary / "shards" / shard["shard_id"] / "manifest.json",
                 manifest,
             )
-        root = root_manifest_value(temporary, plan, plan_sha256, providers, run_id)
+        root = root_manifest_value(
+            temporary,
+            plan,
+            plan_sha256,
+            providers,
+            run_id,
+            maximum_concurrency,
+        )
         atomic_write(temporary / "run-manifest.json", root)
         os.replace(temporary, workspace)
     except Exception:
@@ -833,6 +1145,7 @@ def validate_root_manifest(
     plan: dict[str, Any],
     plan_sha256: str,
     providers: dict[str, dict[str, Any]],
+    maximum_concurrency: int,
 ) -> str:
     require_keys(
         root,
@@ -844,6 +1157,7 @@ def validate_root_manifest(
             "runner",
             "plan",
             "providers",
+            "execution",
             "required_inputs",
             "hardware_timing",
             "shards",
@@ -856,8 +1170,12 @@ def validate_root_manifest(
         or root["format"] != FORMAT
     ):
         raise RunnerError("unsupported run manifest schema or format")
-    expected_run_id = run_id_for(plan["plan_id"], plan_sha256, providers)
-    expected_header = run_identity_content(plan["plan_id"], plan_sha256, providers)
+    expected_run_id = run_id_for(
+        plan["plan_id"], plan_sha256, providers, maximum_concurrency
+    )
+    expected_header = run_identity_content(
+        plan["plan_id"], plan_sha256, providers, maximum_concurrency
+    )
     if root["run_id"] != expected_run_id:
         raise RunnerError("run manifest identity differs from its plan/providers")
     if root["runner"] != expected_header["runner"]:
@@ -870,6 +1188,8 @@ def validate_root_manifest(
         raise RunnerError("run manifest plan binding differs")
     if root["providers"] != providers:
         raise RunnerError("provider hashes differ from the resumable run")
+    if root["execution"] != expected_header["execution"]:
+        raise RunnerError("run manifest execution contract differs")
     if root["required_inputs"] != expected_header["required_inputs"]:
         raise RunnerError("run manifest required inputs differ")
     if root["hardware_timing"] != expected_header["hardware_timing"]:
@@ -884,6 +1204,7 @@ def load_workspace(
     schedule: dict[str, Any],
     supplied_plan_path: pathlib.Path | None,
     supplied_providers: dict[str, dict[str, Any]] | None,
+    supplied_maximum_concurrency: int | None,
     reconcile: bool,
 ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
     root_path = workspace / "run-manifest.json"
@@ -907,9 +1228,31 @@ def load_workspace(
         raise RunnerError("supplied provider hashes differ from the resumable run")
     if not isinstance(stored_providers, dict):
         raise RunnerError("run manifest providers must be an object")
-    run_id = validate_root_manifest(root, plan, plan_sha256, stored_providers)
+    stored_execution = root.get("execution")
+    if not isinstance(stored_execution, dict):
+        raise RunnerError("run manifest execution contract must be an object")
+    maximum_concurrency = require_uint(
+        stored_execution.get("maximum_concurrency"),
+        "run manifest maximum concurrency",
+        1,
+    )
+    if maximum_concurrency > MAXIMUM_CONCURRENCY:
+        raise RunnerError("run manifest maximum concurrency exceeds the hard bound")
+    if (
+        supplied_maximum_concurrency is not None
+        and supplied_maximum_concurrency != maximum_concurrency
+    ):
+        raise RunnerError("supplied maximum concurrency differs from the resumable run")
+    run_id = validate_root_manifest(
+        root, plan, plan_sha256, stored_providers, maximum_concurrency
+    )
     expected_root = root_manifest_value(
-        workspace, plan, plan_sha256, stored_providers, run_id
+        workspace,
+        plan,
+        plan_sha256,
+        stored_providers,
+        run_id,
+        maximum_concurrency,
     )
     if root != expected_root:
         if not reconcile:
@@ -961,19 +1304,22 @@ def run_stage(
     shard_root = manifest_path.parent
     output_path = shard_root / stage
     partial_path = shard_root / f".{stage}.partial"
-    if output_path.exists():
+    request_path = workspace / manifest["request"]["path"]
+    request = read_json(request_path, "shard request")
+    if output_path.exists() or output_path.is_symlink():
         if manifest["inputs"][stage] is not None:
             validate_input_descriptor(
-                shard_root, manifest, stage, manifest["inputs"][stage]
+                workspace, shard_root, manifest, stage, manifest["inputs"][stage]
             )
             return manifest
-        descriptor = describe_tree(output_path, stage)
+        descriptor = validate_provider_output(
+            output_path, stage, request_path, request, manifest
+        )
     else:
         if partial_path.exists():
             if partial_path.is_symlink() or not partial_path.is_dir():
                 raise RunnerError(f"stale {stage} partial output is not a directory")
             shutil.rmtree(partial_path)
-        request_path = workspace / manifest["request"]["path"]
         command = stage_arguments(
             provider, stage, request_path, partial_path, shard_root
         )
@@ -987,7 +1333,9 @@ def run_stage(
             ) from error
         if not partial_path.exists():
             raise RunnerError(f"{stage} provider did not create its output directory")
-        descriptor = describe_tree(partial_path, stage)
+        descriptor = validate_provider_output(
+            partial_path, stage, request_path, request, manifest
+        )
         os.replace(partial_path, output_path)
 
     descriptor["depends_on"] = expected_dependencies(manifest, stage)
@@ -1004,8 +1352,16 @@ def refresh_root(
     plan_sha256: str,
     providers: dict[str, dict[str, Any]],
     run_id: str,
+    maximum_concurrency: int,
 ) -> dict[str, Any]:
-    root = root_manifest_value(workspace, plan, plan_sha256, providers, run_id)
+    root = root_manifest_value(
+        workspace,
+        plan,
+        plan_sha256,
+        providers,
+        run_id,
+        maximum_concurrency,
+    )
     atomic_write(workspace / "run-manifest.json", root)
     return root
 
@@ -1055,10 +1411,38 @@ def summary(root: dict[str, Any], plan: dict[str, Any], through: str) -> dict[st
         "pending_shards": total - run_completed,
         "status_counts": counts,
         "total_shots": plan["sampling"]["total_shots"],
+        "maximum_concurrency": root["execution"]["maximum_concurrency"],
+        "stream_encoding": root["execution"]["stream_encoding"],
         "hardware_timing_produced": False,
         "run_complete": run_complete,
         "complete": run_complete,
     }
+
+
+def execute_shard(
+    workspace: pathlib.Path,
+    plan: dict[str, Any],
+    plan_sha256: str,
+    run_id: str,
+    shard: dict[str, Any],
+    paths: dict[str, pathlib.Path],
+    descriptors: dict[str, dict[str, Any]],
+    target_input_count: int,
+) -> None:
+    shard_id = shard["shard_id"]
+    manifest_path = workspace / "shards" / shard_id / "manifest.json"
+    manifest = validate_shard_manifest(
+        workspace, plan, plan_sha256, run_id, shard, manifest_path
+    )
+    for stage in REQUIRED_INPUTS[:target_input_count]:
+        if manifest["inputs"][stage] is None:
+            if provider_descriptor(paths[stage], stage) != descriptors[stage]:
+                raise RunnerError(
+                    f"{stage} provider changed after the run identity was checked"
+                )
+            manifest = run_stage(
+                workspace, manifest_path, manifest, stage, paths[stage]
+            )
 
 
 def run_command(args: argparse.Namespace) -> int:
@@ -1068,9 +1452,14 @@ def run_command(args: argparse.Namespace) -> int:
     paths = provider_paths(args)
     descriptors = provider_descriptors(paths)
     if not (args.workspace / "run-manifest.json").exists():
-        initialize_workspace(args.workspace, args.plan, plan, descriptors)
+        initialize_workspace(args.workspace, args.plan, plan, descriptors, args.jobs)
     root, plan, plan_sha256, run_id = load_workspace(
-        args.workspace, schedule, args.plan, descriptors, reconcile=True
+        args.workspace,
+        schedule,
+        args.plan,
+        descriptors,
+        args.jobs,
+        reconcile=True,
     )
 
     selected = set(args.shard or [])
@@ -1078,34 +1467,62 @@ def run_command(args: argparse.Namespace) -> int:
     unknown = selected - known
     if unknown:
         raise RunnerError(f"requested unknown shards: {sorted(unknown)}")
-    maximum = args.max_shards
     target_input_count = input_count_for(args.through)
-    processed = 0
-    for shard in plan["sampling"]["shards"]:
-        shard_id = shard["shard_id"]
-        if selected and shard_id not in selected:
-            continue
-        manifest_path = args.workspace / "shards" / shard_id / "manifest.json"
-        manifest = validate_shard_manifest(
-            args.workspace, plan, plan_sha256, run_id, shard, manifest_path
+    status_by_shard = {item["shard_id"]: item["status"] for item in root["shards"]}
+    pending = [
+        shard
+        for shard in plan["sampling"]["shards"]
+        if (not selected or shard["shard_id"] in selected)
+        and STATUS_INPUT_COUNT[status_by_shard[shard["shard_id"]]]
+        < target_input_count
+    ]
+    if args.max_shards is not None:
+        pending = pending[: args.max_shards]
+
+    errors: list[tuple[str, Exception]] = []
+    if not args.dry_run and pending:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=args.jobs, thread_name_prefix="qshell-shard"
+        ) as executor:
+            futures = {
+                executor.submit(
+                    execute_shard,
+                    args.workspace,
+                    plan,
+                    plan_sha256,
+                    run_id,
+                    shard,
+                    paths,
+                    descriptors,
+                    target_input_count,
+                ): shard["shard_id"]
+                for shard in pending
+            }
+            for future in concurrent.futures.as_completed(futures):
+                shard_id = futures[future]
+                try:
+                    future.result()
+                except Exception as error:
+                    errors.append((shard_id, error))
+
+    root = refresh_root(
+        args.workspace,
+        plan,
+        plan_sha256,
+        descriptors,
+        run_id,
+        args.jobs,
+    )
+    if errors:
+        details = "; ".join(
+            f"{shard_id}: {error}"
+            for shard_id, error in sorted(errors, key=lambda item: item[0])
         )
-        if STATUS_INPUT_COUNT[manifest["status"]] >= target_input_count:
-            continue
-        if maximum is not None and processed >= maximum:
-            break
-        for stage in REQUIRED_INPUTS[:target_input_count]:
-            if manifest["inputs"][stage] is None:
-                if provider_descriptor(paths[stage], stage) != descriptors[stage]:
-                    raise RunnerError(
-                        f"{stage} provider changed after the run identity was checked"
-                    )
-                manifest = run_stage(
-                    args.workspace, manifest_path, manifest, stage, paths[stage]
-                )
-                refresh_root(args.workspace, plan, plan_sha256, descriptors, run_id)
-        processed += 1
-    root = refresh_root(args.workspace, plan, plan_sha256, descriptors, run_id)
-    print(json.dumps(summary(root, plan, args.through), sort_keys=True))
+        raise RunnerError(f"one or more shards failed: {details}")
+    result = summary(root, plan, args.through)
+    result["selected_shards"] = len(pending)
+    result["dry_run"] = args.dry_run
+    print(json.dumps(result, sort_keys=True))
     return 0
 
 
@@ -1134,7 +1551,7 @@ def plan_command(args: argparse.Namespace) -> int:
 def status_command(args: argparse.Namespace) -> int:
     schedule = load_schedule(args.schedule)
     root, plan, _, _ = load_workspace(
-        args.workspace, schedule, None, None, reconcile=False
+        args.workspace, schedule, None, None, None, reconcile=False
     )
     result = summary(root, plan, args.through)
     print(json.dumps(result, sort_keys=True))
@@ -1178,6 +1595,19 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     )
     run_parser.add_argument("--shard", action="append")
     run_parser.add_argument("--max-shards", type=int)
+    run_parser.add_argument(
+        "--jobs",
+        "--max-concurrency",
+        dest="jobs",
+        type=int,
+        default=1,
+        help=f"maximum concurrent shards (hard limit {MAXIMUM_CONCURRENCY})",
+    )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="materialize and verify requests without invoking providers",
+    )
     run_parser.set_defaults(action=run_command)
 
     status_parser = subparsers.add_parser(
@@ -1198,6 +1628,11 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
         parser.error("--extension-shards must be nonnegative")
     if getattr(args, "max_shards", None) is not None and args.max_shards < 1:
         parser.error("--max-shards must be positive")
+    jobs = getattr(args, "jobs", 1)
+    if jobs < 1 or jobs > MAXIMUM_CONCURRENCY:
+        parser.error(
+            f"--jobs/--max-concurrency must be between 1 and {MAXIMUM_CONCURRENCY}"
+        )
     return args
 
 

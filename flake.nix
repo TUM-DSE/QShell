@@ -1952,6 +1952,17 @@
                   puts stderr "module timing Tcl is not syntactically complete"
                   exit 1
               }
+              set project_index [string first {create_project -in_memory -part $part} $contents]
+              set include_index [string first {set_property include_dirs [list "$source_root/src/abi/hdl"] [current_fileset]} $contents]
+              set read_index [string first {read_verilog -sv $source_paths} $contents]
+              if {$project_index < 0 || $include_index <= $project_index || $read_index <= $include_index} {
+                  puts stderr "module timing source loader must configure the current fileset before reading sources"
+                  exit 1
+              }
+              if {[regexp {read_verilog[^\n]*-include_dirs} $contents]} {
+                  puts stderr "module timing source loader uses unsupported read_verilog -include_dirs"
+                  exit 1
+              }
               foreach {valid expected} {true true false false} {
                   set rendered [expr {$valid ? "true" : "false"}]
                   if {$rendered ne $expected} {

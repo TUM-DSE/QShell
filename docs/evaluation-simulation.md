@@ -158,6 +158,56 @@ unordered arrivals. Result JSON distinguishes completed deadline misses from
 the offered-work deadline-miss total, which also counts rejected or unserved
 rounds, and includes a timestamped waiting-record backlog series.
 
+## Immutable decoder-result bundles
+
+`qshell-paper-result-bundle` joins one versioned Stim trace with its reference
+observable predictions, decoder outcomes, and complete-correction timings. It
+also requires separate version-marked build and runtime provenance documents.
+The input manifests are validated against the checked format-1 schemas, their
+content identities and external artifact hashes are rechecked, and every event
+must join one-to-one on `(event_id, sample_id, patch_id, context_id, round_id)`.
+The schemas are inputs to the aggregator and are copied byte-for-byte into the
+result; the aggregator does not rewrite their definitions.
+
+```sh
+nix run .#qshell-paper-result-bundle -- build \
+  --trace-manifest trace/manifest.json \
+  --reference-predictions reference/manifest.json \
+  --decoder-outcomes decoder-outcomes.json \
+  --correction-timings correction-timings.json \
+  --build-provenance build-provenance.json \
+  --runtime-provenance runtime-provenance.json \
+  --output result-bundle
+nix run .#qshell-paper-result-bundle -- validate --bundle result-bundle
+```
+
+The output contains `raw.json`, `raw.csv`, `aggregate.json`, `aggregate.csv`,
+exact copies of the consumed manifests, schemas, trace/reference payloads and
+provenance documents, a content-identified `manifest.json`, and a sorted
+`SHA256SUMS` covering every file except the checksum inventory itself. Builds
+refuse to overwrite a nonempty directory and serialize no timestamps or host
+paths, so identical evidence produces identical bytes.
+
+Intrinsic LER uses only events with a decoded observable prediction. Reference
+LER and operational late/rejected/dropped rates retain their explicit integer
+numerators and denominators. Every binomial metric carries a deterministic
+80-decimal-digit two-sided 95% Wilson score interval using the recorded
+`z=1.959963984540054`. Operational failure is computed event by event as the
+set union of intrinsic logical error, lateness, rejection, and drop. The bundle
+retains intersections and all sixteen exclusive cause combinations; it never
+adds cause probabilities. Completion exactly at the absolute 1000 ns deadline
+is late.
+
+The tiny four-event fixture deliberately overlaps one logical failure with one
+late completion, so the set-union count differs from the sum of cause counts.
+It also checks deterministic bundle bytes, exact Wilson endpoints, provenance
+retention, complete checksums, strict event joins, and rejection of corrupted
+or cross-trace evidence:
+
+```sh
+nix build .#checks.x86_64-linux.paper-result-bundle
+```
+
 ## Paper evaluation bundle
 
 `qshell-paper-evaluation-results` is the deliberately narrow RQ4--RQ6 result

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://tum-dse.github.io/qshell/schemas/evaluation-correction-timings-1.json",
+  "boundary": {
+    "completion": "complete-correction-usable",
+    "deadline_ns": 1000,
+    "late_rule": "completion-at-or-after-deadline-is-late",
+    "start": "final-syndrome-available"
+  },
+  "events": [
+    {
+      "arrival_ns": 0,
+      "complete_correction_latency_ns": 100,
+      "complete_correction_ns": 100,
+      "context_id": 1,
+      "deadline_ns": 1000,
+      "event_id": "fixture/event-0",
+      "patch_id": "fixture-patch",
+      "reason": null,
+      "round_id": 0,
+      "sample_id": "fixture/sample-0",
+      "status": "completed"
+    },
+    {
+      "arrival_ns": 2000,
+      "complete_correction_latency_ns": 1000,
+      "complete_correction_ns": 3000,
+      "context_id": 1,
+      "deadline_ns": 3000,
+      "event_id": "fixture/event-1",
+      "patch_id": "fixture-patch",
+      "reason": null,
+      "round_id": 1,
+      "sample_id": "fixture/sample-1",
+      "status": "completed"
+    },
+    {
+      "arrival_ns": 4000,
+      "complete_correction_latency_ns": null,
+      "complete_correction_ns": null,
+      "context_id": 1,
+      "deadline_ns": 5000,
+      "event_id": "fixture/event-2",
+      "patch_id": "fixture-patch",
+      "reason": "capacity",
+      "round_id": 2,
+      "sample_id": "fixture/sample-2",
+      "status": "rejected"
+    },
+    {
+      "arrival_ns": 6000,
+      "complete_correction_latency_ns": null,
+      "complete_correction_ns": null,
+      "context_id": 1,
+      "deadline_ns": 7000,
+      "event_id": "fixture/event-3",
+      "patch_id": "fixture-patch",
+      "reason": "transport",
+      "round_id": 3,
+      "sample_id": "fixture/sample-3",
+      "status": "dropped"
+    }
+  ],
+  "format": 1,
+  "producer": {
+    "name": "fixture-runtime",
+    "source": "fixture",
+    "source_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "schema": "qshell-complete-correction-timings",
+  "timings_id": "sha256:50bab12319f02b2fe9c22b6dcaf6d0c290a1d202ac4a18e56e013e3ed5cbbd5c",
+  "trace_id": "sha256:018052623217a34d97f17c20292c0cf792cdcdac709b513630a7a73129f7c60c"
+}

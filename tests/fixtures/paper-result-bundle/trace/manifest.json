@@ -1,0 +1,241 @@
+{
+  "$schema": "https://tum-dse.github.io/qshell/schemas/evaluation-trace-manifest-1.json",
+  "artifacts": [
+    {
+      "artifact_id": "generation-config",
+      "bytes": 3,
+      "kind": "generation-config",
+      "path": "artifacts/config.json",
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    {
+      "artifact_id": "stim-circuit",
+      "bytes": 16,
+      "kind": "stim-circuit",
+      "path": "artifacts/circuit.stim",
+      "sha256": "49123767d2acd307a93f778272736972e350824189ceac079116004540cf6a94"
+    },
+    {
+      "artifact_id": "detector-error-model",
+      "bytes": 29,
+      "kind": "stim-detector-error-model",
+      "path": "artifacts/circuit.dem",
+      "sha256": "3a2c9283b0ac8fa1fb7bd571e80612919b75ef7515df111a1041ea1a5c10cec4"
+    },
+    {
+      "artifact_id": "detector-coordinates",
+      "bytes": 3,
+      "kind": "stim-detector-coordinates",
+      "path": "artifacts/detector-coordinates.json",
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    {
+      "artifact_id": "detectors-a",
+      "bytes": 2,
+      "kind": "packed-detector-samples",
+      "path": "artifacts/a.detectors.b8",
+      "sha256": "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+    },
+    {
+      "artifact_id": "observables-a",
+      "bytes": 2,
+      "kind": "packed-observable-samples",
+      "path": "artifacts/a.observables.b8",
+      "sha256": "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+    },
+    {
+      "artifact_id": "detectors-b",
+      "bytes": 2,
+      "kind": "packed-detector-samples",
+      "path": "artifacts/b.detectors.b8",
+      "sha256": "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+    },
+    {
+      "artifact_id": "observables-b",
+      "bytes": 2,
+      "kind": "packed-observable-samples",
+      "path": "artifacts/b.observables.b8",
+      "sha256": "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+    }
+  ],
+  "bit_ordering": {
+    "detector_bits": "Detector index i is bit (i mod 8) of byte floor(i / 8), least-significant bit first, within one shot.",
+    "encoding": "packed-little-endian-bits",
+    "observable_bits": "Observable index i is bit (i mod 8) of byte floor(i / 8), least-significant bit first, within one shot.",
+    "padding_bits": "Unused high bits in each shot's final byte are zero.",
+    "sample_layout": "shot-major-contiguous"
+  },
+  "dimensions": {
+    "detector_bytes_per_shot": 1,
+    "detectors": 1,
+    "measurements": 1,
+    "observable_bytes_per_shot": 1,
+    "observables": 1,
+    "qubits": 1
+  },
+  "events": [
+    {
+      "arrival_ns": 0,
+      "context_id": 1,
+      "deadline_ns": 1000,
+      "detectors": {
+        "artifact_id": "detectors-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "event_id": "fixture/event-0",
+      "observables": {
+        "artifact_id": "observables-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "patch_id": "fixture-patch",
+      "round_id": 0,
+      "sample_id": "fixture/sample-0"
+    },
+    {
+      "arrival_ns": 2000,
+      "context_id": 1,
+      "deadline_ns": 3000,
+      "detectors": {
+        "artifact_id": "detectors-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+        "shot_index": 1
+      },
+      "event_id": "fixture/event-1",
+      "observables": {
+        "artifact_id": "observables-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+        "shot_index": 1
+      },
+      "patch_id": "fixture-patch",
+      "round_id": 1,
+      "sample_id": "fixture/sample-1"
+    },
+    {
+      "arrival_ns": 4000,
+      "context_id": 1,
+      "deadline_ns": 5000,
+      "detectors": {
+        "artifact_id": "detectors-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "event_id": "fixture/event-2",
+      "observables": {
+        "artifact_id": "observables-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "patch_id": "fixture-patch",
+      "round_id": 2,
+      "sample_id": "fixture/sample-2"
+    },
+    {
+      "arrival_ns": 6000,
+      "context_id": 1,
+      "deadline_ns": 7000,
+      "detectors": {
+        "artifact_id": "detectors-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+        "shot_index": 1
+      },
+      "event_id": "fixture/event-3",
+      "observables": {
+        "artifact_id": "observables-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+        "shot_index": 1
+      },
+      "patch_id": "fixture-patch",
+      "round_id": 3,
+      "sample_id": "fixture/sample-3"
+    }
+  ],
+  "experiment": {
+    "basis": "z",
+    "circuit_family": "surface_code:rotated_memory_z",
+    "code_family": "surface",
+    "detector_error_model": {
+      "allow_gauge_detectors": false,
+      "approximate_disjoint_errors": false,
+      "block_decomposition_from_introducing_remnant_edges": false,
+      "decompose_errors": true,
+      "flatten_loops": false,
+      "ignore_decomposition_failures": false
+    },
+    "distance": 3,
+    "noise": {
+      "after_clifford_depolarization": 0.001,
+      "after_reset_flip_probability": 0.001,
+      "before_measure_flip_probability": 0.001,
+      "before_round_data_depolarization": 0.001
+    },
+    "rounds": 3
+  },
+  "format": 1,
+  "generator": {
+    "configuration_sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "format": 1,
+    "name": "qshell-stim-trace-generator",
+    "stim_version": "fixture"
+  },
+  "patches": [
+    {
+      "context_id": 1,
+      "patch_id": "fixture-patch",
+      "request_time_ns": 0
+    }
+  ],
+  "sampling": {
+    "shards": [
+      {
+        "detector_artifact_id": "detectors-a",
+        "observable_artifact_id": "observables-a",
+        "seed": 1,
+        "shard_id": "fixture-shard-a",
+        "shots": 2
+      },
+      {
+        "detector_artifact_id": "detectors-b",
+        "observable_artifact_id": "observables-b",
+        "seed": 2,
+        "shard_id": "fixture-shard-b",
+        "shots": 2
+      }
+    ],
+    "total_shots": 4
+  },
+  "schema": "qshell-stim-trace-manifest",
+  "trace_id": "sha256:018052623217a34d97f17c20292c0cf792cdcdac709b513630a7a73129f7c60c",
+  "workload_contract": {
+    "deadline_boundary": "completion-at-or-after-deadline-is-late",
+    "deadline_ns": 1000,
+    "patch_context_mapping": "one-memory-patch-per-context-and-logical-qubit",
+    "stim_rounds_per_work_unit": 3,
+    "work_unit": "one-stim-shot"
+  }
+}

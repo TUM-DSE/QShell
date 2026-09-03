@@ -90,6 +90,10 @@
               "$repository_root/docs/qshell-overview.svg"
           '';
         };
+        paperResultBundle = import ./nix/paper-result-bundle.nix {
+          inherit pkgs;
+          sourceRoot = ./.;
+        };
         treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {
           projectRootFile = "flake.nix";
           programs.clang-format.enable = true;
@@ -2572,6 +2576,8 @@
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
+            qshell-paper-result-bundle = paperResultBundle.program;
+            qshell-paper-result-bundle-fixture = paperResultBundle.fixture;
           };
 
           apps = diagramOutputs.apps // {
@@ -2592,6 +2598,12 @@
               program = "${stimContractTools}/bin/qshell-stim-evaluation";
               meta.description = "Decode references and assess QShell Stim outcomes";
             };
+
+            qshell-paper-result-bundle = {
+              type = "app";
+              program = "${paperResultBundle.program}/bin/qshell-paper-result-bundle";
+              meta.description = "Build an immutable paper-result bundle";
+            };
           };
 
           checks = diagramOutputs.checks // {
@@ -2602,6 +2614,7 @@
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
+            paper-result-bundle = paperResultBundle.fixture;
             formatting = treefmtEval.config.build.check inputs.self;
           };
 
@@ -2636,6 +2649,8 @@
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
             qshell-evaluation-figures = evaluationFigures;
+            qshell-paper-result-bundle = paperResultBundle.program;
+            qshell-paper-result-bundle-fixture = paperResultBundle.fixture;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
             architecture-diagram = architectureDiagram;
@@ -2729,6 +2744,12 @@
               meta.description = "Decode references and assess QShell Stim outcomes";
             };
 
+            qshell-paper-result-bundle = {
+              type = "app";
+              program = "${paperResultBundle.program}/bin/qshell-paper-result-bundle";
+              meta.description = "Build an immutable paper-result bundle";
+            };
+
             update-generated-abi = {
               type = "app";
               program = "${updateGeneratedAbi}/bin/update-generated-abi";
@@ -2769,6 +2790,7 @@
               packages = [
                 qshellHost
                 qshellXdbU280
+                paperResultBundle.program
                 treefmtEval.config.build.wrapper
                 pkgs.cmake
                 pkgs.ninja
@@ -2808,6 +2830,7 @@
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
+            paper-result-bundle = paperResultBundle.fixture;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             qshell-loopback-service = loopbackServiceSystemVerilogCheck;

@@ -15,7 +15,7 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 - `hw/tests/`, `tests/` — RTL and host tests
 - `hw/timing/` — predictive focused-module synthesis wrappers and analysis flow
 - `docs/contracts/` — wire, control, and admission semantics
-- `tools/evaluation/` — deterministic Stim trace, reference decoding, metric, and plotting tools
+- `tools/evaluation/` — deterministic Stim, metric, result-bundle, and plotting tools
 
 ## Development
 
@@ -25,22 +25,25 @@ Development and validation run through the pinned Nix flake, which provides the 
 nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
+nix build .#checks.x86_64-linux.paper-result-bundle
 ```
 
 The pinned Stim generator, PyMatching 2.3.1 reference decoder, small d3/d9
-memory traces, and versioned logical-failure joins are exposed as normal flake
-outputs:
+memory traces, versioned logical-failure joins, and paper-result aggregator are
+exposed as normal flake outputs:
 
 ```sh
 nix run .#qshell-stim-trace -- --help
 nix run .#qshell-stim-evaluation -- --help
+nix run .#qshell-paper-result-bundle -- --help
 nix build .#qshell-stim-reference-d3
 nix build .#qshell-stim-reference-d9
 ```
 
 See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
 manifest and decoder-owner interfaces, packing order, complete-correction
-deadline boundary, and failure-accounting semantics.
+deadline boundary, failure-accounting semantics, and immutable result format.
+These evaluation paths are CPU-only and do not invoke FPGA tooling.
 
 ## Fast timing iteration
 

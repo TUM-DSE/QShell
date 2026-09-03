@@ -1,0 +1,136 @@
+{
+  "$schema": "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-1.json",
+  "artifacts": [
+    {
+      "artifact_id": "matching-dem",
+      "bytes": 38,
+      "kind": "pymatching-detector-error-model",
+      "path": "artifacts/matching.dem",
+      "sha256": "a80741e37ab2fd51010065954651f5cd4ed722900ce83be274a64f599935ada8"
+    },
+    {
+      "artifact_id": "reference-predictions-a",
+      "bytes": 2,
+      "kind": "packed-reference-observable-predictions",
+      "path": "artifacts/a.predictions.b8",
+      "sha256": "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7"
+    },
+    {
+      "artifact_id": "reference-predictions-b",
+      "bytes": 2,
+      "kind": "packed-reference-observable-predictions",
+      "path": "artifacts/b.predictions.b8",
+      "sha256": "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+    }
+  ],
+  "decoder": {
+    "algorithm": "minimum-weight-perfect-matching",
+    "embedded_stim_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "enable_correlations": false,
+    "matching_dem_options": {
+      "allow_gauge_detectors": false,
+      "approximate_disjoint_errors": false,
+      "block_decomposition_from_introducing_remnant_edges": false,
+      "decompose_errors": true,
+      "flatten_loops": false,
+      "ignore_decomposition_failures": false
+    },
+    "name": "pymatching",
+    "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version": "fixture"
+  },
+  "dimensions": {
+    "detectors": 1,
+    "encoding": "packed-little-endian-bits",
+    "observable_bytes_per_shot": 1,
+    "observables": 1
+  },
+  "format": 1,
+  "predictions": [
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-0",
+      "patch_id": "fixture-patch",
+      "prediction": {
+        "artifact_id": "reference-predictions-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "round_id": 0,
+      "sample_id": "fixture/sample-0"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-1",
+      "patch_id": "fixture-patch",
+      "prediction": {
+        "artifact_id": "reference-predictions-a",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 1
+      },
+      "round_id": 1,
+      "sample_id": "fixture/sample-1"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-2",
+      "patch_id": "fixture-patch",
+      "prediction": {
+        "artifact_id": "reference-predictions-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 0,
+        "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "shot_index": 0
+      },
+      "round_id": 2,
+      "sample_id": "fixture/sample-2"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-3",
+      "patch_id": "fixture-patch",
+      "prediction": {
+        "artifact_id": "reference-predictions-b",
+        "bit_count": 1,
+        "byte_count": 1,
+        "byte_offset": 1,
+        "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+        "shot_index": 1
+      },
+      "round_id": 3,
+      "sample_id": "fixture/sample-3"
+    }
+  ],
+  "reference_id": "sha256:0f711ba55fe81992d4b28b1e2612cc4765725a6dc32c0c1288268b2791bb3f17",
+  "sampling": {
+    "shards": [
+      {
+        "detector_artifact_id": "detectors-a",
+        "prediction_artifact_id": "reference-predictions-a",
+        "shard_id": "fixture-shard-a",
+        "shots": 2
+      },
+      {
+        "detector_artifact_id": "detectors-b",
+        "prediction_artifact_id": "reference-predictions-b",
+        "shard_id": "fixture-shard-b",
+        "shots": 2
+      }
+    ],
+    "total_shots": 4
+  },
+  "schema": "qshell-reference-observable-predictions",
+  "trace": {
+    "circuit_sha256": "49123767d2acd307a93f778272736972e350824189ceac079116004540cf6a94",
+    "manifest_sha256": "c7cfaf8b3e01c10c6e69f1bbad71e762d7d9492474248118e4758f73db58f08e",
+    "source_detector_error_model_sha256": "3a2c9283b0ac8fa1fb7bd571e80612919b75ef7515df111a1041ea1a5c10cec4",
+    "trace_id": "sha256:018052623217a34d97f17c20292c0cf792cdcdac709b513630a7a73129f7c60c"
+  }
+}

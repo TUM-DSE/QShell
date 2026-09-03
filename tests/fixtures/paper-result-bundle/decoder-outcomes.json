@@ -1,0 +1,63 @@
+{
+  "$schema": "https://tum-dse.github.io/qshell/schemas/evaluation-decoder-outcomes-1.json",
+  "decoder": {
+    "artifact_id": "fixture-decoder-artifact",
+    "decoder_family": "fixture",
+    "implementation": "fixture-decoder",
+    "source_revision": "0123456789abcdef"
+  },
+  "format": 1,
+  "mapping": {
+    "manifest_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "mapping_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "observables": {
+    "count": 1,
+    "encoding": "packed-little-endian-bits"
+  },
+  "outcomes": [
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-0",
+      "patch_id": "fixture-patch",
+      "predicted_observables": "00",
+      "reason": null,
+      "round_id": 0,
+      "sample_id": "fixture/sample-0",
+      "status": "decoded"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-1",
+      "patch_id": "fixture-patch",
+      "predicted_observables": "00",
+      "reason": null,
+      "round_id": 1,
+      "sample_id": "fixture/sample-1",
+      "status": "decoded"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-2",
+      "patch_id": "fixture-patch",
+      "predicted_observables": null,
+      "reason": "capacity",
+      "round_id": 2,
+      "sample_id": "fixture/sample-2",
+      "status": "rejected"
+    },
+    {
+      "context_id": 1,
+      "event_id": "fixture/event-3",
+      "patch_id": "fixture-patch",
+      "predicted_observables": null,
+      "reason": "transport",
+      "round_id": 3,
+      "sample_id": "fixture/sample-3",
+      "status": "dropped"
+    }
+  ],
+  "outcomes_id": "sha256:88249025c31423eb85511d5705e236c2271dc9b7e99ed619bf2e645647ecf47f",
+  "schema": "qshell-decoder-observable-outcomes",
+  "trace_id": "sha256:018052623217a34d97f17c20292c0cf792cdcdac709b513630a7a73129f7c60c"
+}

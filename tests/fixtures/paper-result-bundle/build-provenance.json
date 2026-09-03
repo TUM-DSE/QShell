@@ -1,0 +1,1 @@
+{"schema":"qshell-build-provenance","format":1,"builder":"nix-fixture","source_revisions":{"qshell":"0123456789abcdef"},"derivation":"fixture.drv"}

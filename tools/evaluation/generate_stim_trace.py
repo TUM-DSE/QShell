@@ -8,12 +8,15 @@ import hashlib
 import json
 import pathlib
 import re
+import struct
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import jsonschema
 import stim
+
+import artifact_stream
 
 GENERATOR_NAME = "qshell-stim-trace-generator"
 GENERATOR_FORMAT = 1
@@ -22,6 +25,28 @@ MANIFEST_FORMAT = 1
 MANIFEST_SCHEMA_ID = (
     "https://tum-dse.github.io/qshell/schemas/evaluation-trace-manifest-1.json"
 )
+STREAM_MANIFEST_FORMAT = 2
+STREAM_MANIFEST_SCHEMA_ID = (
+    "https://tum-dse.github.io/qshell/schemas/evaluation-trace-manifest-2.json"
+)
+STREAM_GENERATOR_FORMAT = 2
+STREAM_BATCH_SHOTS = artifact_stream.STREAM_BATCH_ROWS
+EVENT_RECORD = struct.Struct("<IQ")
+EVENT_RECORD_ENCODING = "little-endian-u32-round-id-u64-arrival-ns"
+EVENT_IDENTITY = {
+    "scheme": "shard-shot-v1",
+    "sample_id": "{shard_id}/shot-{shot_index:012d}",
+    "event_id": "{patch_id}/{shard_id}/shot-{shot_index:012d}",
+    "stream_order": "manifest-shard-order-then-shot-index",
+    "offset_rule": (
+        "row_offset=shard.event_row_offset+shot_index;"
+        "byte_offset=row_offset*event_stream.row_bytes"
+    ),
+}
+SAMPLE_OFFSETS = {
+    "detectors": "byte_offset=shot_index*dimensions.detector_bytes_per_shot",
+    "observables": "byte_offset=shot_index*dimensions.observable_bytes_per_shot",
+}
 SUPPORTED_DISTANCES = {3, 9}
 PHYSICAL_ERROR_RATE = 0.001
 DEADLINE_NS = 1000
@@ -467,7 +492,7 @@ def trace_identity(manifest: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def generate(config_path: pathlib.Path, output: pathlib.Path) -> None:
+def generate_format1(config_path: pathlib.Path, output: pathlib.Path) -> None:
     config = validate_config(read_json(config_path))
     if output.exists():
         if not output.is_dir() or any(output.iterdir()):
@@ -712,7 +737,7 @@ def check_padding(data: bytes, bit_count: int, path: str) -> None:
         raise ValueError(f"{path} has nonzero padding bits")
 
 
-def validate_manifest(
+def validate_manifest_format1(
     manifest_path: pathlib.Path,
     schema_path: pathlib.Path,
     expected_stim_version: str | None,
@@ -1046,6 +1071,745 @@ def validate_manifest(
     )
     if manifest["trace_id"] != expected_trace_id:
         raise ValueError("trace_id does not match the canonical manifest identity")
+
+
+def validate_stream_config(value: Any) -> dict[str, Any]:
+    """Validate the compact format-2 generation configuration.
+
+    Format 2 deliberately permits only one canonical contiguous shot range per
+    patch/shard. This keeps configuration metadata proportional to shard count;
+    every per-shot value is emitted to the event stream instead of JSON.
+    """
+
+    root = require_object(
+        value,
+        {"format", "experiment", "sampling", "trace", "evaluation"},
+        "config",
+    )
+    if require_uint(root["format"], "config.format", 1) != STREAM_MANIFEST_FORMAT:
+        raise ValueError("unsupported streamed config format")
+
+    sampling = require_object(root["sampling"], {"shards"}, "config.sampling")
+    if not isinstance(sampling["shards"], list) or not sampling["shards"]:
+        raise ValueError("config.sampling.shards must be a nonempty array")
+    shard_ids: set[str] = set()
+    shard_seeds: set[int] = set()
+    for index, raw_shard in enumerate(sampling["shards"]):
+        path = f"config.sampling.shards[{index}]"
+        shard = require_object(raw_shard, {"shard_id", "seed", "shots"}, path)
+        shard_id = require_identifier(shard["shard_id"], f"{path}.shard_id")
+        seed = require_uint(shard["seed"], f"{path}.seed")
+        shots = require_uint(shard["shots"], f"{path}.shots", 1)
+        if shard_id in shard_ids:
+            raise ValueError(f"duplicate shard_id: {shard_id}")
+        if seed in shard_seeds:
+            raise ValueError(f"duplicate shard seed: {seed}")
+        shard_ids.add(shard_id)
+        shard_seeds.add(seed)
+        shard["seed"] = seed
+        shard["shots"] = shots
+
+    trace = require_object(root["trace"], {"patches"}, "config.trace")
+    if not isinstance(trace["patches"], list) or not trace["patches"]:
+        raise ValueError("config.trace.patches must be a nonempty array")
+    if len(trace["patches"]) != len(sampling["shards"]):
+        raise ValueError("format-2 requires exactly one patch per shard")
+    patch_ids: set[str] = set()
+    context_ids: set[int] = set()
+    for index, (raw_patch, shard) in enumerate(
+        zip(trace["patches"], sampling["shards"], strict=True)
+    ):
+        path = f"config.trace.patches[{index}]"
+        patch = require_object(
+            raw_patch,
+            {
+                "patch_id",
+                "context_id",
+                "request_time_ns",
+                "shard_id",
+                "first_round_id",
+                "first_arrival_ns",
+                "arrival_stride_ns",
+            },
+            path,
+        )
+        patch_id = require_identifier(patch["patch_id"], f"{path}.patch_id")
+        context_id = require_uint(patch["context_id"], f"{path}.context_id", 1)
+        request_time = require_uint(patch["request_time_ns"], f"{path}.request_time_ns")
+        shard_id = require_identifier(patch["shard_id"], f"{path}.shard_id")
+        first_round = require_uint(patch["first_round_id"], f"{path}.first_round_id")
+        first_arrival = require_uint(
+            patch["first_arrival_ns"], f"{path}.first_arrival_ns"
+        )
+        stride = require_uint(patch["arrival_stride_ns"], f"{path}.arrival_stride_ns")
+        if context_id >= 1 << 32:
+            raise ValueError(f"{path}.context_id must fit in uint32")
+        if first_round + shard["shots"] > 1 << 32:
+            raise ValueError(f"{path} round range must fit in uint32")
+        final_arrival = first_arrival + stride * (shard["shots"] - 1)
+        if final_arrival + DEADLINE_NS >= 1 << 64:
+            raise ValueError(f"{path} event times must fit in uint64")
+        if first_arrival < request_time:
+            raise ValueError(f"{path} first arrival precedes its request")
+        if shard_id != shard["shard_id"]:
+            raise ValueError("format-2 patch order and shard association must match")
+        if patch_id in patch_ids or context_id in context_ids:
+            raise ValueError("patch_id and context_id must each be unique")
+        patch_ids.add(patch_id)
+        context_ids.add(context_id)
+        patch["context_id"] = context_id
+        patch["request_time_ns"] = request_time
+        patch["first_round_id"] = first_round
+        patch["first_arrival_ns"] = first_arrival
+        patch["arrival_stride_ns"] = stride
+
+    # Reuse the format-1 checks for all frozen experiment/evaluator fields while
+    # keeping the surrogate proportional to shard count, never shot count.
+    compatibility_config = {
+        "format": 1,
+        "experiment": root["experiment"],
+        "sampling": {
+            "shards": [
+                {
+                    "shard_id": shard["shard_id"],
+                    "seed": shard["seed"],
+                    "shots": 1,
+                }
+                for shard in sampling["shards"]
+            ]
+        },
+        "trace": {
+            "patches": [
+                {
+                    "patch_id": patch["patch_id"],
+                    "context_id": patch["context_id"],
+                    "request_time_ns": patch["request_time_ns"],
+                    "events": [
+                        {
+                            "event_id": f"{patch['patch_id']}/compatibility-shot",
+                            "round_id": patch["first_round_id"],
+                            "arrival_ns": patch["first_arrival_ns"],
+                            "deadline_ns": patch["first_arrival_ns"] + DEADLINE_NS,
+                            "shard_id": patch["shard_id"],
+                            "shot_index": 0,
+                        }
+                    ],
+                }
+                for patch in trace["patches"]
+            ]
+        },
+        "evaluation": root["evaluation"],
+    }
+    validate_config(compatibility_config)
+    return root
+
+
+def stream_trace_identity(manifest: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in manifest.items() if key != "trace_id"}
+
+
+def add_stream_artifact(
+    artifacts: list[dict[str, Any]],
+    *,
+    artifact_id: str,
+    kind: str,
+    relative_path: pathlib.PurePosixPath,
+    stream: dict[str, Any],
+) -> None:
+    artifacts.append(
+        {
+            "artifact_id": artifact_id,
+            "kind": kind,
+            "path": relative_path.as_posix(),
+        }
+        | stream
+    )
+
+
+def _require_empty_output(output: pathlib.Path) -> None:
+    if output.exists():
+        if not output.is_dir() or any(output.iterdir()):
+            raise ValueError(
+                f"output directory must not exist or must be empty: {output}"
+            )
+    else:
+        output.mkdir(parents=True)
+
+
+def generate_format2(config_path: pathlib.Path, output: pathlib.Path) -> None:
+    config = validate_stream_config(read_json(config_path))
+    _require_empty_output(output)
+    experiment = config["experiment"]
+    circuit = generated_circuit(experiment)
+    dem = generated_dem(circuit, experiment["detector_error_model"])
+    detector_bytes = (circuit.num_detectors + 7) // 8
+    observable_bytes = (circuit.num_observables + 7) // 8
+    if circuit.num_detectors < 1 or circuit.num_observables < 1:
+        raise ValueError("the generated memory circuit must have sample dimensions")
+    if (
+        dem.num_detectors != circuit.num_detectors
+        or dem.num_observables != circuit.num_observables
+    ):
+        raise ValueError("circuit and detector error model dimensions differ")
+
+    artifacts: list[dict[str, Any]] = []
+    configuration_data = (
+        json.dumps(config, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    ).encode("utf-8")
+    add_artifact(
+        artifacts,
+        output,
+        "generation-config",
+        "generation-config",
+        pathlib.PurePosixPath("artifacts/generation-config.json"),
+        configuration_data,
+    )
+    add_artifact(
+        artifacts,
+        output,
+        "stim-circuit",
+        "stim-circuit",
+        pathlib.PurePosixPath("artifacts/circuit.stim"),
+        stim_text(circuit),
+    )
+    add_artifact(
+        artifacts,
+        output,
+        "detector-error-model",
+        "stim-detector-error-model",
+        pathlib.PurePosixPath("artifacts/detector-error-model.dem"),
+        stim_text(dem),
+    )
+    coordinates = [
+        {
+            "detector": detector,
+            "coordinates": [float(value) for value in coordinates],
+        }
+        for detector, coordinates in sorted(circuit.get_detector_coordinates().items())
+    ]
+    add_artifact(
+        artifacts,
+        output,
+        "detector-coordinates",
+        "stim-detector-coordinates",
+        pathlib.PurePosixPath("artifacts/detector-coordinates.json"),
+        (json.dumps(coordinates, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+    )
+
+    event_path = pathlib.PurePosixPath("artifacts/events.bin")
+    event_writer = artifact_stream.FixedRecordWriter(
+        output.joinpath(*event_path.parts), row_bytes=EVENT_RECORD.size
+    )
+    manifest_shards: list[dict[str, Any]] = []
+    total_shots = 0
+    try:
+        for shard, patch in zip(
+            config["sampling"]["shards"], config["trace"]["patches"], strict=True
+        ):
+            shard_id = shard["shard_id"]
+            shots = shard["shots"]
+            detector_id = f"detectors-{shard_id}"
+            observable_id = f"observables-{shard_id}"
+            detector_path = pathlib.PurePosixPath(f"artifacts/{shard_id}.detectors.b8")
+            observable_path = pathlib.PurePosixPath(
+                f"artifacts/{shard_id}.observables.b8"
+            )
+            detector_writer = artifact_stream.FixedRecordWriter(
+                output.joinpath(*detector_path.parts), row_bytes=detector_bytes
+            )
+            observable_writer = artifact_stream.FixedRecordWriter(
+                output.joinpath(*observable_path.parts), row_bytes=observable_bytes
+            )
+            sampler = circuit.compile_detector_sampler(seed=shard["seed"])
+            try:
+                for start in range(0, shots, STREAM_BATCH_SHOTS):
+                    count = min(STREAM_BATCH_SHOTS, shots - start)
+                    detector_samples, observable_samples = sampler.sample(
+                        shots=count, separate_observables=True, bit_packed=True
+                    )
+                    if tuple(detector_samples.shape) != (count, detector_bytes):
+                        raise ValueError(
+                            "Stim returned unexpected detector sample dimensions"
+                        )
+                    if tuple(observable_samples.shape) != (count, observable_bytes):
+                        raise ValueError(
+                            "Stim returned unexpected observable sample dimensions"
+                        )
+                    detector_writer.write_rows(detector_samples)
+                    observable_writer.write_rows(observable_samples)
+                    event_data = bytearray(count * EVENT_RECORD.size)
+                    for local_index in range(count):
+                        shot_index = start + local_index
+                        EVENT_RECORD.pack_into(
+                            event_data,
+                            local_index * EVENT_RECORD.size,
+                            patch["first_round_id"] + shot_index,
+                            patch["first_arrival_ns"]
+                            + patch["arrival_stride_ns"] * shot_index,
+                        )
+                    event_writer.write_rows(event_data)
+                detector_stream = detector_writer.finish()
+                observable_stream = observable_writer.finish()
+            finally:
+                detector_writer.__exit__(None, None, None)
+                observable_writer.__exit__(None, None, None)
+            add_stream_artifact(
+                artifacts,
+                artifact_id=detector_id,
+                kind="packed-detector-sample-stream",
+                relative_path=detector_path,
+                stream=detector_stream,
+            )
+            add_stream_artifact(
+                artifacts,
+                artifact_id=observable_id,
+                kind="packed-observable-sample-stream",
+                relative_path=observable_path,
+                stream=observable_stream,
+            )
+            manifest_shards.append(
+                {
+                    "shard_id": shard_id,
+                    "seed": shard["seed"],
+                    "shots": shots,
+                    "patch_id": patch["patch_id"],
+                    "event_row_offset": total_shots,
+                    "event_byte_offset": total_shots * EVENT_RECORD.size,
+                    "detector_artifact_id": detector_id,
+                    "observable_artifact_id": observable_id,
+                }
+            )
+            total_shots += shots
+        event_stream = event_writer.finish()
+    finally:
+        event_writer.__exit__(None, None, None)
+    add_stream_artifact(
+        artifacts,
+        artifact_id="events",
+        kind="stim-event-stream",
+        relative_path=event_path,
+        stream=event_stream,
+    )
+
+    workload_contract = dict(WORKLOAD_CONTRACT)
+    workload_contract["stim_rounds_per_work_unit"] = experiment["rounds"]
+    manifest: dict[str, Any] = {
+        "$schema": STREAM_MANIFEST_SCHEMA_ID,
+        "schema": MANIFEST_SCHEMA,
+        "format": STREAM_MANIFEST_FORMAT,
+        "trace_id": "pending",
+        "generator": {
+            "name": GENERATOR_NAME,
+            "format": STREAM_GENERATOR_FORMAT,
+            "stim_version": stim.__version__,
+            "configuration_sha256": sha256_bytes(canonical_bytes(config)),
+            "batch_shots": STREAM_BATCH_SHOTS,
+        },
+        "experiment": experiment,
+        "workload_contract": workload_contract,
+        "dimensions": {
+            "qubits": circuit.num_qubits,
+            "measurements": circuit.num_measurements,
+            "detectors": circuit.num_detectors,
+            "observables": circuit.num_observables,
+            "detector_bytes_per_shot": detector_bytes,
+            "observable_bytes_per_shot": observable_bytes,
+        },
+        "bit_ordering": BIT_ORDERING,
+        "event_identity": EVENT_IDENTITY,
+        "sample_offsets": SAMPLE_OFFSETS,
+        "event_stream": {
+            "artifact_id": "events",
+            "encoding": EVENT_RECORD_ENCODING,
+            "row_bytes": EVENT_RECORD.size,
+        },
+        "sampling": {"total_shots": total_shots, "shards": manifest_shards},
+        "artifacts": artifacts,
+        "patches": [
+            {
+                "patch_id": patch["patch_id"],
+                "context_id": patch["context_id"],
+                "request_time_ns": patch["request_time_ns"],
+                "shard_id": patch["shard_id"],
+            }
+            for patch in config["trace"]["patches"]
+        ],
+    }
+    manifest["trace_id"] = "sha256:" + sha256_bytes(
+        canonical_bytes(stream_trace_identity(manifest))
+    )
+    write_json(output / "manifest.json", manifest)
+
+
+def read_bounded_artifact(
+    root: pathlib.Path,
+    descriptor: dict[str, Any],
+    *,
+    maximum_bytes: int = 16 * 1024 * 1024,
+) -> bytes:
+    if descriptor["bytes"] > maximum_bytes:
+        raise ValueError(
+            f"bounded metadata artifact is too large: {descriptor['artifact_id']}"
+        )
+    relative = require_relative_path(
+        descriptor["path"], f"artifact {descriptor['artifact_id']} path"
+    )
+    path = root.joinpath(*relative.parts)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"artifact is missing: {descriptor['artifact_id']}")
+    with path.open("rb") as source:
+        data = source.read(maximum_bytes + 1)
+    if len(data) != descriptor["bytes"] or sha256_bytes(data) != descriptor["sha256"]:
+        raise ValueError(
+            f"artifact size/checksum mismatch: {descriptor['artifact_id']}"
+        )
+    return data
+
+
+def format2_artifact_paths(
+    manifest_path: pathlib.Path, manifest: dict[str, Any]
+) -> dict[str, tuple[dict[str, Any], pathlib.Path]]:
+    result: dict[str, tuple[dict[str, Any], pathlib.Path]] = {}
+    paths: set[str] = set()
+    for descriptor in manifest["artifacts"]:
+        artifact_id = descriptor["artifact_id"]
+        if artifact_id in result or descriptor["path"] in paths:
+            raise ValueError("artifact identities and paths must be unique")
+        relative = require_relative_path(
+            descriptor["path"], f"artifact {artifact_id} path"
+        )
+        result[artifact_id] = (
+            descriptor,
+            manifest_path.parent.joinpath(*relative.parts),
+        )
+        paths.add(descriptor["path"])
+    return result
+
+
+def iter_format2_events(
+    manifest_path: pathlib.Path, manifest: dict[str, Any]
+) -> Iterator[dict[str, Any]]:
+    artifacts = format2_artifact_paths(manifest_path, manifest)
+    event_descriptor, event_path = artifacts[manifest["event_stream"]["artifact_id"]]
+    patches = {patch["shard_id"]: patch for patch in manifest["patches"]}
+    dimensions = manifest["dimensions"]
+    with event_path.open("rb") as source:
+        for shard in manifest["sampling"]["shards"]:
+            patch = patches[shard["shard_id"]]
+            for batch_start in range(0, shard["shots"], STREAM_BATCH_SHOTS):
+                batch_rows = min(STREAM_BATCH_SHOTS, shard["shots"] - batch_start)
+                data = source.read(batch_rows * EVENT_RECORD.size)
+                if len(data) != batch_rows * EVENT_RECORD.size:
+                    raise ValueError("event stream ended before its declared row count")
+                for batch_index in range(batch_rows):
+                    shot_index = batch_start + batch_index
+                    row_offset = shard["event_row_offset"] + shot_index
+                    round_id, arrival_ns = EVENT_RECORD.unpack_from(
+                        data, batch_index * EVENT_RECORD.size
+                    )
+                    sample_id = EVENT_IDENTITY["sample_id"].format(
+                        shard_id=shard["shard_id"], shot_index=shot_index
+                    )
+                    event_id = EVENT_IDENTITY["event_id"].format(
+                        patch_id=patch["patch_id"],
+                        shard_id=shard["shard_id"],
+                        shot_index=shot_index,
+                    )
+                    yield {
+                        "event_id": event_id,
+                        "sample_id": sample_id,
+                        "patch_id": patch["patch_id"],
+                        "context_id": patch["context_id"],
+                        "round_id": round_id,
+                        "arrival_ns": arrival_ns,
+                        "deadline_ns": arrival_ns + DEADLINE_NS,
+                        "event_row_offset": row_offset,
+                        "event_byte_offset": row_offset * EVENT_RECORD.size,
+                        "detectors": {
+                            "artifact_id": shard["detector_artifact_id"],
+                            "shot_index": shot_index,
+                            "byte_offset": shot_index
+                            * dimensions["detector_bytes_per_shot"],
+                            "byte_count": dimensions["detector_bytes_per_shot"],
+                            "bit_count": dimensions["detectors"],
+                        },
+                        "observables": {
+                            "artifact_id": shard["observable_artifact_id"],
+                            "shot_index": shot_index,
+                            "byte_offset": shot_index
+                            * dimensions["observable_bytes_per_shot"],
+                            "byte_count": dimensions["observable_bytes_per_shot"],
+                            "bit_count": dimensions["observables"],
+                        },
+                    }
+        if source.read(1):
+            raise ValueError("event stream has undeclared trailing bytes")
+    if event_descriptor["rows"] != manifest["sampling"]["total_shots"]:
+        raise ValueError("event stream row count differs from total shots")
+
+
+def validate_manifest_format2(
+    manifest_path: pathlib.Path,
+    schema_path: pathlib.Path,
+    expected_stim_version: str | None,
+) -> None:
+    manifest = read_json(manifest_path)
+    schema = read_json(schema_path)
+    jsonschema.Draft202012Validator.check_schema(schema)
+    jsonschema.Draft202012Validator(schema).validate(manifest)
+    if (
+        manifest["$schema"] != STREAM_MANIFEST_SCHEMA_ID
+        or manifest["schema"] != MANIFEST_SCHEMA
+        or manifest["format"] != STREAM_MANIFEST_FORMAT
+    ):
+        raise ValueError("streamed manifest schema name or format is unsupported")
+    generator = manifest["generator"]
+    if (
+        generator["name"] != GENERATOR_NAME
+        or generator["format"] != STREAM_GENERATOR_FORMAT
+        or generator["batch_shots"] != STREAM_BATCH_SHOTS
+    ):
+        raise ValueError("streamed manifest generator identity is unsupported")
+    if (
+        expected_stim_version is not None
+        and generator["stim_version"] != expected_stim_version
+    ):
+        raise ValueError(
+            "manifest Stim version differs from the expected pinned version"
+        )
+    if generator["stim_version"] != stim.__version__:
+        raise ValueError("manifest Stim version differs from the validating runtime")
+    if manifest["bit_ordering"] != BIT_ORDERING:
+        raise ValueError("manifest bit ordering is not canonical")
+    if manifest["sample_offsets"] != SAMPLE_OFFSETS:
+        raise ValueError("manifest sample offset rules are not canonical")
+    if manifest["event_identity"] != EVENT_IDENTITY or manifest["event_stream"] != {
+        "artifact_id": "events",
+        "encoding": EVENT_RECORD_ENCODING,
+        "row_bytes": EVENT_RECORD.size,
+    }:
+        raise ValueError("manifest event stream contract is not canonical")
+    workload_contract = dict(WORKLOAD_CONTRACT)
+    workload_contract["stim_rounds_per_work_unit"] = manifest["experiment"]["rounds"]
+    if manifest["workload_contract"] != workload_contract:
+        raise ValueError("manifest workload contract is not canonical")
+    if manifest["trace_id"] != "sha256:" + sha256_bytes(
+        canonical_bytes(stream_trace_identity(manifest))
+    ):
+        raise ValueError("trace_id does not match the streamed manifest identity")
+
+    artifacts = format2_artifact_paths(manifest_path, manifest)
+    expected_static = {
+        "generation-config": "generation-config",
+        "stim-circuit": "stim-circuit",
+        "detector-error-model": "stim-detector-error-model",
+        "detector-coordinates": "stim-detector-coordinates",
+    }
+    static_data: dict[str, bytes] = {}
+    for artifact_id, kind in expected_static.items():
+        descriptor, _ = artifacts.get(artifact_id, ({}, pathlib.Path()))
+        if descriptor.get("kind") != kind or "rows" in descriptor:
+            raise ValueError(f"missing canonical bounded artifact: {artifact_id}")
+        static_data[artifact_id] = read_bounded_artifact(
+            manifest_path.parent, descriptor
+        )
+    configuration = validate_stream_config(
+        json.loads(static_data["generation-config"].decode("utf-8"))
+    )
+    if (
+        sha256_bytes(canonical_bytes(configuration))
+        != generator["configuration_sha256"]
+    ):
+        raise ValueError("generation configuration checksum is inconsistent")
+    if configuration["experiment"] != manifest["experiment"]:
+        raise ValueError("generation configuration experiment differs from manifest")
+
+    circuit = stim.Circuit(static_data["stim-circuit"].decode("utf-8"))
+    expected_circuit = generated_circuit(manifest["experiment"])
+    if stim_text(circuit) != stim_text(expected_circuit):
+        raise ValueError("circuit artifact differs from the declared experiment")
+    dem = stim.DetectorErrorModel(static_data["detector-error-model"].decode("utf-8"))
+    expected_dem = generated_dem(
+        expected_circuit, manifest["experiment"]["detector_error_model"]
+    )
+    if stim_text(dem) != stim_text(expected_dem):
+        raise ValueError("DEM artifact differs from the declared circuit/options")
+    dimensions = manifest["dimensions"]
+    expected_dimensions = {
+        "qubits": circuit.num_qubits,
+        "measurements": circuit.num_measurements,
+        "detectors": circuit.num_detectors,
+        "observables": circuit.num_observables,
+        "detector_bytes_per_shot": (circuit.num_detectors + 7) // 8,
+        "observable_bytes_per_shot": (circuit.num_observables + 7) // 8,
+    }
+    if dimensions != expected_dimensions:
+        raise ValueError("manifest dimensions differ from the circuit")
+    expected_coordinates = [
+        {
+            "detector": detector,
+            "coordinates": [float(value) for value in coordinates],
+        }
+        for detector, coordinates in sorted(circuit.get_detector_coordinates().items())
+    ]
+    if (
+        json.loads(static_data["detector-coordinates"].decode("utf-8"))
+        != expected_coordinates
+    ):
+        raise ValueError("detector-coordinate artifact differs from the circuit")
+
+    configured_shards = configuration["sampling"]["shards"]
+    configured_patches = configuration["trace"]["patches"]
+    shards = manifest["sampling"]["shards"]
+    if len(shards) != len(configured_shards) or len(manifest["patches"]) != len(shards):
+        raise ValueError("streamed manifest shard/patch metadata differs from config")
+    expected_artifact_ids = set(expected_static) | {"events"}
+    total_shots = 0
+    for index, (shard, configured_shard, patch, configured_patch) in enumerate(
+        zip(
+            shards,
+            configured_shards,
+            manifest["patches"],
+            configured_patches,
+            strict=True,
+        )
+    ):
+        detector_id = f"detectors-{shard['shard_id']}"
+        observable_id = f"observables-{shard['shard_id']}"
+        expected_shard = {
+            "shard_id": configured_shard["shard_id"],
+            "seed": configured_shard["seed"],
+            "shots": configured_shard["shots"],
+            "patch_id": configured_patch["patch_id"],
+            "event_row_offset": total_shots,
+            "event_byte_offset": total_shots * EVENT_RECORD.size,
+            "detector_artifact_id": detector_id,
+            "observable_artifact_id": observable_id,
+        }
+        expected_patch = {
+            "patch_id": configured_patch["patch_id"],
+            "context_id": configured_patch["context_id"],
+            "request_time_ns": configured_patch["request_time_ns"],
+            "shard_id": configured_patch["shard_id"],
+        }
+        if shard != expected_shard or patch != expected_patch:
+            raise ValueError(
+                f"streamed shard/patch association differs at index {index}"
+            )
+        expected_artifact_ids.update({detector_id, observable_id})
+        for artifact_id, kind, row_bytes in (
+            (
+                detector_id,
+                "packed-detector-sample-stream",
+                dimensions["detector_bytes_per_shot"],
+            ),
+            (
+                observable_id,
+                "packed-observable-sample-stream",
+                dimensions["observable_bytes_per_shot"],
+            ),
+        ):
+            descriptor, path = artifacts.get(artifact_id, ({}, pathlib.Path()))
+            if (
+                descriptor.get("kind") != kind
+                or descriptor.get("rows") != shard["shots"]
+                or descriptor.get("row_bytes") != row_bytes
+                or descriptor.get("chunk_rows") != STREAM_BATCH_SHOTS
+            ):
+                raise ValueError("sample stream descriptor is inconsistent")
+            artifact_stream.validate_fixed_stream(path, descriptor)
+        sampler = expected_circuit.compile_detector_sampler(seed=shard["seed"])
+        detector_path = artifacts[detector_id][1]
+        observable_path = artifacts[observable_id][1]
+        with (
+            detector_path.open("rb") as detector_source,
+            observable_path.open("rb") as observable_source,
+        ):
+            for start in range(0, shard["shots"], STREAM_BATCH_SHOTS):
+                count = min(STREAM_BATCH_SHOTS, shard["shots"] - start)
+                expected_detectors, expected_observables = sampler.sample(
+                    shots=count, separate_observables=True, bit_packed=True
+                )
+                detector_data = detector_source.read(
+                    count * dimensions["detector_bytes_per_shot"]
+                )
+                observable_data = observable_source.read(
+                    count * dimensions["observable_bytes_per_shot"]
+                )
+                if detector_data != expected_detectors.tobytes(
+                    order="C"
+                ) or observable_data != expected_observables.tobytes(order="C"):
+                    raise ValueError(
+                        "packed samples differ from deterministic fixed-batch replay"
+                    )
+            if detector_source.read(1) or observable_source.read(1):
+                raise ValueError("sample stream has undeclared trailing bytes")
+        total_shots += shard["shots"]
+    if total_shots != manifest["sampling"]["total_shots"]:
+        raise ValueError("sampling total_shots is inconsistent")
+    if set(artifacts) != expected_artifact_ids:
+        raise ValueError("streamed manifest contains missing or unknown artifacts")
+
+    event_descriptor, event_path = artifacts["events"]
+    if (
+        event_descriptor["kind"] != "stim-event-stream"
+        or event_descriptor["rows"] != total_shots
+        or event_descriptor["row_bytes"] != EVENT_RECORD.size
+        or event_descriptor["chunk_rows"] != STREAM_BATCH_SHOTS
+    ):
+        raise ValueError("event stream descriptor is inconsistent")
+    artifact_stream.validate_fixed_stream(event_path, event_descriptor)
+    event_count = 0
+    for event, (shard, patch) in zip(
+        iter_format2_events(manifest_path, manifest),
+        (
+            (shard, patch)
+            for shard, patch in zip(shards, configured_patches, strict=True)
+            for _ in range(shard["shots"])
+        ),
+        strict=True,
+    ):
+        shot_index = event_count - shard["event_row_offset"]
+        expected_round = patch["first_round_id"] + shot_index
+        expected_arrival = (
+            patch["first_arrival_ns"] + patch["arrival_stride_ns"] * shot_index
+        )
+        if (
+            event["round_id"] != expected_round
+            or event["arrival_ns"] != expected_arrival
+            or event["deadline_ns"] - event["arrival_ns"] != DEADLINE_NS
+            or event["arrival_ns"] < patch["request_time_ns"]
+        ):
+            raise ValueError("event stream row differs from its compact schedule")
+        event_count += 1
+    if event_count != total_shots:
+        raise ValueError("event stream does not cover every shot exactly once")
+
+
+def generate(config_path: pathlib.Path, output: pathlib.Path) -> None:
+    raw = read_json(config_path)
+    if not isinstance(raw, dict):
+        raise ValueError("config must be an object")
+    if raw.get("format") == MANIFEST_FORMAT:
+        generate_format1(config_path, output)
+    elif raw.get("format") == STREAM_MANIFEST_FORMAT:
+        generate_format2(config_path, output)
+    else:
+        raise ValueError("unsupported config format")
+
+
+def validate_manifest(
+    manifest_path: pathlib.Path,
+    schema_path: pathlib.Path,
+    expected_stim_version: str | None,
+) -> None:
+    manifest = read_json(manifest_path)
+    if manifest.get("format") == MANIFEST_FORMAT:
+        validate_manifest_format1(manifest_path, schema_path, expected_stim_version)
+    elif manifest.get("format") == STREAM_MANIFEST_FORMAT:
+        validate_manifest_format2(manifest_path, schema_path, expected_stim_version)
+    else:
+        raise ValueError("unsupported trace manifest format")
 
 
 def parse_args(argv: Iterable[str]) -> argparse.Namespace:

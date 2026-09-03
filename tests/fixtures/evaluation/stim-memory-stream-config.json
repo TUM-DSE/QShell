@@ -1,0 +1,84 @@
+{
+  "format": 2,
+  "experiment": {
+    "circuit_family": "surface_code:rotated_memory_z",
+    "code_family": "surface",
+    "basis": "z",
+    "distance": 3,
+    "rounds": 3,
+    "noise": {
+      "after_clifford_depolarization": 0.001,
+      "before_round_data_depolarization": 0.001,
+      "before_measure_flip_probability": 0.001,
+      "after_reset_flip_probability": 0.001
+    },
+    "detector_error_model": {
+      "decompose_errors": false,
+      "flatten_loops": false,
+      "allow_gauge_detectors": false,
+      "approximate_disjoint_errors": false,
+      "ignore_decomposition_failures": false,
+      "block_decomposition_from_introducing_remnant_edges": false
+    }
+  },
+  "sampling": {
+    "shards": [
+      {
+        "shard_id": "shard-0000",
+        "seed": 5860107002609139712,
+        "shots": 4
+      },
+      {
+        "shard_id": "shard-0001",
+        "seed": 5860107002609139713,
+        "shots": 4
+      }
+    ]
+  },
+  "trace": {
+    "patches": [
+      {
+        "patch_id": "patch-0000",
+        "context_id": 1,
+        "request_time_ns": 0,
+        "shard_id": "shard-0000",
+        "first_round_id": 1,
+        "first_arrival_ns": 0,
+        "arrival_stride_ns": 173
+      },
+      {
+        "patch_id": "patch-0001",
+        "context_id": 2,
+        "request_time_ns": 37,
+        "shard_id": "shard-0001",
+        "first_round_id": 1,
+        "first_arrival_ns": 37,
+        "arrival_stride_ns": 223
+      }
+    ]
+  },
+  "evaluation": {
+    "name": "stim-rotated-memory-z-d3-stream-small",
+    "policy": "qshell-timeshare",
+    "platform": {
+      "target": "u280",
+      "slots": 1,
+      "clock_hz": 250000000,
+      "dispatch_cycles": 3,
+      "return_cycles": 5,
+      "peer_ns": 20
+    },
+    "service": {
+      "service_name": "stim-opaque-d3",
+      "code_family": "surface",
+      "problem_size": 3,
+      "decoder_class": "union-find",
+      "quality_class": "bounded",
+      "decoder_latency_ns": 100,
+      "service_rate_records_per_second": 10000000,
+      "max_streams": 2,
+      "queue_records": 4,
+      "output_window_rounds": 4
+    }
+  }
+}

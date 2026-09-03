@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-shard-schedules-1.json",
+  "title": "QShell frozen evaluation shard schedules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "workload_contract",
+    "campaigns"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-shard-schedules-1.json"
+    },
+    "schema": {
+      "const": "qshell-frozen-evaluation-shard-schedules"
+    },
+    "format": {
+      "const": 1
+    },
+    "workload_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "circuit_family",
+        "basis",
+        "distances",
+        "rounds",
+        "noise",
+        "work_unit",
+        "deadline_ns",
+        "late_rule"
+      ],
+      "properties": {
+        "circuit_family": {
+          "const": "surface_code:rotated_memory_z"
+        },
+        "basis": {
+          "const": "z"
+        },
+        "distances": {
+          "const": [
+            3,
+            9
+          ]
+        },
+        "rounds": {
+          "const": "distance"
+        },
+        "noise": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "after_clifford_depolarization",
+            "before_round_data_depolarization",
+            "before_measure_flip_probability",
+            "after_reset_flip_probability"
+          ],
+          "properties": {
+            "after_clifford_depolarization": {
+              "const": 0.001
+            },
+            "before_round_data_depolarization": {
+              "const": 0.001
+            },
+            "before_measure_flip_probability": {
+              "const": 0.001
+            },
+            "after_reset_flip_probability": {
+              "const": 0.001
+            }
+          }
+        },
+        "work_unit": {
+          "const": "one-stim-shot"
+        },
+        "deadline_ns": {
+          "const": 1000
+        },
+        "late_rule": {
+          "const": "completion-at-or-after-deadline-is-late"
+        }
+      }
+    },
+    "campaigns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "replay",
+        "ler"
+      ],
+      "properties": {
+        "replay": {
+          "$ref": "#/$defs/campaign"
+        },
+        "ler": {
+          "$ref": "#/$defs/campaign"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "seed": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{16}$"
+    },
+    "baseRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shards",
+        "shots_per_shard",
+        "seed_first",
+        "seed_last"
+      ],
+      "properties": {
+        "shards": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shots_per_shard": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seed_first": {
+          "$ref": "#/$defs/seed"
+        },
+        "seed_last": {
+          "$ref": "#/$defs/seed"
+        }
+      }
+    },
+    "extensionRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maximum_shards",
+        "shots_per_shard",
+        "seed_first",
+        "seed_last"
+      ],
+      "properties": {
+        "maximum_shards": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shots_per_shard": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seed_first": {
+          "$ref": "#/$defs/seed"
+        },
+        "seed_last": {
+          "$ref": "#/$defs/seed"
+        }
+      }
+    },
+    "campaign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "purpose",
+        "base",
+        "extension",
+        "smoke"
+      ],
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base": {
+          "$ref": "#/$defs/baseRange"
+        },
+        "extension": {
+          "$ref": "#/$defs/extensionRange"
+        },
+        "smoke": {
+          "$ref": "#/$defs/baseRange"
+        }
+      }
+    }
+  }
+}

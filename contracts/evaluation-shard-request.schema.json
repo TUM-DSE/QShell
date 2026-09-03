@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-shard-request-1.json",
+  "title": "QShell evaluation provider shard request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "request_id",
+    "plan",
+    "mode",
+    "campaign",
+    "experiment",
+    "shard",
+    "required_outputs",
+    "hardware_timing"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-shard-request-1.json"
+    },
+    "schema": {
+      "const": "qshell-evaluation-shard-request"
+    },
+    "format": {
+      "const": 1
+    },
+    "request_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "sha256"
+      ],
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "publication",
+        "smoke"
+      ]
+    },
+    "campaign": {
+      "enum": [
+        "replay",
+        "ler"
+      ]
+    },
+    "experiment": {
+      "$ref": "#/$defs/experiment"
+    },
+    "shard": {
+      "$ref": "#/$defs/shard"
+    },
+    "required_outputs": {
+      "const": [
+        "stim",
+        "reference",
+        "decoder-results"
+      ]
+    },
+    "hardware_timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested"
+      ],
+      "properties": {
+        "requested": {
+          "const": false
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "seedHex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{16}$"
+    },
+    "noise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after_clifford_depolarization",
+        "before_round_data_depolarization",
+        "before_measure_flip_probability",
+        "after_reset_flip_probability"
+      ],
+      "properties": {
+        "after_clifford_depolarization": {
+          "const": 0.001
+        },
+        "before_round_data_depolarization": {
+          "const": 0.001
+        },
+        "before_measure_flip_probability": {
+          "const": 0.001
+        },
+        "after_reset_flip_probability": {
+          "const": 0.001
+        }
+      }
+    },
+    "experiment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "circuit_family",
+        "basis",
+        "distance",
+        "rounds",
+        "noise",
+        "work_unit",
+        "deadline_ns",
+        "late_rule"
+      ],
+      "properties": {
+        "circuit_family": {
+          "const": "surface_code:rotated_memory_z"
+        },
+        "basis": {
+          "const": "z"
+        },
+        "distance": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "rounds": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "noise": {
+          "$ref": "#/$defs/noise"
+        },
+        "work_unit": {
+          "const": "one-stim-shot"
+        },
+        "deadline_ns": {
+          "const": 1000
+        },
+        "late_rule": {
+          "const": "completion-at-or-after-deadline-is-late"
+        }
+      }
+    },
+    "shard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shard_id",
+        "kind",
+        "index",
+        "seed",
+        "seed_hex",
+        "shots"
+      ],
+      "properties": {
+        "shard_id": {
+          "type": "string",
+          "pattern": "^(replay|ler)-(base|extension|smoke)-[0-9]{4}$"
+        },
+        "kind": {
+          "enum": [
+            "base",
+            "extension",
+            "smoke"
+          ]
+        },
+        "index": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed_hex": {
+          "$ref": "#/$defs/seedHex"
+        },
+        "shots": {
+          "$ref": "#/$defs/positiveInteger"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

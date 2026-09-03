@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-run-plan-1.json",
+  "title": "QShell frozen evaluation run plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "plan_id",
+    "runner",
+    "schedule",
+    "mode",
+    "campaign",
+    "experiment",
+    "sampling",
+    "required_inputs",
+    "hardware_timing"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-run-plan-1.json"
+    },
+    "schema": {
+      "const": "qshell-evaluation-run-plan"
+    },
+    "format": {
+      "const": 1
+    },
+    "plan_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "format"
+      ],
+      "properties": {
+        "name": {
+          "const": "qshell-evaluation-shard-runner"
+        },
+        "format": {
+          "const": 1
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "format",
+        "sha256"
+      ],
+      "properties": {
+        "schema": {
+          "const": "qshell-frozen-evaluation-shard-schedules"
+        },
+        "format": {
+          "const": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "publication",
+        "smoke"
+      ]
+    },
+    "campaign": {
+      "enum": [
+        "replay",
+        "ler"
+      ]
+    },
+    "experiment": {
+      "$ref": "#/$defs/experiment"
+    },
+    "sampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "purpose",
+        "base_shards",
+        "extension_shards",
+        "smoke_shards",
+        "total_shards",
+        "shots_per_shard",
+        "total_shots",
+        "seed_ranges",
+        "shards"
+      ],
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base_shards": {
+          "$ref": "#/$defs/uint64"
+        },
+        "extension_shards": {
+          "$ref": "#/$defs/uint64"
+        },
+        "smoke_shards": {
+          "$ref": "#/$defs/uint64"
+        },
+        "total_shards": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "shots_per_shard": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "total_shots": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "seed_ranges": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "base",
+            "extension",
+            "smoke"
+          ],
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/seedRange"
+            },
+            "extension": {
+              "$ref": "#/$defs/seedRange"
+            },
+            "smoke": {
+              "$ref": "#/$defs/seedRange"
+            }
+          }
+        },
+        "shards": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/shard"
+          }
+        }
+      }
+    },
+    "required_inputs": {
+      "const": [
+        "stim",
+        "reference",
+        "decoder-results"
+      ]
+    },
+    "hardware_timing": {
+      "$ref": "#/$defs/noTiming"
+    }
+  },
+  "$defs": {
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "seedHex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{16}$"
+    },
+    "noise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after_clifford_depolarization",
+        "before_round_data_depolarization",
+        "before_measure_flip_probability",
+        "after_reset_flip_probability"
+      ],
+      "properties": {
+        "after_clifford_depolarization": {
+          "const": 0.001
+        },
+        "before_round_data_depolarization": {
+          "const": 0.001
+        },
+        "before_measure_flip_probability": {
+          "const": 0.001
+        },
+        "after_reset_flip_probability": {
+          "const": 0.001
+        }
+      }
+    },
+    "experiment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "circuit_family",
+        "basis",
+        "distance",
+        "rounds",
+        "noise",
+        "work_unit",
+        "deadline_ns",
+        "late_rule"
+      ],
+      "properties": {
+        "circuit_family": {
+          "const": "surface_code:rotated_memory_z"
+        },
+        "basis": {
+          "const": "z"
+        },
+        "distance": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "rounds": {
+          "enum": [
+            3,
+            9
+          ]
+        },
+        "noise": {
+          "$ref": "#/$defs/noise"
+        },
+        "work_unit": {
+          "const": "one-stim-shot"
+        },
+        "deadline_ns": {
+          "const": 1000
+        },
+        "late_rule": {
+          "const": "completion-at-or-after-deadline-is-late"
+        }
+      }
+    },
+    "seedRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seed_first",
+        "seed_last",
+        "seed_first_hex",
+        "seed_last_hex",
+        "capacity"
+      ],
+      "properties": {
+        "seed_first": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed_last": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed_first_hex": {
+          "$ref": "#/$defs/seedHex"
+        },
+        "seed_last_hex": {
+          "$ref": "#/$defs/seedHex"
+        },
+        "capacity": {
+          "$ref": "#/$defs/positiveInteger"
+        }
+      }
+    },
+    "shard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shard_id",
+        "kind",
+        "index",
+        "seed",
+        "seed_hex",
+        "shots"
+      ],
+      "properties": {
+        "shard_id": {
+          "type": "string",
+          "pattern": "^(replay|ler)-(base|extension|smoke)-[0-9]{4}$"
+        },
+        "kind": {
+          "enum": [
+            "base",
+            "extension",
+            "smoke"
+          ]
+        },
+        "index": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed": {
+          "$ref": "#/$defs/uint64"
+        },
+        "seed_hex": {
+          "$ref": "#/$defs/seedHex"
+        },
+        "shots": {
+          "$ref": "#/$defs/positiveInteger"
+        }
+      }
+    },
+    "noTiming": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "produced_by_runner",
+        "accepted_as_input",
+        "policy"
+      ],
+      "properties": {
+        "produced_by_runner": {
+          "const": false
+        },
+        "accepted_as_input": {
+          "const": false
+        },
+        "policy": {
+          "const": "hardware-completion-timing-must-be-supplied-and-joined-by-a-separate-measurement-contract"
+        }
+      }
+    }
+  }
+}

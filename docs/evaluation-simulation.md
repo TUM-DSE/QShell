@@ -266,6 +266,81 @@ The output contains dynamic latency, deadline-miss, overload-backlog, and
 routing/fallback figures under `figures/`. This plotting path is self-contained
 in QShell and neither reads nor modifies the separate paper repository.
 
+## Frozen Stim shard runner
+
+`qshell-evaluation-shard-runner` materializes and executes the frozen d3/d9
+sampling contract independently of the synthetic workload simulator above. A
+publication plan selects one of these base schedules:
+
+| Campaign | Shards | Shots per shard | Total shots | First seed |
+| --- | ---: | ---: | ---: | --- |
+| replay | 10 | 100,000 | 1,000,000 | `0x515348454c4c0000` |
+| LER | 10 | 2,500,000 | 25,000,000 | `0x515348454c4c1000` |
+
+Seeds increase by one within each schedule. The versioned contract in
+`contracts/evaluation-shard-schedules.json` also reserves replay extension
+seeds `0x515348454c4c0100`--`0x515348454c4c01ff` and LER extension seeds
+`0x515348454c4c1100`--`0x515348454c4c11ff`. Extensions are absent by default
+and must be predeclared with `--extension-shards` when the immutable plan is
+created. Base, extension, and smoke namespaces are pairwise disjoint. The
+runner rejects the schedule unless its exact SHA-256 is
+`0e8dd18251e78f51690207ce146589da93786731e7b396f1dcf65b7545a20155`.
+
+Creating a plan performs no sampling or decoding:
+
+```sh
+nix run .#qshell-evaluation-shard-runner -- plan \
+  --campaign replay --distance 3 --output replay-d3.json
+nix run .#qshell-evaluation-shard-runner -- plan \
+  --campaign ler --distance 9 --output ler-d9.json
+```
+
+`--smoke` selects two four-shot shards from a separate campaign-specific seed
+range. A smoke plan is marked `mode: smoke`, cannot request extension shards,
+and is not publication evidence.
+
+### Provider and resume boundary
+
+A run requires three executable providers: `stim`, `reference`, and
+`decoder-results`. Each provider implements
+`qshell-evaluation-provider/v1`, creates an output directory containing a
+`manifest.json`, and accepts these arguments:
+
+```text
+--stage STAGE --request REQUEST.json --output OUTPUT
+[--stim-manifest STIM/manifest.json]
+[--reference-manifest REFERENCE/manifest.json]
+```
+
+The Stim provider receives the exact seed, shot count, circuit, distance,
+noise, and deadline contract in the shard request. The reference provider also
+receives the completed Stim manifest. The decoder-result provider receives both
+the Stim and reference manifests. This boundary is intended to orchestrate the
+versioned Stim trace, reference-prediction, and decoder-outcome producers; the
+runner does not reinterpret decoder-native mappings.
+
+```sh
+nix run .#qshell-evaluation-shard-runner -- run \
+  --plan replay-d3.json --workspace replay-d3-run \
+  --stim-provider ./stim-provider \
+  --reference-provider ./reference-provider \
+  --decoder-results-provider ./decoder-results-provider
+```
+
+Provider executables are bound by exact byte hash. After each successful stage,
+the runner atomically updates `shards/<shard-id>/manifest.json` with every
+regular output file's size and SHA-256, a canonical tree hash, upstream input
+hashes, and the current stage boundary. Repeating the same command verifies and
+skips completed stages. It rejects changed plans, providers, requests, prior
+stage files, symbolic links, or hash-invalid manifests. `--max-shards` and
+repeatable `--shard` selections support bounded runs; `status
+--require-complete` verifies the complete workspace.
+
+The runner neither requests, accepts, derives, nor emits hardware completion
+timing. Every plan and run manifest records this explicitly. Complete-correction
+timing must come from a separate measured timing contract and be joined later;
+functional decoder results are never converted into invented FPGA latency.
+
 ## macOS
 
 The evaluator has a portable build mode that excludes Coyote, drivers, RTL, and

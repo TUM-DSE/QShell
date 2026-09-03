@@ -287,6 +287,99 @@
           };
         };
 
+        evaluationShardRunnerSource = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./contracts/evaluation-run-manifest.schema.json
+            ./contracts/evaluation-run-plan.schema.json
+            ./contracts/evaluation-shard-manifest.schema.json
+            ./contracts/evaluation-shard-request.schema.json
+            ./contracts/evaluation-shard-schedules.json
+            ./contracts/evaluation-shard-schedules.schema.json
+            ./tests/evaluation_shard_runner_test.py
+            ./tests/fixtures/evaluation/shard-provider.py
+            ./tools/evaluation/run_shards.py
+          ];
+        };
+        evaluationShardRunner = pkgs.stdenvNoCC.mkDerivation {
+          pname = "qshell-evaluation-shard-runner";
+          version = "0.1.0";
+          src = evaluationShardRunnerSource;
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeCheckInputs = [ pkgs.python3 ];
+          dontBuild = true;
+          doCheck = true;
+
+          checkPhase = ''
+            runHook preCheck
+            python3 -m py_compile tools/evaluation/run_shards.py
+            runHook postCheck
+          '';
+
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/bin" "$out/libexec/qshell" \
+              "$out/share/qshell/evaluation"
+            install -m755 tools/evaluation/run_shards.py \
+              "$out/libexec/qshell/run_shards.py"
+            install -m644 contracts/evaluation-*.schema.json \
+              contracts/evaluation-shard-schedules.json \
+              "$out/share/qshell/evaluation/"
+            makeWrapper ${pkgs.python3}/bin/python3 \
+              "$out/bin/qshell-evaluation-shard-runner" \
+              --add-flags "$out/libexec/qshell/run_shards.py" \
+              --set QSHELL_EVALUATION_SCHEDULE \
+                "$out/share/qshell/evaluation/evaluation-shard-schedules.json"
+            runHook postInstall
+          '';
+
+          meta = {
+            description = "Resumable runner for frozen QShell evaluation shards";
+            mainProgram = "qshell-evaluation-shard-runner";
+            platforms = lib.platforms.unix;
+          };
+        };
+        evaluationShardCheckPython = pkgs.python3.withPackages (ps: [
+          ps.jsonschema
+        ]);
+        evaluationShardPlans =
+          pkgs.runCommand "qshell-frozen-evaluation-shard-plans"
+            {
+              nativeBuildInputs = [
+                evaluationShardCheckPython
+                evaluationShardRunner
+                pkgs.coreutils
+              ];
+              src = evaluationShardRunnerSource;
+            }
+            ''
+              set -euo pipefail
+              python3 "$src/tests/evaluation_shard_runner_test.py" \
+                --runner ${evaluationShardRunner}/bin/qshell-evaluation-shard-runner \
+                --source "$src" \
+                --mode plans \
+                --output "$out"
+              (cd "$out" && sha256sum --check SHA256SUMS >/dev/null)
+            '';
+        evaluationShardRunnerSmokeCheck =
+          pkgs.runCommand "qshell-evaluation-shard-runner-smoke-check"
+            {
+              nativeBuildInputs = [
+                evaluationShardCheckPython
+                evaluationShardRunner
+              ];
+              src = evaluationShardRunnerSource;
+            }
+            ''
+              set -euo pipefail
+              python3 "$src/tests/evaluation_shard_runner_test.py" \
+                --runner ${evaluationShardRunner}/bin/qshell-evaluation-shard-runner \
+                --source "$src" \
+                --mode smoke
+              touch "$out"
+            '';
+
         qshellEvaluationSource = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -2565,6 +2658,8 @@
           packages = diagramOutputs.packages // {
             default = qshellEvaluation;
             qshell-evaluator = qshellEvaluation;
+            qshell-evaluation-shard-runner = evaluationShardRunner;
+            qshell-evaluation-shard-plans = evaluationShardPlans;
             pymatching = pymatching;
             qshell-stim-trace-tools = stimTraceTools;
             qshell-stim-evaluation-tools = stimContractTools;
@@ -2585,6 +2680,12 @@
               type = "app";
               program = "${qshellEvaluation}/bin/qshell-evaluate";
               meta.description = "Run the QShell trace-driven evaluator";
+            };
+
+            qshell-evaluation-shard-runner = {
+              type = "app";
+              program = "${evaluationShardRunner}/bin/qshell-evaluation-shard-runner";
+              meta.description = "Plan and resume frozen QShell evaluation shards";
             };
 
             qshell-stim-trace = {
@@ -2608,6 +2709,8 @@
 
           checks = diagramOutputs.checks // {
             portable-evaluator = qshellEvaluation;
+            evaluation-shard-plans = evaluationShardPlans;
+            evaluation-shard-runner-smoke = evaluationShardRunnerSmokeCheck;
             stim-evaluation-trace = stimEvaluationTraceCheck;
             stim-reference-ler-d3 = stimReferenceContractChecks.d3;
             stim-reference-ler-d9 = stimReferenceContractChecks.d9;
@@ -2638,6 +2741,8 @@
             default = qshellHost;
             qshell-host = qshellHost;
             qshell-evaluator = qshellEvaluation;
+            qshell-evaluation-shard-runner = evaluationShardRunner;
+            qshell-evaluation-shard-plans = evaluationShardPlans;
             pymatching = pymatching;
             qshell-stim-trace-tools = stimTraceTools;
             qshell-stim-evaluation-tools = stimContractTools;
@@ -2750,6 +2855,12 @@
               meta.description = "Build an immutable paper-result bundle";
             };
 
+            qshell-evaluation-shard-runner = {
+              type = "app";
+              program = "${evaluationShardRunner}/bin/qshell-evaluation-shard-runner";
+              meta.description = "Plan and resume frozen QShell evaluation shards";
+            };
+
             update-generated-abi = {
               type = "app";
               program = "${updateGeneratedAbi}/bin/update-generated-abi";
@@ -2791,6 +2902,7 @@
                 qshellHost
                 qshellXdbU280
                 paperResultBundle.program
+                evaluationShardRunner
                 treefmtEval.config.build.wrapper
                 pkgs.cmake
                 pkgs.ninja
@@ -2824,6 +2936,8 @@
           checks = {
             cpp-tests = qshellHost;
             portable-evaluator = qshellEvaluation;
+            evaluation-shard-plans = evaluationShardPlans;
+            evaluation-shard-runner-smoke = evaluationShardRunnerSmokeCheck;
             stim-evaluation-trace = stimEvaluationTraceCheck;
             stim-reference-ler-d3 = stimReferenceContractChecks.d3;
             stim-reference-ler-d9 = stimReferenceContractChecks.d9;

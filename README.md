@@ -15,7 +15,7 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 - `hw/tests/`, `tests/` — RTL and host tests
 - `hw/timing/` — predictive focused-module synthesis wrappers and analysis flow
 - `docs/contracts/` — wire, control, and admission semantics
-- `tools/evaluation/` — deterministic Stim, metric, result-bundle, and plotting tools
+- `tools/evaluation/` — deterministic Stim, metric, result-bundle, shard, and plotting tools
 
 ## Development
 
@@ -26,6 +26,8 @@ nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
 nix build .#checks.x86_64-linux.paper-result-bundle
+nix build .#checks.x86_64-linux.evaluation-shard-plans
+nix build .#checks.x86_64-linux.evaluation-shard-runner-smoke
 ```
 
 The pinned Stim generator, PyMatching 2.3.1 reference decoder, small d3/d9
@@ -41,9 +43,11 @@ nix build .#qshell-stim-reference-d9
 ```
 
 See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
-manifest and decoder-owner interfaces, packing order, complete-correction
-deadline boundary, failure-accounting semantics, and immutable result format.
-These evaluation paths are CPU-only and do not invoke FPGA tooling.
+manifest and decoder-owner interfaces, packing order, frozen replay/LER shard
+schedules and provider protocol, complete-correction deadline boundary,
+failure-accounting semantics, and immutable result format. These evaluation
+paths are CPU-only; the shard runner never invokes FPGA tooling or manufactures
+hardware timing.
 
 ## Fast timing iteration
 

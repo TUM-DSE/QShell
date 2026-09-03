@@ -71,6 +71,41 @@ uses four shots from each of the first two replay seeds
 `0x515348454c4c0000` and `0x515348454c4c0001`; it is a regression corpus, not
 the publication-scale corpus.
 
+Manifest format 2 is additive; format-1 generation and validation remain
+supported. It removes corpus-sized JSON arrays. Event rows use the fixed
+little-endian record `(round_id: u32, arrival_ns: u64)` in one binary artifact;
+deadlines remain exactly `arrival_ns + 1000`. Each shard binds exactly one
+patch and occupies one contiguous event-row range. Sample and event IDs are
+then derived from `(shard_id, shot_index)`, and detector, observable, event, and
+prediction byte offsets are multiplication rules frozen in the manifests.
+Consequently identity and coverage validation needs only current-row and
+shard metadata, not a corpus-wide ID set.
+
+Every format-2 per-shot artifact records exact rows, bytes per row, total bytes,
+whole-file SHA-256, and canonical 4,096-row chunks with row/byte offsets, sizes,
+and SHA-256. Stim sampling, deterministic replay, PyMatching decoding, and
+prediction replay all use that same fixed 4,096-shot batch. Files are hashed
+and compared incrementally; only bounded circuit, DEM, coordinate, and compact
+configuration artifacts may be loaded as metadata. The compact generation
+configuration likewise has one regular arrival schedule per shard/patch rather
+than one object per shot.
+
+The checked d3/d9 bundles and the explicit 100,000-shot peak-memory gate are:
+
+```sh
+nix build .#qshell-stim-reference-format-2-d3
+nix build .#qshell-stim-reference-format-2-d9
+nix build .#checks.x86_64-linux.stim-trace-reference-format-2-d3
+nix build .#checks.x86_64-linux.stim-trace-reference-format-2-d9
+nix build .#checks.x86_64-linux.stim-trace-reference-format-2-memory
+```
+
+The memory gate covers trace generation/replay and reference
+generation/replay, rejects any format-2 `Path.read_bytes` use, and enforces a
+192 MiB process peak for 100,000 shots. Format-2 artifacts are the scalable
+producer/reference boundary; the current C++ explicit-scenario evaluator keeps
+its format-1 smoke input until its separate streamed consumer is integrated.
+
 An explicit scenario uses only `{"trace_manifest": "manifest.json"}` in its
 `workload`. The path is relative to the scenario. The evaluator keeps detector
 and observable payloads opaque, but emits the `trace_id` plus raw event rows
@@ -85,8 +120,10 @@ shot into its physical measurement rounds.
 PyMatching 2.3.1 package is built from a pinned source archive and the exact
 Stim revision embedded by that release. Reference manifests record both source
 identities, the regenerated matching detector-error model, packed observable
-predictions, dimensions, per-shard associations, and per-event slice hashes.
-The checked, self-contained smoke bundles are:
+predictions, dimensions, and per-shard associations. Format 1 retains
+per-event slice hashes; format 2 replaces its prediction array with the
+fixed-record streams and bounded integrity chunks described above. The checked,
+self-contained smoke bundles are:
 
 ```sh
 nix build .#qshell-stim-reference-d3

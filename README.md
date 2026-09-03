@@ -36,7 +36,15 @@ nix run .#qshell-stim-trace -- --help
 nix run .#qshell-stim-evaluation -- --help
 nix build .#qshell-stim-reference-d3
 nix build .#qshell-stim-reference-d9
+nix build .#qshell-stim-reference-format-2-d3
+nix build .#qshell-stim-reference-format-2-d9
 ```
+
+Format 1 remains the compact inline-event compatibility fixture. Format 2 uses
+fixed-record artifact streams for events, detector/observable samples, and
+reference predictions, with exact row/byte counts plus whole-file and bounded
+chunk SHA-256 hashes. Its generators and validators use a frozen 4,096-shot
+batch and bounded-memory I/O.
 
 See [Trace-driven evaluation simulation](docs/evaluation-simulation.md) for the
 manifest and decoder-owner interfaces, packing order, complete-correction

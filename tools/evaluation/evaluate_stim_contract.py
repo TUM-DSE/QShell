@@ -20,12 +20,23 @@ import pymatching
 import scipy.stats
 import stim
 
+import artifact_stream
 import generate_stim_trace as trace_generator
 
 REFERENCE_SCHEMA_ID = (
     "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-1.json"
 )
 REFERENCE_SCHEMA_NAME = "qshell-reference-observable-predictions"
+STREAM_REFERENCE_SCHEMA_ID = (
+    "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-2.json"
+)
+STREAM_REFERENCE_FORMAT = 2
+STREAM_PREDICTION_IDENTITY = {
+    "scheme": "trace-shard-shot-v1",
+    "event_identity": "inherited-from-trace-shard-and-shot",
+    "stream_order": "manifest-shard-order-then-shot-index",
+    "offset_rule": "byte_offset=shot_index*observable_bytes_per_shot",
+}
 MAPPING_SCHEMA_ID = (
     "https://tum-dse.github.io/qshell/schemas/evaluation-decoder-mapping-1.json"
 )
@@ -328,7 +339,7 @@ def build_matching(
     return dem, matching
 
 
-def generate_reference(
+def generate_reference_format1(
     trace_path: pathlib.Path,
     trace_schema_path: pathlib.Path,
     reference_schema_path: pathlib.Path,
@@ -448,7 +459,7 @@ def generate_reference(
     }
     reference["reference_id"] = identity(reference, "reference_id")
     write_json(output / "manifest.json", reference)
-    validate_reference(
+    validate_reference_format1(
         trace_path,
         trace_schema_path,
         output / "manifest.json",
@@ -484,7 +495,7 @@ def check_packed_bits(data: bytes, bit_count: int, subject: str) -> None:
         raise ValueError(f"{subject} has nonzero padding bits")
 
 
-def validate_reference(
+def validate_reference_format1(
     trace_path: pathlib.Path,
     trace_schema_path: pathlib.Path,
     reference_path: pathlib.Path,
@@ -610,6 +621,363 @@ def validate_reference(
             "packed-reference-observable-predictions",
         )
     return reference
+
+
+def _build_stream_matching(
+    trace_path: pathlib.Path, trace: dict[str, Any]
+) -> tuple[stim.DetectorErrorModel, pymatching.Matching]:
+    artifacts = trace_generator.format2_artifact_paths(trace_path, trace)
+    circuit_descriptor, _ = artifacts["stim-circuit"]
+    circuit = stim.Circuit(
+        trace_generator.read_bounded_artifact(
+            trace_path.parent, circuit_descriptor
+        ).decode("utf-8")
+    )
+    dem = trace_generator.generated_dem(circuit, matching_dem_options(trace))
+    matching = pymatching.Matching.from_detector_error_model(
+        dem, enable_correlations=REFERENCE_CORRELATIONS
+    )
+    if matching.num_detectors != trace["dimensions"]["detectors"]:
+        raise ValueError("PyMatching detector count differs from the trace")
+    if matching.num_fault_ids != trace["dimensions"]["observables"]:
+        raise ValueError("PyMatching observable count differs from the trace")
+    return dem, matching
+
+
+def generate_reference_format2(
+    trace_path: pathlib.Path,
+    trace_schema_path: pathlib.Path,
+    reference_schema_path: pathlib.Path,
+    output: pathlib.Path,
+) -> None:
+    trace_generator.validate_manifest(
+        trace_path, trace_schema_path, trace_generator.stim.__version__
+    )
+    trace = read_json(trace_path, "trace manifest")
+    if trace["format"] != trace_generator.STREAM_MANIFEST_FORMAT:
+        raise ValueError("streamed reference requires a format-2 trace")
+    require_output_directory(output)
+    dem, matching = _build_stream_matching(trace_path, trace)
+    dimensions = trace["dimensions"]
+    trace_artifacts = trace_generator.format2_artifact_paths(trace_path, trace)
+    trace_descriptors = {
+        artifact_id: descriptor
+        for artifact_id, (descriptor, _) in trace_artifacts.items()
+    }
+
+    artifacts: list[dict[str, Any]] = []
+    add_artifact(
+        artifacts,
+        output,
+        "pymatching-detector-error-model",
+        "pymatching-detector-error-model",
+        pathlib.PurePosixPath("artifacts/pymatching-detector-error-model.dem"),
+        trace_generator.stim_text(dem),
+    )
+    reference_shards: list[dict[str, Any]] = []
+    for trace_shard in trace["sampling"]["shards"]:
+        shard_id = trace_shard["shard_id"]
+        prediction_id = f"predictions-{shard_id}"
+        prediction_path = pathlib.PurePosixPath(f"artifacts/{shard_id}.predictions.b8")
+        writer = artifact_stream.FixedRecordWriter(
+            output.joinpath(*prediction_path.parts),
+            row_bytes=dimensions["observable_bytes_per_shot"],
+        )
+        detector_descriptor, detector_path = trace_artifacts[
+            trace_shard["detector_artifact_id"]
+        ]
+        try:
+            for _, detector_data in artifact_stream.iter_fixed_batches(
+                detector_path,
+                row_bytes=dimensions["detector_bytes_per_shot"],
+                rows=trace_shard["shots"],
+                batch_rows=trace_generator.STREAM_BATCH_SHOTS,
+            ):
+                shots = len(detector_data) // dimensions["detector_bytes_per_shot"]
+                predictions = decode_packed_detectors(
+                    matching,
+                    detector_data,
+                    shots,
+                    dimensions["detectors"],
+                    dimensions["detector_bytes_per_shot"],
+                    dimensions["observables"],
+                    chunk_shots=trace_generator.STREAM_BATCH_SHOTS,
+                )
+                writer.write_rows(predictions)
+            prediction_stream = writer.finish()
+        finally:
+            writer.__exit__(None, None, None)
+        if detector_descriptor["rows"] != prediction_stream["rows"]:
+            raise ValueError("prediction stream row count differs from detector stream")
+        trace_generator.add_stream_artifact(
+            artifacts,
+            artifact_id=prediction_id,
+            kind="packed-reference-observable-prediction-stream",
+            relative_path=prediction_path,
+            stream=prediction_stream,
+        )
+        reference_shards.append(
+            {
+                "shard_id": shard_id,
+                "shots": trace_shard["shots"],
+                "trace_event_row_offset": trace_shard["event_row_offset"],
+                "detector_artifact_id": trace_shard["detector_artifact_id"],
+                "prediction_artifact_id": prediction_id,
+            }
+        )
+
+    _, trace_manifest_sha256 = artifact_stream.hash_file(trace_path)
+    reference: dict[str, Any] = {
+        "$schema": STREAM_REFERENCE_SCHEMA_ID,
+        "schema": REFERENCE_SCHEMA_NAME,
+        "format": STREAM_REFERENCE_FORMAT,
+        "reference_id": "pending",
+        "trace": {
+            "trace_id": trace["trace_id"],
+            "manifest_sha256": trace_manifest_sha256,
+            "circuit_sha256": trace_descriptors["stim-circuit"]["sha256"],
+            "source_detector_error_model_sha256": trace_descriptors[
+                "detector-error-model"
+            ]["sha256"],
+        },
+        "decoder": {
+            "name": "pymatching",
+            "version": pymatching.__version__,
+            "algorithm": REFERENCE_ALGORITHM,
+            "enable_correlations": REFERENCE_CORRELATIONS,
+            "source_sha256": PYMATCHING_SOURCE_SHA256,
+            "embedded_stim_revision": PYMATCHING_STIM_REVISION,
+            "matching_dem_options": matching_dem_options(trace),
+            "batch_shots": trace_generator.STREAM_BATCH_SHOTS,
+        },
+        "dimensions": {
+            "detectors": dimensions["detectors"],
+            "observables": dimensions["observables"],
+            "observable_bytes_per_shot": dimensions["observable_bytes_per_shot"],
+            "encoding": OBSERVABLE_ENCODING,
+        },
+        "prediction_identity": STREAM_PREDICTION_IDENTITY,
+        "sampling": {
+            "total_shots": trace["sampling"]["total_shots"],
+            "shards": reference_shards,
+        },
+        "artifacts": artifacts,
+    }
+    reference["reference_id"] = identity(reference, "reference_id")
+    write_json(output / "manifest.json", reference)
+    validate_reference_format2(
+        trace_path,
+        trace_schema_path,
+        output / "manifest.json",
+        reference_schema_path,
+    )
+
+
+def validate_reference_format2(
+    trace_path: pathlib.Path,
+    trace_schema_path: pathlib.Path,
+    reference_path: pathlib.Path,
+    reference_schema_path: pathlib.Path,
+) -> dict[str, Any]:
+    trace_generator.validate_manifest(
+        trace_path, trace_schema_path, trace_generator.stim.__version__
+    )
+    trace = read_json(trace_path, "trace manifest")
+    reference = read_json(reference_path, "reference prediction manifest")
+    validate_schema(reference, reference_schema_path, "reference prediction manifest")
+    if (
+        trace["format"] != trace_generator.STREAM_MANIFEST_FORMAT
+        or reference["$schema"] != STREAM_REFERENCE_SCHEMA_ID
+        or reference["schema"] != REFERENCE_SCHEMA_NAME
+        or reference["format"] != STREAM_REFERENCE_FORMAT
+        or reference["reference_id"] != identity(reference, "reference_id")
+    ):
+        raise ValueError("streamed reference prediction identity is invalid")
+    _, trace_manifest_sha256 = artifact_stream.hash_file(trace_path)
+    trace_artifacts = trace_generator.format2_artifact_paths(trace_path, trace)
+    trace_descriptors = {
+        artifact_id: descriptor
+        for artifact_id, (descriptor, _) in trace_artifacts.items()
+    }
+    if reference["trace"] != {
+        "trace_id": trace["trace_id"],
+        "manifest_sha256": trace_manifest_sha256,
+        "circuit_sha256": trace_descriptors["stim-circuit"]["sha256"],
+        "source_detector_error_model_sha256": trace_descriptors["detector-error-model"][
+            "sha256"
+        ],
+    }:
+        raise ValueError("streamed reference binds a different trace")
+    expected_decoder = {
+        "name": "pymatching",
+        "version": pymatching.__version__,
+        "algorithm": REFERENCE_ALGORITHM,
+        "enable_correlations": REFERENCE_CORRELATIONS,
+        "source_sha256": PYMATCHING_SOURCE_SHA256,
+        "embedded_stim_revision": PYMATCHING_STIM_REVISION,
+        "matching_dem_options": matching_dem_options(trace),
+        "batch_shots": trace_generator.STREAM_BATCH_SHOTS,
+    }
+    if reference["decoder"] != expected_decoder:
+        raise ValueError("reference decoder contract differs from pinned PyMatching")
+    dimensions = trace["dimensions"]
+    if reference["dimensions"] != {
+        "detectors": dimensions["detectors"],
+        "observables": dimensions["observables"],
+        "observable_bytes_per_shot": dimensions["observable_bytes_per_shot"],
+        "encoding": OBSERVABLE_ENCODING,
+    }:
+        raise ValueError("reference prediction dimensions differ from the trace")
+    if reference["prediction_identity"] != STREAM_PREDICTION_IDENTITY:
+        raise ValueError("reference prediction identity/offset rule is noncanonical")
+
+    reference_artifacts = trace_generator.format2_artifact_paths(
+        reference_path, reference
+    )
+    dem_descriptor, _ = reference_artifacts.get(
+        "pymatching-detector-error-model", ({}, pathlib.Path())
+    )
+    dem, matching = _build_stream_matching(trace_path, trace)
+    if (
+        dem_descriptor.get("kind") != "pymatching-detector-error-model"
+        or "rows" in dem_descriptor
+        or trace_generator.read_bounded_artifact(reference_path.parent, dem_descriptor)
+        != trace_generator.stim_text(dem)
+    ):
+        raise ValueError("reference matching DEM differs from the frozen circuit")
+
+    trace_shards = trace["sampling"]["shards"]
+    reference_shards = reference["sampling"]["shards"]
+    if len(reference_shards) != len(trace_shards):
+        raise ValueError("reference shard count differs from the trace")
+    expected_artifact_ids = {"pymatching-detector-error-model"}
+    total_shots = 0
+    for trace_shard, reference_shard in zip(
+        trace_shards, reference_shards, strict=True
+    ):
+        prediction_id = f"predictions-{trace_shard['shard_id']}"
+        if reference_shard != {
+            "shard_id": trace_shard["shard_id"],
+            "shots": trace_shard["shots"],
+            "trace_event_row_offset": trace_shard["event_row_offset"],
+            "detector_artifact_id": trace_shard["detector_artifact_id"],
+            "prediction_artifact_id": prediction_id,
+        }:
+            raise ValueError("reference shard association is invalid")
+        expected_artifact_ids.add(prediction_id)
+        prediction_descriptor, prediction_path = reference_artifacts.get(
+            prediction_id, ({}, pathlib.Path())
+        )
+        if (
+            prediction_descriptor.get("kind")
+            != "packed-reference-observable-prediction-stream"
+            or prediction_descriptor.get("rows") != trace_shard["shots"]
+            or prediction_descriptor.get("row_bytes")
+            != dimensions["observable_bytes_per_shot"]
+            or prediction_descriptor.get("chunk_rows")
+            != trace_generator.STREAM_BATCH_SHOTS
+        ):
+            raise ValueError("reference prediction stream descriptor is inconsistent")
+        artifact_stream.validate_fixed_stream(prediction_path, prediction_descriptor)
+        _, detector_path = trace_artifacts[trace_shard["detector_artifact_id"]]
+        with prediction_path.open("rb") as prediction_source:
+            for _, detector_data in artifact_stream.iter_fixed_batches(
+                detector_path,
+                row_bytes=dimensions["detector_bytes_per_shot"],
+                rows=trace_shard["shots"],
+                batch_rows=trace_generator.STREAM_BATCH_SHOTS,
+            ):
+                shots = len(detector_data) // dimensions["detector_bytes_per_shot"]
+                expected = decode_packed_detectors(
+                    matching,
+                    detector_data,
+                    shots,
+                    dimensions["detectors"],
+                    dimensions["detector_bytes_per_shot"],
+                    dimensions["observables"],
+                    chunk_shots=trace_generator.STREAM_BATCH_SHOTS,
+                )
+                actual = prediction_source.read(len(expected))
+                if actual != expected:
+                    raise ValueError(
+                        "reference predictions differ from fixed-batch PyMatching"
+                    )
+            if prediction_source.read(1):
+                raise ValueError("prediction stream has undeclared trailing bytes")
+        total_shots += trace_shard["shots"]
+    if (
+        total_shots != trace["sampling"]["total_shots"]
+        or reference["sampling"]["total_shots"] != total_shots
+        or set(reference_artifacts) != expected_artifact_ids
+    ):
+        raise ValueError("reference sampling coverage differs from the trace")
+    return reference
+
+
+def iter_format2_prediction_references(
+    trace_path: pathlib.Path,
+    trace: dict[str, Any],
+    reference: dict[str, Any],
+) -> Iterable[dict[str, Any]]:
+    """Yield stable prediction references without indexing per-shot rows."""
+
+    by_detector_artifact = {
+        shard["detector_artifact_id"]: shard
+        for shard in reference["sampling"]["shards"]
+    }
+    observable_bytes = reference["dimensions"]["observable_bytes_per_shot"]
+    for event in trace_generator.iter_format2_events(trace_path, trace):
+        shard = by_detector_artifact[event["detectors"]["artifact_id"]]
+        shot_index = event["detectors"]["shot_index"]
+        yield expected_event_identity(event) | {
+            "prediction": {
+                "artifact_id": shard["prediction_artifact_id"],
+                "shot_index": shot_index,
+                "byte_offset": shot_index * observable_bytes,
+                "byte_count": observable_bytes,
+                "bit_count": reference["dimensions"]["observables"],
+            }
+        }
+
+
+def generate_reference(
+    trace_path: pathlib.Path,
+    trace_schema_path: pathlib.Path,
+    reference_schema_path: pathlib.Path,
+    output: pathlib.Path,
+) -> None:
+    trace = read_json(trace_path, "trace manifest")
+    if trace.get("format") == FORMAT:
+        generate_reference_format1(
+            trace_path, trace_schema_path, reference_schema_path, output
+        )
+    elif trace.get("format") == trace_generator.STREAM_MANIFEST_FORMAT:
+        generate_reference_format2(
+            trace_path, trace_schema_path, reference_schema_path, output
+        )
+    else:
+        raise ValueError("unsupported trace format for reference generation")
+
+
+def validate_reference(
+    trace_path: pathlib.Path,
+    trace_schema_path: pathlib.Path,
+    reference_path: pathlib.Path,
+    reference_schema_path: pathlib.Path,
+) -> dict[str, Any]:
+    trace = read_json(trace_path, "trace manifest")
+    reference = read_json(reference_path, "reference prediction manifest")
+    if trace.get("format") != reference.get("format"):
+        raise ValueError("trace and reference formats differ")
+    if trace.get("format") == FORMAT:
+        return validate_reference_format1(
+            trace_path, trace_schema_path, reference_path, reference_schema_path
+        )
+    if trace.get("format") == trace_generator.STREAM_MANIFEST_FORMAT:
+        return validate_reference_format2(
+            trace_path, trace_schema_path, reference_path, reference_schema_path
+        )
+    raise ValueError("unsupported reference prediction format")
 
 
 def mapping_artifact_descriptors(mapping: dict[str, Any]) -> list[dict[str, Any]]:

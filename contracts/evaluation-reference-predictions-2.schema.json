@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-2.json",
+  "title": "QShell streamed reference observable predictions",
+  "description": "Version 2 manifest for chunk-authenticated PyMatching prediction streams.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema",
+    "format",
+    "reference_id",
+    "trace",
+    "decoder",
+    "dimensions",
+    "prediction_identity",
+    "sampling",
+    "artifacts"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://tum-dse.github.io/qshell/schemas/evaluation-reference-predictions-2.json"
+    },
+    "schema": {
+      "const": "qshell-reference-observable-predictions"
+    },
+    "format": {
+      "const": 2
+    },
+    "reference_id": {
+      "$ref": "#/$defs/sha256Identity"
+    },
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace_id",
+        "manifest_sha256",
+        "circuit_sha256",
+        "source_detector_error_model_sha256"
+      ],
+      "properties": {
+        "trace_id": {
+          "$ref": "#/$defs/sha256Identity"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "circuit_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_detector_error_model_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "decoder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "algorithm",
+        "enable_correlations",
+        "source_sha256",
+        "embedded_stim_revision",
+        "matching_dem_options",
+        "batch_shots"
+      ],
+      "properties": {
+        "name": {
+          "const": "pymatching"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithm": {
+          "const": "minimum-weight-perfect-matching"
+        },
+        "enable_correlations": {
+          "const": false
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "embedded_stim_revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "matching_dem_options": {
+          "$ref": "#/$defs/demOptions"
+        },
+        "batch_shots": {
+          "const": 4096
+        }
+      }
+    },
+    "dimensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detectors",
+        "observables",
+        "observable_bytes_per_shot",
+        "encoding"
+      ],
+      "properties": {
+        "detectors": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "observables": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "observable_bytes_per_shot": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "encoding": {
+          "const": "packed-little-endian-bits"
+        }
+      }
+    },
+    "prediction_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scheme",
+        "event_identity",
+        "stream_order",
+        "offset_rule"
+      ],
+      "properties": {
+        "scheme": {
+          "const": "trace-shard-shot-v1"
+        },
+        "event_identity": {
+          "const": "inherited-from-trace-shard-and-shot"
+        },
+        "stream_order": {
+          "const": "manifest-shard-order-then-shot-index"
+        },
+        "offset_rule": {
+          "const": "byte_offset=shot_index*observable_bytes_per_shot"
+        }
+      }
+    },
+    "sampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_shots",
+        "shards"
+      ],
+      "properties": {
+        "total_shots": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "shards": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/shard"
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/boundedArtifact"
+          },
+          {
+            "$ref": "#/$defs/streamArtifact"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "uint64": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sha256Identity": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*$"
+    },
+    "demOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decompose_errors",
+        "flatten_loops",
+        "allow_gauge_detectors",
+        "approximate_disjoint_errors",
+        "ignore_decomposition_failures",
+        "block_decomposition_from_introducing_remnant_edges"
+      ],
+      "properties": {
+        "decompose_errors": {
+          "const": true
+        },
+        "flatten_loops": {
+          "type": "boolean"
+        },
+        "allow_gauge_detectors": {
+          "type": "boolean"
+        },
+        "approximate_disjoint_errors": {
+          "type": "boolean"
+        },
+        "ignore_decomposition_failures": {
+          "type": "boolean"
+        },
+        "block_decomposition_from_introducing_remnant_edges": {
+          "type": "boolean"
+        }
+      }
+    },
+    "boundedArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "kind",
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "artifact_id": {
+          "const": "pymatching-detector-error-model"
+        },
+        "kind": {
+          "const": "pymatching-detector-error-model"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "bytes": {
+          "$ref": "#/$defs/uint64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "streamArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "kind",
+        "path",
+        "rows",
+        "row_bytes",
+        "bytes",
+        "sha256",
+        "chunk_rows",
+        "chunks"
+      ],
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "kind": {
+          "const": "packed-reference-observable-prediction-stream"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "rows": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "row_bytes": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "bytes": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "chunk_rows": {
+          "const": 4096
+        },
+        "chunks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/chunk"
+          }
+        }
+      }
+    },
+    "chunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "row_offset",
+        "rows",
+        "byte_offset",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "index": {
+          "$ref": "#/$defs/uint64"
+        },
+        "row_offset": {
+          "$ref": "#/$defs/uint64"
+        },
+        "rows": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "byte_offset": {
+          "$ref": "#/$defs/uint64"
+        },
+        "bytes": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "shard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shard_id",
+        "shots",
+        "trace_event_row_offset",
+        "detector_artifact_id",
+        "prediction_artifact_id"
+      ],
+      "properties": {
+        "shard_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "shots": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "trace_event_row_offset": {
+          "$ref": "#/$defs/uint64"
+        },
+        "detector_artifact_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "prediction_artifact_id": {
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    }
+  }
+}

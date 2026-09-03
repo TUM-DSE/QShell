@@ -15,6 +15,7 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 - `hw/tests/`, `tests/` — RTL and host tests
 - `hw/timing/` — predictive focused-module synthesis wrappers and analysis flow
 - `docs/contracts/` — wire, control, and admission semantics
+- `tools/evaluation/` — portable evaluators and the resumable frozen-corpus shard runner
 
 ## Development
 
@@ -24,7 +25,13 @@ Development and validation run through the pinned Nix flake, which provides the 
 nix flake check -L --no-write-lock-file
 nix build .#qshell-u280-service-sim
 nix build .#qshell-v80-service-sim
+nix build .#checks.x86_64-linux.evaluation-shard-plans
+nix build .#checks.x86_64-linux.evaluation-shard-runner-smoke
 ```
+
+The evaluation shard runner is CPU-only and never invokes FPGA tooling or
+manufactures hardware timing. See [the evaluation documentation](docs/evaluation-simulation.md)
+for the frozen replay/LER schedules and provider protocol.
 
 ## Fast timing iteration
 

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://tum-dse.github.io/qshell/schemas/evaluation-shard-schedules-1.json",
+  "schema": "qshell-frozen-evaluation-shard-schedules",
+  "format": 1,
+  "workload_contract": {
+    "circuit_family": "surface_code:rotated_memory_z",
+    "basis": "z",
+    "distances": [
+      3,
+      9
+    ],
+    "rounds": "distance",
+    "noise": {
+      "after_clifford_depolarization": 0.001,
+      "before_round_data_depolarization": 0.001,
+      "before_measure_flip_probability": 0.001,
+      "after_reset_flip_probability": 0.001
+    },
+    "work_unit": "one-stim-shot",
+    "deadline_ns": 1000,
+    "late_rule": "completion-at-or-after-deadline-is-late"
+  },
+  "campaigns": {
+    "replay": {
+      "purpose": "deterministic-decoder-replay",
+      "base": {
+        "shards": 10,
+        "shots_per_shard": 100000,
+        "seed_first": "0x515348454c4c0000",
+        "seed_last": "0x515348454c4c0009"
+      },
+      "extension": {
+        "maximum_shards": 256,
+        "shots_per_shard": 100000,
+        "seed_first": "0x515348454c4c0100",
+        "seed_last": "0x515348454c4c01ff"
+      },
+      "smoke": {
+        "shards": 2,
+        "shots_per_shard": 4,
+        "seed_first": "0x515348454c4cf000",
+        "seed_last": "0x515348454c4cf001"
+      }
+    },
+    "ler": {
+      "purpose": "independent-logical-error-rate",
+      "base": {
+        "shards": 10,
+        "shots_per_shard": 2500000,
+        "seed_first": "0x515348454c4c1000",
+        "seed_last": "0x515348454c4c1009"
+      },
+      "extension": {
+        "maximum_shards": 256,
+        "shots_per_shard": 2500000,
+        "seed_first": "0x515348454c4c1100",
+        "seed_last": "0x515348454c4c11ff"
+      },
+      "smoke": {
+        "shards": 2,
+        "shots_per_shard": 4,
+        "seed_first": "0x515348454c4cf100",
+        "seed_last": "0x515348454c4cf101"
+      }
+    }
+  }
+}

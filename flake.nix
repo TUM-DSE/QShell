@@ -317,7 +317,14 @@
                 esac
                 source=${./tests/fixtures/evaluation}/paper-$workload.json
                 jq -e --argjson spacing "$request_spacing_ns" '
+                  .platform.target == "v80" and
                   .platform.slots == 10 and
+                  .platform.clock_hz == 250000000 and
+                  .platform.dispatch_cycles == 5 and
+                  .platform.return_cycles == 3 and
+                  .platform.peer_ns == 48 and
+                  .service.decoder_latency_ns == 160 and
+                  .service.service_rate_records_per_second == 6250000 and
                   .workload.contexts == 64 and
                   .workload.rounds_per_context == 32 and
                   .workload.round_spacing_ns == 1000 and
@@ -389,7 +396,7 @@
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.round_spacing_ns = 800 |
+                      .workload.round_spacing_ns = 640 |
                       del(.workload.fallback_trigger_round) |
                       del(.workload.primary_failure_round) |
                       .workload.fallback_on_predicted_miss = true
@@ -425,7 +432,7 @@
                       .workload.contexts = $contexts |
                       .workload.rounds_per_context = 16 |
                       .workload.request_spacing_ns = 0 |
-                      .workload.round_spacing_ns = 800 |
+                      .workload.round_spacing_ns = 640 |
                       del(.workload.fallback_trigger_round) |
                       del(.workload.primary_failure_round) |
                       .workload.fallback_on_predicted_miss = true

@@ -107,6 +107,12 @@ int main() {
   const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
                              "/tests/fixtures/evaluation/paper-overload.json";
   const auto paper = load_scenario(paper_fixture);
+  assert(paper.fleet.shell.target == "v80");
+  assert(paper.fleet.shell.clock_hz == 250000000);
+  assert(paper.fleet.shell.dispatch_cycles == 5);
+  assert(paper.fleet.shell.return_cycles == 3);
+  assert(paper.fleet.endpoints[0].transport_bound_ns == 48);
+  assert(paper.fleet.slots.size() == 10);
   assert(paper.fleet.artifacts[0].service_name == "helios-d9");
   assert(paper.fleet.artifacts[0].code_family == "surface");
   assert(paper.fleet.artifacts[0].problem_sizes ==

@@ -5,10 +5,10 @@
   "platform": {
     "target": "v80",
     "slots": 10,
-    "clock_hz": 500000000,
-    "dispatch_cycles": 4,
+    "clock_hz": 250000000,
+    "dispatch_cycles": 5,
     "return_cycles": 3,
-    "peer_ns": 16
+    "peer_ns": 48
   },
   "service": {
     "service_name": "helios-d9",

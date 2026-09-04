@@ -466,82 +466,102 @@
           pcieGeneration = qshellV80CoprocessorPcieGeneration;
           pname = "qshell-v80-coprocessor-static";
         };
-        qshellV80CoprocessorShell = coyoteNix.lib.mkCoyoteShellPackage {
-          inherit
-            pkgs
-            tools
-            coyoteRoot
-            xilinxShareRoot
-            ;
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellProviderShellHwSource;
-          pname = "qshell-v80-coprocessor-shell";
-          board = "v80";
-          xilinxVersion = qshellBoards.v80.xilinxVersion;
-          staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
-          cmakeFlags = [
-            "-DCYT_DIR:PATH=${coyoteRoot}"
-            "-DSCLK_F:STRING=333"
-            "-DEN_V80_R5_PROVIDER:STRING=1"
-            "-DEN_V80_R5_PLATFORM:STRING=0"
-            "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
-          ];
-          # Vivado 2025.1 can crash while constructing the multithreaded HART
-          # routing netlist for this DFX design. Keep physical implementation
-          # single-threaded so the routed image remains reproducible.
-          implementation.resources.cores = 1;
-          implementation.directives = {
+        # Vivado 2025.1 can crash while constructing the multithreaded HART
+        # routing netlist for this DFX design. Keep physical implementation
+        # single-threaded so the routed image remains reproducible.
+        qshellV80CoprocessorImplementation = {
+          resources.cores = 1;
+          directives = {
             place = "";
             physOpt = "";
             route = "AlternateCLBRouting";
             postRoutePhysOpt = "";
             finalRoute = "";
           };
-          synthesisAnalysis = {
-            enable = true;
-            enforce = false;
-            rejectSetupWnsBelow = 0.0;
-            passSetupWnsAtLeast = 0.5;
-            maximumLogicLevels = null;
-            maxPaths = 100;
-            maxFanoutNets = 100;
-          };
-          timingOracle = {
-            enforce = false;
-            rejectRqaBelow = 3;
-            passRqaAtLeast = 4;
-            maxPaths = 100;
-          };
-          provenance = {
-            inherit qshellRevision;
-            service = "qshell-resident";
-            serviceAbi = "2";
-            controlAbi = "qshell-control";
-            controlAbiVersion = "1";
-            recordAbi = "2";
-            seedApplication = "qshell-coprocessor-loopback";
-            provider = "v80-r5-0";
-            coprocessorPorts = "1";
-            slotTopology = {
-              gatewayRegion = 0;
-              endpointBinding = "privileged-dynamic";
-              descriptors = [
-                {
-                  region = 0;
-                  targetBoard = "v80";
-                  slotClass = "proven-single-region-v80";
-                  resourceEnvelope = "existing-routed-floorplan";
-                  streamAbi = "1";
-                  controlAbi = "qshell-control";
-                  coprocessorLogicalPorts = [ 0 ];
-                }
-              ];
-            };
-            providerCoyoteRevision = coyoteRevision;
-            providerCoyoteNixRevision = coyoteNixRevision;
-            staticPackage = toString qshellV80CoprocessorStatic;
-          };
         };
+        mkQshellV80CoprocessorShell =
+          implementation:
+          coyoteNix.lib.mkCoyoteShellPackage {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              ;
+            xilinxShell = doctor.xilinxShell;
+            hwSource = qshellProviderShellHwSource;
+            pname = "qshell-v80-coprocessor-shell";
+            board = "v80";
+            xilinxVersion = qshellBoards.v80.xilinxVersion;
+            staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
+            cmakeFlags = [
+              "-DCYT_DIR:PATH=${coyoteRoot}"
+              "-DSCLK_F:STRING=333"
+              "-DEN_V80_R5_PROVIDER:STRING=1"
+              "-DEN_V80_R5_PLATFORM:STRING=0"
+              "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
+            ];
+            inherit implementation;
+            synthesisAnalysis = {
+              enable = true;
+              enforce = false;
+              rejectSetupWnsBelow = 0.0;
+              passSetupWnsAtLeast = 0.5;
+              maximumLogicLevels = null;
+              maxPaths = 100;
+              maxFanoutNets = 100;
+            };
+            timingOracle = {
+              enforce = false;
+              rejectRqaBelow = 3;
+              passRqaAtLeast = 4;
+              maxPaths = 100;
+            };
+            provenance = {
+              inherit qshellRevision;
+              service = "qshell-resident";
+              serviceAbi = "2";
+              controlAbi = "qshell-control";
+              controlAbiVersion = "1";
+              recordAbi = "2";
+              seedApplication = "qshell-coprocessor-loopback";
+              provider = "v80-r5-0";
+              coprocessorPorts = "1";
+              slotTopology = {
+                gatewayRegion = 0;
+                endpointBinding = "privileged-dynamic";
+                descriptors = [
+                  {
+                    region = 0;
+                    targetBoard = "v80";
+                    slotClass = "proven-single-region-v80";
+                    resourceEnvelope = "existing-routed-floorplan";
+                    streamAbi = "1";
+                    controlAbi = "qshell-control";
+                    coprocessorLogicalPorts = [ 0 ];
+                  }
+                ];
+              };
+              providerCoyoteRevision = coyoteRevision;
+              providerCoyoteNixRevision = coyoteNixRevision;
+              staticPackage = toString qshellV80CoprocessorStatic;
+            };
+          };
+        qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation;
+        qshellV80CoprocessorNonstrictProfile = {
+          id = "non-strict-4ns";
+          enforceTiming = false;
+          targetUserClockFrequencyMHz = 250;
+          targetUserClockPeriodNs = 4.0;
+        };
+        qshellV80CoprocessorShellNonstrict =
+          (mkQshellV80CoprocessorShell (qshellV80CoprocessorImplementation // { enforceTiming = false; }))
+          .overrideAttrs
+            (old: {
+              passthru = (old.passthru or { }) // {
+                qshellPhysicalProfile = qshellV80CoprocessorNonstrictProfile;
+              };
+            });
 
         qshellV80CoprocessorApp = coyoteNix.lib.mkCoyoteAppPackage {
           inherit
@@ -2355,6 +2375,19 @@
           assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
+          assert
+            qshellV80CoprocessorShellNonstrict.qshellPhysicalProfile == qshellV80CoprocessorNonstrictProfile;
+          assert
+            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.hardwareSource
+            == qshellV80CoprocessorShell.coyoteTwoStage.hardwareSource;
+          assert
+            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.staticPath
+            == qshellV80CoprocessorShell.coyoteTwoStage.staticPath;
+          assert
+            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.shellCmakeFlags
+            == qshellV80CoprocessorShell.coyoteTwoStage.shellCmakeFlags;
+          assert qshellV80CoprocessorShellNonstrict.drvPath != qshellV80CoprocessorShell.drvPath;
+          assert hasRequiredImmutableShellStages qshellV80CoprocessorShellNonstrict;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert
@@ -2371,14 +2404,122 @@
           pkgs.runCommand "qshell-two-stage-package-api" { } ''
             test -f ${qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
             test -f ${qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
+            grep -F 'set(UCLK_F 250 CACHE STRING "User clock frequency")' \
+              ${coyoteRoot}/cmake/FindCoyoteHW.cmake >/dev/null
+            grep -F 'period_calc("1000.0 / ''${UCLK_F}" UCLK_P)' \
+              ${coyoteRoot}/cmake/FindCoyoteHW.cmake >/dev/null
             mkdir -p "$out"
             cat > "$out/contract" <<'EOF'
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
             qshell-v80-coprocessor-static -> qshell-v80-coprocessor-shell -> qshell-coprocessor-loopback-v80-app
+            qshell-v80-r5-shell-nonstrict: report 4 ns timing and require route/DRC/partition acceptance
             mkQshellSimulationPackage(resident service, downstream application)
             EOF
           '';
+
+        v80DfxResourceContractCheck =
+          pkgs.runCommand "qshell-v80-dfx-resource-contract"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+              floorplan = ./hw/floorplans/qshell_v80.xdc;
+              linkTemplate = "${coyoteRoot}/scripts/dyn/flow_dyn_link_versal.tcl.in";
+            }
+            ''
+              python3 - <<'PY'
+              import os
+              import re
+              from pathlib import Path
+
+              expected_slice = "SLICE_X204Y192:SLICE_X323Y767"
+              expected_bufg = "BUFGCE_DIV_X6Y0:BUFGCE_DIV_X6Y3"
+
+              def check_resource_contract(text: str) -> None:
+                  code = "\n".join(line.partition("#")[0] for line in text.splitlines())
+                  if code.count(expected_slice) != 1:
+                      raise ValueError(f"missing or duplicate V80 application extent: {expected_slice}")
+
+                  bufg_ranges = re.findall(
+                      r"BUFGCE_DIV_X\d+Y\d+:BUFGCE_DIV_X\d+Y\d+", code
+                  )
+                  if bufg_ranges != [expected_bufg]:
+                      raise ValueError(
+                          "V80 application pblock must reserve exactly "
+                          f"{expected_bufg}, found {bufg_ranges}"
+                      )
+
+                  for property_name, expected_value in (
+                      ("NOC_HIGH_ID_MIN", "6"),
+                      ("NOC_HIGH_ID_MAX", "63"),
+                  ):
+                      assignments = re.findall(
+                          rf"(?m)^\s*set_property\s+{property_name}\s+(\S+)\s+(\S+)\s*$",
+                          code,
+                      )
+                      expected_assignment = [(expected_value, "$application_pblock")]
+                      if assignments != expected_assignment:
+                          raise ValueError(
+                              f"{property_name} must be assigned exactly once as "
+                              f"{expected_assignment[0]}, found {assignments}"
+                          )
+
+                  for forbidden in (
+                      "SLICE_X176Y192:SLICE_X203Y383",
+                      "SLICE_X204Y96:SLICE_X323Y191",
+                      "SLICE_X324Y192:SLICE_X351Y383",
+                  ):
+                      if forbidden in code:
+                          raise ValueError(
+                              f"V80 application pblock captures occupied shell sites: {forbidden}"
+                          )
+
+              floorplan = Path(os.environ["floorplan"]).read_text()
+              check_resource_contract(floorplan)
+
+              mutations = {
+                  "missing X6 reservation": floorplan.replace(expected_bufg, ""),
+                  "wrong X6 reservation": floorplan.replace(
+                      expected_bufg, "BUFGCE_DIV_X5Y0:BUFGCE_DIV_X6Y3"
+                  ),
+                  "missing VNOC minimum": floorplan.replace(
+                      "set_property NOC_HIGH_ID_MIN 6 $application_pblock", ""
+                  ),
+                  "wrong VNOC minimum": floorplan.replace(
+                      "set_property NOC_HIGH_ID_MIN 6 $application_pblock",
+                      "set_property NOC_HIGH_ID_MIN 5 $application_pblock",
+                  ),
+                  "missing VNOC maximum": floorplan.replace(
+                      "set_property NOC_HIGH_ID_MAX 63 $application_pblock", ""
+                  ),
+                  "wrong VNOC maximum": floorplan.replace(
+                      "set_property NOC_HIGH_ID_MAX 63 $application_pblock",
+                      "set_property NOC_HIGH_ID_MAX 62 $application_pblock",
+                  ),
+              }
+              for label, mutation in mutations.items():
+                  try:
+                      check_resource_contract(mutation)
+                  except ValueError:
+                      pass
+                  else:
+                      raise SystemExit(f"resource contract accepted {label}")
+
+              link_template = Path(os.environ["linkTemplate"]).read_text()
+              floorplan_load = 'add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"'
+              processing_order = (
+                  'set_property PROCESSING_ORDER LATE '
+                  '[get_files [file tail $cfg(fplan_path)]]'
+              )
+              initial_link = "link_design -mode default -reconfig_partitions"
+              positions = tuple(
+                  link_template.find(text)
+                  for text in (floorplan_load, processing_order, initial_link)
+              )
+              if any(position < 0 for position in positions) or positions != tuple(sorted(positions)):
+                  raise SystemExit("V80 floorplan is not loaded before the initial parent link")
+              PY
+              touch "$out"
+            '';
 
         moduleTimingTclContractCheck =
           pkgs.runCommand "qshell-module-timing-tcl-contract"
@@ -2808,6 +2949,7 @@
             qshell-v80-r5-shell-timing-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-r5-shell-dynamic = qshellV80CoprocessorShell.coyoteTwoStage.stages.dynamic;
             qshell-v80-r5-shell = qshellV80CoprocessorShell;
+            qshell-v80-r5-shell-nonstrict = qshellV80CoprocessorShellNonstrict;
             qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;
@@ -2932,6 +3074,7 @@
             qshell-correction-validator = correctionSystemVerilogCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;
             qshell-record-scheduler = recordSchedulerSystemVerilogCheck;
+            qshell-v80-dfx-resource-contract = v80DfxResourceContractCheck;
             qshell-module-timing-tcl = moduleTimingTclContractCheck;
             qshell-module-timing-wrappers = moduleTimingWrapperCheck;
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;

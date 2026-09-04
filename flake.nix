@@ -1531,7 +1531,8 @@
               )
               if memory_controls is None:
                   raise SystemExit("scheduler memory-control block is missing")
-              service_reads = memory_controls.group("body").split(
+              memory_control_body = memory_controls.group("body")
+              service_reads = memory_control_body.split(
                   "for (int service = 0; service < SERVICE_SLOTS; service++) begin",
                   1,
               )
@@ -1539,30 +1540,59 @@
                   raise SystemExit(
                       "scheduler arbitration must not calculate a BRAM read address"
                   )
-              continuation_reads = service_reads[1].split(
-                  "end else if (service_shared[service]", 1
-              )[0]
+              if any(
+                  signal in memory_control_body
+                  for signal in (
+                      "queue_head",
+                      "candidate_valid",
+                      "candidate_route",
+                      "round_robin_cursor",
+                  )
+              ):
+                  raise SystemExit(
+                      "scheduler queue-head arbitration must not drive BRAM read enable"
+                  )
+              if (
+                  "memory_read_enable = initial_prefetch_pending;"
+                  not in memory_control_body
+                  or "memory_read_continuation = '0;" not in memory_control_body
+              ):
+                  raise SystemExit(
+                      "scheduler initial BRAM prefetch must cross a registered route-local boundary"
+                  )
+              continuation_reads = service_reads[1]
               if (
                   "output_route[service]" in continuation_reads
                   or "output_route_read_owner[service][route]" not in continuation_reads
                   or "memory_read_data[route][RECORD_BEAT_W-1]"
                   not in continuation_reads
-                  or "memory_read_enable[route] = 1'b1" not in continuation_reads
+                  or "memory_read_continuation[route] =" not in continuation_reads
               ):
                   raise SystemExit(
                       "scheduler continuation prefetch must use registered "
                       "route-local ownership and TLAST"
                   )
-              if not re.search(
-                  r'\(\*\s*keep\s*=\s*"true"\s*,\s*'
-                  r'dont_touch\s*=\s*"true"\s*\*\)\s*'
-                  r'logic\s+\[SERVICE_SLOTS-1:0\]\[ROUTE_SLOTS-1:0\]\s+'
-                  r'output_route_read_owner\s*;',
-                  source,
-              ):
-                  raise SystemExit(
-                      "scheduler route-read ownership boundary is not protected"
-                  )
+              protected_boundaries = (
+                  (
+                      r'logic\s+\[SERVICE_SLOTS-1:0\]\[ROUTE_SLOTS-1:0\]\s+'
+                      r'output_route_read_owner\s*;',
+                      "route-read ownership",
+                  ),
+                  (
+                      r'logic\s+\[ROUTE_SLOTS-1:0\]\s+'
+                      r'initial_prefetch_pending\s*;',
+                      "initial-prefetch request",
+                  ),
+              )
+              for declaration, description in protected_boundaries:
+                  if not re.search(
+                      r'\(\*\s*keep\s*=\s*"true"\s*,\s*'
+                      r'dont_touch\s*=\s*"true"\s*\*\)\s*' + declaration,
+                      source,
+                  ):
+                      raise SystemExit(
+                          f"scheduler {description} boundary is not protected"
+                      )
 
               scheduler_state = re.search(
                   r"always_ff @\(posedge aclk\) begin : scheduler_state(?P<body>.*?)"
@@ -1669,8 +1699,20 @@
               set one_hot_owner_startpoints [filter $read_enable_startpoints {
                 NAME =~ *output_route_read_owner_reg*
               }]
+              set initial_prefetch_startpoints [filter $read_enable_startpoints {
+                NAME =~ *initial_prefetch_pending_reg*
+              }]
+              set queue_head_startpoints [filter $read_enable_startpoints {
+                NAME =~ *queue_head_reg*
+              }]
+              set arbitration_startpoints [filter $read_enable_startpoints {
+                NAME =~ *round_robin_cursor_reg* ||
+                NAME =~ *occupancy_reg* ||
+                NAME =~ *queue_service_reg* ||
+                NAME =~ *queue_generation_reg*
+              }]
               puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
-              puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints]"
+              puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints] initial_prefetch_starts=[llength $initial_prefetch_startpoints] queue_head_starts=[llength $queue_head_startpoints] arbitration_starts=[llength $arbitration_startpoints]"
               if {[llength $read_enable_pins] == 0} {
                 error "scheduler synthesized without observable BRAM read enables"
               }
@@ -1679,6 +1721,15 @@
               }
               if {[llength $one_hot_owner_startpoints] == 0} {
                 error "registered one-hot scheduler owner does not drive BRAM read enable"
+              }
+              if {[llength $initial_prefetch_startpoints] == 0} {
+                error "registered route-local initial prefetch does not drive BRAM read enable"
+              }
+              if {[llength $queue_head_startpoints] != 0} {
+                error "scheduler queue head still drives BRAM read enable"
+              }
+              if {[llength $arbitration_startpoints] != 0} {
+                error "scheduler variable arbitration still drives BRAM read enable"
               }
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"

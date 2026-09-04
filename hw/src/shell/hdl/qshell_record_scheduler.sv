@@ -71,6 +71,7 @@ module qshell_record_scheduler #(
     logic [MEMORY_ADDRESS_W-1:0]               memory_write_address;
     logic [RECORD_BEAT_W-1:0]                  memory_write_data;
     logic [ROUTE_SLOTS-1:0]                    memory_read_enable;
+    logic [ROUTE_SLOTS-1:0]                    memory_read_continuation;
     logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data;
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
@@ -81,6 +82,11 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] installed_queue_limit;
     logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy;
     logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy_next;
+    // Request each new route head through a register before it reaches the
+    // BRAM enable. Arbitration may consume an already buffered first beat or
+    // select a route on the same edge as this route-local synchronous read.
+    (* keep = "true", dont_touch = "true" *)
+    logic [ROUTE_SLOTS-1:0] initial_prefetch_pending;
 
     logic capture_active;
     logic drop_active;
@@ -173,8 +179,8 @@ module qshell_record_scheduler #(
         logic [MEMORY_ADDRESS_W-1:0] record_base_address;
         logic [MEMORY_ADDRESS_W-1:0] read_address;
 
-        // Keep the BRAM address route-local and sequential. A prefetch reads
-        // the current address and advances it for the next accepted beat;
+        // Keep the BRAM address route-local and sequential. A registered
+        // initial prefetch or an accepted continuation advances the cursor;
         // retiring any head atomically rebases both cursors to the next slot.
         always_ff @(posedge aclk) begin
             if (!aresetn || flush) begin
@@ -208,9 +214,9 @@ module qshell_record_scheduler #(
             if (aresetn && !flush && record_base_address !=
                 queue_address(queue_head[route], '0))
                 $fatal(1, "scheduler record base address diverged from queue head");
-            if (aresetn && !flush && memory_read_enable[route] &&
-                dequeue_record[route])
-                $fatal(1, "scheduler read and head retirement overlapped");
+            // A pending initial read may safely overlap stale-head retirement:
+            // dequeue priority rebases the cursor and the old BRAM result is
+            // ignored while the next head receives a fresh registered request.
         end
 `endif
     end
@@ -343,7 +349,8 @@ module qshell_record_scheduler #(
         memory_write_route = '0;
         memory_write_address = '0;
         memory_write_data = {s_tlast, s_tkeep, s_tdata};
-        memory_read_enable = '0;
+        memory_read_enable = initial_prefetch_pending;
+        memory_read_continuation = '0;
 
         if (s_tvalid && s_tready && !drop_active) begin
             if (capture_active) begin
@@ -365,18 +372,19 @@ module qshell_record_scheduler #(
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service]) begin
                 for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                    if (output_route_read_owner[service][route] &&
-                        service_available[service] &&
-                        queue_generation[route][queue_head[route]] ==
-                            service_generation[service] &&
-                        m_tready[service] &&
-                        !memory_read_data[route][RECORD_BEAT_W-1])
-                        memory_read_enable[route] = 1'b1;
+                    if (output_route_read_owner[service][route]) begin
+                        // Generation invalidation may permit one harmless stale
+                        // read on its retirement edge. No stale data can become
+                        // valid, and dequeue priority rebases the local cursor.
+                        memory_read_enable[route] =
+                            service_available[service] &&
+                            m_tready[service] &&
+                            !memory_read_data[route][RECORD_BEAT_W-1];
+                        memory_read_continuation[route] =
+                            memory_read_enable[route];
+                    end
                 end
-            end else if (service_shared[service] &&
-                         service_available[service] &&
-                         candidate_valid[service])
-                memory_read_enable[candidate_route[service]] = 1'b1;
+            end
         end
     end
 
@@ -472,6 +480,7 @@ module qshell_record_scheduler #(
             queue_head <= '0;
             queue_tail <= '0;
             occupancy <= '0;
+            initial_prefetch_pending <= '0;
             route_high_water_occupancy <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
@@ -522,6 +531,16 @@ module qshell_record_scheduler #(
 
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 occupancy[route] <= occupancy_next[route];
+                if (dequeue_record[route])
+                    initial_prefetch_pending[route] <=
+                        occupancy_next[route] != 0;
+                else if (initial_prefetch_pending[route] &&
+                         memory_read_enable[route] &&
+                         !memory_read_continuation[route])
+                    initial_prefetch_pending[route] <= 1'b0;
+                else if (occupancy[route] == 0 &&
+                         occupancy_next[route] != 0)
+                    initial_prefetch_pending[route] <= 1'b1;
                 if (32'(occupancy_next[route]) >
                     route_high_water_occupancy[route])
                     route_high_water_occupancy[route] <=
@@ -690,6 +709,11 @@ module qshell_record_scheduler #(
                 if (!output_active[service] &&
                     output_route_read_owner[service] != '0)
                     $fatal(1, "inactive scheduler retained route-read owner");
+                for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                    if (initial_prefetch_pending[route] &&
+                        output_route_read_owner[service][route])
+                        $fatal(1, "scheduler initial and continuation reads overlap");
+                end
             end
         end
     end

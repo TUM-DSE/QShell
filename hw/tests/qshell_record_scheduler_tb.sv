@@ -53,6 +53,7 @@ module tb;
     logic [63:0] isolated_dequeued_before;
     logic [63:0] isolated_timestamp_0_before;
     logic [63:0] isolated_timestamp_1_before;
+    logic [ROUTE_SLOTS-1:0] expected_head_prefetched;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -104,9 +105,9 @@ module tb;
         .m_tready(m_tready)
     );
 
-    // Model each route-local BRAM cursor independently. This covers initial
-    // prefetch, consecutive-beat advancement, backpressure hold, head
-    // retirement, simultaneous replacement, stale-generation drain, and wrap.
+    // Model each route-local BRAM cursor and its buffered head independently.
+    // A registered initial request may overlap stale retirement, whose rebase
+    // has priority; continuation reads alone advance an active record.
     for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : read_address_monitor
         logic [MEMORY_ADDRESS_W-1:0] expected_record_base;
         logic [MEMORY_ADDRESS_W-1:0] expected_read_address;
@@ -115,17 +116,32 @@ module tb;
             if (!aresetn) begin
                 expected_record_base = '0;
                 expected_read_address = '0;
-            end else if (dut.dequeue_record[route]) begin
-                if (expected_record_base == LAST_RECORD_BASE_ADDRESS) begin
-                    expected_record_base = '0;
-                    expected_read_address = '0;
-                end else begin
-                    expected_record_base =
-                        expected_record_base + RECORD_ADDRESS_STRIDE;
-                    expected_read_address = expected_record_base;
+                expected_head_prefetched[route] = 1'b0;
+            end else begin
+                if (dut.initial_prefetch_pending[route] &&
+                    (!dut.memory_read_enable[route] ||
+                     dut.memory_read_continuation[route]))
+                    $fatal(1, "route %0d registered initial prefetch was not issued",
+                           route);
+                if (dut.memory_read_continuation[route] &&
+                    !dut.memory_read_enable[route])
+                    $fatal(1, "route %0d continuation advanced without a BRAM read",
+                           route);
+                if (dut.dequeue_record[route]) begin
+                    if (expected_record_base == LAST_RECORD_BASE_ADDRESS) begin
+                        expected_record_base = '0;
+                        expected_read_address = '0;
+                    end else begin
+                        expected_record_base =
+                            expected_record_base + RECORD_ADDRESS_STRIDE;
+                        expected_read_address = expected_record_base;
+                    end
+                    expected_head_prefetched[route] = 1'b0;
+                end else if (dut.memory_read_enable[route]) begin
+                    expected_read_address = expected_read_address + 1'b1;
+                    if (!dut.memory_read_continuation[route])
+                        expected_head_prefetched[route] = 1'b1;
                 end
-            end else if (dut.memory_read_enable[route]) begin
-                expected_read_address = expected_read_address + 1'b1;
             end
             #1;
             if (aresetn &&
@@ -151,11 +167,15 @@ module tb;
             continuation_due = aresetn && m_tvalid[service] &&
                 m_tready[service] && !m_tlast[service];
             if (first_beat_due &&
-                !dut.memory_read_enable[dut.candidate_route[service]])
-                $fatal(1, "service %0d initial prefetch missed candidate route",
+                !expected_head_prefetched[dut.candidate_route[service]] &&
+                !(dut.memory_read_enable[dut.candidate_route[service]] &&
+                  !dut.memory_read_continuation[
+                      dut.candidate_route[service]]))
+                $fatal(1, "service %0d selected a route without its first beat",
                        service);
             if (continuation_due && dut.output_active[service] &&
-                !dut.memory_read_enable[dut.output_route[service]])
+                (!dut.memory_read_enable[dut.output_route[service]] ||
+                 !dut.memory_read_continuation[dut.output_route[service]]))
                 $fatal(1, "service %0d continuation prefetch missed owner route",
                        service);
             #1;
@@ -324,6 +344,9 @@ module tb;
             route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2 ||
             dut.installed_queue_limit[0] != 2)
             $fatal(1, "queue telemetry or clamped installed limit mismatch");
+        if (!expected_head_prefetched[1] ||
+            dut.output_route_read_owner[0][1])
+            $fatal(1, "unselected route did not prefetch independently of arbitration");
 
         // A third route-0 record is backpressured before its first beat.
         @(negedge aclk);
@@ -463,8 +486,14 @@ module tb;
             !dut.output_route_read_owner[1][1])
             $fatal(1, "invalidation setup did not select the queued route");
         service_generation[1] = 32'd2;
+        m_tready[1] = 1'b1;
+        #1;
+        if (m_tvalid[1] || !dut.dequeue_record[1] ||
+            !dut.memory_read_continuation[1])
+            $fatal(1, "stale active head did not fail closed before safe read");
         @(posedge aclk);
         #1;
+        m_tready[1] = 1'b0;
         if (dut.output_active[1] || dut.output_route_read_owner[1] != '0)
             $fatal(1, "generation invalidation retained route-read ownership");
         repeat (2) @(posedge aclk);
@@ -561,7 +590,9 @@ module tb;
             route_queue_latency_minimum != '0 ||
             route_queue_latency_maximum != '0 ||
             route_queue_latency_total != '0 || m_tvalid != '0 ||
-            dut.output_route_read_owner != '0)
+            dut.output_route_read_owner != '0 ||
+            dut.initial_prefetch_pending != '0 ||
+            dut.memory_read_continuation != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
 
         $display("qshell_record_scheduler_tb: PASS");

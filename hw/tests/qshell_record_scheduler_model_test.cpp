@@ -22,6 +22,7 @@ using qshell::model::queue_policy;
 using qshell::model::reference_model;
 using qshell::model::route_install;
 using qshell::model::service_state;
+using qshell::model::shared_scheduler_latency_cycles;
 
 struct expected_record {
   std::uint32_t tag;
@@ -205,6 +206,8 @@ int main(int argc, char **argv) {
   std::uint8_t held_keep = 0;
   bool held_last = false;
   bool held = false;
+  bool continuation_due = false;
+  std::size_t unavailable_cycles = 0;
   std::array<latency_summary, 2> expected_latency;
   for (std::uint32_t cycles = 0; !expected.empty() && cycles < 10000;
        ++cycles) {
@@ -214,7 +217,12 @@ int main(int argc, char **argv) {
     if (top.m_1_tvalid) {
       throw std::runtime_error("record leaked to the wrong service");
     }
+    if (continuation_due && !top.m_0_tvalid) {
+      throw std::runtime_error("scheduler inserted a continuation bubble");
+    }
+    continuation_due = false;
     if (top.m_0_tvalid) {
+      unavailable_cycles = 0;
       const auto &record = expected.front();
       const auto expected_data = static_cast<std::uint64_t>(record.tag) |
                                  (static_cast<std::uint64_t>(beat) << 32);
@@ -238,6 +246,7 @@ int main(int argc, char **argv) {
           beat = 0;
         } else {
           ++beat;
+          continuation_due = true;
         }
       } else {
         held = true;
@@ -245,6 +254,9 @@ int main(int argc, char **argv) {
         held_keep = top.m_0_tkeep;
         held_last = top.m_0_tlast;
       }
+    } else if (++unavailable_cycles > shared_scheduler_latency_cycles) {
+      throw std::runtime_error(
+          "scheduler exceeded the declared shared fixed latency");
     }
     cycle(top);
   }

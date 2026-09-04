@@ -1496,6 +1496,49 @@
                       "enqueue timestamps must have one generated fixed-index writer; "
                       f"found {writes}"
                   )
+
+              storage = re.search(
+                  r"begin : route_payload_storage(?P<body>.*?)"
+                  r"\n    end\n\n    for \(genvar route = 0; route < ROUTE_SLOTS; route\+\+\) "
+                  r"begin : route_enqueue_timestamp",
+                  source,
+                  re.DOTALL,
+              )
+              if storage is None:
+                  raise SystemExit("route-local payload storage block is missing")
+              storage_body = storage.group("body")
+              if "memory_read_address" in source or not re.search(
+                  r"memory_read_data\s*\[route\]\s*<=\s*memory\s*\[read_address\]",
+                  storage_body,
+              ):
+                  raise SystemExit(
+                      "scheduler BRAM reads must use a route-local address register"
+                  )
+              read_address_assignments = re.findall(
+                  r"\bread_address\s*(<=|=(?!=))", storage_body
+              )
+              if not read_address_assignments or any(
+                  assignment != "<=" for assignment in read_address_assignments
+              ):
+                  raise SystemExit(
+                      "scheduler BRAM read address must have only sequential writers"
+                  )
+              memory_controls = re.search(
+                  r"always_comb begin : memory_controls(?P<body>.*?)"
+                  r"\n    end\n\n    always_comb begin : enqueue_commits",
+                  source,
+                  re.DOTALL,
+              )
+              if memory_controls is None:
+                  raise SystemExit("scheduler memory-control block is missing")
+              service_reads = memory_controls.group("body").split(
+                  "for (int service = 0; service < SERVICE_SLOTS; service++) begin",
+                  1,
+              )
+              if len(service_reads) != 2 or "queue_address(" in service_reads[1]:
+                  raise SystemExit(
+                      "scheduler arbitration must not calculate a BRAM read address"
+                  )
               PY
 
               verilator --binary --timing --top-module tb -Wno-fatal \

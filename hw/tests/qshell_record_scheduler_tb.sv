@@ -3,6 +3,13 @@
 module tb;
     localparam int ROUTE_SLOTS = 2;
     localparam int SERVICE_SLOTS = 2;
+    localparam int QUEUE_DEPTH = 2;
+    localparam int MAX_RECORD_BEATS = 3;
+    localparam int MEMORY_ADDRESS_W = $clog2(QUEUE_DEPTH * MAX_RECORD_BEATS);
+    localparam logic [MEMORY_ADDRESS_W-1:0] RECORD_ADDRESS_STRIDE =
+        MEMORY_ADDRESS_W'(MAX_RECORD_BEATS);
+    localparam logic [MEMORY_ADDRESS_W-1:0] LAST_RECORD_BASE_ADDRESS =
+        MEMORY_ADDRESS_W'((QUEUE_DEPTH - 1) * MAX_RECORD_BEATS);
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -57,8 +64,8 @@ module tb;
     qshell_record_scheduler #(
         .ROUTE_SLOTS(ROUTE_SLOTS),
         .SERVICE_SLOTS(SERVICE_SLOTS),
-        .QUEUE_DEPTH(2),
-        .MAX_RECORD_BEATS(3)
+        .QUEUE_DEPTH(QUEUE_DEPTH),
+        .MAX_RECORD_BEATS(MAX_RECORD_BEATS)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -96,6 +103,53 @@ module tb;
         .m_tvalid(m_tvalid),
         .m_tready(m_tready)
     );
+
+    // Model each route-local BRAM cursor independently. This covers initial
+    // prefetch, consecutive-beat advancement, backpressure hold, head
+    // retirement, simultaneous replacement, stale-generation drain, and wrap.
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : read_address_monitor
+        logic [MEMORY_ADDRESS_W-1:0] expected_record_base;
+        logic [MEMORY_ADDRESS_W-1:0] expected_read_address;
+
+        always @(posedge aclk) begin
+            if (!aresetn) begin
+                expected_record_base = '0;
+                expected_read_address = '0;
+            end else if (dut.dequeue_record[route]) begin
+                if (expected_record_base == LAST_RECORD_BASE_ADDRESS) begin
+                    expected_record_base = '0;
+                    expected_read_address = '0;
+                end else begin
+                    expected_record_base =
+                        expected_record_base + RECORD_ADDRESS_STRIDE;
+                    expected_read_address = expected_record_base;
+                end
+            end else if (dut.memory_read_enable[route]) begin
+                expected_read_address = expected_read_address + 1'b1;
+            end
+            #1;
+            if (aresetn &&
+                (dut.route_payload_storage[route].record_base_address !==
+                     expected_record_base ||
+                 dut.route_payload_storage[route].read_address !==
+                     expected_read_address))
+                $fatal(1, "route %0d BRAM read cursor mismatch", route);
+        end
+    end
+
+    // A successful non-final transfer must have its successor prefetched for
+    // the immediately following cycle; stalls may hold but add no bubble.
+    for (genvar service = 0; service < SERVICE_SLOTS; service++) begin : ii_monitor
+        logic continuation_due;
+
+        always @(posedge aclk) begin
+            continuation_due = aresetn && m_tvalid[service] &&
+                m_tready[service] && !m_tlast[service];
+            #1;
+            if (continuation_due && !m_tvalid[service])
+                $fatal(1, "service %0d lost one-beat-per-cycle output", service);
+        end
+    end
 
     function automatic logic [511:0] beat_data(input logic [31:0] tag,
                                                 input int beat);

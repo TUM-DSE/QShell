@@ -58,6 +58,10 @@ module qshell_record_scheduler #(
                                       1 : $clog2(ROUTE_MEMORY_DEPTH);
     localparam logic [ROUTE_INDEX_W-1:0] LAST_ROUTE = ROUTE_INDEX_W'(ROUTE_SLOTS - 1);
     localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
+    localparam logic [MEMORY_ADDRESS_W-1:0] RECORD_ADDRESS_STRIDE =
+        MEMORY_ADDRESS_W'(MAX_RECORD_BEATS);
+    localparam logic [MEMORY_ADDRESS_W-1:0] LAST_RECORD_BASE_ADDRESS =
+        MEMORY_ADDRESS_W'((QUEUE_DEPTH - 1) * MAX_RECORD_BEATS);
     localparam logic [QUEUE_COUNT_W-1:0] QUEUE_DEPTH_COUNT =
         QUEUE_COUNT_W'(QUEUE_DEPTH);
     localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
@@ -67,8 +71,6 @@ module qshell_record_scheduler #(
     logic [MEMORY_ADDRESS_W-1:0]               memory_write_address;
     logic [RECORD_BEAT_W-1:0]                  memory_write_data;
     logic [ROUTE_SLOTS-1:0]                    memory_read_enable;
-    logic [ROUTE_SLOTS-1:0][MEMORY_ADDRESS_W-1:0]
-                                               memory_read_address;
     logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data;
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
@@ -157,14 +159,49 @@ module qshell_record_scheduler #(
     for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_payload_storage
         (* ram_style = "block" *)
         logic [RECORD_BEAT_W-1:0] memory [0:ROUTE_MEMORY_DEPTH-1];
+        logic [MEMORY_ADDRESS_W-1:0] record_base_address;
+        logic [MEMORY_ADDRESS_W-1:0] read_address;
+
+        // Keep the BRAM address route-local and sequential. A prefetch reads
+        // the current address and advances it for the next accepted beat;
+        // retiring any head atomically rebases both cursors to the next slot.
+        always_ff @(posedge aclk) begin
+            if (!aresetn || flush) begin
+                record_base_address <= '0;
+                read_address <= '0;
+            end else if (dequeue_record[route]) begin
+                if (record_base_address == LAST_RECORD_BASE_ADDRESS) begin
+                    record_base_address <= '0;
+                    read_address <= '0;
+                end else begin
+                    record_base_address <=
+                        record_base_address + RECORD_ADDRESS_STRIDE;
+                    read_address <=
+                        record_base_address + RECORD_ADDRESS_STRIDE;
+                end
+            end else if (memory_read_enable[route]) begin
+                read_address <= read_address + 1'b1;
+            end
+        end
 
         always_ff @(posedge aclk) begin
             if (memory_write_enable &&
                 memory_write_route == ROUTE_INDEX_W'(route))
                 memory[memory_write_address] <= memory_write_data;
             if (memory_read_enable[route])
-                memory_read_data[route] <= memory[memory_read_address[route]];
+                memory_read_data[route] <= memory[read_address];
         end
+
+`ifndef SYNTHESIS
+        always_ff @(posedge aclk) begin
+            if (aresetn && !flush && record_base_address !=
+                queue_address(queue_head[route], '0))
+                $fatal(1, "scheduler record base address diverged from queue head");
+            if (aresetn && !flush && memory_read_enable[route] &&
+                dequeue_record[route])
+                $fatal(1, "scheduler read and head retirement overlapped");
+        end
+`endif
     end
 
     for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_enqueue_timestamp
@@ -296,7 +333,6 @@ module qshell_record_scheduler #(
         memory_write_address = '0;
         memory_write_data = {s_tlast, s_tkeep, s_tdata};
         memory_read_enable = '0;
-        memory_read_address = '0;
 
         if (s_tvalid && s_tready && !drop_active) begin
             if (capture_active) begin
@@ -318,19 +354,12 @@ module qshell_record_scheduler #(
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service]) begin
                 if (m_tvalid[service] && m_tready[service] &&
-                    !m_tlast[service]) begin
+                    !m_tlast[service])
                     memory_read_enable[output_route[service]] = 1'b1;
-                    memory_read_address[output_route[service]] = queue_address(
-                        queue_head[output_route[service]],
-                        output_beat[service] + 1'b1);
-                end
             end else if (service_shared[service] &&
                          service_available[service] &&
-                         candidate_valid[service]) begin
+                         candidate_valid[service])
                 memory_read_enable[candidate_route[service]] = 1'b1;
-                memory_read_address[candidate_route[service]] = queue_address(
-                    queue_head[candidate_route[service]], '0);
-            end
         end
     end
 

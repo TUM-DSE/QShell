@@ -174,6 +174,9 @@ int main(int argc, char **argv) {
     enqueue_cycles[tag(route_slot, round)] =
         enqueue(top, route_slot, round, random);
   }
+  // Queue/service telemetry is observable exactly one cycle after scheduler
+  // acceptance; drain that event register before comparing coherent counters.
+  cycle(top);
   top.eval();
   if (top.route_occupancy_0 != 4 || top.route_occupancy_1 != 4 ||
       top.route_high_water_occupancy_0 != 4 ||
@@ -248,6 +251,7 @@ int main(int argc, char **argv) {
   if (!expected.empty()) {
     throw std::runtime_error("scheduler output did not make bounded progress");
   }
+  cycle(top);
   top.eval();
   if (top.route_occupancy_0 != 0 || top.route_occupancy_1 != 0 ||
       top.route_dequeued_records_0 != 4 || top.route_dequeued_records_1 != 4 ||

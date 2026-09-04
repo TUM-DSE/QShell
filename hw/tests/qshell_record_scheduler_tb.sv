@@ -229,6 +229,13 @@ module tb;
         end
     endtask
 
+    task automatic drain_counter_events;
+        // Datapath state commits on its handshake edge. Observable route and
+        // service counters consume that edge's registered event one cycle later.
+        @(posedge aclk);
+        #1;
+    endtask
+
     initial begin
         route_enabled = '1;
         route_queue_limit[0] = 32'hffff_ffff;
@@ -254,6 +261,7 @@ module tb;
         send_record(0, 0, 32'ha1, 2);
         send_record(1, 0, 32'hb0, 1);
         send_record(1, 0, 32'hb1, 3);
+        drain_counter_events();
         if (route_occupancy[0] != 2 || route_occupancy[1] != 2 ||
             route_high_water_occupancy[0] != 2 ||
             route_high_water_occupancy[1] != 2 ||
@@ -277,6 +285,7 @@ module tb;
         end
         @(negedge aclk);
         s_tvalid = 1'b0;
+        drain_counter_events();
         if (route_backpressure_cycles[0] != 3)
             $fatal(1, "route backpressure telemetry mismatch");
 
@@ -285,6 +294,7 @@ module tb;
         receive_record(0, 32'hb0, 1, 0);
         receive_record(0, 32'ha1, 2, 0);
         receive_record(0, 32'hb1, 3, 0);
+        drain_counter_events();
         if (route_occupancy != '0 || route_dequeued_records[0] != 2 ||
             route_dequeued_records[1] != 2)
             $fatal(1, "shared queue dequeue telemetry mismatch");
@@ -316,18 +326,25 @@ module tb;
         @(posedge aclk);
         #1;
         if (route_occupancy[0] != 1 ||
-            route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
-            route_dequeued_records[0] != simultaneous_dequeued_before + 1 ||
+            route_enqueued_records[0] != simultaneous_enqueued_before ||
+            route_dequeued_records[0] != simultaneous_dequeued_before ||
             route_enqueued_records[1] != isolated_enqueued_before ||
             route_dequeued_records[1] != isolated_dequeued_before ||
             dut.queue_enqueue_cycle[1][0] != isolated_timestamp_0_before ||
             dut.queue_enqueue_cycle[1][1] != isolated_timestamp_1_before)
-            $fatal(1, "simultaneous occupancy or route isolation mismatch");
+            $fatal(1, "simultaneous datapath state or route isolation mismatch");
         @(negedge aclk);
         s_tvalid = 1'b0;
         s_tlast = 1'b0;
         m_tready[0] = 1'b0;
+        drain_counter_events();
+        if (route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
+            route_dequeued_records[0] != simultaneous_dequeued_before + 1 ||
+            route_enqueued_records[1] != isolated_enqueued_before ||
+            route_dequeued_records[1] != isolated_dequeued_before)
+            $fatal(1, "simultaneous registered telemetry mismatch");
         receive_record(0, 32'h9101, 1, 0);
+        drain_counter_events();
         if (route_occupancy[0] != 0 ||
             route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
             route_dequeued_records[0] != simultaneous_dequeued_before + 2 ||

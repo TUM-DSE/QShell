@@ -1539,6 +1539,44 @@
                   raise SystemExit(
                       "scheduler arbitration must not calculate a BRAM read address"
                   )
+
+              scheduler_state = re.search(
+                  r"always_ff @\(posedge aclk\) begin : scheduler_state(?P<body>.*?)"
+                  r"\n    end\n\n    initial begin",
+                  source,
+                  re.DOTALL,
+              )
+              if scheduler_state is None:
+                  raise SystemExit("scheduler sequential state block is missing")
+              state_body = scheduler_state.group("body")
+              telemetry_events = set(
+                  re.findall(
+                      r"^\s*logic\b[^;\n]*\b(telemetry_[a-z0-9_]+)\s*;",
+                      source,
+                      re.MULTILINE,
+                  )
+              )
+              counter_boundaries = re.findall(
+                  r"\b(counter_[a-z0-9_]+)\s*<=\s*"
+                  r"(telemetry_[a-z0-9_]+)\s*;",
+                  state_body,
+              )
+              if (
+                  not telemetry_events
+                  or len(counter_boundaries) != len(telemetry_events)
+                  or {event for _, event in counter_boundaries} != telemetry_events
+                  or len({registered for registered, _ in counter_boundaries})
+                  != len(counter_boundaries)
+              ):
+                  raise SystemExit(
+                      "every scheduler telemetry event must have one distinct "
+                      "sequential counter boundary"
+                  )
+              for live_event in telemetry_events:
+                  if len(re.findall(rf"\b{live_event}\b", state_body)) != 1:
+                      raise SystemExit(
+                          f"{live_event} bypasses its sequential counter boundary"
+                      )
               PY
 
               verilator --binary --timing --top-module tb -Wno-fatal \

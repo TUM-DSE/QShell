@@ -3,8 +3,10 @@
 module tb;
     localparam int ROUTE_SLOTS = 2;
     localparam int SERVICE_SLOTS = 2;
-    localparam int QUEUE_DEPTH = 2;
+    localparam int QUEUE_DEPTH = 3;
     localparam int MAX_RECORD_BEATS = 3;
+    localparam int QUEUE_INDEX_W = $clog2(QUEUE_DEPTH);
+    localparam int QUEUE_COUNT_W = $clog2(QUEUE_DEPTH + 1);
     localparam int MEMORY_ADDRESS_W = $clog2(QUEUE_DEPTH * MAX_RECORD_BEATS);
     localparam logic [MEMORY_ADDRESS_W-1:0] RECORD_ADDRESS_STRIDE =
         MEMORY_ADDRESS_W'(MAX_RECORD_BEATS);
@@ -56,6 +58,7 @@ module tb;
     logic [63:0] isolated_timestamp_0_before;
     logic [63:0] isolated_timestamp_1_before;
     logic [ROUTE_SLOTS-1:0] expected_head_prefetched;
+    logic saw_non_power_two_head_wrap = 1'b0;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -152,6 +155,38 @@ module tb;
                  dut.route_payload_storage[route].read_address !==
                      expected_read_address))
                 $fatal(1, "route %0d BRAM read cursor mismatch", route);
+        end
+    end
+
+    // The route-local metadata view must identify exactly the same complete
+    // FIFO head as the backing slot arrays after every enqueue, replacement,
+    // retirement, generation invalidation, and explicit queue-index wrap.
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : head_metadata_monitor
+        always @(posedge aclk) begin
+            #1;
+            if ((!aresetn || flush) &&
+                (dut.head_service[route] != '0 ||
+                 dut.head_generation[route] != '0 ||
+                 dut.head_enqueue_cycle[route] != '0))
+                $fatal(1, "route %0d head metadata survived reset/flush", route);
+            if (aresetn && !flush && route_occupancy[route] != 0 &&
+                (dut.head_service[route] !==
+                     dut.queue_service[route][dut.queue_head[route]] ||
+                 dut.head_generation[route] !==
+                     dut.queue_generation[route][dut.queue_head[route]] ||
+                 dut.head_enqueue_cycle[route] !==
+                     dut.queue_enqueue_cycle[route][dut.queue_head[route]]))
+                $fatal(1, "route %0d registered head metadata diverged", route);
+        end
+    end
+
+    always @(posedge aclk) begin
+        if (aresetn && !flush && dut.dequeue_record[0] &&
+            dut.queue_head[0] == QUEUE_INDEX_W'(QUEUE_DEPTH - 1)) begin
+            #1;
+            if (dut.queue_head[0] != 0)
+                $fatal(1, "non-power-of-two queue head did not wrap explicitly");
+            saw_non_power_two_head_wrap = 1'b1;
         end
     end
 
@@ -320,8 +355,8 @@ module tb;
     initial begin
         flush = 1'b0;
         route_enabled = '1;
-        route_queue_limit[0] = 32'hffff_ffff;
-        route_queue_limit[1] = 2;
+        route_queue_limit[0] = 2;
+        route_queue_limit[1] = 32'hffff_ffff;
         service_shared = '1;
         service_available = '1;
         service_generation = {SERVICE_SLOTS{32'd1}};
@@ -376,7 +411,8 @@ module tb;
             route_high_water_occupancy[0] != 2 ||
             route_high_water_occupancy[1] != 2 ||
             route_enqueued_records[0] != 2 || route_enqueued_records[1] != 2 ||
-            dut.installed_queue_limit[0] != 2)
+            dut.installed_queue_limit[0] != 2 ||
+            dut.installed_queue_limit[1] != QUEUE_COUNT_W'(QUEUE_DEPTH))
             $fatal(1, "queue telemetry or clamped installed limit mismatch");
         if (!expected_head_prefetched[1] ||
             dut.output_route_read_owner[0][1])
@@ -608,6 +644,9 @@ module tb;
             route_queue_latency_total[1] != 64'hffff_ffff_ffff_ffff)
             $fatal(1, "queue latency summary did not saturate");
 
+        if (!saw_non_power_two_head_wrap)
+            $fatal(1, "non-power-of-two queue wrap was not exercised");
+
         // Reset clears an owner while its queued record is actively selected.
         route_queue_limit[0] = 2;
         s_service_generation = 32'd2;
@@ -629,6 +668,8 @@ module tb;
             route_queue_latency_minimum != '0 ||
             route_queue_latency_maximum != '0 ||
             route_queue_latency_total != '0 || m_tvalid != '0 ||
+            dut.head_service != '0 || dut.head_generation != '0 ||
+            dut.head_enqueue_cycle != '0 ||
             dut.output_route_read_owner != '0 ||
             dut.initial_prefetch_pending != '0 ||
             dut.memory_read_continuation != '0)

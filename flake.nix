@@ -1638,6 +1638,70 @@
                       "scheduler high-water telemetry must compare and update only "
                       "from registered occupancy"
                   )
+
+              head_metadata = (
+                  ("head_service", r"SERVICE_INDEX_W-1:0"),
+                  ("head_generation", r"31:0"),
+                  ("head_enqueue_cycle", r"63:0"),
+              )
+              for signal, width in head_metadata:
+                  if not re.search(
+                      rf"logic\s+\[ROUTE_SLOTS-1:0\]\[{width}\]\s+{signal}\s*;",
+                      source,
+                  ):
+                      raise SystemExit(
+                          f"scheduler route-local {signal} register bank is missing"
+                      )
+              if not re.search(
+                  r"function automatic logic \[QUEUE_INDEX_W-1:0\] "
+                  r"next_queue_index\(.*?"
+                  r"if \(queue_index == LAST_QUEUE\).*?"
+                  r"next_queue_index = '0;.*?"
+                  r"next_queue_index = queue_index \+ 1'b1;.*?endfunction",
+                  source,
+                  re.DOTALL,
+              ):
+                  raise SystemExit(
+                      "scheduler head metadata must share explicit non-power-of-two wrap"
+                  )
+              for metadata_array in (
+                  "queue_service",
+                  "queue_generation",
+                  "queue_enqueue_cycle",
+              ):
+                  if re.search(
+                      rf"{metadata_array}\s*\[[^\]]+\]\s*"
+                      r"\[\s*queue_head",
+                      source,
+                  ):
+                      raise SystemExit(
+                          "scheduler live head consumers must use registered route-local "
+                          f"metadata instead of {metadata_array}[...][queue_head]"
+                      )
+              if not re.search(
+                  r"output_enqueue_cycle\[service\]\s*<=\s*"
+                  r"head_enqueue_cycle\[candidate_route\[service\]\]\s*;",
+                  state_body,
+              ):
+                  raise SystemExit(
+                      "scheduler output enqueue timestamp must use route-local head metadata"
+                  )
+              if not re.search(
+                  r"occupancy\[route\]\s*==\s*QUEUE_COUNT_W'\(1\)\s*&&\s*"
+                  r"enqueue_record\[route\]",
+                  state_body,
+              ):
+                  raise SystemExit(
+                      "scheduler head metadata lacks simultaneous one-record replacement"
+                  )
+              if not re.search(
+                  r"queue_head\[route\]\s*<=\s*"
+                  r"next_queue_index\(queue_head\[route\]\)\s*;",
+                  state_body,
+              ):
+                  raise SystemExit(
+                      "scheduler queue head does not share the metadata wrap helper"
+                  )
               telemetry_events = set(
                   re.findall(
                       r"^\s*logic\b[^;\n]*\b(telemetry_[a-z0-9_]+)\s*;",
@@ -1746,8 +1810,23 @@
                 NAME =~ *queue_service_reg* ||
                 NAME =~ *queue_generation_reg*
               }]
+              set output_enqueue_cycle_pins [get_pins -quiet -hier -filter {
+                DIRECTION == IN && REF_PIN_NAME == D &&
+                NAME =~ *output_enqueue_cycle_reg*
+              }]
+              set output_enqueue_cycle_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $output_enqueue_cycle_pins]
+              set output_enqueue_queue_head_startpoints \
+                [filter $output_enqueue_cycle_startpoints {
+                  NAME =~ *queue_head_reg*
+                }]
+              set output_enqueue_local_head_startpoints \
+                [filter $output_enqueue_cycle_startpoints {
+                  NAME =~ *head_enqueue_cycle_reg*
+                }]
               puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
               puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints] initial_prefetch_starts=[llength $initial_prefetch_startpoints] queue_head_starts=[llength $queue_head_startpoints] arbitration_starts=[llength $arbitration_startpoints]"
+              puts "QSHELL_SCHEDULER_HEAD_METADATA output_enqueue_pins=[llength $output_enqueue_cycle_pins] queue_head_starts=[llength $output_enqueue_queue_head_startpoints] local_timestamp_starts=[llength $output_enqueue_local_head_startpoints]"
               if {[llength $read_enable_pins] == 0} {
                 error "scheduler synthesized without observable BRAM read enables"
               }
@@ -1765,6 +1844,15 @@
               }
               if {[llength $arbitration_startpoints] != 0} {
                 error "scheduler variable arbitration still drives BRAM read enable"
+              }
+              if {[llength $output_enqueue_cycle_pins] == 0} {
+                error "scheduler output enqueue timestamp registers are missing"
+              }
+              if {[llength $output_enqueue_queue_head_startpoints] != 0} {
+                error "scheduler queue head still drives output enqueue timestamp"
+              }
+              if {[llength $output_enqueue_local_head_startpoints] == 0} {
+                error "scheduler route-local head timestamp does not drive output capture"
               }
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"

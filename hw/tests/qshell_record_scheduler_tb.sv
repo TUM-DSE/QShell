@@ -137,17 +137,44 @@ module tb;
         end
     end
 
-    // A successful non-final transfer must have its successor prefetched for
+    // Selection must prefetch the first beat without adding a read cycle. A
+    // successful non-final transfer must likewise prefetch its successor for
     // the immediately following cycle; stalls may hold but add no bubble.
     for (genvar service = 0; service < SERVICE_SLOTS; service++) begin : ii_monitor
+        logic first_beat_due;
         logic continuation_due;
 
         always @(posedge aclk) begin
+            first_beat_due = aresetn && !dut.output_active[service] &&
+                service_shared[service] && service_available[service] &&
+                dut.candidate_valid[service];
             continuation_due = aresetn && m_tvalid[service] &&
                 m_tready[service] && !m_tlast[service];
+            if (first_beat_due &&
+                !dut.memory_read_enable[dut.candidate_route[service]])
+                $fatal(1, "service %0d initial prefetch missed candidate route",
+                       service);
+            if (continuation_due && dut.output_active[service] &&
+                !dut.memory_read_enable[dut.output_route[service]])
+                $fatal(1, "service %0d continuation prefetch missed owner route",
+                       service);
             #1;
+            if (first_beat_due &&
+                (!dut.output_active[service] || !m_tvalid[service]))
+                $fatal(1, "service %0d added a first-beat read cycle", service);
             if (continuation_due && !m_tvalid[service])
                 $fatal(1, "service %0d lost one-beat-per-cycle output", service);
+            if (!aresetn && dut.output_route_read_owner[service] != '0)
+                $fatal(1, "service %0d route-read owner survived reset", service);
+            if (aresetn && dut.output_active[service] &&
+                (!$onehot(dut.output_route_read_owner[service]) ||
+                 !dut.output_route_read_owner[service]
+                     [dut.output_route[service]]))
+                $fatal(1, "service %0d route-read owner is incoherent", service);
+            if (aresetn && !dut.output_active[service] &&
+                dut.output_route_read_owner[service] != '0)
+                $fatal(1, "service %0d inactive route-read owner is nonzero",
+                       service);
         end
     end
 
@@ -227,6 +254,35 @@ module tb;
             m_tready[service] = 1'b0;
             #1;
         end
+    endtask
+
+    task automatic receive_record_unstalled(
+        input int service,
+        input logic [31:0] tag,
+        input int beats
+    );
+        time previous_transfer;
+        previous_transfer = 0;
+        while (!m_tvalid[service]) @(negedge aclk);
+        m_tready[service] = 1'b1;
+        for (int beat = 0; beat < beats; beat++) begin
+            #1;
+            if (!m_tvalid[service] ||
+                m_tdata[service] !== beat_data(tag, beat) ||
+                m_tlast[service] != (beat + 1 == beats))
+                $fatal(1, "service %0d unstalled record %h beat %0d mismatch",
+                       service, tag, beat);
+            @(posedge aclk);
+            if (previous_transfer != 0 && $time != previous_transfer + 10)
+                $fatal(1, "service %0d inserted a continuation bubble", service);
+            previous_transfer = $time;
+            #1;
+            if (beat + 1 < beats && !m_tvalid[service])
+                $fatal(1, "service %0d dropped valid between accepted beats",
+                       service);
+            @(negedge aclk);
+        end
+        m_tready[service] = 1'b0;
     endtask
 
     task automatic drain_counter_events;
@@ -355,11 +411,16 @@ module tb;
         // Quiescing an available service retains a complete queued record;
         // reopening the same generation releases it without invalidation.
         send_record(0, 0, 32'h9200, 1);
+        while (!m_tvalid[0]) @(negedge aclk);
+        if (!dut.output_active[0] ||
+            !dut.output_route_read_owner[0][0])
+            $fatal(1, "quiesce setup did not select the queued route");
         service_available[0] = 1'b0;
         repeat (3) @(posedge aclk);
         #1;
         if (route_occupancy[0] != 1 || m_tvalid[0] ||
-            service_invalidated_records[0] != 0)
+            service_invalidated_records[0] != 0 || !dut.output_active[0] ||
+            !dut.output_route_read_owner[0][0])
             $fatal(1, "quiesce did not retain queued lifecycle state");
         @(negedge aclk);
         service_available[0] = 1'b1;
@@ -397,8 +458,16 @@ module tb;
         // releasing it to the replacement service.
         service_shared[1] = 1'b1;
         send_record(1, 1, 32'hf0, 2);
+        while (!m_tvalid[1]) @(negedge aclk);
+        if (!dut.output_active[1] ||
+            !dut.output_route_read_owner[1][1])
+            $fatal(1, "invalidation setup did not select the queued route");
         service_generation[1] = 32'd2;
-        repeat (3) @(posedge aclk);
+        @(posedge aclk);
+        #1;
+        if (dut.output_active[1] || dut.output_route_read_owner[1] != '0)
+            $fatal(1, "generation invalidation retained route-read ownership");
+        repeat (2) @(posedge aclk);
         if (route_occupancy[1] != 0 || m_tvalid[1] ||
             service_request_records[0] != 10 ||
             service_request_records[1] != 3 ||
@@ -417,7 +486,12 @@ module tb;
         repeat (3) @(posedge aclk);
         if (service_invalidated_records[1] != 64'hffff_ffff_ffff_ffff)
             $fatal(1, "service invalidation telemetry did not saturate");
-        s_service_generation = 32'd1;
+        s_service_generation = 32'd2;
+        send_record(0, 0, 32'hf3, MAX_RECORD_BEATS);
+        receive_record_unstalled(0, 32'hf3, MAX_RECORD_BEATS);
+        drain_counter_events();
+        if (route_occupancy[0] != 0)
+            $fatal(1, "unstalled record did not retire atomically");
 
         // Disabled routes and zero installed limits fail closed.
         route_enabled[0] = 1'b0;
@@ -466,6 +540,14 @@ module tb;
             route_queue_latency_total[1] != 64'hffff_ffff_ffff_ffff)
             $fatal(1, "queue latency summary did not saturate");
 
+        // Reset clears an owner while its queued record is actively selected.
+        route_queue_limit[0] = 2;
+        s_service_generation = 32'd2;
+        send_record(0, 0, 32'hf4, 2);
+        while (!m_tvalid[0]) @(negedge aclk);
+        if (!dut.output_active[0] ||
+            !dut.output_route_read_owner[0][0])
+            $fatal(1, "reset setup did not select the queued route");
         @(negedge aclk);
         aresetn = 1'b0;
         repeat (2) @(posedge aclk);
@@ -478,7 +560,8 @@ module tb;
             route_queue_latency_samples != '0 ||
             route_queue_latency_minimum != '0 ||
             route_queue_latency_maximum != '0 ||
-            route_queue_latency_total != '0 || m_tvalid != '0)
+            route_queue_latency_total != '0 || m_tvalid != '0 ||
+            dut.output_route_read_owner != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
 
         $display("qshell_record_scheduler_tb: PASS");

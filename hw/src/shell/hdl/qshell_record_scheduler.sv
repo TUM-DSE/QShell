@@ -94,6 +94,10 @@ module qshell_record_scheduler #(
 
     logic [SERVICE_SLOTS-1:0] output_active;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
+    // Preserve a route one-hot at the service-selection edge so continuation
+    // prefetch remains local to the selected route's BRAM controls.
+    (* keep = "true", dont_touch = "true" *)
+    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] output_route_read_owner;
     logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
     logic [SERVICE_SLOTS-1:0][63:0] output_enqueue_cycle;
@@ -360,9 +364,15 @@ module qshell_record_scheduler #(
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service]) begin
-                if (m_tvalid[service] && m_tready[service] &&
-                    !m_tlast[service])
-                    memory_read_enable[output_route[service]] = 1'b1;
+                for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                    if (output_route_read_owner[service][route] &&
+                        service_available[service] &&
+                        queue_generation[route][queue_head[route]] ==
+                            service_generation[service] &&
+                        m_tready[service] &&
+                        !memory_read_data[route][RECORD_BEAT_W-1])
+                        memory_read_enable[route] = 1'b1;
+                end
             end else if (service_shared[service] &&
                          service_available[service] &&
                          candidate_valid[service])
@@ -491,6 +501,7 @@ module qshell_record_scheduler #(
             bypass_generation <= '0;
             output_active <= '0;
             output_route <= '0;
+            output_route_read_owner <= '0;
             output_beat <= '0;
             output_enqueue_cycle <= '0;
             output_latency_sampled <= '0;
@@ -609,6 +620,7 @@ module qshell_record_scheduler #(
                             [queue_head[output_route[service]]] !=
                         service_generation[service]) begin
                         output_active[service] <= 1'b0;
+                        output_route_read_owner[service] <= '0;
                         output_beat[service] <= '0;
                         output_latency_sampled[service] <= 1'b0;
                     end else if (m_tvalid[service] && m_tready[service]) begin
@@ -623,6 +635,7 @@ module qshell_record_scheduler #(
                         end
                         if (m_tlast[service]) begin
                             output_active[service] <= 1'b0;
+                            output_route_read_owner[service] <= '0;
                             output_beat[service] <= '0;
                             output_latency_sampled[service] <= 1'b0;
                             round_robin_cursor[service] <= output_route[service];
@@ -635,6 +648,9 @@ module qshell_record_scheduler #(
                              candidate_valid[service]) begin
                     output_active[service] <= 1'b1;
                     output_route[service] <= candidate_route[service];
+                    for (int route = 0; route < ROUTE_SLOTS; route++)
+                        output_route_read_owner[service][route] <=
+                            candidate_route[service] == ROUTE_INDEX_W'(route);
                     output_beat[service] <= '0;
                     output_enqueue_cycle[service] <= queue_enqueue_cycle[
                         candidate_route[service]][queue_head[candidate_route[service]]];
@@ -664,6 +680,18 @@ module qshell_record_scheduler #(
             (s_route_slot != 32'(bypass_route) ||
              s_service_slot != 32'(bypass_service)))
             $fatal(1, "bypass metadata changed within a record");
+        if (aresetn && !flush) begin
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (output_active[service] &&
+                    (!$onehot(output_route_read_owner[service]) ||
+                     !output_route_read_owner[service]
+                         [output_route[service]]))
+                    $fatal(1, "scheduler route-read owner diverged");
+                if (!output_active[service] &&
+                    output_route_read_owner[service] != '0)
+                    $fatal(1, "inactive scheduler retained route-read owner");
+            end
+        end
     end
 `endif
 endmodule

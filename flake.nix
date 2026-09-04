@@ -1539,6 +1539,30 @@
                   raise SystemExit(
                       "scheduler arbitration must not calculate a BRAM read address"
                   )
+              continuation_reads = service_reads[1].split(
+                  "end else if (service_shared[service]", 1
+              )[0]
+              if (
+                  "output_route[service]" in continuation_reads
+                  or "output_route_read_owner[service][route]" not in continuation_reads
+                  or "memory_read_data[route][RECORD_BEAT_W-1]"
+                  not in continuation_reads
+                  or "memory_read_enable[route] = 1'b1" not in continuation_reads
+              ):
+                  raise SystemExit(
+                      "scheduler continuation prefetch must use registered "
+                      "route-local ownership and TLAST"
+                  )
+              if not re.search(
+                  r'\(\*\s*keep\s*=\s*"true"\s*,\s*'
+                  r'dont_touch\s*=\s*"true"\s*\*\)\s*'
+                  r'logic\s+\[SERVICE_SLOTS-1:0\]\[ROUTE_SLOTS-1:0\]\s+'
+                  r'output_route_read_owner\s*;',
+                  source,
+              ):
+                  raise SystemExit(
+                      "scheduler route-read ownership boundary is not protected"
+                  )
 
               scheduler_state = re.search(
                   r"always_ff @\(posedge aclk\) begin : scheduler_state(?P<body>.*?)"
@@ -1577,6 +1601,18 @@
                       raise SystemExit(
                           f"{live_event} bypasses its sequential counter boundary"
                       )
+              if (
+                  "output_route_read_owner <= '0;" not in state_body
+                  or state_body.count(
+                      "output_route_read_owner[service] <= '0;"
+                  ) != 2
+                  or "output_route_read_owner[service][route] <=\n"
+                  "                            candidate_route[service] == "
+                  "ROUTE_INDEX_W'(route);" not in state_body
+              ):
+                  raise SystemExit(
+                      "scheduler route-read owner lifecycle is incomplete"
+                  )
               PY
 
               verilator --binary --timing --top-module tb -Wno-fatal \
@@ -1622,7 +1658,28 @@
               set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
               set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
               set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
+              set read_enable_pins [get_pins -quiet -of_objects $brams -filter {
+                DIRECTION == IN && (REF_PIN_NAME =~ ENB* || REF_PIN_NAME =~ ENBWREN*)
+              }]
+              set read_enable_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $read_enable_pins]
+              set binary_route_startpoints [filter $read_enable_startpoints {
+                NAME =~ *output_route_reg*
+              }]
+              set one_hot_owner_startpoints [filter $read_enable_startpoints {
+                NAME =~ *output_route_read_owner_reg*
+              }]
               puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
+              puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints]"
+              if {[llength $read_enable_pins] == 0} {
+                error "scheduler synthesized without observable BRAM read enables"
+              }
+              if {[llength $binary_route_startpoints] != 0} {
+                error "binary scheduler output route still drives BRAM read enable"
+              }
+              if {[llength $one_hot_owner_startpoints] == 0} {
+                error "registered one-hot scheduler owner does not drive BRAM read enable"
+              }
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"
               }

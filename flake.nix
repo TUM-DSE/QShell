@@ -1573,6 +1573,41 @@
               if scheduler_state is None:
                   raise SystemExit("scheduler sequential state block is missing")
               state_body = scheduler_state.group("body")
+              state_lines = state_body.splitlines()
+              high_water_writes = [
+                  index
+                  for index, line in enumerate(state_lines)
+                  if "route_high_water_occupancy[route] <=" in line
+              ]
+              if len(high_water_writes) != 1:
+                  raise SystemExit(
+                      "scheduler high-water telemetry must have one route-local update"
+                  )
+              high_water_start = high_water_writes[0]
+              while (
+                  high_water_start >= 0
+                  and "if (" not in state_lines[high_water_start]
+              ):
+                  high_water_start -= 1
+              high_water_end = high_water_writes[0]
+              while (
+                  high_water_end < len(state_lines)
+                  and ";" not in state_lines[high_water_end]
+              ):
+                  high_water_end += 1
+              high_water_update = "\n".join(
+                  state_lines[high_water_start : high_water_end + 1]
+              )
+              if (
+                  high_water_start < 0
+                  or high_water_end == len(state_lines)
+                  or "occupancy_next" in high_water_update
+                  or high_water_update.count("32'(occupancy[route])") != 2
+              ):
+                  raise SystemExit(
+                      "scheduler high-water telemetry must compare and update only "
+                      "from registered occupancy"
+                  )
               telemetry_events = set(
                   re.findall(
                       r"^\s*logic\b[^;\n]*\b(telemetry_[a-z0-9_]+)\s*;",

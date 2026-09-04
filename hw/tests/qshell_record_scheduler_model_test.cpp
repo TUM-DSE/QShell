@@ -48,7 +48,21 @@ void half_cycle(Vqshell_record_scheduler_model_top &top, bool high) {
 }
 
 void cycle(Vqshell_record_scheduler_model_top &top) {
+  top.eval();
+  const auto expected_high_water_0 =
+      top.aresetn
+          ? std::max(top.route_high_water_occupancy_0, top.route_occupancy_0)
+          : 0U;
+  const auto expected_high_water_1 =
+      top.aresetn
+          ? std::max(top.route_high_water_occupancy_1, top.route_occupancy_1)
+          : 0U;
   half_cycle(top, true);
+  if (top.route_high_water_occupancy_0 != expected_high_water_0 ||
+      top.route_high_water_occupancy_1 != expected_high_water_1) {
+    throw std::runtime_error(
+        "RTL high-water telemetry did not consume registered occupancy");
+  }
   half_cycle(top, false);
 }
 

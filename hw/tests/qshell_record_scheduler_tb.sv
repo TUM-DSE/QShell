@@ -13,6 +13,7 @@ module tb;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
+    logic flush;
     always #5 aclk = ~aclk;
 
     logic [ROUTE_SLOTS-1:0] route_enabled;
@@ -49,6 +50,7 @@ module tb;
     logic [SERVICE_SLOTS-1:0] m_tready;
     logic [63:0] simultaneous_enqueued_before;
     logic [63:0] simultaneous_dequeued_before;
+    logic [ROUTE_SLOTS-1:0][31:0] simultaneous_high_water_before;
     logic [63:0] isolated_enqueued_before;
     logic [63:0] isolated_dequeued_before;
     logic [63:0] isolated_timestamp_0_before;
@@ -69,7 +71,7 @@ module tb;
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
-        .flush(1'b0),
+        .flush(flush),
         .route_enabled(route_enabled),
         .route_queue_limit(route_queue_limit),
         .service_shared(service_shared),
@@ -112,7 +114,7 @@ module tb;
         logic [MEMORY_ADDRESS_W-1:0] expected_read_address;
 
         always @(posedge aclk) begin
-            if (!aresetn) begin
+            if (!aresetn || flush) begin
                 expected_record_base = '0;
                 expected_read_address = '0;
             end else if (dut.dequeue_record[route]) begin
@@ -128,7 +130,7 @@ module tb;
                 expected_read_address = expected_read_address + 1'b1;
             end
             #1;
-            if (aresetn &&
+            if (aresetn && !flush &&
                 (dut.route_payload_storage[route].record_base_address !==
                      expected_record_base ||
                  dut.route_payload_storage[route].read_address !==
@@ -145,10 +147,11 @@ module tb;
         logic continuation_due;
 
         always @(posedge aclk) begin
-            first_beat_due = aresetn && !dut.output_active[service] &&
-                service_shared[service] && service_available[service] &&
+            first_beat_due = aresetn && !flush &&
+                !dut.output_active[service] && service_shared[service] &&
+                service_available[service] &&
                 dut.candidate_valid[service];
-            continuation_due = aresetn && m_tvalid[service] &&
+            continuation_due = aresetn && !flush && m_tvalid[service] &&
                 m_tready[service] && !m_tlast[service];
             if (first_beat_due &&
                 !dut.memory_read_enable[dut.candidate_route[service]])
@@ -164,14 +167,16 @@ module tb;
                 $fatal(1, "service %0d added a first-beat read cycle", service);
             if (continuation_due && !m_tvalid[service])
                 $fatal(1, "service %0d lost one-beat-per-cycle output", service);
-            if (!aresetn && dut.output_route_read_owner[service] != '0)
-                $fatal(1, "service %0d route-read owner survived reset", service);
-            if (aresetn && dut.output_active[service] &&
+            if ((!aresetn || flush) &&
+                dut.output_route_read_owner[service] != '0)
+                $fatal(1, "service %0d route-read owner survived reset/flush",
+                       service);
+            if (aresetn && !flush && dut.output_active[service] &&
                 (!$onehot(dut.output_route_read_owner[service]) ||
                  !dut.output_route_read_owner[service]
                      [dut.output_route[service]]))
                 $fatal(1, "service %0d route-read owner is incoherent", service);
-            if (aresetn && !dut.output_active[service] &&
+            if (aresetn && !flush && !dut.output_active[service] &&
                 dut.output_route_read_owner[service] != '0)
                 $fatal(1, "service %0d inactive route-read owner is nonzero",
                        service);
@@ -293,6 +298,7 @@ module tb;
     endtask
 
     initial begin
+        flush = 1'b0;
         route_enabled = '1;
         route_queue_limit[0] = 32'hffff_ffff;
         route_queue_limit[1] = 2;
@@ -311,6 +317,34 @@ module tb;
         repeat (3) @(posedge aclk);
         @(negedge aclk);
         aresetn = 1'b1;
+
+        // High-water telemetry observes each committed occupancy on the next
+        // edge. An immediately stale record therefore retires without hiding
+        // the one-record peak, while flush clears both datapath and telemetry.
+        send_record(0, 0, 32'h9000, 1);
+        if (route_occupancy[0] != 1 || route_high_water_occupancy[0] != 0)
+            $fatal(1, "high-water telemetry was not delayed from occupancy");
+        service_generation[0] = 32'd2;
+        #1;
+        if (!dut.stale_head[0])
+            $fatal(1, "immediate high-water test did not stale the queued head");
+        @(posedge aclk);
+        #1;
+        if (route_occupancy[0] != 0 ||
+            route_high_water_occupancy[0] != 1)
+            $fatal(1, "immediate dequeue hid the registered occupancy peak");
+        @(negedge aclk);
+        flush = 1'b1;
+        @(posedge aclk);
+        #1;
+        if (route_occupancy != '0 || route_high_water_occupancy != '0 ||
+            route_enqueued_records != '0 || route_dequeued_records != '0 ||
+            service_invalidated_records != '0 || dut.output_active != '0 ||
+            dut.output_route_read_owner != '0)
+            $fatal(1, "flush did not clear scheduler state and telemetry");
+        @(negedge aclk);
+        flush = 1'b0;
+        service_generation[0] = 32'd1;
 
         // Fill two route-local queues while the shared service is stalled.
         send_record(0, 0, 32'ha0, 1);
@@ -352,7 +386,9 @@ module tb;
         receive_record(0, 32'hb1, 3, 0);
         drain_counter_events();
         if (route_occupancy != '0 || route_dequeued_records[0] != 2 ||
-            route_dequeued_records[1] != 2)
+            route_dequeued_records[1] != 2 ||
+            route_high_water_occupancy[0] != 2 ||
+            route_high_water_occupancy[1] != 2)
             $fatal(1, "shared queue dequeue telemetry mismatch");
 
         // A one-beat enqueue can commit on the same edge that the same route
@@ -362,6 +398,7 @@ module tb;
         while (!m_tvalid[0]) @(negedge aclk);
         simultaneous_enqueued_before = route_enqueued_records[0];
         simultaneous_dequeued_before = route_dequeued_records[0];
+        simultaneous_high_water_before = route_high_water_occupancy;
         isolated_enqueued_before = route_enqueued_records[1];
         isolated_dequeued_before = route_dequeued_records[1];
         isolated_timestamp_0_before = dut.queue_enqueue_cycle[1][0];
@@ -382,6 +419,7 @@ module tb;
         @(posedge aclk);
         #1;
         if (route_occupancy[0] != 1 ||
+            route_high_water_occupancy != simultaneous_high_water_before ||
             route_enqueued_records[0] != simultaneous_enqueued_before ||
             route_dequeued_records[0] != simultaneous_dequeued_before ||
             route_enqueued_records[1] != isolated_enqueued_before ||
@@ -396,6 +434,7 @@ module tb;
         drain_counter_events();
         if (route_enqueued_records[0] != simultaneous_enqueued_before + 1 ||
             route_dequeued_records[0] != simultaneous_dequeued_before + 1 ||
+            route_high_water_occupancy != simultaneous_high_water_before ||
             route_enqueued_records[1] != isolated_enqueued_before ||
             route_dequeued_records[1] != isolated_dequeued_before)
             $fatal(1, "simultaneous registered telemetry mismatch");

@@ -522,10 +522,12 @@ module qshell_record_scheduler #(
 
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 occupancy[route] <= occupancy_next[route];
-                if (32'(occupancy_next[route]) >
+                // Observe every committed occupancy before replacing it, so
+                // a following dequeue cannot hide the preceding cycle's peak.
+                if (32'(occupancy[route]) >
                     route_high_water_occupancy[route])
                     route_high_water_occupancy[route] <=
-                        32'(occupancy_next[route]);
+                        32'(occupancy[route]);
                 if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=

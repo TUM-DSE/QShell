@@ -3,16 +3,16 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1788602967,
-        "narHash": "sha256-CYys3cNGU6el3xqCvDjI5fcIZu/PpuD9no0Wttq1Ij4=",
+        "lastModified": 1788611024,
+        "narHash": "sha256-9uAkO1o/pOt3E/H9LKZlkKjlss1hUPr9D09lE5Lakgk=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "009e71f0dc0b3dd42e449576e4fef285ba850da3",
+        "rev": "29aab88fea440aa062f72e889ff30f83cbaf7d6c",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
-        "ref": "r5-gateway-stream-acceptance-timing",
+        "ref": "static-c2h-last-beat-boundary",
         "repo": "Coyote",
         "type": "github"
       }

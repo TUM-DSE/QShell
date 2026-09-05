@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/r5-gateway-stream-acceptance-timing";
+      url = "github:taugoust/Coyote/static-c2h-last-beat-boundary";
       flake = false;
     };
     coyote-nix = {

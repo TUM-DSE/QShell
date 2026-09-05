@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/r5-coprocessor-provider";
+      url = "github:taugoust/Coyote/r5-gateway-stream-acceptance-timing";
       flake = false;
     };
     coyote-nix = {

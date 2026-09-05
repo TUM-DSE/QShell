@@ -58,7 +58,9 @@ module tb;
     logic [63:0] isolated_timestamp_0_before;
     logic [63:0] isolated_timestamp_1_before;
     logic [ROUTE_SLOTS-1:0] expected_head_prefetched;
+    logic [ROUTE_SLOTS-1:0] expected_dequeue_record;
     logic saw_non_power_two_head_wrap = 1'b0;
+    logic saw_route_local_final_retirement = 1'b0;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -180,7 +182,25 @@ module tb;
         end
     end
 
+    always_comb begin
+        expected_dequeue_record = dut.stale_head;
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (m_tvalid[service] && m_tready[service] && m_tlast[service])
+                expected_dequeue_record |=
+                    dut.output_route_read_owner[service];
+        end
+    end
+
+    // A shared final-beat handshake retires exactly the route named by the
+    // coherent registered owner. Stale-generation retirement may independently
+    // drain other routes on the same edge.
     always @(posedge aclk) begin
+        if (aresetn && !flush) begin
+            if (dut.dequeue_record !== expected_dequeue_record)
+                $fatal(1, "route-local retirement diverged from accepted output");
+            if (|(dut.dequeue_record & ~dut.stale_head))
+                saw_route_local_final_retirement = 1'b1;
+        end
         if (aresetn && !flush && dut.dequeue_record[0] &&
             dut.queue_head[0] == QUEUE_INDEX_W'(QUEUE_DEPTH - 1)) begin
             #1;
@@ -646,6 +666,8 @@ module tb;
 
         if (!saw_non_power_two_head_wrap)
             $fatal(1, "non-power-of-two queue wrap was not exercised");
+        if (!saw_route_local_final_retirement)
+            $fatal(1, "route-local final retirement was not exercised");
 
         // Reset clears an owner while its queued record is actively selected.
         route_queue_limit[0] = 2;

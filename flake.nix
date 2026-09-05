@@ -574,9 +574,13 @@
         qshellBoards = {
           u280 = {
             inherit (doctor.boards.u280) xilinxVersion simXilinxVersion;
+            fpgaArchitecture = "ultrascale_plus";
+            fpgaPart = "xcu280-fsvh2892-2L-e";
           };
           v80 = {
             inherit (doctor.boards.v80) xilinxVersion simXilinxVersion;
+            fpgaArchitecture = "versal";
+            fpgaPart = "xcv80-lsva4737-2MHP-e-S";
           };
         };
 
@@ -724,17 +728,21 @@
         };
 
         mkQshellModuleTimingPackage =
-          moduleName: definition:
+          board: moduleName: definition:
           let
             inherit (definition) top source manifest;
+            boardProfile = qshellBoards.${board};
+            targetClockPeriodNs = 3.003;
+            targetClockPeriodText = "3.003";
+            synthesisDirective = "default";
             policy = definition.policy or qshellModuleSynthesisPolicy;
-            rawManifest = pkgs.writeText "qshell-${moduleName}-sources.txt" (
+            rawManifest = pkgs.writeText "qshell-${board}-${moduleName}-sources.txt" (
               lib.concatStringsSep "\n" manifest + "\n"
             );
             maximumLogicLevelsArg =
               if policy.maximumLogicLevels == null then "null" else toString policy.maximumLogicLevels;
             raw = pkgs.stdenvNoCC.mkDerivation {
-              pname = "qshell-v80-${moduleName}-synthesis-analysis-raw";
+              pname = "qshell-${board}-${moduleName}-synthesis-analysis-raw";
               version = "0.1.0";
               src = source;
               dontUnpack = true;
@@ -747,7 +755,7 @@
               ];
               COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
               COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
-              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_XILINX_VERSION = boardProfile.xilinxVersion;
               COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
               __impureHostDeps = [ (toString xilinxShareRoot) ];
               buildPhase = ''
@@ -760,8 +768,8 @@
                     "$src" \
                     ${rawManifest} \
                     '${top}' \
-                    'xcv80-lsva4737-2MHP-e-S' \
-                    '3.003' \
+                    '${boardProfile.fpgaPart}' \
+                    '${targetClockPeriodText}' \
                     "$PWD/module-analysis" \
                     '${toString policy.maxPaths}' \
                     '${toString policy.maxFanoutNets}'
@@ -778,9 +786,18 @@
                   install -m0644 vivado.jou "$out/logs/vivado.jou"
                 fi
                 install -m0644 ${rawManifest} "$out/metadata/sources.txt"
+                jq --arg architecture '${boardProfile.fpgaArchitecture}' \
+                  '.architecture = $architecture' \
+                  "$out/reports/summary.json" \
+                  > "$TMPDIR/summary.json"
+                install -m0644 "$TMPDIR/summary.json" \
+                  "$out/reports/summary.json"
                 jq --arg source '${toString source}' \
                    --arg module '${moduleName}' \
-                  '. + {provenance: {hardwareSource: $source, module: $module}}' \
+                   --arg board '${board}' \
+                   --arg directive '${synthesisDirective}' \
+                  '. + {provenance: {hardwareSource: $source, module: $module,
+                                     board: $board, synthesisDirective: $directive}}' \
                   "$out/reports/summary.json" \
                   > "$out/metadata/raw-analysis.json"
                 runHook postInstall
@@ -788,17 +805,20 @@
               passthru.qshellModuleSynthesisAnalysis = {
                 schemaVersion = 1;
                 scope = "module-out-of-context";
-                board = "v80";
                 inherit
+                  board
                   moduleName
                   top
                   source
                   policy
+                  synthesisDirective
+                  targetClockPeriodNs
                   ;
+                inherit (boardProfile) fpgaArchitecture fpgaPart xilinxVersion;
                 rawMetadata = "metadata/raw-analysis.json";
               };
               meta = {
-                description = "QShell V80 ${moduleName} out-of-context synthesis analysis";
+                description = "QShell ${board} ${moduleName} out-of-context synthesis analysis";
                 platforms = [ "x86_64-linux" ];
               };
             };
@@ -808,16 +828,20 @@
                 api = "qshell.module-synthesis-analysis/v1";
                 kind = "qshell-module-synthesis-assessment-package";
                 predictiveOnly = true;
-                board = "v80";
-                fpgaArchitecture = "versal";
-                fpgaPart = "xcv80-lsva4737-2MHP-e-S";
-                targetClockPeriodNs = 3.003;
-                inherit moduleName top policy;
+                inherit
+                  board
+                  moduleName
+                  top
+                  policy
+                  synthesisDirective
+                  targetClockPeriodNs
+                  ;
+                inherit (boardProfile) fpgaArchitecture fpgaPart;
                 provenance.hardwareSource = toString source;
               }
             );
             analysis =
-              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis"
+              pkgs.runCommand "qshell-${board}-${moduleName}-synthesis-analysis"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
@@ -826,14 +850,17 @@
                   passthru.qshellModuleSynthesisAnalysis = {
                     schemaVersion = 1;
                     api = "qshell.module-synthesis-analysis/v1";
-                    board = "v80";
                     inherit
+                      board
                       moduleName
                       top
                       source
                       policy
                       raw
+                      synthesisDirective
+                      targetClockPeriodNs
                       ;
+                    inherit (boardProfile) fpgaArchitecture fpgaPart xilinxVersion;
                     metadata = "metadata/synthesis-analysis.json";
                     classification = "metadata/classification";
                   };
@@ -845,6 +872,20 @@
                   if [ -d ${raw}/logs ]; then
                     ln -s ${raw}/logs "$out/logs"
                   fi
+                  jq -e \
+                    --arg board '${board}' \
+                    --arg architecture '${boardProfile.fpgaArchitecture}' \
+                    --arg part '${boardProfile.fpgaPart}' \
+                    --arg xilinx_version '${boardProfile.xilinxVersion}' \
+                    --arg directive '${synthesisDirective}' \
+                    --argjson target_period '${builtins.toJSON targetClockPeriodNs}' \
+                    '.provenance.board == $board and
+                     .architecture == $architecture and
+                     .part == $part and
+                     .vivadoVersion == $xilinx_version and
+                     .targetClockPeriodNs == $target_period and
+                     .provenance.synthesisDirective == $directive' \
+                    ${raw}/metadata/raw-analysis.json >/dev/null
                   bash ${coyoteNix.outPath}/nix/tools/assess-synthesis-analysis-result.sh \
                     ${raw}/metadata/raw-analysis.json \
                     "$TMPDIR/assessment.json" \
@@ -861,7 +902,7 @@
                     > "$out/metadata/classification"
                 '';
             gate =
-              pkgs.runCommand "qshell-v80-${moduleName}-synthesis-analysis-gate"
+              pkgs.runCommand "qshell-${board}-${moduleName}-synthesis-analysis-gate"
                 {
                   nativeBuildInputs = [
                     pkgs.bash
@@ -881,18 +922,28 @@
           in
           {
             inherit
+              board
               raw
               analysis
               gate
               source
               policy
+              synthesisDirective
+              targetClockPeriodNs
               top
               ;
+            inherit (boardProfile) fpgaArchitecture fpgaPart xilinxVersion;
             module = moduleName;
           };
 
-        qshellModuleTimingPackages = lib.mapAttrs mkQshellModuleTimingPackage qshellModuleTimingDefinitions;
-        qshellModuleTimingRetunedLatency = mkQshellModuleTimingPackage "latency-statistics" (
+        qshellModuleTimingPackages = lib.mapAttrs (mkQshellModuleTimingPackage "v80") qshellModuleTimingDefinitions;
+        qshellRecordSchedulerTimingPackages = {
+          v80 = qshellModuleTimingPackages.record-scheduler;
+          u280 = mkQshellModuleTimingPackage "u280" "record-scheduler" (
+            qshellModuleTimingDefinitions.record-scheduler
+          );
+        };
+        qshellModuleTimingRetunedLatency = mkQshellModuleTimingPackage "v80" "latency-statistics" (
           qshellModuleTimingDefinitions.latency-statistics
           // {
             policy = qshellModuleSynthesisPolicy // {
@@ -909,7 +960,7 @@
               printf '\n// Representative focused timing-cache mutation.\n' \
                 >> "$out/src/shell/hdl/qshell_correction_router.sv"
             '';
-        qshellModuleTimingMutatedCorrection = mkQshellModuleTimingPackage "correction-router" (
+        qshellModuleTimingMutatedCorrection = mkQshellModuleTimingPackage "v80" "correction-router" (
           qshellModuleTimingDefinitions.correction-router // { source = qshellMutatedCorrectionTimingSource; }
         );
 
@@ -1679,12 +1730,16 @@
                           f"metadata instead of {metadata_array}[...][queue_head]"
                       )
               if not re.search(
+                  r"candidate_enqueue_cycle\[service\]\s*=\s*"
+                  r"\s*head_enqueue_cycle\[route\]\s*;",
+                  source,
+              ) or not re.search(
                   r"output_enqueue_cycle\[service\]\s*<=\s*"
-                  r"head_enqueue_cycle\[candidate_route\[service\]\]\s*;",
+                  r"\s*candidate_enqueue_cycle\[service\]\s*;",
                   state_body,
               ):
                   raise SystemExit(
-                      "scheduler output enqueue timestamp must use route-local head metadata"
+                      "scheduler output timestamp must retain selected route-local metadata"
                   )
               if not re.search(
                   r"occupancy\[route\]\s*==\s*QUEUE_COUNT_W'\(1\)\s*&&\s*"
@@ -1735,13 +1790,43 @@
                   or state_body.count(
                       "output_route_read_owner[service] <= '0;"
                   ) != 2
-                  or "output_route_read_owner[service][route] <=\n"
-                  "                            candidate_route[service] == "
-                  "ROUTE_INDEX_W'(route);" not in state_body
+                  or not re.search(
+                      r"output_route_read_owner\[service\]\s*<=\s*"
+                      r"\s*candidate_route_owner\[service\]\s*;",
+                      state_body,
+                  )
               ):
                   raise SystemExit(
                       "scheduler route-read owner lifecycle is incomplete"
                   )
+              occupancy_events = re.search(
+                  r"always_comb begin : occupancy_events(?P<body>.*?)"
+                  r"\n    end\n\n    always_ff @\(posedge aclk\) begin : scheduler_state",
+                  source,
+                  re.DOTALL,
+              )
+              if occupancy_events is None:
+                  raise SystemExit("scheduler occupancy-event block is missing")
+              retirement_body = occupancy_events.group("body")
+              if (
+                  "dequeue_record[output_route[service]]" in retirement_body
+                  or "m_tlast[service]" in retirement_body
+                  or "output_route[service]" in retirement_body
+              ):
+                  raise SystemExit(
+                      "scheduler final retirement must not decode the binary output route"
+                  )
+              for route_local_term in (
+                  "output_route_read_owner[service][route]",
+                  "output_authorized[service]",
+                  "memory_read_data[route][RECORD_BEAT_W-1]",
+                  "dequeue_record[route] = 1'b1;",
+              ):
+                  if route_local_term not in retirement_body:
+                      raise SystemExit(
+                          "scheduler final retirement is missing route-local term "
+                          f"{route_local_term}"
+                      )
               PY
 
               verilator --binary --timing --top-module tb -Wno-fatal \
@@ -1824,9 +1909,81 @@
                 [filter $output_enqueue_cycle_startpoints {
                   NAME =~ *head_enqueue_cycle_reg*
                 }]
+              set route_retirement_state_pins [get_pins -quiet -hier -filter {
+                DIRECTION == IN &&
+                ((REF_PIN_NAME == CE &&
+                  (NAME =~ *head_service_reg* ||
+                   NAME =~ *head_generation_reg* ||
+                   NAME =~ *head_enqueue_cycle_reg* ||
+                   NAME =~ *queue_head_reg* ||
+                   NAME =~ *record_base_address_reg* ||
+                   NAME =~ *read_address_reg*)) ||
+                 (REF_PIN_NAME == D &&
+                  (NAME =~ *initial_prefetch_pending_reg* ||
+                   NAME =~ *occupancy_reg*)))
+              }]
+              set route_retirement_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $route_retirement_state_pins]
+              set route_retirement_binary_starts \
+                [filter $route_retirement_startpoints {
+                  NAME =~ *output_route_reg*
+                }]
+              set route_retirement_owner_starts \
+                [filter $route_retirement_startpoints {
+                  NAME =~ *output_route_read_owner_reg*
+                }]
+              set payload_address_pins [get_pins -quiet -of_objects $brams -filter {
+                DIRECTION == IN && REF_PIN_NAME =~ ADDR*
+              }]
+              set payload_address_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $payload_address_pins]
+              set payload_address_occupancy_starts \
+                [filter $payload_address_startpoints {
+                  NAME =~ *occupancy_reg*
+                }]
+              set payload_address_binary_route_starts \
+                [filter $payload_address_startpoints {
+                  NAME =~ *output_route_reg* || NAME =~ *capture_route_reg*
+                }]
+              set output_valid_ports [get_ports -quiet -filter {
+                NAME =~ m_tvalid*
+              }]
+              set output_valid_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $output_valid_ports]
+              set output_valid_selected_generation_starts \
+                [filter $output_valid_startpoints {
+                  NAME =~ *output_generation_reg*
+                }]
+              set output_valid_wide_or_live_head_starts \
+                [filter $output_valid_startpoints {
+                  NAME =~ *output_route_reg* ||
+                  NAME =~ *head_generation_reg* ||
+                  NAME =~ *memory_reg_bram*
+                }]
+              set latency_counter_pins [get_pins -quiet -hier -filter {
+                DIRECTION == IN && REF_PIN_NAME == CE &&
+                (NAME =~ *route_queue_latency_samples_reg* ||
+                 NAME =~ *route_queue_latency_minimum_reg* ||
+                 NAME =~ *route_queue_latency_maximum_reg* ||
+                 NAME =~ *route_queue_latency_total_reg*)
+              }]
+              set latency_counter_startpoints [all_fanin -quiet -flat \
+                -startpoints_only -to $latency_counter_pins]
+              set latency_counter_event_starts [filter $latency_counter_startpoints {
+                NAME =~ *counter_zero_latency_sample_reg* ||
+                NAME =~ *counter_output_latency_owner_reg*
+              }]
+              set latency_counter_live_control_starts [filter $latency_counter_startpoints {
+                NAME =~ *output_route_reg* || NAME =~ *head_generation_reg* ||
+                NAME =~ *memory_reg_bram*
+              }]
               puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
               puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints] initial_prefetch_starts=[llength $initial_prefetch_startpoints] queue_head_starts=[llength $queue_head_startpoints] arbitration_starts=[llength $arbitration_startpoints]"
               puts "QSHELL_SCHEDULER_HEAD_METADATA output_enqueue_pins=[llength $output_enqueue_cycle_pins] queue_head_starts=[llength $output_enqueue_queue_head_startpoints] local_timestamp_starts=[llength $output_enqueue_local_head_startpoints]"
+              puts "QSHELL_SCHEDULER_RETIREMENT_CONTROL pins=[llength $route_retirement_state_pins] binary_route_starts=[llength $route_retirement_binary_starts] one_hot_owner_starts=[llength $route_retirement_owner_starts]"
+              puts "QSHELL_SCHEDULER_PAYLOAD_ADDRESS pins=[llength $payload_address_pins] occupancy_starts=[llength $payload_address_occupancy_starts] binary_route_starts=[llength $payload_address_binary_route_starts]"
+              puts "QSHELL_SCHEDULER_OUTPUT_AUTHORIZATION ports=[llength $output_valid_ports] selected_generation_starts=[llength $output_valid_selected_generation_starts] wide_or_live_head_starts=[llength $output_valid_wide_or_live_head_starts]"
+              puts "QSHELL_SCHEDULER_LATENCY_EVENTS pins=[llength $latency_counter_pins] registered_event_starts=[llength $latency_counter_event_starts] live_control_starts=[llength $latency_counter_live_control_starts]"
               if {[llength $read_enable_pins] == 0} {
                 error "scheduler synthesized without observable BRAM read enables"
               }
@@ -1853,6 +2010,36 @@
               }
               if {[llength $output_enqueue_local_head_startpoints] == 0} {
                 error "scheduler route-local head timestamp does not drive output capture"
+              }
+              if {[llength $route_retirement_state_pins] == 0} {
+                error "scheduler route-local retirement state is missing"
+              }
+              if {[llength $route_retirement_binary_starts] != 0} {
+                error "scheduler binary output route still drives route-local retirement state"
+              }
+              if {[llength $route_retirement_owner_starts] == 0} {
+                error "scheduler registered one-hot owner does not drive route-local retirement state"
+              }
+              if {[llength $payload_address_pins] == 0} {
+                error "scheduler payload BRAM address pins are missing"
+              }
+              if {[llength $payload_address_occupancy_starts] != 0 ||
+                  [llength $payload_address_binary_route_starts] != 0} {
+                error "scheduler occupancy or binary route still drives payload BRAM addresses"
+              }
+              if {[llength $output_valid_ports] == 0 ||
+                  [llength $output_valid_selected_generation_starts] == 0} {
+                error "scheduler selected generation does not authorize service output"
+              }
+              if {[llength $output_valid_wide_or_live_head_starts] != 0} {
+                error "scheduler payload or live head metadata still drives output authorization"
+              }
+              if {[llength $latency_counter_pins] == 0 ||
+                  [llength $latency_counter_event_starts] == 0} {
+                error "scheduler latency banks lack a registered route-local event boundary"
+              }
+              if {[llength $latency_counter_live_control_starts] != 0} {
+                error "scheduler live output control still drives latency counter enables"
               }
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"
@@ -2363,6 +2550,21 @@
           assert qshellModuleTimingPackages.latency-statistics.top == "qshell_latency_statistics_timing_top";
           assert qshellModuleTimingPackages.route-dispatcher.top == "qshell_route_dispatcher_timing_top";
           assert qshellModuleTimingPackages.record-scheduler.top == "qshell_record_scheduler";
+          assert qshellRecordSchedulerTimingPackages.v80.board == "v80";
+          assert qshellRecordSchedulerTimingPackages.v80.fpgaArchitecture == "versal";
+          assert qshellRecordSchedulerTimingPackages.v80.fpgaPart == "xcv80-lsva4737-2MHP-e-S";
+          assert qshellRecordSchedulerTimingPackages.v80.xilinxVersion == "2025.1";
+          assert qshellRecordSchedulerTimingPackages.u280.board == "u280";
+          assert qshellRecordSchedulerTimingPackages.u280.fpgaArchitecture == "ultrascale_plus";
+          assert qshellRecordSchedulerTimingPackages.u280.fpgaPart == "xcu280-fsvh2892-2L-e";
+          assert qshellRecordSchedulerTimingPackages.u280.xilinxVersion == "2023.2";
+          assert qshellRecordSchedulerTimingPackages.v80.targetClockPeriodNs == 3.003;
+          assert qshellRecordSchedulerTimingPackages.u280.targetClockPeriodNs == 3.003;
+          assert
+            qshellRecordSchedulerTimingPackages.v80.source == qshellRecordSchedulerTimingPackages.u280.source;
+          assert
+            qshellRecordSchedulerTimingPackages.v80.raw.drvPath
+            != qshellRecordSchedulerTimingPackages.u280.raw.drvPath;
           assert
             qshellModuleTimingPackages.latency-statistics.raw.drvPath
             == qshellModuleTimingRetunedLatency.raw.drvPath;
@@ -2554,9 +2756,10 @@
             qshell-v80-route-dispatcher-synthesis-analysis =
               qshellModuleTimingPackages.route-dispatcher.analysis;
             qshell-v80-route-dispatcher-synthesis-check = qshellModuleTimingPackages.route-dispatcher.gate;
-            qshell-v80-record-scheduler-synthesis-analysis =
-              qshellModuleTimingPackages.record-scheduler.analysis;
-            qshell-v80-record-scheduler-synthesis-check = qshellModuleTimingPackages.record-scheduler.gate;
+            qshell-u280-record-scheduler-synthesis-analysis = qshellRecordSchedulerTimingPackages.u280.analysis;
+            qshell-u280-record-scheduler-synthesis-check = qshellRecordSchedulerTimingPackages.u280.gate;
+            qshell-v80-record-scheduler-synthesis-analysis = qshellRecordSchedulerTimingPackages.v80.analysis;
+            qshell-v80-record-scheduler-synthesis-check = qshellRecordSchedulerTimingPackages.v80.gate;
             qshell-v80-shell-synth = qshellShells.v80.coyoteTwoStage.stages.synth;
             qshell-v80-shell-timing-oracle = qshellShells.v80.coyoteTwoStage.stages.timingOracle;
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;

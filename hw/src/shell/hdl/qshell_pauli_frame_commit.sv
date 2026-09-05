@@ -36,6 +36,7 @@ module qshell_pauli_frame_commit #(
 );
     `include "qshell_abi_generated.svh"
 
+    localparam int PAULI_FRAME_RECORD_BEATS = 3;
     localparam int BEAT_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     typedef enum logic [2:0] {
         ST_IDLE, ST_BYPASS, ST_CAPTURE, ST_VALIDATE,
@@ -253,10 +254,15 @@ module qshell_pauli_frame_commit #(
                         beat_data[capture_index] <= s_tdata;
                         beat_keep[capture_index] <= s_tkeep;
                         beat_last[capture_index] <= s_tlast;
-                        payload_data[128 + (32'(capture_index)-1)*512 +: 512] <= s_tdata;
+                        case (capture_index)
+                            BEAT_W'(1): payload_data[128 +: 512] <= s_tdata;
+                            BEAT_W'(2): payload_data[640 +: 512] <= s_tdata;
+                            default: begin end
+                        endcase
                         if (s_tlast) begin
                             state <= ST_VALIDATE;
-                        end else if (32'(capture_index) == MAX_RECORD_BEATS-1) begin
+                        end else if (32'(capture_index) == PAULI_FRAME_RECORD_BEATS-1 ||
+                                     32'(capture_index) == MAX_RECORD_BEATS-1) begin
                             error_valid <= 1'b1;
                             error_code <= QSHELL_ERROR_INVALID_LENGTH;
                             adapter_rejected_records <=
@@ -320,5 +326,9 @@ module qshell_pauli_frame_commit #(
                 default: state <= ST_IDLE;
             endcase
         end
+    end
+    initial begin
+        if (MAX_RECORD_BEATS < PAULI_FRAME_RECORD_BEATS)
+            $fatal(1, "MAX_RECORD_BEATS must cover the Pauli-frame record payload");
     end
 endmodule

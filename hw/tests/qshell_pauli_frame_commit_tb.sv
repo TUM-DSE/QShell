@@ -85,33 +85,163 @@ module tb;
         @(negedge aclk); s_tvalid = 0;
     endtask
 
-    task automatic send_update(input logic [31:0] generation,
-                               input logic malformed_reserved);
+    function automatic logic [63:0] keep_mask(input int valid_bytes);
+        if (valid_bytes >= 64)
+            keep_mask = 64'hffffffffffffffff;
+        else
+            keep_mask = (64'h1 << valid_bytes) - 1'b1;
+    endfunction
+
+    function automatic logic [63:0] expected_x_mask(input int entry);
+        expected_x_mask = 64'h0102030405060708 ^ (64'(entry) << 8);
+    endfunction
+
+    function automatic logic [63:0] expected_z_mask(input int entry);
+        expected_z_mask = 64'h8877665544332211 ^ (64'(entry) << 12);
+    endfunction
+
+    task automatic expect_output(input logic [511:0] first,
+                                 input logic [511:0] second,
+                                 input logic [511:0] third,
+                                 input logic [63:0] second_keep,
+                                 input logic [63:0] third_keep,
+                                 input int beat_count,
+                                 input logic apply_backpressure);
+        begin
+            if (apply_backpressure) begin
+                wait (m_tvalid);
+                repeat (3) begin
+                    logic [511:0] held_data;
+                    logic [63:0] held_keep;
+                    logic held_last;
+                    held_data = m_tdata;
+                    held_keep = m_tkeep;
+                    held_last = m_tlast;
+                    @(posedge aclk);
+                    if (!m_tvalid || m_tdata != held_data ||
+                        m_tkeep != held_keep || m_tlast != held_last)
+                        $fatal(1, "applied record changed under backpressure");
+                end
+            end
+            @(negedge aclk); m_tready = 1;
+            for (int beat = 0; beat < beat_count; beat++) begin
+                while (!m_tvalid) @(negedge aclk);
+                case (beat)
+                    0: begin
+                        if (m_tdata != first || m_tkeep != 64'hffffffffffffffff)
+                            $fatal(1, "first returned beat changed");
+                    end
+                    1: begin
+                        if (m_tdata != second || m_tkeep != second_keep)
+                            $fatal(1, "second returned beat changed got=%h/%h expected=%h/%h",
+                                   m_tdata, m_tkeep, second, second_keep);
+                    end
+                    2: begin
+                        if (m_tdata != third || m_tkeep != third_keep)
+                            $fatal(1, "third returned beat changed");
+                    end
+                    default: $fatal(1, "unexpected returned beat index");
+                endcase
+                if (m_tlast != (beat == beat_count - 1))
+                    $fatal(1, "returned beat last flag changed");
+                @(posedge aclk);
+                @(negedge aclk);
+            end
+            m_tready = 0;
+        end
+    endtask
+
+    task automatic send_update(input logic [31:0] context_id,
+                               input logic [31:0] generation,
+                               input int entry_count,
+                               input logic malformed_reserved,
+                               input logic apply_backpressure);
+        logic [1151:0] payload;
+        logic [511:0] first;
+        logic [511:0] second;
+        logic [511:0] third;
+        logic [31:0] payload_bytes;
+        logic [63:0] second_keep;
+        logic [63:0] third_keep;
+        int beat_count;
+        begin
+            payload = '0;
+            payload_bytes = 8 + 20 * entry_count;
+            payload[0 +: 32] = generation;
+            payload[32 +: 16] = 16'(entry_count);
+            payload[48 +: 16] = malformed_reserved ? 1 : 0;
+            for (int entry = 0; entry < entry_count; entry++) begin
+                payload[(8 + entry*20)*8 +: 32] = 32'(entry);
+                payload[(12 + entry*20)*8 +: 64] = expected_x_mask(entry);
+                payload[(20 + entry*20)*8 +: 64] = expected_z_mask(entry);
+            end
+            first = '0;
+            first[96 +: 32] = payload_bytes;
+            first[128 +: 32] = context_id;
+            first[192 +: 32] = 32'h00030001;
+            first[384 +: 128] = payload[0 +: 128];
+            second = payload[128 +: 512];
+            third = payload[640 +: 512];
+            beat_count = payload_bytes <= 16 ? 1 :
+                         2 + (payload_bytes - 17) / 64;
+            second_keep = keep_mask(payload_bytes - 16 > 64 ? 64 :
+                                    payload_bytes - 16);
+            third_keep = keep_mask(payload_bytes - 80);
+            send_beat(first, 64'hffffffffffffffff, 0);
+            send_beat(second, second_keep, beat_count == 2);
+            if (beat_count == 3)
+                send_beat(third, third_keep, 1);
+            if (!malformed_reserved)
+                expect_output(first, second, third, second_keep, third_keep,
+                              beat_count, apply_backpressure);
+        end
+    endtask
+
+    task automatic verify_context(input logic [31:0] context_id,
+                                  input int entry_count);
+        begin
+            for (int word = 0; word < 4; word++) begin
+                manage(2, context_id, 1, 0, 16'(word), 0);
+                if (word < entry_count) begin
+                    if (mgmt_read_x != expected_x_mask(word) ||
+                        mgmt_read_z != expected_z_mask(word))
+                        $fatal(1, "committed frame word mismatch");
+                end else if (mgmt_read_x != 0 || mgmt_read_z != 0) begin
+                    $fatal(1, "unwritten frame word changed");
+                end
+            end
+        end
+    endtask
+
+    task automatic send_overlong_update(input logic [31:0] context_id);
         logic [1151:0] payload;
         logic [511:0] first;
         begin
             payload = '0;
-            payload[0 +: 32] = generation;
-            payload[32 +: 16] = 2;
-            payload[48 +: 16] = malformed_reserved ? 1 : 0;
-            payload[64 +: 32] = 0;
-            payload[96 +: 64] = 64'h5;
-            payload[160 +: 64] = 64'ha;
-            payload[224 +: 32] = 2;
-            payload[256 +: 64] = 64'h2;
-            payload[320 +: 64] = 64'h1;
+            payload[0 +: 32] = 1;
+            payload[32 +: 16] = 4;
+            for (int entry = 0; entry < 4; entry++) begin
+                payload[(8 + entry*20)*8 +: 32] = 32'(entry);
+                payload[(12 + entry*20)*8 +: 64] = expected_x_mask(entry);
+                payload[(20 + entry*20)*8 +: 64] = expected_z_mask(entry);
+            end
             first = '0;
-            first[96 +: 32] = 48;
-            first[128 +: 32] = 32'h44;
+            first[96 +: 32] = 88;
+            first[128 +: 32] = context_id;
             first[192 +: 32] = 32'h00030001;
             first[384 +: 128] = payload[0 +: 128];
             send_beat(first, 64'hffffffffffffffff, 0);
-            send_beat(payload[128 +: 512], 64'h00000000ffffffff, 1);
+            send_beat(payload[128 +: 512], 64'hffffffffffffffff, 0);
+            send_beat(payload[640 +: 512], 64'h00000000000000ff, 0);
+            wait (error_valid);
+            if (error_code != 16'h0005)
+                $fatal(1, "overlong Pauli-frame record was not rejected as length");
+            @(posedge aclk);
         end
     endtask
 
     initial begin
-        #5000;
+        #20000;
         $fatal(1, "timeout state=%0d store_result=%0d error=%0d", dut.state,
                dut.store_update_result, error_valid);
     end
@@ -122,33 +252,35 @@ module tb;
         s_tdata = 0; s_tkeep = 0; s_tlast = 0; s_tvalid = 0; m_tready = 0;
         repeat (3) @(posedge aclk); aresetn = 1;
 
-        manage(0, 32'h44, 0, 130, 0, 0);
-        send_update(1, 0);
-        wait (m_tvalid);
-        repeat (3) begin
-            logic [511:0] held;
-            held = m_tdata;
-            @(posedge aclk);
-            if (!m_tvalid || m_tdata != held)
-                $fatal(1, "applied record changed under backpressure");
-        end
-        m_tready = 1;
-        wait (m_tvalid && m_tlast);
-        @(posedge aclk);
-        @(negedge aclk); m_tready = 0;
-        manage(2, 32'h44, 1, 0, 0, 0);
-        if (mgmt_read_x != 5 || mgmt_read_z != 10 || return_event_count != 1)
-            $fatal(1, "committed frame or return event mismatch");
-        manage(2, 32'h44, 1, 0, 2, 0);
-        if (mgmt_read_x != 2 || mgmt_read_z != 1)
-            $fatal(1, "committed final word mismatch");
+        manage(0, 32'h44, 0, 256, 0, 0);
+        send_update(32'h44, 1, 2, 0, 1);
+        verify_context(32'h44, 2);
+        if (return_event_count != 1)
+            $fatal(1, "return event mismatch after two-entry update");
 
-        send_update(1, 1);
+        manage(0, 32'h45, 0, 256, 0, 0);
+        send_update(32'h45, 1, 1, 0, 0);
+        verify_context(32'h45, 1);
+
+        manage(0, 32'h46, 0, 256, 0, 0);
+        send_update(32'h46, 1, 3, 0, 0);
+        verify_context(32'h46, 3);
+
+        manage(0, 32'h47, 0, 256, 0, 0);
+        send_update(32'h47, 1, 4, 0, 0);
+        verify_context(32'h47, 4);
+
+        send_update(32'h44, 1, 2, 1, 0);
         wait (error_valid);
         @(posedge aclk);
-        manage(2, 32'h44, 1, 0, 0, 0);
-        if (mgmt_read_x != 5 || committed_records != 1 || rejected_records != 1)
+        verify_context(32'h44, 2);
+        if (committed_records != 4 || rejected_records != 1)
             $fatal(1, "malformed record changed state or counters");
+
+        send_overlong_update(32'h44);
+        verify_context(32'h44, 2);
+        if (committed_records != 4 || rejected_records != 2)
+            $fatal(1, "overlong record changed state or counters");
 
         // An unsupported schema remains a transparent validated-record path.
         s_tdata = '0; s_tdata[192 +: 32] = 32'h00010002;

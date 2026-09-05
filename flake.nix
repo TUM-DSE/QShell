@@ -14,7 +14,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/v80-opt-report-production";
+      url = "github:TUM-DSE/coyote-nix/f61d8a87f6f11bb2ec888c4ef6b6dfbdbc5bbbfa";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

@@ -56,6 +56,8 @@ module qshell_pauli_frame_commit #(
     logic [31:0] expected_payload_bytes;
     logic [1151:0] payload_data;
 
+    logic store_update_prepare_valid;
+    logic store_update_prepare_ready;
     logic store_update_valid;
     logic store_update_ready;
     logic store_update_response_valid;
@@ -122,6 +124,8 @@ module qshell_pauli_frame_commit #(
         .mgmt_read_qubit_count(frame_config.read_qubit_count),
         .mgmt_read_generation(frame_config.read_generation),
         .mgmt_read_x(frame_config.read_x), .mgmt_read_z(frame_config.read_z),
+        .update_prepare_valid(store_update_prepare_valid),
+        .update_prepare_ready(store_update_prepare_ready),
         .update_valid(store_update_valid), .update_ready(store_update_ready),
         .update_context_id(record_context_id),
         .update_frame_generation(payload_data[0 +: 32]),
@@ -136,6 +140,7 @@ module qshell_pauli_frame_commit #(
         .rejected_records(store_rejected_records), .idle(store_idle)
     );
 
+    assign store_update_prepare_valid = state == ST_VALIDATE && payload_valid;
     assign store_update_valid = state == ST_UPDATE;
     assign committed_records = store_committed_records;
     assign rejected_records = saturating_add(store_rejected_records,
@@ -280,9 +285,9 @@ module qshell_pauli_frame_commit #(
                     end
                 end
                 ST_VALIDATE: begin
-                    if (payload_valid) begin
+                    if (payload_valid && store_update_prepare_ready) begin
                         state <= ST_UPDATE;
-                    end else begin
+                    end else if (!payload_valid) begin
                         error_valid <= 1'b1;
                         error_code <= QSHELL_ERROR_MALFORMED_RECORD;
                         adapter_rejected_records <=

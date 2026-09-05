@@ -26,6 +26,8 @@ module qshell_pauli_frame_store #(
     output logic [63:0] mgmt_read_x,
     output logic [63:0] mgmt_read_z,
 
+    input logic update_prepare_valid,
+    output logic update_prepare_ready,
     input logic update_valid,
     output logic update_ready,
     input logic [31:0] update_context_id,
@@ -67,6 +69,14 @@ module qshell_pauli_frame_store #(
     logic update_acceptable;
     logic [2:0] checked_update_result;
     logic [SLOT_W-1:0] checked_update_slot;
+    logic prepared_update_valid;
+    logic prepared_update_acceptable;
+    logic [2:0] prepared_update_result;
+    logic [SLOT_W-1:0] prepared_update_slot;
+    logic [2:0] prepared_update_entry_count;
+    logic [MAX_UPDATE_ENTRIES*32-1:0] prepared_update_word_indices;
+    logic [MAX_UPDATE_ENTRIES*64-1:0] prepared_update_x_masks;
+    logic [MAX_UPDATE_ENTRIES*64-1:0] prepared_update_z_masks;
 
     function automatic logic [63:0] saturating_increment(
         input logic [63:0] value
@@ -136,10 +146,15 @@ module qshell_pauli_frame_store #(
         end
     end
 
-    assign mgmt_ready = !mgmt_response_valid && !update_response_valid;
-    assign update_ready = !mgmt_valid && !mgmt_response_valid &&
-                          !update_response_valid;
-    assign idle = !mgmt_response_valid && !update_response_valid;
+    assign update_prepare_ready = !prepared_update_valid && !mgmt_valid &&
+                                  !mgmt_response_valid &&
+                                  !update_response_valid;
+    assign mgmt_ready = !prepared_update_valid && !update_prepare_valid &&
+                        !mgmt_response_valid && !update_response_valid;
+    assign update_ready = prepared_update_valid &&
+                          !mgmt_response_valid && !update_response_valid;
+    assign idle = !prepared_update_valid && !mgmt_response_valid &&
+                  !update_response_valid;
 
     always_ff @(posedge aclk) begin : update_state
         if (!aresetn) begin
@@ -153,6 +168,14 @@ module qshell_pauli_frame_store #(
             update_response_valid <= 1'b0;
             update_result <= RESULT_SUCCESS;
             update_physical_slot <= '0;
+            prepared_update_valid <= 1'b0;
+            prepared_update_acceptable <= 1'b0;
+            prepared_update_result <= RESULT_SUCCESS;
+            prepared_update_slot <= '0;
+            prepared_update_entry_count <= '0;
+            prepared_update_word_indices <= '0;
+            prepared_update_x_masks <= '0;
+            prepared_update_z_masks <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -168,6 +191,14 @@ module qshell_pauli_frame_store #(
         end else if (flush) begin
             mgmt_response_valid <= 1'b0;
             update_response_valid <= 1'b0;
+            prepared_update_valid <= 1'b0;
+            prepared_update_acceptable <= 1'b0;
+            prepared_update_result <= RESULT_SUCCESS;
+            prepared_update_slot <= '0;
+            prepared_update_entry_count <= '0;
+            prepared_update_word_indices <= '0;
+            prepared_update_x_masks <= '0;
+            prepared_update_z_masks <= '0;
             committed_records <= '0;
             rejected_records <= '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
@@ -185,6 +216,17 @@ module qshell_pauli_frame_store #(
                 mgmt_response_valid <= 1'b0;
             if (update_response_valid && update_response_ready)
                 update_response_valid <= 1'b0;
+
+            if (update_prepare_valid && update_prepare_ready) begin
+                prepared_update_valid <= 1'b1;
+                prepared_update_acceptable <= update_acceptable;
+                prepared_update_result <= checked_update_result;
+                prepared_update_slot <= checked_update_slot;
+                prepared_update_entry_count <= update_entry_count;
+                prepared_update_word_indices <= update_word_indices;
+                prepared_update_x_masks <= update_x_masks;
+                prepared_update_z_masks <= update_z_masks;
+            end
 
             if (mgmt_valid && mgmt_ready) begin
                 int matching_slot;
@@ -288,26 +330,27 @@ module qshell_pauli_frame_store #(
                     default: mgmt_result <= RESULT_INVALID;
                 endcase
             end else if (update_valid && update_ready) begin
+                prepared_update_valid <= 1'b0;
                 update_response_valid <= 1'b1;
-                update_result <= checked_update_result;
-                update_physical_slot <= 16'(checked_update_slot);
-                if (update_acceptable) begin
+                update_result <= prepared_update_result;
+                update_physical_slot <= 16'(prepared_update_slot);
+                if (prepared_update_acceptable) begin
                     for (int entry = 0; entry < MAX_UPDATE_ENTRIES; entry++) begin
-                        if (entry < update_entry_count) begin
-                            frame_x[checked_update_slot]
-                                   [update_word_indices[
+                        if (entry < prepared_update_entry_count) begin
+                            frame_x[prepared_update_slot]
+                                   [prepared_update_word_indices[
                                        entry*32 +: $clog2(WORDS_PER_CONTEXT)]] <=
-                                frame_x[checked_update_slot]
-                                       [update_word_indices[
+                                frame_x[prepared_update_slot]
+                                       [prepared_update_word_indices[
                                            entry*32 +: $clog2(WORDS_PER_CONTEXT)]] ^
-                                update_x_masks[entry*64 +: 64];
-                            frame_z[checked_update_slot]
-                                   [update_word_indices[
+                                prepared_update_x_masks[entry*64 +: 64];
+                            frame_z[prepared_update_slot]
+                                   [prepared_update_word_indices[
                                        entry*32 +: $clog2(WORDS_PER_CONTEXT)]] <=
-                                frame_z[checked_update_slot]
-                                       [update_word_indices[
+                                frame_z[prepared_update_slot]
+                                       [prepared_update_word_indices[
                                            entry*32 +: $clog2(WORDS_PER_CONTEXT)]] ^
-                                update_z_masks[entry*64 +: 64];
+                                prepared_update_z_masks[entry*64 +: 64];
                         end
                     end
                     committed_records <= saturating_increment(committed_records);

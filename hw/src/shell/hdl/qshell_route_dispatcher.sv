@@ -143,6 +143,8 @@ module qshell_route_dispatcher #(
     logic route_automatic_trigger_seen[ROUTE_SLOTS];
     logic [ROUTE_SLOTS-1:0] automatic_fallback_condition;
     logic [ROUTE_SLOTS-1:0][7:0] automatic_fallback_reason;
+    logic automatic_fallback_dispatch_permit;
+    logic automatic_fallback_commit_valid;
     logic route_threshold_enabled[ROUTE_SLOTS];
     logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
 
@@ -575,7 +577,7 @@ module qshell_route_dispatcher #(
                     fallback_slot < 0)
                     fallback_slot = slot;
             end
-            if (route_valid[index] && route_enabled[index] &&
+            if (!quiesced && route_valid[index] && route_enabled[index] &&
                 route_fallback_valid[index] &&
                 route_active_version[index] != 32'hffff_ffff &&
                 fallback_slot >= 0 &&
@@ -612,6 +614,17 @@ module qshell_route_dispatcher #(
                         QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD;
                 end
             end
+        end
+    end
+
+    always_comb begin : automatic_fallback_commit_qualification
+        automatic_fallback_commit_valid = 1'b0;
+        for (int index = 0; index < ROUTE_SLOTS; index++) begin
+            if (automatic_fallback_dispatch_permit &&
+                automatic_fallback_condition[index] &&
+                !route_pending_valid[index] &&
+                !route_automatic_trigger_seen[index])
+                automatic_fallback_commit_valid = 1'b1;
         end
     end
 
@@ -677,13 +690,16 @@ module qshell_route_dispatcher #(
 
     always_comb begin
         correction_ownership.accept_ready = state == ST_IDLE &&
+                                            !automatic_fallback_commit_valid &&
                                             !route_config.response_valid &&
                                             !error_valid;
         route_config.ready = state == ST_IDLE && configuration_safe &&
+                             !automatic_fallback_commit_valid &&
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
         s_tready = state != ST_OUTPUT &&
+                   !automatic_fallback_commit_valid &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
                      correction_ownership.accept_ready) &&
@@ -755,6 +771,7 @@ module qshell_route_dispatcher #(
             route_change_event_valid <= 1'b0;
             route_change_event_reason <= '0;
             dispatch_latency_event_valid <= 1'b0;
+            automatic_fallback_dispatch_permit <= 1'b0;
             dispatch_latency_event_route <= '0;
             dispatch_latency_event_value <= '0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
@@ -818,6 +835,10 @@ module qshell_route_dispatcher #(
             rejection_event_valid <= 1'b0;
             route_change_event_valid <= 1'b0;
             dispatch_latency_event_valid <= 1'b0;
+            automatic_fallback_dispatch_permit <=
+                state == ST_IDLE && !s_tvalid && !route_config.valid &&
+                !correction_ownership.accept_valid && !route_config.response_valid &&
+                !error_valid;
 
             if (dispatch_latency_pending && m_tvalid) begin
                 dispatch_latency_pending <= 1'b0;
@@ -862,8 +883,7 @@ module qshell_route_dispatcher #(
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
                 if (!automatic_fallback_condition[index])
                     route_automatic_trigger_seen[index] <= 1'b0;
-                if (state == ST_IDLE && !(s_tvalid && s_tready) &&
-                    !(route_config.valid && route_config.ready) &&
+                if (state == ST_IDLE && automatic_fallback_dispatch_permit &&
                     automatic_fallback_condition[index] &&
                     !route_pending_valid[index] &&
                     !route_automatic_trigger_seen[index]) begin

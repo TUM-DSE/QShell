@@ -302,6 +302,79 @@ record make_record(const route_install &route, std::uint32_t round,
   return value;
 }
 
+void run_registered_fallback_permit_interlocks(simulation &sim) {
+  sim.reset();
+  auto route = make_route(0x700, 0x70, 0x90, 0, 7);
+  sim.configure_route(cfg_install, route);
+  auto fallback_request = route;
+  fallback_request.decoder_endpoint_id = 0x31;
+  sim.configure_route(cfg_install_fallback, fallback_request);
+
+  for (int idle = 0; idle < 2; ++idle) {
+    sim.cycle();
+  }
+  const auto encoded =
+      qshell::abi::encode_record(make_record(route, 0, 0, true));
+  simulation::drive_beat(sim.top.s_tdata, encoded.front());
+  sim.top.s_tkeep = encoded.front().keep;
+  sim.top.s_tlast = encoded.front().last;
+  sim.top.s_tvalid = 1;
+  sim.top.service_available = 0;
+  sim.evaluate_low();
+  if (sim.top.s_tready) {
+    throw std::runtime_error(
+        "automatic fallback permit allowed a concurrent stream handshake");
+  }
+  sim.cycle();
+  sim.top.s_tvalid = 0;
+  sim.evaluate_low();
+  if (sim.top.ingress_accepted != 0 || sim.top.ingress_rejected != 0 ||
+      sim.top.route_commits != 1) {
+    throw std::runtime_error(
+        "automatic fallback did not isolate the concurrent stream beat");
+  }
+
+  sim.reset();
+  route = make_route(0x701, 0x71, 0x91, 0, 7);
+  sim.configure_route(cfg_install, route);
+  fallback_request = route;
+  fallback_request.decoder_endpoint_id = 0x31;
+  sim.configure_route(cfg_install_fallback, fallback_request);
+  for (int idle = 0; idle < 2; ++idle) {
+    sim.cycle();
+  }
+  sim.top.quiesced = 1;
+  sim.top.service_available = 0;
+  for (int wait = 0; wait < 4; ++wait) {
+    sim.cycle();
+  }
+  if (sim.top.route_commits != 0) {
+    throw std::runtime_error(
+        "stale automatic fallback permit committed while quiesced");
+  }
+  sim.configure_route(cfg_read_binding, route);
+  if (sim.top.cfg_read_active_endpoint != 0x30 ||
+      sim.top.cfg_read_active_version != 7 ||
+      !sim.top.cfg_read_fallback_valid) {
+    throw std::runtime_error("quiesced fallback window changed route binding");
+  }
+
+  sim.top.quiesced = 0;
+  for (int wait = 0; wait < 8 && sim.top.route_commits == 0; ++wait) {
+    sim.cycle();
+  }
+  sim.configure_route(cfg_read_binding, route);
+  if (sim.top.cfg_read_active_endpoint != 0x31 ||
+      sim.top.cfg_read_active_version != 8 || sim.top.cfg_read_fallback_valid ||
+      sim.top.cfg_read_last_commit_reason !=
+          static_cast<std::uint8_t>(
+              qshell::abi::route_change_reason::service_unavailable) ||
+      sim.top.route_commits != 1) {
+    throw std::runtime_error(
+        "automatic fallback did not commit after quiesce was released");
+  }
+}
+
 void run_fallback_trials(simulation &sim, std::uint32_t &random_state) {
   for (std::uint32_t trial = 0; trial < 64; ++trial) {
     sim.reset();
@@ -403,6 +476,7 @@ int main(int argc, char **argv) {
   try {
     simulation sim;
     std::uint32_t random_state = 0x51e7c0deu;
+    run_registered_fallback_permit_interlocks(sim);
     run_fallback_trials(sim, random_state);
     sim.reset();
 

@@ -3,16 +3,16 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1788372399,
-        "narHash": "sha256-fgOTTAzydJWBXi3Vvir/xHCfd3ZX+bZKVaR4KjHNt5Y=",
+        "lastModified": 1788567181,
+        "narHash": "sha256-BrFmVRq07z9/p+1Q6JOboOPgEwKp0lBsz8BAAxsq36g=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "d7ca2663be6d5625e8da44839c492011f48e709d",
+        "rev": "be6fb65fcb2204596adf274c875ee33c1cc18b32",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
-        "ref": "develop",
+        "ref": "v80-opt-report-production",
         "repo": "Coyote",
         "type": "github"
       }
@@ -22,6 +22,8 @@
         "coyote": [
           "coyote"
         ],
+        "coyoteDeltaBase": "coyoteDeltaBase",
+        "coyoteDeltaCandidate": "coyoteDeltaCandidate",
         "flake-utils": [
           "flake-utils"
         ],
@@ -30,17 +32,51 @@
         ]
       },
       "locked": {
-        "lastModified": 1788372525,
-        "narHash": "sha256-8vm/CJAer8RXhSs2Zd5hSzLyO2ZcPoqtyJoJ6mx6ZZA=",
+        "lastModified": 1788567441,
+        "narHash": "sha256-8n2eW38qKYC+QqqtEOOsmyekzV7thG0wfl2KPhMt4M4=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "8cc4710016c871920aa75975c9494e9273b3ea3f",
+        "rev": "7e013aefd5153bac9d85c78298e61077de0673b2",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
-        "ref": "master",
+        "ref": "v80-opt-report-production",
         "repo": "coyote-nix",
+        "type": "github"
+      }
+    },
+    "coyoteDeltaBase": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1788366318,
+        "narHash": "sha256-ExJfvp12lzcdxCp3ZQXvj5vUYhIxrgljQDQv9ViyJCc=",
+        "owner": "taugoust",
+        "repo": "Coyote",
+        "rev": "d0e293778b2e14c3b69c3e9e6295b10dabafe24e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "taugoust",
+        "repo": "Coyote",
+        "rev": "d0e293778b2e14c3b69c3e9e6295b10dabafe24e",
+        "type": "github"
+      }
+    },
+    "coyoteDeltaCandidate": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1788507391,
+        "narHash": "sha256-5SzpnHUIPCVIl2rHqtE1XuM4PtjyJMObEE1yZOulD7k=",
+        "owner": "taugoust",
+        "repo": "Coyote",
+        "rev": "a2ea6a76e93e526fc264d4a8eaa11291fc2f33e8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "taugoust",
+        "repo": "Coyote",
+        "rev": "a2ea6a76e93e526fc264d4a8eaa11291fc2f33e8",
         "type": "github"
       }
     },

@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/develop";
+      url = "github:taugoust/Coyote/v80-opt-report-production";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/master";
+      url = "github:TUM-DSE/coyote-nix/v80-opt-report-production";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -585,60 +585,98 @@
         };
 
         mkQshellShellPackage =
-          board:
-          coyoteNix.lib.mkCoyoteShellPackage {
-            inherit
-              pkgs
-              tools
-              coyoteRoot
-              xilinxShareRoot
-              board
-              ;
-            inherit (qshellBoards.${board}) xilinxVersion;
-            xilinxShell = doctor.xilinxShell;
-            hwSource = qshellShellHwSource;
-            pname = "qshell-${board}-shell";
-            version = "0.1.0";
-            synthesisAnalysis = {
-              enable = true;
-              enforce = false;
-              rejectSetupWnsBelow = 0.0;
-              passSetupWnsAtLeast = 0.5;
-              maximumLogicLevels = null;
-              maxPaths = 100;
-              maxFanoutNets = 100;
-            };
-            timingOracle = {
-              enforce = false;
-              rejectRqaBelow = 3;
-              passRqaAtLeast = 4;
-              maxPaths = 100;
-            };
-            provenance = {
-              inherit qshellRevision;
-              service = "qshell";
-              serviceAbi = "2";
-              seedApplication = "qshell-loopback";
-              slotTopology = {
-                gatewayRegion = 0;
-                endpointBinding = "privileged-dynamic";
-                descriptors = [
-                  {
-                    region = 0;
-                    targetBoard = board;
-                    slotClass = "proven-single-region-${board}";
-                    resourceEnvelope = "existing-routed-floorplan";
-                    streamAbi = "1";
-                    controlAbi = "qshell-control";
-                  }
-                ];
+          {
+            board,
+            implementation ? { },
+            physicalProfile ? null,
+          }:
+          let
+            shell = coyoteNix.lib.mkCoyoteShellPackage {
+              inherit
+                pkgs
+                tools
+                coyoteRoot
+                xilinxShareRoot
+                board
+                implementation
+                ;
+              inherit (qshellBoards.${board}) xilinxVersion;
+              xilinxShell = doctor.xilinxShell;
+              hwSource = qshellShellHwSource;
+              pname = "qshell-${board}-shell";
+              version = "0.1.0";
+              synthesisAnalysis = {
+                enable = true;
+                enforce = false;
+                rejectSetupWnsBelow = 0.0;
+                passSetupWnsAtLeast = 0.5;
+                maximumLogicLevels = null;
+                maxPaths = 100;
+                maxFanoutNets = 100;
+              };
+              timingOracle = {
+                enforce = false;
+                rejectRqaBelow = 3;
+                passRqaAtLeast = 4;
+                maxPaths = 100;
+              };
+              provenance = {
+                inherit qshellRevision;
+                service = "qshell";
+                serviceAbi = "2";
+                seedApplication = "qshell-loopback";
+                slotTopology = {
+                  gatewayRegion = 0;
+                  endpointBinding = "privileged-dynamic";
+                  descriptors = [
+                    {
+                      region = 0;
+                      targetBoard = board;
+                      slotClass = "proven-single-region-${board}";
+                      resourceEnvelope = "existing-routed-floorplan";
+                      streamAbi = "1";
+                      controlAbi = "qshell-control";
+                    }
+                  ];
+                };
+              }
+              // lib.optionalAttrs (physicalProfile != null) {
+                physical = physicalProfile;
               };
             };
-          };
+          in
+          if physicalProfile == null then
+            shell
+          else
+            shell.overrideAttrs (old: {
+              passthru = (old.passthru or { }) // {
+                qshellPhysicalProfile = physicalProfile;
+              };
+            });
 
         qshellShells = {
-          u280 = mkQshellShellPackage "u280";
-          v80 = mkQshellShellPackage "v80";
+          u280 = mkQshellShellPackage { board = "u280"; };
+          v80 = mkQshellShellPackage { board = "v80"; };
+        };
+
+        qshellNonStrictPhysicalProfile = {
+          id = "non-strict-4ns";
+          enforceTiming = false;
+          targetUserClockFrequencyMHz = 250;
+          targetUserClockPeriodNs = 4.0;
+        };
+
+        qshellNonStrictShells = {
+          u280 = mkQshellShellPackage {
+            board = "u280";
+            implementation.enforceTiming = false;
+            physicalProfile = qshellNonStrictPhysicalProfile;
+          };
+          v80 = mkQshellShellPackage {
+            board = "v80";
+            implementation.enforceTiming = false;
+            physicalProfile = qshellNonStrictPhysicalProfile;
+          };
         };
 
         qshellModuleSynthesisPolicy = {
@@ -2362,6 +2400,58 @@
 
         twoStagePackageApiCheck =
           assert qshellShells.u280.coyoteTwoStage.kind == "shell";
+          assert lib.all
+            (
+              board:
+              let
+                canonical = qshellShells.${board};
+                nonStrict = qshellNonStrictShells.${board};
+              in
+              nonStrict.qshellPhysicalProfile == qshellNonStrictPhysicalProfile
+              && nonStrict.coyoteTwoStage.kind == canonical.coyoteTwoStage.kind
+              && nonStrict.coyoteTwoStage.board == canonical.coyoteTwoStage.board
+              && nonStrict.coyoteTwoStage.fpgaArchitecture == canonical.coyoteTwoStage.fpgaArchitecture
+              && nonStrict.coyoteTwoStage.fpgaPart == canonical.coyoteTwoStage.fpgaPart
+              && nonStrict.coyoteTwoStage.hardwareSource == canonical.coyoteTwoStage.hardwareSource
+              && nonStrict.coyoteTwoStage.coyoteSource == canonical.coyoteTwoStage.coyoteSource
+              && nonStrict.coyoteTwoStage.staticPath == canonical.coyoteTwoStage.staticPath
+              && nonStrict.coyoteTwoStage.enPr == canonical.coyoteTwoStage.enPr
+              && nonStrict.coyoteTwoStage.enShellPblock == canonical.coyoteTwoStage.enShellPblock
+              && nonStrict.coyoteTwoStage.shellCmakeFlags == canonical.coyoteTwoStage.shellCmakeFlags
+              &&
+                nonStrict.coyoteTwoStage.shellSynthesisCmakeFlags
+                == canonical.coyoteTwoStage.shellSynthesisCmakeFlags
+              && nonStrict.coyoteTwoStage.physical.context == canonical.coyoteTwoStage.physical.context
+              && nonStrict.coyoteTwoStage.physical.strictSignoff.required
+              && !(nonStrict.coyoteTwoStage.physical ? placementPortfolio)
+              &&
+                nonStrict.coyoteTwoStage.stages.residentShellSynthesis.drvPath
+                == canonical.coyoteTwoStage.stages.residentShellSynthesis.drvPath
+              && nonStrict.coyoteTwoStage.physical.units.config_0.route != null
+              && nonStrict.coyoteTwoStage.physical.units.config_0.validate != null
+              && nonStrict.coyoteTwoStage.physical.units.config_0.gate != null
+              && nonStrict.coyoteTwoStage.physical.units.config_0.finalize != null
+              && (
+                board != "u280"
+                || (
+                  nonStrict.coyoteTwoStage.physical.units.shell.route != null
+                  && nonStrict.coyoteTwoStage.physical.units.shell.validate != null
+                  && nonStrict.coyoteTwoStage.physical.units.shell.gate != null
+                )
+              )
+              && nonStrict.drvPath != canonical.drvPath
+            )
+            [
+              "u280"
+              "v80"
+            ];
+          assert
+            qshellNonStrictPhysicalProfile == {
+              id = "non-strict-4ns";
+              enforceTiming = false;
+              targetUserClockFrequencyMHz = 250;
+              targetUserClockPeriodNs = 4.0;
+            };
           assert qshellShells.u280.coyoteTwoStage.board == "u280";
           assert !qshellShells.u280.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellShells.u280.coyoteTwoStage.timingOracle.policy.enforce;
@@ -2423,10 +2513,16 @@
           pkgs.runCommand "qshell-two-stage-package-api" { } ''
             test -f ${qshellSimulationPackages.qshell-u280-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
             test -f ${qshellSimulationPackages.qshell-v80-service-sim.qshellSimulation.combinedHwSource}/application/src/app/service/vfpga_top.svh
+            grep -F 'set(UCLK_F 250 CACHE STRING "User clock frequency")' \
+              ${coyoteRoot}/cmake/FindCoyoteHW.cmake >/dev/null
+            grep -F 'period_calc("1000.0 / ''${UCLK_F}" UCLK_P)' \
+              ${coyoteRoot}/cmake/FindCoyoteHW.cmake >/dev/null
             mkdir -p "$out"
             cat > "$out/contract" <<'EOF'
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
+            qshell-u280-shell-nonstrict: 4 ns timing evidence; mandatory route, DRC, and static gates
+            qshell-v80-shell-nonstrict: 4 ns timing evidence; mandatory route, DRC, and static gates
             mkQshellSimulationPackage(resident service, downstream application)
             EOF
           '';
@@ -2737,6 +2833,9 @@
           }
           // lib.optionalAttrs isX86_64 {
             qshell-u280-shell-resident-synth = qshellShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
+            qshell-u280-shell-nonstrict-resident-synth =
+              qshellNonStrictShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
+            qshell-u280-shell-nonstrict = qshellNonStrictShells.u280;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;
@@ -2745,6 +2844,9 @@
             qshell-u280-shell-dynamic = qshellShells.u280.coyoteTwoStage.stages.dynamic;
             qshell-u280-shell = qshellShells.u280;
             qshell-v80-shell-resident-synth = qshellShells.v80.coyoteTwoStage.stages.residentShellSynthesis;
+            qshell-v80-shell-nonstrict-resident-synth =
+              qshellNonStrictShells.v80.coyoteTwoStage.stages.residentShellSynthesis;
+            qshell-v80-shell-nonstrict = qshellNonStrictShells.v80;
             qshell-v80-shell-synthesis-analysis = qshellShells.v80.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-shell-synthesis-check = qshellShells.v80.coyoteTwoStage.stages.synthesisGate;
             qshell-v80-correction-router-synthesis-analysis =
@@ -2934,6 +3036,7 @@
               serviceMmio = true;
             };
             shellPackages = qshellShells;
+            nonStrictShellPackages = qshellNonStrictShells;
           };
 
           formatter = treefmtEval.config.build.wrapper;

@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/static-c2h-last-beat-boundary";
+      url = "github:taugoust/Coyote/static-c2h-last-beat-boundary-optional-hls";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/master";
+      url = "github:TUM-DSE/coyote-nix/vivado-tool-selection";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -348,6 +348,7 @@
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-v80-coprocessor-project-preflight";
+          requiresVitisHls = false;
           platform = "v80";
           coyotePlatform = "versal";
           xilinxVersion = qshellBoards.v80.xilinxVersion;
@@ -409,6 +410,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellV80CoprocessorStaticHwSource;
             projectName = "qshell-fpga";
+            requiresVitisHls = false;
             boards.v80 = {
               xilinxVersion = qshellBoards.v80.xilinxVersion;
               staticBuild = true;
@@ -491,6 +493,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
             pname = "qshell-v80-coprocessor-shell";
+            requiresVitisHls = false;
             board = "v80";
             xilinxVersion = qshellBoards.v80.xilinxVersion;
             staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
@@ -573,6 +576,7 @@
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-coprocessor-loopback-v80-app";
+          requiresVitisHls = false;
           board = "v80";
           shellPackage = qshellV80CoprocessorShell;
           cmakeFlags = [

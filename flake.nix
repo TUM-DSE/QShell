@@ -1410,6 +1410,29 @@
               touch "$out"
             '';
 
+        qdmaWrWrapperSystemVerilogCheck =
+          pkgs.runCommand "coyote-qdma-wr-wrapper-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+            }
+            ''
+              verilator --binary --timing --top-module tb \
+                -Wno-fatal -Wno-MULTITOP -Wno-WIDTH -Wno-REALCVT -Wno-UNOPTFLAT \
+                -DSYNTHESIS \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                ${coyoteRoot}/hw/tests/qdma_wr_test_pkg.sv \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                ${coyoteRoot}/hw/hdl/pkg/lynx_intf.sv \
+                ${coyoteRoot}/hw/hdl/static/qdma_wr_wrapper.sv \
+                ${coyoteRoot}/hw/tests/qdma_wr_wrapper_tb.sv
+              ./obj_dir/Vtb | tee qdma-wr-wrapper.log
+              grep -F QDMA_WR_WRAPPER_BEHAVIOR_PASS qdma-wr-wrapper.log >/dev/null
+              touch "$out"
+            '';
+
         routeDispatcherSystemVerilogCheck =
           pkgs.runCommand "qshell-route-dispatcher-systemverilog-check"
             {
@@ -3070,6 +3093,7 @@
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
+            coyote-qdma-wr-wrapper = qdmaWrWrapperSystemVerilogCheck;
             qshell-control-systemverilog = controlSystemVerilogCheck;
             qshell-correction-validator = correctionSystemVerilogCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;

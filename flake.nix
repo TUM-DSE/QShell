@@ -14,7 +14,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/vivado-tool-selection";
+      url = "github:TUM-DSE/coyote-nix/e80d1d9f4f2ef3239d93b53a0464d1b36e2fa95d";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

@@ -80,15 +80,20 @@ module qshell_pauli_frame_commit #(
 
     always_comb begin : parse_payload
         logic [15:0] count;
+        logic payload_length_matches_count;
         count = payload_data[32 +: 16];
         parsed_entry_count = count[2:0];
         parsed_word_indices = '0;
         parsed_x_masks = '0;
         parsed_z_masks = '0;
-        payload_valid = expected_payload_bytes >= 28 &&
-                        expected_payload_bytes <= 88 &&
-                        count >= 1 && count <= 4 &&
-                        expected_payload_bytes == 8 + 20 * count &&
+        case (count)
+            16'd1: payload_length_matches_count = expected_payload_bytes == 32'd28;
+            16'd2: payload_length_matches_count = expected_payload_bytes == 32'd48;
+            16'd3: payload_length_matches_count = expected_payload_bytes == 32'd68;
+            16'd4: payload_length_matches_count = expected_payload_bytes == 32'd88;
+            default: payload_length_matches_count = 1'b0;
+        endcase
+        payload_valid = payload_length_matches_count &&
                         payload_data[48 +: 16] == 0;
         for (int entry = 0; entry < 4; entry++) begin
             if (entry < count) begin

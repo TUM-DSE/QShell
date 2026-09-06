@@ -323,7 +323,11 @@ int main() {
   }
 
   assert(queue_delay_cycles(2, 3, 4, 10, shared_scheduler_latency_cycles) ==
-         52);
+         71);
+  assert(queue_delay_cycles(
+             1, 1, 1, 1, qshell::model::exclusive_scheduler_latency_cycles) ==
+         6);
+  assert(queue_delay_cycles(1, 8, 1, 1, shared_scheduler_latency_cycles) == 34);
   bool invalid_bound = false;
   try {
     (void)queue_delay_cycles(0, 1, 1, 1, 0);

@@ -136,7 +136,8 @@ int main() {
   const auto admitted = admission_planner().plan(fleet, request);
   assert(admitted.accepted());
   assert(admitted.plan->primary.artifact_id == helios.artifact_id);
-  assert(admitted.plan->primary.timing.total_ns == 1062);
+  assert(admitted.plan->primary.timing.queue_ns == 24);
+  assert(admitted.plan->primary.timing.total_ns == 1086);
 
   auto future_family = read_file(fixture_path("loopback.json"));
   const auto family_position = future_family.find("\"family\": \"loopback\"");

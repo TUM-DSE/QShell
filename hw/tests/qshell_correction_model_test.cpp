@@ -8,6 +8,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -30,6 +31,8 @@ struct correction_state {
 class simulation {
 public:
   Vqshell_correction_model_top top;
+  unsigned release_maximum_cycles = 0;
+  unsigned release_traffic_maximum_cycles = 0;
 
   void evaluate_low() {
     top.aclk = 0;
@@ -49,6 +52,8 @@ public:
     top.aresetn = 0;
     top.cfg_valid = 0;
     top.cfg_response_ready = 0;
+    top.release_valid = 0;
+    top.release_context = 0;
     top.syndrome_s_valid = 0;
     top.syndrome_s_last = 0;
     top.syndrome_s_keep = 0;
@@ -195,6 +200,123 @@ public:
       cycle();
     }
     throw std::runtime_error("syndrome output timed out");
+  }
+
+  unsigned concurrent_records(const std::vector<record> &syndromes,
+                              reference_model &model, const record &correction,
+                              unsigned phase, bool manage, bool release,
+                              std::uint32_t &random_state) {
+    clear_config();
+    top.cfg_op = cfg_stage;
+    top.cfg_capability_id = 0x100;
+    top.cfg_decoder_endpoint_id = 0x30;
+    top.cfg_valid = manage;
+    top.cfg_response_ready = 1;
+    top.release_valid = release;
+    top.release_context = 0x80000010;
+    const auto correction_beat = qshell::abi::encode_record(correction).front();
+    drive_beat(top.correction_s_data, correction_beat);
+    top.correction_s_keep = correction_beat.keep;
+    top.correction_s_last = correction_beat.last;
+    std::size_t sent = 0, received = 0;
+    std::vector<record> forwarded;
+    bool correction_sent = false, correction_received = false,
+         configured = !manage;
+    int query_start = -1, query_end = -1;
+    bool release_measured = false;
+    for (unsigned tick = 0; tick < 1000; ++tick) {
+      top.syndrome_s_valid = sent < syndromes.size();
+      if (top.syndrome_s_valid) {
+        const auto beat = qshell::abi::encode_record(syndromes[sent]).front();
+        drive_beat(top.syndrome_s_data, beat);
+        top.syndrome_s_keep = beat.keep;
+        top.syndrome_s_last = beat.last;
+      }
+      top.correction_s_valid = !correction_sent && tick >= phase;
+      random_state = random_state * 1664525u + 1013904223u;
+      // Random stalls, with an explicit finite readiness guarantee.
+      top.syndrome_m_ready = (random_state >> 31) || tick % 8 == 0;
+      top.correction_m_ready = ((random_state >> 30) & 1u) || tick % 8 == 0;
+      evaluate_low();
+      if (top.ownership_query_valid && query_start < 0)
+        query_start = static_cast<int>(tick);
+      if (top.ownership_response_valid && query_end < 0) {
+        if (sent >= syndromes.size())
+          throw std::runtime_error("ownership query waited for traffic drain");
+        query_end = static_cast<int>(tick);
+      }
+      if (top.release_ready && !top.release_permitted)
+        throw std::runtime_error(
+            "full-context alias blocked unrelated release");
+      if (release && top.release_ready && !release_measured) {
+        release_measured = true;
+        if (tick > release_maximum_cycles)
+          release_maximum_cycles = tick;
+        if (!manage && tick > release_traffic_maximum_cycles)
+          release_traffic_maximum_cycles = tick;
+      }
+      if (top.syndrome_error_valid || top.correction_error_valid)
+        throw std::runtime_error("concurrent model-accepted record rejected");
+      if (top.cfg_response_valid) {
+        if (top.cfg_result != 0)
+          throw std::runtime_error("concurrent stage rejected");
+        configured = true;
+      }
+      const bool cfg_taken = top.cfg_valid && top.cfg_ready;
+      const bool syndrome_taken = top.syndrome_s_valid && top.syndrome_s_ready;
+      const bool correction_taken =
+          top.correction_s_valid && top.correction_s_ready;
+      if (top.syndrome_m_valid) {
+        if (received >= forwarded.size())
+          throw std::runtime_error("duplicate concurrent syndrome");
+        const auto beat =
+            qshell::abi::encode_record(forwarded[received]).front();
+        if (!data_equal(top.syndrome_m_data, beat) ||
+            top.syndrome_m_keep != beat.keep ||
+            top.syndrome_m_last != beat.last)
+          throw std::runtime_error("concurrent syndrome/model mismatch");
+        if (top.syndrome_m_ready)
+          ++received;
+      }
+      if (top.correction_m_valid) {
+        if (correction_received ||
+            !data_equal(top.correction_m_data, correction_beat) ||
+            top.correction_m_keep != correction_beat.keep ||
+            top.correction_m_last != correction_beat.last)
+          throw std::runtime_error("concurrent correction/model mismatch");
+        if (top.correction_m_ready)
+          correction_received = true;
+      }
+      cycle();
+      if (cfg_taken) {
+        top.cfg_valid = 0;
+        if (!model.stage_route(0x100, 0x30))
+          throw std::runtime_error("concurrent model stage failed");
+      }
+      if (syndrome_taken) {
+        const auto expected = model.accept_syndrome(syndromes[sent++]);
+        if (!expected.accepted)
+          throw std::runtime_error("concurrent model ingress rejected");
+        forwarded.push_back(expected.forwarded);
+        model.schedule_next(0x30);
+      }
+      if (correction_taken)
+        correction_sent = true;
+      if (correction_received)
+        top.release_valid = 0;
+      if (configured && received == syndromes.size() && correction_received) {
+        top.syndrome_s_valid = 0;
+        top.correction_s_valid = 0;
+        top.cfg_response_ready = 0;
+        top.syndrome_m_ready = 0;
+        top.correction_m_ready = 0;
+        if (query_start < 0 || query_end < query_start)
+          throw std::runtime_error("missing concurrent ownership response");
+        return static_cast<unsigned>(query_end - query_start);
+      }
+    }
+    throw std::runtime_error(
+        "continuous ingress starved concurrent transaction");
   }
 
   void send_correction(const record &input, const dispatch_result &expected,
@@ -413,6 +535,60 @@ int main(int argc, char **argv) {
               << model.statistics().corrections_accepted
               << ", rejected=" << model.statistics().corrections_rejected
               << ")\n";
+    unsigned maximum_query_cycles = 0;
+    unsigned maximum_traffic_query_cycles = 0;
+    unsigned baseline_query_cycles[64] = {};
+    for (unsigned trial = 0; trial < 128; ++trial) {
+      random_state = 0x5eed1234u ^ ((trial % 64) * 0x9e3779b9u);
+      sim.reset();
+      reference_model concurrent_model;
+      if (!concurrent_model.add_service(
+              service_state{0x30, 1024, true, false}) ||
+          !concurrent_model.install_route(route))
+        throw std::runtime_error("concurrent model setup failed");
+      sim.configure(cfg_install, route);
+      const auto first = make_syndrome(5);
+      const auto first_expected = concurrent_model.accept_syndrome(first);
+      sim.send_syndrome(first, first_expected, random_state);
+      concurrent_model.schedule_next(0x30);
+      const auto delayed =
+          make_correction(5, correction_state{7, 0, false}, true);
+      const bool manage = trial % 64 < 32;
+      if (!concurrent_model.accept_correction(delayed).accepted)
+        throw std::runtime_error("concurrent model transition failed");
+      std::vector<record> inputs;
+      for (unsigned round = 6; round < 14; ++round)
+        inputs.push_back(make_syndrome(round));
+      const auto elapsed =
+          sim.concurrent_records(inputs, concurrent_model, delayed, trial % 16,
+                                 manage, trial >= 64, random_state);
+      if (trial < 64)
+        baseline_query_cycles[trial] = elapsed;
+      else if (elapsed != baseline_query_cycles[trial % 64])
+        throw std::runtime_error("unrelated release delayed ownership query");
+      if (elapsed > maximum_query_cycles)
+        maximum_query_cycles = elapsed;
+      if (!manage && elapsed > maximum_traffic_query_cycles)
+        maximum_traffic_query_cycles = elapsed;
+      if (sim.top.corrections_accepted !=
+              concurrent_model.statistics().corrections_accepted ||
+          sim.top.ingress_accepted !=
+              concurrent_model.statistics().ingress_accepted ||
+          sim.top.route_commits != concurrent_model.statistics().route_commits)
+        throw std::runtime_error("concurrent counters/model mismatch");
+      // Revisit an expired owner after continuous publication/retirement.
+      const auto stale = concurrent_model.accept_correction(delayed);
+      sim.send_correction(delayed, stale, random_state);
+    }
+    std::cout << "concurrent ownership request-valid-to-response maximum="
+              << maximum_query_cycles
+              << " cycles (64 paired phases/seeds with/without release), "
+                 "traffic-only="
+              << maximum_traffic_query_cycles << " cycles\n";
+    std::cout << "concurrent release valid-to-response maximum="
+              << sim.release_maximum_cycles
+              << " cycles, traffic-only=" << sim.release_traffic_maximum_cycles
+              << " cycles\n";
     sim.top.final();
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {

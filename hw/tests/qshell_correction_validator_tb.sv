@@ -14,12 +14,34 @@ module tb;
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
 
+    // Measure the public request-to-response interval, including arbitration.
+    // This is not an internal FSM-state or inferred-memory structure check.
+    integer query_cycles = 0;
+    integer query_minimum = 1000000;
+    integer query_maximum = 0;
+    logic query_measured = 1'b0;
+    always @(posedge aclk) begin
+        if (!aresetn || !correction_ownership.query_valid) begin
+            query_cycles = 0;
+            query_measured = 1'b0;
+        end else if (!query_measured) begin
+            if (correction_ownership.response_valid) begin
+                if (query_cycles < query_minimum) query_minimum = query_cycles;
+                if (query_cycles > query_maximum) query_maximum = query_cycles;
+                query_measured = 1'b1;
+            end else begin
+                query_cycles = query_cycles + 1;
+            end
+        end
+    end
+
     logic service_state_valid;
     logic [31:0] service_endpoint_id;
     logic service_available;
     logic service_quarantined;
     logic [31:0] service_generation;
     logic quiesced;
+    logic correction_flush = 1'b0;
 
     logic [511:0] syndrome_s_data;
     logic [63:0] syndrome_s_keep;
@@ -118,7 +140,7 @@ module tb;
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(2),
         .MAX_RECORD_BEATS(4),
-        .OWNERSHIP_SLOTS_PER_ROUTE(4)
+        .OWNERSHIP_SLOTS_PER_ROUTE(16)
     ) inst_dispatcher (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -199,7 +221,7 @@ module tb;
     ) inst_validator (
         .aclk(aclk),
         .aresetn(aresetn),
-        .flush(1'b0),
+        .flush(correction_flush),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
@@ -343,7 +365,7 @@ module tb;
             route_config.correction_schema_id = 32'h10002;
             route_config.initial_round_id = 32'd5;
             route_config.initial_route_version = 32'd7;
-            route_config.output_window_rounds = 32'd4;
+            route_config.output_window_rounds = 32'd16;
             route_config.queue_limit_records = 32'd8;
             transact_config(CFG_INSTALL, 16'd4);
             route_config.output_window_rounds = 32'd1;
@@ -418,6 +440,11 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             correction_s_valid = 1'b0;
+            // Invalid transport data is unconstrained and must not replace an
+            // accepted snapshot while lookup/validation/output is stalled.
+            correction_s_data = ~value;
+            correction_s_keep = '0;
+            correction_s_last = 1'b0;
         end
     endtask
 
@@ -557,7 +584,12 @@ module tb;
         install_route();
         send_syndrome_eor(32'd5, 32'd7);
 
-        value = correction(5, 8, 0);
+        // Exact full tags: matching low bits must not alias an old owner.
+        value = correction(32'h80000005, 7, 0);
+        send_correction_first(value);
+        expect_correction_error(QSHELL_ERROR_STALE_CORRECTION);
+
+        value = correction(5, 32'h80000007, 0);
         send_correction_first(value);
         expect_correction_error(QSHELL_ERROR_CORRECTION_VERSION_MISMATCH);
 
@@ -585,7 +617,7 @@ module tb;
         send_correction_first(value);
         expect_correction_error(QSHELL_ERROR_SEQUENCE_MISMATCH);
 
-        service_generation = 32'd2;
+        service_generation = 32'h80000001;
         value = correction(5, 7, 0);
         send_correction_first(value);
         expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
@@ -642,11 +674,11 @@ module tb;
         expect_correction_error(QSHELL_ERROR_UNKNOWN_RECORD_CLASS);
 
         value = correction(6, 8, 1);
-        value[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hdead;
+        value[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'h80000100;
         send_correction_first(value);
         while (!correction_error_valid) @(negedge aclk);
         if (correction_error_code !== QSHELL_ERROR_UNKNOWN_CAPABILITY ||
-            correction_error_capability !== 32'hdead)
+            correction_error_capability !== 32'h80000100)
             $fatal(1, "unknown capability error mismatch");
         correction_error_ready = 1'b1;
         @(posedge aclk);
@@ -661,7 +693,7 @@ module tb;
             correction_rejection_reasons[
                 QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH] == 0)
             $fatal(1, "correction rejection reason accounting mismatch");
-        if (corrections_accepted != 2 || corrections_rejected != 12 ||
+        if (corrections_accepted != 2 || corrections_rejected != 13 ||
             ingress_accepted != 3 || ingress_rejected != 0 ||
             route_commits != 1)
             $fatal(1, "counter mismatch");
@@ -683,6 +715,55 @@ module tb;
                 service_round_trip_latency_maximum[0])
             $fatal(1, "service round-trip latency summary mismatch");
 
+        // Invalidate a partially captured record before it can publish an
+        // ownership acceptance. Sampling an invalid changing bus must remain
+        // invisible after flush and after reset.
+        for (int reset_case = 0; reset_case < 2; reset_case++) begin
+            @(negedge aclk);
+            correction_s_data = malformed_first;
+            correction_s_keep = '1;
+            correction_s_last = 1'b0;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            if (reset_case == 0)
+                correction_flush = 1'b1;
+            else
+                aresetn = 1'b0;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_flush = 1'b0;
+            aresetn = 1'b1;
+            repeat (20) begin
+                correction_s_data = ~correction_s_data;
+                correction_s_keep = ~correction_s_keep;
+                correction_s_last = ~correction_s_last;
+                @(posedge aclk);
+                @(negedge aclk);
+                if (correction_m_valid || correction_error_valid ||
+                    correction_ownership.accept_valid || corrections_accepted != 0)
+                    $fatal(1, "invalid sampled payload escaped flush/reset");
+            end
+        end
+        install_route();
+        send_syndrome_eor(32'd5, 32'd7);
+        value = correction(5, 7, 0);
+        send_correction_first(value);
+        expect_correction_output(value);
+
+        // Exercise the last directory slot, not only the first few entries.
+        for (int round_id = 6; round_id <= 20; round_id++)
+            send_syndrome_eor(32'(round_id), 32'd8);
+        value = correction(20, 8, 0);
+        send_correction_first(value);
+        expect_correction_output(value);
+        if (query_maximum > 7)
+            $fatal(1, "uncontended ownership lookup exceeded seven cycles");
+
+        $display("ownership query request-to-response cycles: min=%0d max=%0d",
+                 query_minimum, query_maximum);
         $display("qshell_correction_validator_tb: PASS");
         $finish;
     end

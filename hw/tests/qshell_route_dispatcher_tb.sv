@@ -169,9 +169,12 @@ module tb;
     assign cfg_read_threshold_enabled = route_config.read_threshold_enabled;
     assign cfg_read_maximum_round_trip_cycles =
         route_config.read_maximum_round_trip_cycles;
-    assign correction_ownership.query_valid = 1'b0;
-    assign correction_ownership.query_capability_id = '0;
-    assign correction_ownership.query_round_id = '0;
+    logic ownership_test_query_valid = 1'b0;
+    logic [31:0] ownership_test_capability = '0;
+    logic [31:0] ownership_test_round = '0;
+    assign correction_ownership.query_valid = ownership_test_query_valid;
+    assign correction_ownership.query_capability_id = ownership_test_capability;
+    assign correction_ownership.query_round_id = ownership_test_round;
     assign correction_ownership.accept_valid = 1'b0;
     assign correction_ownership.accept_route_slot = '0;
     assign correction_ownership.accept_owner_slot = '0;
@@ -631,10 +634,21 @@ module tb;
         scheduler_route_idle[1] = 1'b1;
         transact_config(CFG_FENCE, 16'd6);
         check_release(32'h11, 1'b0);
+        check_release(32'h80000011, 1'b1);
         check_release(32'hfeed, 1'b1);
         service_generation = service_generation + 1'b1;
         transact_config(CFG_FENCE, 16'd0);
         service_generation = service_generation - 1'b1;
+        check_release(32'h11, 1'b1);
+        @(negedge aclk);
+        ownership_test_capability = 32'h200;
+        ownership_test_round = 0;
+        ownership_test_query_valid = 1'b1;
+        while (!correction_ownership.response_valid) @(negedge aclk);
+        if (correction_ownership.owner_found)
+            $fatal(1, "fenced owner retained correction authority");
+        ownership_test_query_valid = 1'b0;
+        while (correction_ownership.response_valid) @(negedge aclk);
         if (!correction_ownership.validation_active)
             $fatal(1, "fencing a route reopened legacy pass-through");
         send_single_record(32'h200, 32'h11, 32'h21, 0, 1, 0, 0, 0, first);
@@ -781,6 +795,54 @@ module tb;
         if (route_installs != 1 || route_commits != 0 || route_removals != 0 ||
             threshold_crossings != 2)
             $fatal(1, "route/control event counter mismatch");
+
+        // An absent context may be released, but its lifetime cannot be
+        // recreated until the held release response completes. Epoch-clear
+        // commands use the same fence; reset cancels rather than publishes.
+        clear_config_fields();
+        transact_config(CFG_RESET, 16'd0);
+        check_release(32'h14, 1'b1);
+        for (int command_case = 0; command_case < 2; command_case++) begin
+            @(negedge aclk);
+            release_context_id = command_case == 0 ? 32'h14 : 32'h80000014;
+            release_context_valid = 1'b1;
+            while (!release_context_ready) @(negedge aclk);
+            if (!release_context_permitted)
+                $fatal(1, "absent full context could not be released");
+            fork
+                begin
+                    if (command_case == 0)
+                        install_route(32'h500, 32'h14, 32'h24, 32'h30, 0, 1);
+                    else begin
+                        clear_config_fields();
+                        transact_config(CFG_RESET, 16'd0);
+                    end
+                end
+                begin
+                    repeat (8) begin
+                        @(posedge aclk);
+                        @(negedge aclk);
+                        if (cfg_ready || cfg_response_valid ||
+                            !release_context_ready || !release_context_permitted)
+                            $fatal(1, "configuration crossed release lifetime fence");
+                    end
+                    release_context_valid = 1'b0;
+                end
+            join
+            check_release(32'h14, command_case != 0);
+        end
+        @(negedge aclk);
+        release_context_id = 32'h14;
+        release_context_valid = 1'b1;
+        while (!release_context_ready) @(negedge aclk);
+        aresetn = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (release_context_ready)
+            $fatal(1, "reset did not cancel release response");
+        release_context_valid = 1'b0;
+        aresetn = 1'b1;
+        check_release(32'h14, 1'b1);
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

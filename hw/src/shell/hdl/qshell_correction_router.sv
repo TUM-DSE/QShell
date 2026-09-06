@@ -211,6 +211,17 @@ module qshell_correction_router #(
     // Parsing is intentionally confined to the registered first beat.  No
     // host-stream data or keep bit can reach ownership, telemetry, or counter
     // state in the cycle in which it is accepted.
+    // Sample while the corresponding slot is writable, independent of live
+    // ready/valid and reset. Only the handshake FSM publishes accessibility.
+    // The accepted edge samples exactly the accepted beat; leaving the capture
+    // state freezes it throughout validation and output backpressure.
+    always_ff @(posedge aclk) begin
+        if (state == ST_IDLE)
+            captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
+        if (state == ST_CAPTURE)
+            captured_stream_beat <= {s_tlast, s_tkeep, s_tdata};
+    end
+
     assign parser_data = captured_first_beat[511:0];
     assign parser_keep = captured_first_beat[575:512];
     assign parser_last = captured_first_beat[576];
@@ -627,12 +638,10 @@ module qshell_correction_router #(
             if (s_tvalid && s_tready) begin : consume_stream
                 case (state)
                     ST_IDLE: begin
-                        captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
                         captured_stream_cycle <= telemetry_cycle;
                         state <= ST_CHECK_FIRST;
                     end
                     ST_CAPTURE: begin
-                        captured_stream_beat <= {s_tlast, s_tkeep, s_tdata};
                         captured_stream_cycle <= telemetry_cycle;
                         state <= ST_CHECK_BEAT;
                     end

@@ -26,6 +26,10 @@ module qshell_correction_model_top (
     input  logic         service_available,
     input  logic         service_quarantined,
     input  logic [31:0]  service_generation,
+    input  logic         release_valid,
+    input  logic [31:0]  release_context,
+    output logic         release_ready,
+    output logic         release_permitted,
 
     input  logic [511:0] syndrome_s_data,
     input  logic [63:0]  syndrome_s_keep,
@@ -61,10 +65,14 @@ module qshell_correction_model_top (
     output logic [63:0]  correction_error_observed,
     output logic [63:0]  correction_error_expected,
     output logic [63:0]  corrections_accepted,
-    output logic [63:0]  corrections_rejected
+    output logic [63:0]  corrections_rejected,
+    output logic         ownership_query_valid,
+    output logic         ownership_response_valid
 );
     qshell_route_config route_config();
     qshell_correction_ownership correction_ownership();
+    assign ownership_query_valid = correction_ownership.query_valid;
+    assign ownership_response_valid = correction_ownership.response_valid;
     logic [31:0] unused_syndrome_error_capability;
     logic [63:0] unused_syndrome_error_observed;
     logic [63:0] unused_syndrome_error_expected;
@@ -115,6 +123,10 @@ module qshell_correction_model_top (
         .aresetn(aresetn),
         .route_config(route_config),
         .correction_ownership(correction_ownership),
+        .release_context_valid(release_valid),
+        .release_context_id(release_context),
+        .release_context_ready(release_ready),
+        .release_context_permitted(release_permitted),
         .service_state_valid(1'b1),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),

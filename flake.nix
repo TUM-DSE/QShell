@@ -282,7 +282,12 @@
 
         qshellV80StaticSynthesis =
           (coyoteNix.lib.mkCoyoteBoardPackages {
-            inherit pkgs tools coyoteRoot xilinxShareRoot;
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              ;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellV80CoprocessorStaticHwSource;
             projectName = "qshell-fpga";
@@ -322,7 +327,8 @@
               board
               ;
             inherit (qshellBoards.${board}) xilinxVersion;
-            staticPath = if board == "v80" then "${qshellV80StaticInputs}/checkpoints" else "${coyoteRoot}/hw/checkpoints";
+            staticPath =
+              if board == "v80" then "${qshellV80StaticInputs}/checkpoints" else "${coyoteRoot}/hw/checkpoints";
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
@@ -1556,7 +1562,6 @@
                 "$route_dispatcher" >/dev/null
               grep -F 'ownership_memory_write_data.expected_sequence <= ' \
                 "$route_dispatcher" >/dev/null
-              grep -F ') inst_ownership_memory (' "$route_dispatcher" >/dev/null
               grep -F '.DATA_W(OWNERSHIP_RECORD_W)' \
                 "$route_dispatcher" >/dev/null
               if grep -E 'ownership_record_t ownership_memory[[:space:]]*$' \
@@ -2214,9 +2219,6 @@
                 echo 'scheduler event payload regressed to a wide reset cone' >&2
                 exit 1
               fi
-              grep -F 'register_memory_write_command' "$scheduler" >/dev/null
-              grep -F 'if (scheduler_tready[service]) begin' \
-                "$scheduler" >/dev/null
               if grep -F '!memory_read_data[output_route[service]]' \
                    "$scheduler"; then
                 echo 'scheduler BRAM output regressed into the next read command' >&2

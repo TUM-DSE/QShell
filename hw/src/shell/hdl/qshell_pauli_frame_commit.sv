@@ -8,6 +8,7 @@ module qshell_pauli_frame_commit #(
     input logic flush,
 
     qshell_frame_config.responder frame_config,
+    input logic release_check_ready,
     input logic release_permitted,
 
     input logic [511:0] s_tdata,
@@ -56,8 +57,6 @@ module qshell_pauli_frame_commit #(
     logic [31:0] expected_payload_bytes;
     logic [1151:0] payload_data;
 
-    logic store_update_prepare_valid;
-    logic store_update_prepare_ready;
     logic store_update_valid;
     logic store_update_ready;
     logic store_update_response_valid;
@@ -72,6 +71,8 @@ module qshell_pauli_frame_commit #(
     logic [63:0] store_committed_records;
     logic [63:0] store_rejected_records;
     logic [63:0] adapter_rejected_records;
+    logic frame_store_ready;
+    logic release_request;
 
     function automatic logic [63:0] saturating_add(
         input logic [63:0] left,
@@ -82,21 +83,22 @@ module qshell_pauli_frame_commit #(
 
     always_comb begin : parse_payload
         logic [15:0] count;
-        logic payload_length_matches_count;
+        logic count_length_valid;
         count = payload_data[32 +: 16];
         parsed_entry_count = count[2:0];
         parsed_word_indices = '0;
         parsed_x_masks = '0;
         parsed_z_masks = '0;
+        // The schema admits only four fixed payload lengths. An explicit
+        // decode avoids inferring an unpipelined DSP multiplier for 20*count.
         case (count)
-            16'd1: payload_length_matches_count = expected_payload_bytes == 32'd28;
-            16'd2: payload_length_matches_count = expected_payload_bytes == 32'd48;
-            16'd3: payload_length_matches_count = expected_payload_bytes == 32'd68;
-            16'd4: payload_length_matches_count = expected_payload_bytes == 32'd88;
-            default: payload_length_matches_count = 1'b0;
+            16'd1: count_length_valid = expected_payload_bytes == 28;
+            16'd2: count_length_valid = expected_payload_bytes == 48;
+            16'd3: count_length_valid = expected_payload_bytes == 68;
+            16'd4: count_length_valid = expected_payload_bytes == 88;
+            default: count_length_valid = 1'b0;
         endcase
-        payload_valid = payload_length_matches_count &&
-                        payload_data[48 +: 16] == 0;
+        payload_valid = count_length_valid && payload_data[48 +: 16] == 0;
         for (int entry = 0; entry < 4; entry++) begin
             if (entry < count) begin
                 parsed_word_indices[entry*32 +: 32] =
@@ -109,9 +111,15 @@ module qshell_pauli_frame_commit #(
         end
     end
 
+    assign release_request = frame_config.op == 3'd4;
+    assign frame_config.ready = frame_store_ready &&
+                                (!release_request || release_check_ready);
+
     qshell_pauli_frame_store inst_store (
         .aclk(aclk), .aresetn(aresetn), .flush(flush),
-        .mgmt_valid(frame_config.valid), .mgmt_ready(frame_config.ready),
+        .mgmt_valid(frame_config.valid &&
+                    (!release_request || release_check_ready)),
+        .mgmt_ready(frame_store_ready),
         .mgmt_op(frame_config.op), .mgmt_context_id(frame_config.context_id),
         .mgmt_frame_generation(frame_config.frame_generation),
         .mgmt_qubit_count(frame_config.qubit_count),
@@ -124,8 +132,6 @@ module qshell_pauli_frame_commit #(
         .mgmt_read_qubit_count(frame_config.read_qubit_count),
         .mgmt_read_generation(frame_config.read_generation),
         .mgmt_read_x(frame_config.read_x), .mgmt_read_z(frame_config.read_z),
-        .update_prepare_valid(store_update_prepare_valid),
-        .update_prepare_ready(store_update_prepare_ready),
         .update_valid(store_update_valid), .update_ready(store_update_ready),
         .update_context_id(record_context_id),
         .update_frame_generation(payload_data[0 +: 32]),
@@ -140,7 +146,6 @@ module qshell_pauli_frame_commit #(
         .rejected_records(store_rejected_records), .idle(store_idle)
     );
 
-    assign store_update_prepare_valid = state == ST_VALIDATE && payload_valid;
     assign store_update_valid = state == ST_UPDATE;
     assign committed_records = store_committed_records;
     assign rejected_records = saturating_add(store_rejected_records,
@@ -207,7 +212,8 @@ module qshell_pauli_frame_commit #(
             record_input_complete_cycle <= '0;
             return_presentation_recorded <= 1'b0;
             expected_payload_bytes <= '0;
-            payload_data <= '0;
+            // Payload is inaccessible until the complete-record state is
+            // reached; avoid a reset on the wide capture bank.
             error_valid <= 1'b0;
             error_code <= '0;
             error_context_id <= '0;
@@ -242,7 +248,6 @@ module qshell_pauli_frame_commit #(
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
                             expected_payload_bytes <=
                                 s_tdata[QSHELL_PAYLOAD_BYTES_LSB +: 32];
-                            payload_data <= '0;
                             payload_data[0 +: 128] <= s_tdata[384 +: 128];
                             if (s_tlast) begin
                                 state <= ST_VALIDATE;
@@ -285,9 +290,9 @@ module qshell_pauli_frame_commit #(
                     end
                 end
                 ST_VALIDATE: begin
-                    if (payload_valid && store_update_prepare_ready) begin
+                    if (payload_valid) begin
                         state <= ST_UPDATE;
-                    end else if (!payload_valid) begin
+                    end else begin
                         error_valid <= 1'b1;
                         error_code <= QSHELL_ERROR_MALFORMED_RECORD;
                         adapter_rejected_records <=

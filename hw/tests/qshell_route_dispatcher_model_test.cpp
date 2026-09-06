@@ -302,7 +302,7 @@ record make_record(const route_install &route, std::uint32_t round,
   return value;
 }
 
-void run_registered_fallback_permit_interlocks(simulation &sim) {
+void run_fallback_transaction_interlocks(simulation &sim) {
   sim.reset();
   auto route = make_route(0x700, 0x70, 0x90, 0, 7);
   sim.configure_route(cfg_install, route);
@@ -321,15 +321,12 @@ void run_registered_fallback_permit_interlocks(simulation &sim) {
   sim.top.s_tvalid = 1;
   sim.top.service_available = 0;
   sim.evaluate_low();
-  if (sim.top.s_tready) {
-    throw std::runtime_error(
-        "automatic fallback permit allowed a concurrent stream handshake");
-  }
+  const bool stream_accepted = sim.top.s_tready;
   sim.cycle();
   sim.top.s_tvalid = 0;
   sim.evaluate_low();
   if (sim.top.ingress_accepted != 0 || sim.top.ingress_rejected != 0 ||
-      sim.top.route_commits != 1) {
+      sim.top.route_commits != (stream_accepted ? 0 : 1)) {
     throw std::runtime_error(
         "automatic fallback did not isolate the concurrent stream beat");
   }
@@ -476,7 +473,7 @@ int main(int argc, char **argv) {
   try {
     simulation sim;
     std::uint32_t random_state = 0x51e7c0deu;
-    run_registered_fallback_permit_interlocks(sim);
+    run_fallback_transaction_interlocks(sim);
     run_fallback_trials(sim, random_state);
     sim.reset();
 

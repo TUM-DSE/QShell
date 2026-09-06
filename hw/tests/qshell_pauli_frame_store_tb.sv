@@ -22,8 +22,6 @@ module tb;
     logic [31:0] mgmt_read_generation;
     logic [63:0] mgmt_read_x;
     logic [63:0] mgmt_read_z;
-    logic update_prepare_valid;
-    logic update_prepare_ready;
     logic update_valid;
     logic update_ready;
     logic [31:0] update_context_id;
@@ -64,7 +62,8 @@ module tb;
         do @(posedge clk); while (!mgmt_ready);
         @(negedge clk);
         mgmt_valid = 0;
-        if (!mgmt_response_valid || mgmt_result != expected_result)
+        while (!mgmt_response_valid) @(negedge clk);
+        if (mgmt_result != expected_result)
             $fatal(1, "management result mismatch op=%0d got=%0d", op, mgmt_result);
         @(posedge clk);
     endtask
@@ -85,15 +84,12 @@ module tb;
         update_word_indices = words;
         update_x_masks = x_masks;
         update_z_masks = z_masks;
-        update_prepare_valid = 1;
-        do @(posedge clk); while (!update_prepare_ready);
-        @(negedge clk);
-        update_prepare_valid = 0;
         update_valid = 1;
         do @(posedge clk); while (!update_ready);
         @(negedge clk);
         update_valid = 0;
-        if (!update_response_valid || update_result != expected_result)
+        do @(posedge clk); while (!update_response_valid);
+        if (update_result != expected_result)
             $fatal(1, "update result mismatch got=%0d", update_result);
         @(posedge clk);
     endtask
@@ -106,7 +102,6 @@ module tb;
         mgmt_qubit_count = 0;
         mgmt_word_index = 0;
         release_permitted = 0;
-        update_prepare_valid = 0;
         update_valid = 0;
         update_context_id = 0;
         update_frame_generation = 0;
@@ -132,45 +127,44 @@ module tb;
         if (mgmt_read_x != 2 || mgmt_read_z != 1)
             $fatal(1, "final word update mismatch");
 
-        // Prepared updates are immutable: later payload changes and a held
-        // management request cannot retarget or invalidate the prepared commit.
+        // Once accepted, an update is immutable and excludes management
+        // until the complete compact entry list has committed.
         @(negedge clk);
         update_context_id = 32'h10;
-        update_frame_generation = 32'd1;
-        update_entry_count = 3'd1;
+        update_frame_generation = 1;
+        update_entry_count = 1;
         update_word_indices = {96'b0, 32'd1};
         update_x_masks = {192'b0, 64'h10};
         update_z_masks = {192'b0, 64'h20};
-        update_prepare_valid = 1'b1;
-        do @(posedge clk); while (!update_prepare_ready);
+        update_valid = 1;
+        do @(posedge clk); while (!update_ready);
         @(negedge clk);
-        update_prepare_valid = 1'b0;
+        update_valid = 0;
         update_context_id = 32'h99;
-        update_frame_generation = 32'd9;
-        update_word_indices = {96'b0, 32'd0};
+        update_frame_generation = 9;
+        update_word_indices = 0;
         update_x_masks = {192'b0, 64'h40};
         update_z_masks = {192'b0, 64'h80};
-        mgmt_op = 3'd3;
+        mgmt_op = 3;
         mgmt_context_id = 32'h10;
-        mgmt_frame_generation = 32'd1;
-        mgmt_valid = 1'b1;
-        update_valid = 1'b1;
+        mgmt_frame_generation = 1;
+        mgmt_valid = 1;
         #1;
-        if (!update_ready || mgmt_ready)
-            $fatal(1, "prepared update did not dominate held management");
+        if (mgmt_ready)
+            $fatal(1, "accepted update did not exclude management");
         @(posedge clk);
         @(negedge clk);
-        update_valid = 1'b0;
-        mgmt_valid = 1'b0;
-        if (!update_response_valid || update_result != 0)
-            $fatal(1, "prepared update response mismatch");
+        mgmt_valid = 0;
+        while (!update_response_valid) @(negedge clk);
+        if (update_result != 0)
+            $fatal(1, "captured update response mismatch");
         @(posedge clk);
         manage(2, 32'h10, 1, 0, 0, 0);
         if (mgmt_read_x != 1 || mgmt_read_z != 2)
-            $fatal(1, "post-prepare payload change retargeted word zero");
+            $fatal(1, "post-accept payload change retargeted word zero");
         manage(2, 32'h10, 1, 0, 1, 0);
         if (mgmt_read_x != 64'h10 || mgmt_read_z != 64'h20)
-            $fatal(1, "prepared payload was not committed exactly");
+            $fatal(1, "captured payload was not committed exactly");
 
         // The valid first entry cannot commit when a later entry is invalid.
         apply_update(32'h10, 1, 2, {64'b0, 32'd3, 32'd0},
@@ -200,32 +194,31 @@ module tb;
         if (mgmt_read_x != 0 || mgmt_read_z != 0)
             $fatal(1, "released frame was not scrubbed");
 
-        // Flush between prepare and apply clears both the prepared update and
-        // the context table, so no stale prepared mutation can be replayed.
+        // Flush an accepted transaction before commit and invalidate its
+        // context; neither response nor stale payload may survive the epoch.
         @(negedge clk);
         update_context_id = 32'h20;
-        update_frame_generation = 32'd2;
-        update_entry_count = 3'd1;
-        update_word_indices = {96'b0, 32'd0};
-        update_x_masks = {192'b0, 64'h1};
-        update_z_masks = {192'b0, 64'h1};
-        update_prepare_valid = 1'b1;
-        do @(posedge clk); while (!update_prepare_ready);
+        update_frame_generation = 2;
+        update_entry_count = 1;
+        update_word_indices = 0;
+        update_x_masks = 1;
+        update_z_masks = 1;
+        update_valid = 1;
+        do @(posedge clk); while (!update_ready);
         @(negedge clk);
-        update_prepare_valid = 1'b0;
-        flush = 1'b1;
+        update_valid = 0;
+        flush = 1;
         @(posedge clk);
         @(negedge clk);
-        flush = 1'b0;
-        update_valid = 1'b1;
-        #1;
-        if (update_ready || update_response_valid)
-            $fatal(1, "flushed prepared update remained committable");
-        @(posedge clk);
-        @(negedge clk);
-        update_valid = 1'b0;
+        flush = 0;
+        if (update_response_valid)
+            $fatal(1, "flushed update response survived epoch");
         manage(1, 32'h20, 0, 0, 0, 2);
         $display("QSHELL_PAULI_FRAME_STORE_PASS");
         $finish;
+    end
+    initial begin
+        #1000000;
+        $fatal(1, "frame store transaction timeout");
     end
 endmodule

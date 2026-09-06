@@ -53,6 +53,7 @@ enum class control_opcode : std::uint16_t {
   clear_frame_context = 56,
   release_frame_context = 57,
   read_service_binding = 58,
+  fence_route = 59,
   reset_epoch = 255,
 };
 
@@ -193,6 +194,11 @@ inline constexpr std::size_t remove_route_bytes = 4;
 namespace remove_route_offset {
 inline constexpr std::size_t capability_id = 0;
 } // namespace remove_route_offset
+
+inline constexpr std::size_t fence_route_bytes = 4;
+namespace fence_route_offset {
+inline constexpr std::size_t capability_id = 0;
+} // namespace fence_route_offset
 
 inline constexpr std::size_t read_route_bytes = 4;
 namespace read_route_offset {

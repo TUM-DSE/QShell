@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/bd251b86eb5bd9b8859aa72b17f523da7c853c8c";
+      url = "github:taugoust/Coyote/694a0e6f5fddc062a75fb1947b7eab9c6acccf08";
       flake = false;
     };
     coyote-nix = {
@@ -2375,6 +2375,31 @@
               touch "$out"
             '';
 
+        staticFixtureElaborationCheck =
+          pkgs.runCommand "qshell-static-fixture-elaboration"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.gnumake
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+                qshellFakeXilinxTools
+              ];
+              VIVADO = "${tools.vivado}/bin/vivado";
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.xilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+            }
+            ''
+              export HOME="$TMPDIR/home"
+              mkdir -p "$HOME"
+              bash ${./tests/static_fixture_elaboration.sh} \
+                ${qshellV80CoprocessorStaticHwSource} ${coyoteRoot} "$out"
+            '';
+
         requiredImmutableShellStages = [
           "synthesisAnalysis"
           "synthesisGate"
@@ -3165,6 +3190,7 @@
                 '';
             qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
             qshell-coprocessor-static-source-render = coprocessorStaticSourceRenderCheck;
+            qshell-static-fixture-elaboration = staticFixtureElaborationCheck;
             qshell-quick-timecheck-app-contract = quickTimecheckAppContractCheck;
             qshell-module-timing-package-api = moduleTimingPackageApiCheck;
             qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;

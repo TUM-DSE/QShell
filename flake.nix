@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/df3d9c95de3437a85a350a4038bdaac7a8b82bb5";
+      url = "github:taugoust/Coyote/4ecdbfafb125c7c47ff1e765ed398b1cc9da62e1";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/55a6869d25ff07019e184367bcea9ec9e4322bf1";
+      url = "github:TUM-DSE/coyote-nix/cab3cbb0ef2a97d5ad854e514771f4180fd7c193";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -604,6 +604,7 @@
               xilinxShell = doctor.xilinxShell;
               hwSource = qshellShellHwSource;
               pname = "qshell-${board}-shell";
+              requiresVitisHls = false;
               version = "0.1.0";
               synthesisAnalysis = {
                 enable = true;
@@ -1011,6 +1012,8 @@
             cmakeFlags ? [ ],
             provenance ? { },
             implementation ? { },
+            shellPackage ? qshellShells.${board},
+            requiresVitisHls ? false,
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -1023,9 +1026,10 @@
               version
               board
               cmakeFlags
+              shellPackage
+              requiresVitisHls
               ;
             xilinxShell = doctor.xilinxShell;
-            shellPackage = qshellShells.${board};
             provenance = {
               inherit qshellRevision;
               qshellService = "qshell";

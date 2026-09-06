@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/static-c2h-last-beat-boundary";
+      url = "github:taugoust/Coyote/develop";
       flake = false;
     };
     coyote-nix = {
@@ -2900,6 +2900,7 @@
                       pass
                   else:
                       raise SystemExit(f"resource contract accepted {label}")
+
 
               link_template = Path(os.environ["linkTemplate"]).read_text()
               floorplan_load = 'add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"'

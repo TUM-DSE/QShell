@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/4ecdbfafb125c7c47ff1e765ed398b1cc9da62e1";
+      url = "github:taugoust/Coyote/90d3a63aaa81605437ebe20da84bc882a16b2cf6";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/cab3cbb0ef2a97d5ad854e514771f4180fd7c193";
+      url = "github:TUM-DSE/coyote-nix/e4f91aa259213c8f1d58242a97a404744084ea9f";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -2840,6 +2840,7 @@
             qshell-u280-shell-nonstrict-resident-synth =
               qshellNonStrictShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-u280-shell-nonstrict = qshellNonStrictShells.u280;
+            qshell-u280-shell-link-nonstrict = qshellNonStrictShells.u280.coyoteTwoStage.physical.units.shell.link;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;

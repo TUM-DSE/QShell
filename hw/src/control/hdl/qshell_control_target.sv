@@ -152,7 +152,13 @@ module qshell_control_target #(
 
     logic [4:0] state;
     logic [511:0] command_buffer;
+    logic [63:0] command_write_data;
+    logic [7:0][7:0] command_write_strobes;
+    logic command_write_pending;
     logic [511:0] execution_command;
+    logic frame_request_valid;
+    logic [31:0] frame_request_context_id, frame_request_generation;
+    logic [15:0] frame_request_qubit_count, frame_request_word_index;
     logic [15:0] service_request_opcode;
     logic [31:0] service_request_id;
     logic [15:0] service_request_body_bytes;
@@ -1753,6 +1759,7 @@ module qshell_control_target #(
                                             16'd0, '0, 1'b0);
                         end else begin
                             frame_operation <= 3'd0;
+                            frame_request_valid <= 1'b1;
                             state <= STATE_FRAME_REQUEST;
                         end
                     end
@@ -1763,6 +1770,7 @@ module qshell_control_target #(
                                             16'd0, '0, 1'b0);
                         end else begin
                             frame_operation <= 3'd1;
+                            frame_request_valid <= 1'b1;
                             state <= STATE_FRAME_REQUEST;
                         end
                     end
@@ -1776,6 +1784,7 @@ module qshell_control_target #(
                                             16'd0, '0, 1'b0);
                         end else begin
                             frame_operation <= 3'd2;
+                            frame_request_valid <= 1'b1;
                             state <= STATE_FRAME_REQUEST;
                         end
                     end
@@ -1787,6 +1796,7 @@ module qshell_control_target #(
                                             16'd0, '0, 1'b0);
                         end else begin
                             frame_operation <= opcode == 16'd56 ? 3'd3 : 3'd4;
+                            frame_request_valid <= 1'b1;
                             state <= STATE_FRAME_REQUEST;
                         end
                     end
@@ -1843,14 +1853,12 @@ module qshell_control_target #(
             128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
-        frame_config.valid = state == STATE_FRAME_REQUEST;
+        frame_config.valid = frame_request_valid;
         frame_config.op = frame_operation;
-        frame_config.context_id = execution_command[128 +: 32];
-        frame_config.frame_generation = execution_command[160 +: 32];
-        frame_config.qubit_count = execution_command[
-            128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16];
-        frame_config.word_index = execution_command[
-            128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16];
+        frame_config.context_id = frame_request_context_id;
+        frame_config.frame_generation = frame_request_generation;
+        frame_config.qubit_count = frame_request_qubit_count;
+        frame_config.word_index = frame_request_word_index;
         frame_config.response_ready = state == STATE_FRAME_RESPONSE;
 
         service_lifecycle_change_pending = '0;
@@ -1888,18 +1896,20 @@ module qshell_control_target #(
         end
         faulted = |service_quarantined;
 
-        s_axi_ctrl.awready = !aw_held && !bvalid;
-        s_axi_ctrl.wready = !w_held && !bvalid;
+        s_axi_ctrl.awready = !aw_held && !bvalid && !command_write_pending;
+        s_axi_ctrl.wready = !w_held && !bvalid && !command_write_pending;
         s_axi_ctrl.bvalid = bvalid;
         s_axi_ctrl.bresp = bresp;
-        s_axi_ctrl.arready = !rvalid;
+        // A read following an accepted write observes the retired bank value.
+        s_axi_ctrl.arready = !rvalid && !command_write_pending;
         s_axi_ctrl.rvalid = rvalid;
         s_axi_ctrl.rresp = rresp;
         s_axi_ctrl.rdata = rdata;
 
         aw_accept = s_axi_ctrl.awvalid && s_axi_ctrl.awready;
         w_accept = s_axi_ctrl.wvalid && s_axi_ctrl.wready;
-        write_commit = !bvalid && (aw_held || aw_accept) && (w_held || w_accept);
+        write_commit = !bvalid && !command_write_pending &&
+                       (aw_held || aw_accept) && (w_held || w_accept);
         write_addr = aw_held ? held_awaddr : s_axi_ctrl.awaddr;
         write_data = w_held ? held_wdata : s_axi_ctrl.wdata;
         write_strb = w_held ? held_wstrb : s_axi_ctrl.wstrb;
@@ -1919,8 +1929,45 @@ module qshell_control_target #(
         end
     end
 
+    // Each byte bank consumes only its registered local write command. Payload
+    // is private and unreset; reset cancels outstanding strobes, not 512 bits.
+    for (genvar word_index = 0; word_index < 8; word_index++) begin : command_words
+        for (genvar byte_index = 0; byte_index < 8; byte_index++) begin : bytes
+            always_ff @(posedge aclk) begin
+                if (command_write_strobes[word_index][byte_index])
+                    command_buffer[word_index*64 + byte_index*8 +: 8] <=
+                        command_write_data[byte_index*8 +: 8];
+            end
+        end
+        always_ff @(posedge aclk) begin
+            if (!aresetn)
+                command_write_strobes[word_index] <= '0;
+            else begin
+                command_write_strobes[word_index] <= '0;
+                if (write_commit && write_allowed &&
+                    write_addr[11:0] == COMMAND_BASE + word_index*8)
+                    command_write_strobes[word_index] <= write_strb;
+            end
+        end
+    end
+
     always_ff @(posedge aclk) begin
+        command_write_data <= write_data;
+        // The doorbell publishes validity, not a wide payload enable. Writes
+        // retire before its acceptance and are excluded until completion/ACK.
+        execution_command <= command_buffer;
+        // Private local metadata can track the immutable execution payload.
+        // Only validated publication exposes it, on the execute edge; the
+        // execution payload cannot change while a backend request is stalled.
+        frame_request_context_id <= execution_command[128 +: 32];
+        frame_request_generation <= execution_command[160 +: 32];
+        frame_request_qubit_count <= execution_command[
+            128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16];
+        frame_request_word_index <= execution_command[
+            128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16];
         if (!aresetn) begin
+            frame_request_valid <= 1'b0;
+            command_write_pending <= 1'b0;
             state <= STATE_IDLE;
             // Buffer payloads are inaccessible until their published lengths
             // and state make them valid.
@@ -2072,10 +2119,8 @@ module qshell_control_target #(
                     response_build_word <= response_build_word + 1'b1;
                 end
             end else if (state == STATE_CAPTURE) begin
-                // Isolate AXI-Lite writes from command decode and all
-                // operation-specific control.  The payload bank itself has no
-                // execution fanout.
-                execution_command <= command_buffer;
+                // Allow private command/metadata sampling to settle before
+                // validation. This state does not enable any wide payload bank.
                 state <= STATE_EXECUTE;
             end else if (state == STATE_EXECUTE) begin
                 execute_command();
@@ -2172,8 +2217,10 @@ module qshell_control_target #(
                 state <= STATE_ROUTE_RESPONSE;
             if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
                 finish_route_response();
-            if (state == STATE_FRAME_REQUEST && frame_config.ready)
+            if (frame_request_valid && frame_config.ready) begin
+                frame_request_valid <= 1'b0;
                 state <= STATE_FRAME_RESPONSE;
+            end
             if (state == STATE_FRAME_RESPONSE && frame_config.response_valid)
                 finish_frame_response();
 
@@ -2188,6 +2235,12 @@ module qshell_control_target #(
                 held_wstrb <= s_axi_ctrl.wstrb;
             end
 
+            if (command_write_pending) begin
+                // Completion is published on the same edge as all byte writes
+                // retire. No subsequent doorbell can overtake this edge.
+                command_write_pending <= 1'b0;
+                bvalid <= 1'b1;
+            end
             if (write_commit) begin
                 aw_held <= 1'b0;
                 w_held <= 1'b0;
@@ -2195,12 +2248,8 @@ module qshell_control_target #(
                 bresp <= write_allowed ? 2'b00 : 2'b10;
                 if (write_allowed) begin
                     if (is_command_word(write_addr[11:0])) begin
-                        for (int byte_index = 0; byte_index < 8; byte_index++) begin
-                            if (write_strb[byte_index])
-                                command_buffer[((write_addr[11:0] - COMMAND_BASE) * 8) +
-                                               byte_index * 8 +: 8] <=
-                                    write_data[byte_index * 8 +: 8];
-                        end
+                        command_write_pending <= 1'b1;
+                        bvalid <= 1'b0;
                     end else if (write_addr[11:0] == REG_DOORBELL) begin
                         submitted_bytes <= write_data[15:0];
                         state <= STATE_CAPTURE;

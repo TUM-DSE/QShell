@@ -419,6 +419,81 @@ module tb;
             value[47:32] != 16'd64)
             $fatal(1, "control version/dimensions mismatch");
 
+        // Every bank and byte strobe must retire before write completion;
+        // staging alone must not publish a command. Exercise both AW/W orders.
+        for (int bank = 0; bank < 8; bank++) begin
+            write64(64'h100 + bank*8, 64'h0123_4567_89ab_cdef,
+                    8'hff, bank[0], 2'b00);
+            for (int lane = 0; lane < 8; lane++) begin
+                write64(64'h100 + bank*8, 64'hffff_ffff_ffff_ffff,
+                        8'(1 << lane), lane[0], 2'b00);
+                read64(64'h100 + bank*8, 2'b00, value);
+                if (value != (64'h0123_4567_89ab_cdef |
+                              (64'hffff_ffff_ffff_ffff >> (56 - lane*8))))
+                    $fatal(1, "command bank/strobe read-after-write mismatch");
+            end
+            write64(64'h100 + bank*8, '0, 8'h00, 1'b0, 2'b00);
+            read64(64'h100 + bank*8, 2'b00, value);
+            if (value != 64'hffff_ffff_ffff_ffff)
+                $fatal(1, "zero-strobe write changed command payload");
+        end
+        begin : differential_staging
+            logic [63:0] model [8];
+            logic [31:0] random_state;
+            logic [63:0] random_data;
+            logic [7:0] strobes;
+            int bank;
+            for (int index = 0; index < 8; index++) model[index] = '1;
+            random_state = 32'hc017_ba9e;
+            for (int transaction = 0; transaction < 64; transaction++) begin
+                random_state = random_state * 32'd1664525 + 32'd1013904223;
+                bank = int'(random_state[18:16]);
+                strobes = random_state[31:24];
+                random_data = {random_state, ~random_state};
+                write64(64'h100 + bank*8, random_data, strobes,
+                        random_state[12], 2'b00);
+                for (int lane = 0; lane < 8; lane++)
+                    if (strobes[lane])
+                        model[bank][lane*8 +: 8] = random_data[lane*8 +: 8];
+                for (int index = 0; index < 8; index++) begin
+                    read64(64'h100 + index*8, 2'b00, value);
+                    if (value !== model[index])
+                        $fatal(1, "differential staging/cross-bank isolation mismatch");
+                end
+            end
+        end
+
+        // Completion and read data remain coherent while B is backpressured.
+        send_w(64'hfedc_ba98_7654_3210, 8'hff);
+        send_aw(64'h138);
+        begin : bounded_write_completion
+            int cycles;
+            cycles = 0;
+            while (!control.bvalid && cycles < 2) begin
+                @(negedge aclk);
+                cycles++;
+            end
+            if (!control.bvalid || control.bresp != 2'b00)
+                $fatal(1, "command write exceeded two-cycle completion bound");
+            $display("command write completion after accepted AW/W: %0d cycles", cycles);
+        end
+        read64(64'h138, 2'b00, value);
+        if (value != 64'hfedc_ba98_7654_3210)
+            $fatal(1, "completed write not visible while B stalled");
+        repeat (4) begin
+            @(negedge aclk);
+            if (!control.bvalid || control.bresp != 0 ||
+                control.awready || control.wready)
+                $fatal(1, "write completion changed under backpressure");
+        end
+        control.bready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 1'b0;
+        read64(64'h010, 2'b00, value);
+        if (value[2:0] != 0)
+            $fatal(1, "private staging published a command without doorbell");
+
         // Exercise the typed resident-frame lifecycle before routes can retain
         // correction authority.
         initialize_command(16'd53, 32'h1, QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);

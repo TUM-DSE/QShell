@@ -29,6 +29,8 @@ Unmapped or state-invalid accesses return AXI `SLVERR`. The page does not alias 
 6. Software validates the echoed request ID, response length/header/opcode/version, and typed result.
 7. A matching acknowledgement releases the response and returns the mailbox to idle. A mismatched acknowledgement fails and preserves the response.
 
+Staging writes accept AW and W independently. After both have been accepted, a command-word write retires its byte strobes on the next shell edge and only then asserts BVALID. This adds one shell cycle per staging write (eight cycles for a full bank) relative to immediate write completion; AXI stalls are additional and unbounded. A subsequent read waits for retirement, and no doorbell can overtake a pending write. Zero strobes still complete without changing bytes. Doorbell and acknowledgement completion latency is unchanged. Private execution/backend metadata sampling does not publish a transaction: validated request validity alone authorizes a backend operation, and payload stays stable through backpressure. Frame request publication adds no backend handshake cycles. These management bounds do not change the round deadline or fast-path timing contract.
+
 Interrupted staging without a doorbell cannot change live state. The kernel's bounded batch serialization plus QShell's `DONE` ownership prevents privileged processes from interleaving command images or overwriting unread responses.
 
 ## Result codes

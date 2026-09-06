@@ -59,8 +59,10 @@ always_comb begin
 end
 `endif
 
-always_comb begin
-    axis_coprocessor_send[0].tie_off_m();
-    axis_coprocessor_recv[0].tready = 1'b1;
-    s_axi_coprocessor_mmio[0].tie_off_s();
+for (genvar copro = 0; copro < N_COPROCESSOR_PORTS; copro++) begin : gen_tie_off_coprocessor
+    always_comb begin
+        axis_coprocessor_send[copro].tie_off_m();
+        axis_coprocessor_recv[copro].tready = 1'b1;
+        s_axi_coprocessor_mmio[copro].tie_off_s();
+    end
 end

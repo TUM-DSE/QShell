@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/static-c2h-last-beat-boundary-optional-hls";
+      url = "github:taugoust/Coyote/5326e9d025204ad19b1db94ff1d897fa8be59687";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/e80d1d9f4f2ef3239d93b53a0464d1b36e2fa95d";
+      url = "github:TUM-DSE/coyote-nix/8003a7b8dc4d329ea478d0fffc6f4b30958750f8";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -294,6 +294,9 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
+            requiresVitisHls = false;
+            implementation.enforceTiming = false;
+            cmakeFlags = [ "-DEN_TIMING_CHECK:BOOL=OFF" ];
             version = "0.1.0";
             synthesisAnalysis = {
               enable = true;
@@ -963,6 +966,7 @@
             cmakeFlags ? [ ],
             provenance ? { },
             implementation ? { },
+            requiresVitisHls ? false,
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -975,6 +979,7 @@
               version
               board
               cmakeFlags
+              requiresVitisHls
               ;
             xilinxShell = doctor.xilinxShell;
             shellPackage = qshellShells.${board};
@@ -3112,6 +3117,7 @@
             architecture-diagram = architectureDiagram;
           }
           // lib.optionalAttrs isX86_64 {
+            coyote-coprocessor-gateway = coyoteSourceChecks.coprocessorSimulation;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
             coyote-r5-storage-structure =

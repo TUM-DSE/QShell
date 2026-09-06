@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/5326e9d025204ad19b1db94ff1d897fa8be59687";
+      url = "github:taugoust/Coyote/4578b3c8738782f1a01d09b189b10f3c0afd7399";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/8003a7b8dc4d329ea478d0fffc6f4b30958750f8";
+      url = "github:TUM-DSE/coyote-nix/8d105c18ccb9181f9ac51876fe9e005e75c3e76a";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -2975,6 +2975,8 @@
               qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-v80-r5-shell-synthesis-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.synthesisGate;
             qshell-v80-r5-shell-synth = qshellV80CoprocessorShell.coyoteTwoStage.stages.synth;
+            qshell-v80-r5-shell-config-link =
+              qshellV80CoprocessorShellNonstrict.coyoteTwoStage.physical.units.config_0.link;
             qshell-v80-r5-shell-config-opt =
               qshellV80CoprocessorShell.coyoteTwoStage.physical.units.config_0.opt;
             qshell-v80-r5-shell-timing-oracle = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingOracle;

@@ -72,6 +72,7 @@ private:
   std::array<std::uint8_t, qshell::control_command_bytes> command_{};
   std::array<std::uint8_t, qshell::control_response_bytes> response_{};
   std::optional<qshell::abi::install_route_body> route_;
+  bool route_enabled_ = false;
   std::optional<qshell::abi::set_service_state_body> service_state_;
   std::optional<qshell::abi::service_scheduler_policy_body> scheduler_policy_;
   std::optional<qshell::abi::route_health_threshold_body> health_threshold_;
@@ -263,6 +264,7 @@ private:
                 qshell::control_result::conflict, {});
       } else {
         route_ = qshell::abi::decode_install_route_body(body);
+        route_enabled_ = true;
         respond(header.opcode, header.request_id,
                 qshell::control_result::success,
                 qshell::abi::encode_install_route_body(*route_));
@@ -304,9 +306,24 @@ private:
         respond(header.opcode, header.request_id,
                 qshell::control_result::not_found, {});
       } else {
-        route_.reset();
+        route_enabled_ = false;
         pending_endpoint_.reset();
         fallback_endpoint_.reset();
+        respond(header.opcode, header.request_id,
+                qshell::control_result::success, body);
+      }
+      break;
+    }
+    case opcode::fence_route: {
+      const auto key = read_u32(body, 0);
+      if (!route_ || route_->capability_id != key) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::not_found, {});
+      } else if (route_enabled_) {
+        respond(header.opcode, header.request_id,
+                qshell::control_result::conflict, {});
+      } else {
+        route_.reset();
         respond(header.opcode, header.request_id,
                 qshell::control_result::success, body);
       }
@@ -948,6 +965,7 @@ private:
       break;
     case opcode::reset_epoch: {
       route_.reset();
+      route_enabled_ = false;
       service_state_.reset();
       scheduler_policy_.reset();
       health_threshold_.reset();
@@ -1339,6 +1357,8 @@ int main() {
   }
   assert(released_frame_missing);
 
+  client.remove_route(route.capability_id);
+  client.fence_route(route.capability_id);
   assert(client.reset_epoch() == 1);
   assert(!client.status().route_valid);
 

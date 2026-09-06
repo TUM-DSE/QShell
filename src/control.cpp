@@ -233,6 +233,15 @@ void control_client::remove_route(std::uint32_t capability_id) {
                 abi::encode_remove_route_body(body));
 }
 
+void control_client::fence_route(std::uint32_t capability_id) {
+  std::vector<std::uint8_t> request;
+  append_u32(request, capability_id);
+  const auto body = execute(abi::control_opcode::fence_route, request);
+  if (body != request) {
+    throw abi::codec_error("QShell route-fence response mismatch");
+  }
+}
+
 void control_client::install_route_fallback(std::uint32_t capability_id,
                                             std::uint32_t decoder_endpoint_id) {
   std::vector<std::uint8_t> request;

@@ -12,6 +12,15 @@ find_package(CoyoteHW REQUIRED)
 project(qshell-fpga)
 message("*** QShell resident QSH2 service with loopback vFPGA ***")
 
+option(
+    QSHELL_STATIC_ONLY_BUILD
+    "Configure only the Coyote static layer and registered co-processor provider"
+    OFF
+)
+if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
+    message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
+endif()
+
 # The resident service uses one aggregate host stream, one privileged control
 # target, and one reconfigurable application. Card memory and networking
 # (including peer streams) remain absent.
@@ -22,25 +31,58 @@ set(EN_RDMA 0)
 set(EN_TCP 0)
 set(N_REGIONS 1)
 set(N_CONFIG 1)
-set(EN_PR 1)
+if(BUILD_STATIC)
+    set(EN_PR 0)
+else()
+    set(EN_PR 1)
+endif()
 set(BUILD_OPT 1)
 set(EN_TIMING_CHECK 1)
+
+if(EN_V80_R5_PROVIDER)
+    set(N_COPROCESSOR_PORTS 1)
+    if(NOT BUILD_APP)
+        register_coprocessor_provider(
+            NAME v80-r5-0
+            TOP r5_coprocessor_provider_stack
+            ENDPOINT_ID 1
+            PROCESSOR_CLASS r5
+            RUNTIME_ABI baremetal
+            FIRMWARE_ABI coyote-r5-provider-mmio-v1
+            STREAM_ABI 1
+            MMIO_ABI 1
+        )
+    endif()
+endif()
 
 # Application DFX needs a board-specific RP. Versal does not support Coyote's
 # nested shell/application DFX mode, so only the application remains an RP.
 if(FDEV_NAME STREQUAL "u280")
-    set(EN_SHELL_PBLOCK 1)
-    set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
+    if(NOT QSHELL_STATIC_ONLY_BUILD)
+        set(EN_SHELL_PBLOCK 1)
+        set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
+    endif()
 elseif(FDEV_NAME STREQUAL "v80")
-    set(EN_SHELL_PBLOCK 0)
-    set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
+    if(QSHELL_STATIC_ONLY_BUILD)
+        # The reusable static checkpoint removes inst_shell after routing.
+        # Keep that partition physically isolated while producing the locked
+        # checkpoint; otherwise static and shell logic can share one Versal
+        # SLICE and update_design cannot safely black-box the shell.
+        set(EN_SHELL_PBLOCK 1)
+    else()
+        # Nested shell/application DFX is unsupported on Versal. The composed
+        # shell keeps only the application region reconfigurable.
+        set(EN_SHELL_PBLOCK 0)
+        set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
+    endif()
 else()
     message(FATAL_ERROR "QShell MVP hardware supports only FDEV_NAME=u280 or v80")
 endif()
 
 # BUILD_APP imports the resident service identity and ABI from the exact shell
-# package. Only shell/static builds own and register the implementation sources.
-if(NOT BUILD_APP)
+# package. Shell builds and full project preflights register the implementation
+# sources; a static-only provider build deliberately excludes resident QShell.
+if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
     register_dynamic_service(
         NAME qshell
         TOP qshell_dynamic_service
@@ -72,9 +114,22 @@ endif()
 # service-aware simulation constraints. Config 0 is the stable loopback seed by
 # default. Simulation packages may point this cache variable at a downstream
 # application's source directories in a composed, immutable source tree.
+if(QSHELL_STATIC_ONLY_BUILD)
+    set(QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS "static-fixture")
+elseif(N_COPROCESSOR_PORTS GREATER 0)
+    set(
+        QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS
+        "src/app/coprocessor-loopback src/app/service src/abi"
+    )
+else()
+    set(
+        QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS
+        "src/app/service src/abi"
+    )
+endif()
 set(
     QSHELL_APPLICATION_SOURCE_DIRS
-    "src/app/service src/abi"
+    "${QSHELL_DEFAULT_APPLICATION_SOURCE_DIRS}"
     CACHE STRING
     "Space-separated Coyote application source directories for config 0"
 )

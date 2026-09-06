@@ -26,12 +26,15 @@ module qshell_control_target #(
     output logic quiesced,
     output logic [31:0] reset_generation,
     output logic [63:0] datapath_shell_cycles,
+    output logic telemetry_snapshot_capture,
+    input logic telemetry_snapshot_ready,
+    output logic [6:0] telemetry_rejection_read_index,
+    input logic [63:0] telemetry_ingress_rejection_read_data,
+    input logic [63:0] telemetry_correction_rejection_read_data,
     input logic [63:0] datapath_ingress_accepted,
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
     input logic [63:0] datapath_corrections_rejected,
-    input logic [65:0][63:0] datapath_ingress_rejection_reasons,
-    input logic [65:0][63:0] datapath_correction_rejection_reasons,
     input logic [63:0] datapath_route_installs,
     input logic [63:0] datapath_route_commits,
     input logic [63:0] datapath_route_removals,
@@ -91,13 +94,24 @@ module qshell_control_target #(
     localparam logic [11:0] COMMAND_BASE = 12'h100;
     localparam logic [11:0] RESPONSE_BASE = 12'h180;
 
-    localparam logic [2:0] STATE_IDLE = 3'd0;
-    localparam logic [2:0] STATE_EXECUTE = 3'd1;
-    localparam logic [2:0] STATE_DONE = 3'd2;
-    localparam logic [2:0] STATE_ROUTE_REQUEST = 3'd3;
-    localparam logic [2:0] STATE_ROUTE_RESPONSE = 3'd4;
-    localparam logic [2:0] STATE_FRAME_REQUEST = 3'd5;
-    localparam logic [2:0] STATE_FRAME_RESPONSE = 3'd6;
+    localparam logic [4:0] STATE_IDLE = 5'd0;
+    localparam logic [4:0] STATE_EXECUTE = 5'd1;
+    localparam logic [4:0] STATE_DONE = 5'd2;
+    localparam logic [4:0] STATE_ROUTE_REQUEST = 5'd3;
+    localparam logic [4:0] STATE_ROUTE_RESPONSE = 5'd4;
+    localparam logic [4:0] STATE_FRAME_REQUEST = 5'd5;
+    localparam logic [4:0] STATE_FRAME_RESPONSE = 5'd6;
+    localparam logic [4:0] STATE_DATAPATH_SNAPSHOT = 5'd7;
+    localparam logic [4:0] STATE_CAPTURE = 5'd8;
+    localparam logic [4:0] STATE_RESPONSE_BUILD = 5'd9;
+    localparam logic [4:0] STATE_SNAPSHOT_FINISH = 5'd10;
+    localparam logic [4:0] STATE_SNAPSHOT_WAIT = 5'd11;
+    localparam logic [4:0] STATE_REJECTION_READ = 5'd12;
+    localparam logic [4:0] STATE_REJECTION_RESPONSE = 5'd13;
+    localparam logic [4:0] STATE_SERVICE_LOOKUP = 5'd14;
+    localparam logic [4:0] STATE_SERVICE_POLICY = 5'd15;
+    localparam logic [4:0] STATE_SERVICE_APPLY = 5'd16;
+    localparam logic [4:0] STATE_SERVICE_SCHEDULER_POLICY = 5'd17;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -112,6 +126,7 @@ module qshell_control_target #(
     localparam logic [3:0] ROUTE_TRIGGER_FALLBACK = 4'd10;
     localparam logic [3:0] ROUTE_CANCEL_CHANGE = 4'd11;
     localparam logic [3:0] ROUTE_READ_BINDING = 4'd12;
+    localparam logic [3:0] ROUTE_FENCE = 4'd13;
 
     localparam logic [15:0] RESULT_SUCCESS = 16'd0;
     localparam logic [15:0] RESULT_MALFORMED = 16'd2;
@@ -129,9 +144,43 @@ module qshell_control_target #(
     localparam logic [2:0] SERVICE_QUIESCING = 3'd4;
     localparam logic [2:0] SERVICE_FAULTY = 3'd5;
 
-    logic [2:0] state;
+    localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ?
+                                     1 : $clog2(SERVICE_SLOTS);
+    localparam logic [1:0] SERVICE_UPDATE_NONE = 2'd0;
+    localparam logic [1:0] SERVICE_UPDATE_STATE = 2'd1;
+    localparam logic [1:0] SERVICE_UPDATE_SCHEDULER = 2'd2;
+
+    logic [4:0] state;
     logic [511:0] command_buffer;
+    logic [511:0] execution_command;
+    logic [15:0] service_request_opcode;
+    logic [31:0] service_request_id;
+    logic [15:0] service_request_body_bytes;
+    logic [31:0] service_request_endpoint;
+    logic [7:0] service_request_available;
+    logic [7:0] service_request_quarantined;
+    logic [15:0] service_request_state_reserved;
+    logic [7:0] service_request_scheduler_mode;
+    logic [23:0] service_request_scheduler_reserved;
+    logic [31:0] service_request_max_streams;
+    logic [31:0] service_request_max_records;
+    logic [31:0] service_request_max_record_beats;
+    logic [31:0] service_request_interval_cycles;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_slot;
+    logic service_lookup_match_valid;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_match_slot;
+    logic service_lookup_free_valid;
+    logic [SERVICE_INDEX_W-1:0] service_lookup_free_slot;
+    logic [1:0] service_update_kind;
+    logic [SERVICE_INDEX_W-1:0] service_update_slot;
+    logic service_update_create;
+    logic service_update_increment_generation;
+    logic service_scheduler_changed;
+    logic [31:0] service_update_next_generation;
+    logic [2:0] service_update_lifecycle;
     logic [511:0] response_buffer;
+    logic [511:0] response_staging;
+    logic [2:0] response_build_word;
     logic [15:0] submitted_bytes;
     logic [15:0] response_bytes;
     logic [15:0] response_result;
@@ -151,6 +200,9 @@ module qshell_control_target #(
     logic [63:0] shell_cycles;
     logic [63:0] quiesce_changes;
     logic [31:0] datapath_snapshot_generation;
+    // Snapshot payload is invalid while the generation is zero. A registered
+    // capture request gives the wide atomic snapshot a replicable FD source.
+    (* max_fanout = 128 *) logic datapath_snapshot_capture;
     logic [63:0] snapshot_shell_cycles;
     logic [63:0] snapshot_ingress_accepted;
     logic [63:0] snapshot_ingress_rejected;
@@ -208,8 +260,8 @@ module qshell_control_target #(
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_observed_cycles;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_threshold_cycles;
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_cycle;
-    logic [65:0][63:0] snapshot_ingress_rejection_reasons;
-    logic [65:0][63:0] snapshot_correction_rejection_reasons;
+    logic [7:0] pending_rejection_telemetry_path;
+    logic [15:0] pending_rejection_code;
     logic [63:0] snapshot_route_installs;
     logic [63:0] snapshot_route_commits;
     logic [63:0] snapshot_route_removals;
@@ -238,6 +290,7 @@ module qshell_control_target #(
     logic write_allowed;
 
     assign datapath_shell_cycles = shell_cycles;
+    assign telemetry_snapshot_capture = datapath_snapshot_capture;
 
     function automatic logic is_command_word(input logic [11:0] address);
         is_command_word = address >= COMMAND_BASE &&
@@ -260,15 +313,15 @@ module qshell_control_target #(
     function automatic logic command_header_valid;
         logic [15:0] body_bytes;
         begin
-            body_bytes = command_buffer[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
+            body_bytes = execution_command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             command_header_valid =
                 submitted_bytes >= QSHELL_CONTROL_HEADER_BYTES &&
                 submitted_bytes <= COMMAND_BYTES &&
-                command_buffer[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] == 16'd0 &&
-                command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'd0 &&
-                command_buffer[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] == 16'd1 &&
+                execution_command[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] == 16'd0 &&
+                execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] != 32'd0 &&
+                execution_command[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] == 16'd1 &&
                 body_bytes == submitted_bytes - QSHELL_CONTROL_HEADER_BYTES &&
-                command_buffer[QSHELL_CONTROL_HEADER_RESERVED_LSB +: 32] == 32'd0;
+                execution_command[QSHELL_CONTROL_HEADER_RESERVED_LSB +: 32] == 32'd0;
         end
     endfunction
 
@@ -289,11 +342,15 @@ module qshell_control_target #(
             next_response[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
             next_response[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = body_bytes;
             next_response[128 +: 384] = body;
-            response_buffer <= next_response;
+            // First isolate operation-specific response selection.  The
+            // externally readable response bank is then populated one 64-bit
+            // word per cycle and is not published until complete.
+            response_staging <= next_response;
+            response_build_word <= '0;
             response_bytes <= QSHELL_CONTROL_HEADER_BYTES + body_bytes;
             response_result <= result;
             response_request_id <= request_id;
-            state <= STATE_DONE;
+            state <= STATE_RESPONSE_BUILD;
             if (result == RESULT_SUCCESS) begin
                 accepted_commands <= accepted_commands + 1'b1;
                 if (count_readback)
@@ -311,8 +368,8 @@ module qshell_control_target #(
         logic [383:0] response_body;
         logic count_readback;
         begin
-            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
-            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            opcode = execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
             response_body_bytes = 16'd0;
             response_body = '0;
             count_readback = 1'b0;
@@ -321,20 +378,24 @@ module qshell_control_target #(
                 case (route_operation)
                     ROUTE_INSTALL: begin
                         response_body_bytes = QSHELL_INSTALL_ROUTE_BYTES;
-                        response_body[0 +: 352] = command_buffer[128 +: 352];
+                        response_body[0 +: 352] = execution_command[128 +: 352];
                     end
                     ROUTE_STAGE: begin
                         response_body_bytes = QSHELL_STAGE_ROUTE_BYTES;
-                        response_body[0 +: 64] = command_buffer[128 +: 64];
+                        response_body[0 +: 64] = execution_command[128 +: 64];
                     end
                     ROUTE_REMOVE: begin
                         response_body_bytes = QSHELL_REMOVE_ROUTE_BYTES;
+                        response_body[0 +: 32] = execution_command[128 +: 32];
+                    end
+                    ROUTE_FENCE: begin
+                        response_body_bytes = QSHELL_FENCE_ROUTE_BYTES;
                         response_body[0 +: 32] = command_buffer[128 +: 32];
                     end
                     ROUTE_READ: begin
                         response_body_bytes = QSHELL_INSTALL_ROUTE_BYTES;
                         response_body[QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] =
-                            command_buffer[128 +: 32];
+                            execution_command[128 +: 32];
                         response_body[QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] =
                             route_config.read_context_id;
                         response_body[QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] =
@@ -359,12 +420,12 @@ module qshell_control_target #(
                     end
                     ROUTE_CONFIGURE_THRESHOLD: begin
                         response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES;
-                        response_body[0 +: 128] = command_buffer[128 +: 128];
+                        response_body[0 +: 128] = execution_command[128 +: 128];
                     end
                     ROUTE_READ_THRESHOLD: begin
                         response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES;
                         response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] =
-                            command_buffer[128 +: 32];
+                            execution_command[128 +: 32];
                         response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] =
                             {7'd0, route_config.read_threshold_enabled};
                         response_body[QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] =
@@ -373,22 +434,22 @@ module qshell_control_target #(
                     end
                     ROUTE_CLEAR_HEALTH_EVENT: begin
                         response_body_bytes = QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES;
-                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                        response_body[0 +: 32] = execution_command[128 +: 32];
                     end
                     ROUTE_INSTALL_FALLBACK: begin
                         response_body_bytes = QSHELL_ROUTE_FALLBACK_BYTES;
-                        response_body[0 +: 64] = command_buffer[128 +: 64];
+                        response_body[0 +: 64] = execution_command[128 +: 64];
                     end
                     ROUTE_REMOVE_FALLBACK,
                     ROUTE_TRIGGER_FALLBACK,
                     ROUTE_CANCEL_CHANGE: begin
                         response_body_bytes = QSHELL_ROUTE_CHANGE_KEY_BYTES;
-                        response_body[0 +: 32] = command_buffer[128 +: 32];
+                        response_body[0 +: 32] = execution_command[128 +: 32];
                     end
                     ROUTE_READ_BINDING: begin
                         response_body_bytes = QSHELL_ROUTE_BINDING_BYTES;
                         response_body[QSHELL_ROUTE_BINDING_CAPABILITY_ID_LSB +: 32] =
-                            command_buffer[128 +: 32];
+                            execution_command[128 +: 32];
                         response_body[QSHELL_ROUTE_BINDING_ACTIVE_ENDPOINT_ID_LSB +: 32] =
                             route_config.read_decoder_endpoint_id;
                         response_body[QSHELL_ROUTE_BINDING_ACTIVE_ROUTE_VERSION_LSB +: 32] =
@@ -437,66 +498,16 @@ module qshell_control_target #(
                         shell_cycles <= '0;
                         quiesce_changes <= '0;
                         datapath_snapshot_generation <= '0;
-                        snapshot_shell_cycles <= '0;
-                        snapshot_ingress_accepted <= '0;
-                        snapshot_ingress_rejected <= '0;
-                        snapshot_corrections_accepted <= '0;
-                        snapshot_corrections_rejected <= '0;
-                        snapshot_route_capability_id <= '0;
-                        snapshot_route_occupancy <= '0;
-                        snapshot_route_high_water_occupancy <= '0;
-                        snapshot_route_enqueued_records <= '0;
-                        snapshot_route_dequeued_records <= '0;
-                        snapshot_route_overflow_attempts <= '0;
-                        snapshot_route_backpressure_cycles <= '0;
-                        snapshot_service_endpoint_id <= '0;
-                        snapshot_service_generation <= '0;
-                        snapshot_service_lifecycle <= '0;
-                        snapshot_service_request_records <= '0;
-                        snapshot_service_output_beats <= '0;
-                        snapshot_service_backpressure_cycles <= '0;
-                        snapshot_service_invalidated_records <= '0;
+                        datapath_snapshot_capture <= 1'b0;
+                        // Snapshot payload becomes inaccessible when generation
+                        // zero is published; do not reset the wide payload bank.
                         observed_service_lifecycle <= '0;
                         observed_service_generation <= {SERVICE_SLOTS{32'd1}};
                         service_lifecycle_changes <= '0;
                         service_generation_changes <= '0;
                         service_healthy_entries <= '0;
                         service_fault_entries <= '0;
-                        snapshot_service_lifecycle_changes <= '0;
-                        snapshot_service_generation_changes <= '0;
-                        snapshot_service_healthy_entries <= '0;
-                        snapshot_service_fault_entries <= '0;
-                        snapshot_route_dispatch_latency_samples <= '0;
-                        snapshot_route_dispatch_latency_minimum <= '0;
-                        snapshot_route_dispatch_latency_maximum <= '0;
-                        snapshot_route_dispatch_latency_total <= '0;
-                        snapshot_route_queue_latency_samples <= '0;
-                        snapshot_route_queue_latency_minimum <= '0;
-                        snapshot_route_queue_latency_maximum <= '0;
-                        snapshot_route_queue_latency_total <= '0;
-                        snapshot_route_return_latency_samples <= '0;
-                        snapshot_route_return_latency_minimum <= '0;
-                        snapshot_route_return_latency_maximum <= '0;
-                        snapshot_route_return_latency_total <= '0;
-                        snapshot_service_round_trip_latency_samples <= '0;
-                        snapshot_service_round_trip_latency_minimum <= '0;
-                        snapshot_service_round_trip_latency_maximum <= '0;
-                        snapshot_service_round_trip_latency_total <= '0;
-                        snapshot_route_health_event_valid <= '0;
-                        snapshot_route_health_event_route_version <= '0;
-                        snapshot_route_health_event_service_generation <= '0;
-                        snapshot_route_health_event_observed_cycles <= '0;
-                        snapshot_route_health_event_threshold_cycles <= '0;
-                        snapshot_route_health_event_cycle <= '0;
-                        snapshot_ingress_rejection_reasons <= '0;
-                        snapshot_correction_rejection_reasons <= '0;
-                        snapshot_route_installs <= '0;
-                        snapshot_route_commits <= '0;
-                        snapshot_route_removals <= '0;
-                        snapshot_quiesce_changes <= '0;
-                        snapshot_threshold_crossings <= '0;
-                        snapshot_route_change_reason_commits <= '0;
-                        command_buffer <= '0;
+                        // Submitted length invalidates the command payload.
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
                         response_body_bytes = QSHELL_RESET_EPOCH_RESPONSE_BYTES;
@@ -519,8 +530,8 @@ module qshell_control_target #(
         logic [383:0] body;
         logic count_readback;
         begin
-            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
-            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            opcode = execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
             body = '0;
             body_size = '0;
             count_readback = 1'b0;
@@ -535,7 +546,7 @@ module qshell_control_target #(
                     3'd0, 3'd1: begin
                         body_size = 16'(QSHELL_FRAME_CONTEXT_BYTES);
                         body[QSHELL_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] =
-                            command_buffer[128 +: 32];
+                            execution_command[128 +: 32];
                         body[QSHELL_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] =
                             frame_config.read_qubit_count;
                         body[QSHELL_FRAME_CONTEXT_PHYSICAL_SLOT_LSB +: 16] =
@@ -547,13 +558,13 @@ module qshell_control_target #(
                     3'd2: begin
                         body_size = 16'(QSHELL_FRAME_WORD_BYTES);
                         body[QSHELL_FRAME_WORD_CONTEXT_ID_LSB +: 32] =
-                            command_buffer[128 +: 32];
+                            execution_command[128 +: 32];
                         body[QSHELL_FRAME_WORD_FRAME_GENERATION_LSB +: 32] =
-                            command_buffer[160 +: 32];
+                            execution_command[160 +: 32];
                         body[QSHELL_FRAME_WORD_PHYSICAL_SLOT_LSB +: 16] =
                             frame_config.physical_slot;
                         body[QSHELL_FRAME_WORD_WORD_INDEX_LSB +: 16] =
-                            command_buffer[192 +: 16];
+                            execution_command[192 +: 16];
                         body[QSHELL_FRAME_WORD_X_VALUE_LSB +: 64] =
                             frame_config.read_x;
                         body[QSHELL_FRAME_WORD_Z_VALUE_LSB +: 64] =
@@ -562,13 +573,466 @@ module qshell_control_target #(
                     end
                     3'd3, 3'd4: begin
                         body_size = 16'(QSHELL_FRAME_CONTEXT_KEY_BYTES);
-                        body[0 +: 64] = command_buffer[128 +: 64];
+                        body[0 +: 64] = execution_command[128 +: 64];
                     end
                     default: begin end
                 endcase
             end
             finish_response(opcode, request_id, result, body_size, body,
                             count_readback);
+        end
+    endtask
+
+    task automatic finish_datapath_snapshot;
+        logic [15:0] opcode;
+        logic [31:0] request_id;
+        logic [31:0] next_snapshot_generation;
+        logic [383:0] response_body;
+        begin
+            opcode = execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            next_snapshot_generation = datapath_snapshot_generation + 1'b1;
+            response_body = '0;
+
+            datapath_snapshot_generation <= next_snapshot_generation;
+            snapshot_shell_cycles <= shell_cycles;
+            snapshot_ingress_accepted <= datapath_ingress_accepted;
+            snapshot_ingress_rejected <= datapath_ingress_rejected;
+            snapshot_corrections_accepted <= datapath_corrections_accepted;
+            snapshot_corrections_rejected <= datapath_corrections_rejected;
+            snapshot_route_capability_id <= datapath_route_capability_id;
+            snapshot_route_occupancy <= datapath_route_occupancy;
+            snapshot_route_high_water_occupancy <=
+                datapath_route_high_water_occupancy;
+            snapshot_route_enqueued_records <= datapath_route_enqueued_records;
+            snapshot_route_dequeued_records <= datapath_route_dequeued_records;
+            snapshot_route_overflow_attempts <=
+                datapath_route_overflow_attempts;
+            snapshot_route_backpressure_cycles <=
+                datapath_route_backpressure_cycles;
+            snapshot_service_endpoint_id <= service_endpoint_id;
+            snapshot_service_generation <= service_generation;
+            snapshot_service_lifecycle <= service_lifecycle;
+            snapshot_service_request_records <= datapath_service_request_records;
+            snapshot_service_output_beats <= datapath_service_output_beats;
+            snapshot_service_backpressure_cycles <=
+                datapath_service_backpressure_cycles;
+            snapshot_service_invalidated_records <=
+                datapath_service_invalidated_records;
+            snapshot_service_lifecycle_changes <=
+                effective_service_lifecycle_changes;
+            snapshot_service_generation_changes <=
+                effective_service_generation_changes;
+            snapshot_service_healthy_entries <= effective_service_healthy_entries;
+            snapshot_service_fault_entries <= effective_service_fault_entries;
+            snapshot_route_dispatch_latency_samples <=
+                datapath_route_dispatch_latency_samples;
+            snapshot_route_dispatch_latency_minimum <=
+                datapath_route_dispatch_latency_minimum;
+            snapshot_route_dispatch_latency_maximum <=
+                datapath_route_dispatch_latency_maximum;
+            snapshot_route_dispatch_latency_total <=
+                datapath_route_dispatch_latency_total;
+            snapshot_route_queue_latency_samples <=
+                datapath_route_queue_latency_samples;
+            snapshot_route_queue_latency_minimum <=
+                datapath_route_queue_latency_minimum;
+            snapshot_route_queue_latency_maximum <=
+                datapath_route_queue_latency_maximum;
+            snapshot_route_queue_latency_total <= datapath_route_queue_latency_total;
+            snapshot_route_return_latency_samples <=
+                datapath_route_return_latency_samples;
+            snapshot_route_return_latency_minimum <=
+                datapath_route_return_latency_minimum;
+            snapshot_route_return_latency_maximum <=
+                datapath_route_return_latency_maximum;
+            snapshot_route_return_latency_total <=
+                datapath_route_return_latency_total;
+            snapshot_service_round_trip_latency_samples <=
+                datapath_service_round_trip_latency_samples;
+            snapshot_service_round_trip_latency_minimum <=
+                datapath_service_round_trip_latency_minimum;
+            snapshot_service_round_trip_latency_maximum <=
+                datapath_service_round_trip_latency_maximum;
+            snapshot_service_round_trip_latency_total <=
+                datapath_service_round_trip_latency_total;
+            snapshot_route_health_event_valid <= datapath_route_health_event_valid;
+            snapshot_route_health_event_route_version <=
+                datapath_route_health_event_route_version;
+            snapshot_route_health_event_service_generation <=
+                datapath_route_health_event_service_generation;
+            snapshot_route_health_event_observed_cycles <=
+                datapath_route_health_event_observed_cycles;
+            snapshot_route_health_event_threshold_cycles <=
+                datapath_route_health_event_threshold_cycles;
+            snapshot_route_health_event_cycle <= datapath_route_health_event_cycle;
+            snapshot_route_installs <= datapath_route_installs;
+            snapshot_route_commits <= datapath_route_commits;
+            snapshot_route_removals <= datapath_route_removals;
+            snapshot_quiesce_changes <= quiesce_changes;
+            snapshot_threshold_crossings <= datapath_threshold_crossings;
+            snapshot_route_change_reason_commits <=
+                datapath_route_change_reason_commits;
+
+            response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
+                next_snapshot_generation;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
+                reset_generation;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] =
+                shell_cycles;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] =
+                datapath_ingress_accepted;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] =
+                datapath_ingress_rejected;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] =
+                datapath_corrections_accepted;
+            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] =
+                datapath_corrections_rejected;
+            finish_response(opcode, request_id, RESULT_SUCCESS,
+                            QSHELL_DATAPATH_SNAPSHOT_BYTES,
+                            response_body, 1'b1);
+        end
+    endtask
+
+    task automatic capture_service_request(
+        input logic [15:0] opcode,
+        input logic [31:0] request_id,
+        input logic [15:0] body_bytes
+    );
+        begin
+            service_request_opcode <= opcode;
+            service_request_id <= request_id;
+            service_request_body_bytes <= body_bytes;
+            service_request_endpoint <= execution_command[128 +: 32];
+            service_request_available <= execution_command[128 + 32 +: 8];
+            service_request_quarantined <= execution_command[128 + 40 +: 8];
+            service_request_state_reserved <= execution_command[128 + 48 +: 16];
+            service_request_scheduler_mode <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8];
+            service_request_scheduler_reserved <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_RESERVED_LSB +: 24];
+            service_request_max_streams <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32];
+            service_request_max_records <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32];
+            service_request_max_record_beats <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32];
+            service_request_interval_cycles <= execution_command[
+                128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32];
+            service_lookup_slot <= '0;
+            service_lookup_match_valid <= 1'b0;
+            service_lookup_match_slot <= '0;
+            service_lookup_free_valid <= 1'b0;
+            service_lookup_free_slot <= '0;
+            state <= STATE_SERVICE_LOOKUP;
+        end
+    endtask
+
+    task automatic execute_service_policy;
+        int slot;
+        logic scheduler_changed;
+        logic [383:0] response_body;
+        begin
+            response_body = '0;
+            service_update_kind <= SERVICE_UPDATE_NONE;
+            service_update_create <= 1'b0;
+            service_update_increment_generation <= 1'b0;
+            case (service_request_opcode)
+                16'd16: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_SET_SERVICE_STATE_BYTES ||
+                        service_request_endpoint == 0 ||
+                        service_request_available > 8'd1 ||
+                        service_request_quarantined > 8'd1 ||
+                        service_request_state_reserved != 0 ||
+                        (service_request_available[0] &&
+                         service_request_quarantined[0])) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid &&
+                                 !service_lookup_free_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else begin
+                        slot = service_lookup_match_valid ?
+                               int'(service_lookup_match_slot) :
+                               int'(service_lookup_free_slot);
+                        if (service_lookup_match_valid &&
+                            (service_desired_available[slot] !=
+                                 service_request_available[0] ||
+                             service_desired_quarantined[slot] !=
+                                 service_request_quarantined[0]) &&
+                            service_generation[slot] == 32'hffff_ffff) begin
+                            finish_response(service_request_opcode,
+                                            service_request_id,
+                                            RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                        end else begin
+                            service_update_kind <= SERVICE_UPDATE_STATE;
+                            service_update_slot <= SERVICE_INDEX_W'(slot);
+                            service_update_create <=
+                                !service_lookup_match_valid;
+                            service_update_increment_generation <=
+                                service_lookup_match_valid &&
+                                (service_desired_available[slot] !=
+                                     service_request_available[0] ||
+                                 service_desired_quarantined[slot] !=
+                                     service_request_quarantined[0]);
+                            service_update_next_generation <=
+                                !service_lookup_match_valid ? 32'd1 :
+                                ((service_desired_available[slot] !=
+                                      service_request_available[0] ||
+                                  service_desired_quarantined[slot] !=
+                                      service_request_quarantined[0]) ?
+                                     service_generation[slot] + 1'b1 :
+                                     service_generation[slot]);
+                            if (service_request_quarantined[0])
+                                service_update_lifecycle <= SERVICE_FAULTY;
+                            else if (!service_request_available[0])
+                                service_update_lifecycle <= SERVICE_EMPTY;
+                            else if (slot_decoupled[slot])
+                                service_update_lifecycle <= SERVICE_LOADING;
+                            else
+                                service_update_lifecycle <= SERVICE_RESETTING;
+                            state <= STATE_SERVICE_APPLY;
+                        end
+                    end
+                end
+
+                16'd17: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_STATE_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[0 +: 32] = service_endpoint_id[slot];
+                        response_body[32 +: 8] =
+                            {7'd0, service_desired_available[slot]};
+                        response_body[40 +: 8] =
+                            {7'd0, service_desired_quarantined[slot]};
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SET_SERVICE_STATE_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                16'd18: begin
+                    scheduler_changed = service_scheduler_changed;
+                    if (service_request_body_bytes !=
+                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
+                        service_request_endpoint == 0 ||
+                        service_request_scheduler_mode >
+                            QSHELL_SCHEDULER_MODE_BOUNDED ||
+                        service_request_scheduler_reserved != 0 ||
+                        service_request_max_streams == 0 ||
+                        service_request_max_records == 0 ||
+                        service_request_max_record_beats == 0 ||
+                        service_request_interval_cycles == 0 ||
+                        (service_request_scheduler_mode ==
+                             QSHELL_SCHEDULER_MODE_EXCLUSIVE &&
+                         service_request_max_streams != 1)) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
+                    end else if (service_desired_available[slot] ||
+                                 route_config.table_nonempty) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else if (scheduler_changed &&
+                                 service_generation[slot] ==
+                                     32'hffff_ffff) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                    end else begin
+                        service_update_kind <= SERVICE_UPDATE_SCHEDULER;
+                        service_update_slot <= service_lookup_match_slot;
+                        service_update_increment_generation <=
+                            scheduler_changed;
+                        service_update_next_generation <= scheduler_changed ?
+                            service_generation[slot] + 1'b1 :
+                            service_generation[slot];
+                        state <= STATE_SERVICE_APPLY;
+                    end
+                end
+
+                16'd19: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_SCHEDULER_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
+                            service_endpoint_id[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+                            {7'd0, service_scheduler_shared[slot]};
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
+                            service_scheduler_max_streams[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                            service_scheduler_max_records[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
+                            service_scheduler_max_record_beats[slot];
+                        response_body[
+                            QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                            service_scheduler_interval_cycles[slot];
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                16'd58: begin
+                    if (service_request_body_bytes !=
+                            QSHELL_READ_SERVICE_BINDING_BYTES ||
+                        service_request_endpoint == 0) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
+                    end else if (!service_lookup_match_valid) begin
+                        finish_response(service_request_opcode,
+                                        service_request_id,
+                                        RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
+                    end else begin
+                        slot = int'(service_lookup_match_slot);
+                        response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
+                            service_endpoint_id[slot];
+                        response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
+                            service_generation[slot];
+                        response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
+                            16'(slot);
+                        response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
+                            service_lifecycle[slot];
+                        response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
+                            {7'd0, service_desired_available[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
+                            {7'd0, service_desired_quarantined[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
+                            {7'd0, service_scheduler_configured[slot]};
+                        response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
+                            {7'd0, slot_decoupled[slot]};
+                        finish_response(service_request_opcode,
+                                        service_request_id, RESULT_SUCCESS,
+                                        QSHELL_SERVICE_BINDING_BYTES,
+                                        response_body, 1'b1);
+                    end
+                end
+
+                default: finish_response(service_request_opcode,
+                                         service_request_id,
+                                         RESULT_UNSUPPORTED,
+                                         16'd0, '0, 1'b0);
+            endcase
+        end
+    endtask
+
+    task automatic apply_service_update;
+        int slot;
+        logic [383:0] response_body;
+        begin
+            slot = int'(service_update_slot);
+            response_body = '0;
+            case (service_update_kind)
+                SERVICE_UPDATE_STATE: begin
+                    if (service_update_create) begin
+                        service_state_valid[slot] <= 1'b1;
+                        service_endpoint_id[slot] <= service_request_endpoint;
+                        service_generation[slot] <= service_update_next_generation;
+                        service_scheduler_configured[slot] <= 1'b0;
+                        service_scheduler_shared[slot] <= 1'b0;
+                        service_scheduler_max_streams[slot] <= 32'd1;
+                        service_scheduler_max_records[slot] <= 32'd1;
+                        service_scheduler_max_record_beats[slot] <= 32'd1;
+                        service_scheduler_interval_cycles[slot] <= 32'd1;
+                    end else if (service_update_increment_generation) begin
+                        service_generation[slot] <= service_update_next_generation;
+                    end
+                    service_desired_available[slot] <=
+                        service_request_available[0];
+                    service_desired_quarantined[slot] <=
+                        service_request_quarantined[0];
+                    service_init_count[slot] <= '0;
+                    service_lifecycle[slot] <= service_update_lifecycle;
+                    if (service_update_lifecycle == SERVICE_RESETTING)
+                        service_init_count[slot] <= SERVICE_INIT_CYCLES;
+                    response_body[0 +: 32] = service_request_endpoint;
+                    response_body[32 +: 8] = service_request_available;
+                    response_body[40 +: 8] = service_request_quarantined;
+                    finish_response(service_request_opcode,
+                                    service_request_id, RESULT_SUCCESS,
+                                    QSHELL_SET_SERVICE_STATE_BYTES,
+                                    response_body, 1'b0);
+                end
+
+                SERVICE_UPDATE_SCHEDULER: begin
+                    if (service_update_increment_generation)
+                        service_generation[slot] <= service_update_next_generation;
+                    service_scheduler_configured[slot] <= 1'b1;
+                    service_scheduler_shared[slot] <=
+                        service_request_scheduler_mode[0];
+                    service_scheduler_max_streams[slot] <=
+                        service_request_max_streams;
+                    service_scheduler_max_records[slot] <=
+                        service_request_max_records;
+                    service_scheduler_max_record_beats[slot] <=
+                        service_request_max_record_beats;
+                    service_scheduler_interval_cycles[slot] <=
+                        service_request_interval_cycles;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
+                        service_request_endpoint;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+                        service_request_scheduler_mode;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
+                        service_request_max_streams;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
+                        service_request_max_records;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
+                        service_request_max_record_beats;
+                    response_body[
+                        QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
+                        service_request_interval_cycles;
+                    finish_response(service_request_opcode,
+                                    service_request_id, RESULT_SUCCESS,
+                                    QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
+                                    response_body, 1'b0);
+                end
+
+                default: finish_response(service_request_opcode,
+                                         service_request_id,
+                                         RESULT_UNSUPPORTED,
+                                         16'd0, '0, 1'b0);
+            endcase
         end
     endtask
 
@@ -579,8 +1043,6 @@ module qshell_control_target #(
         logic [383:0] response_body;
         logic [31:0] key;
         logic [31:0] next_snapshot_generation;
-        int service_index;
-        int free_service_index;
         int route_index;
         int datapath_service_index;
         int datapath_latency_route_index;
@@ -589,12 +1051,10 @@ module qshell_control_target #(
         logic [15:0] rejection_code;
         logic [7:0] route_change_reason;
         begin
-            opcode = command_buffer[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
-            request_id = command_buffer[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
-            body_bytes = command_buffer[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
+            opcode = execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16];
+            request_id = execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32];
+            body_bytes = execution_command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16];
             response_body = '0;
-            service_index = -1;
-            free_service_index = -1;
             route_index = -1;
             datapath_service_index = -1;
             datapath_latency_route_index = -1;
@@ -602,30 +1062,22 @@ module qshell_control_target #(
             telemetry_path = '0;
             rejection_code = '0;
             route_change_reason = '0;
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == command_buffer[128 +: 32])
-                    service_index = slot;
-                if (!service_state_valid[slot] && free_service_index == -1)
-                    free_service_index = slot;
-            end
-
             if (!command_header_valid()) begin
                 finish_response(opcode, request_id, RESULT_MALFORMED, 16'd0, '0, 1'b0);
             end else begin
                 case (opcode)
                     16'd1: begin // install_route
                         if (body_bytes != QSHELL_INSTALL_ROUTE_BYTES ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB + 31] ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB + 31]) begin
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB + 31] ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB + 31]) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_INSTALL;
@@ -635,8 +1087,8 @@ module qshell_control_target #(
 
                     16'd2: begin // stage_route
                         if (body_bytes != QSHELL_STAGE_ROUTE_BYTES ||
-                            command_buffer[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0) begin
+                            execution_command[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] == 32'd0 ||
+                            execution_command[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
                             route_operation <= ROUTE_STAGE;
@@ -645,7 +1097,7 @@ module qshell_control_target #(
                     end
 
                     16'd3: begin // remove_route
-                        key = command_buffer[128 +: 32];
+                        key = execution_command[128 +: 32];
                         if (body_bytes != QSHELL_REMOVE_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
@@ -655,7 +1107,7 @@ module qshell_control_target #(
                     end
 
                     16'd4: begin // read_route
-                        key = command_buffer[128 +: 32];
+                        key = execution_command[128 +: 32];
                         if (body_bytes != QSHELL_READ_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
@@ -664,202 +1116,18 @@ module qshell_control_target #(
                         end
                     end
 
-                    16'd16: begin // set_service_state
-                        if (body_bytes != QSHELL_SET_SERVICE_STATE_BYTES ||
-                            command_buffer[128 +: 32] == 32'd0 ||
-                            command_buffer[128 + 32 +: 8] > 8'd1 ||
-                            command_buffer[128 + 40 +: 8] > 8'd1 ||
-                            (command_buffer[128 + 32] && command_buffer[128 + 40]) ||
-                            command_buffer[128 + 48 +: 16] != 16'd0) begin
+                    16'd59: begin // fence_route
+                        key = execution_command[128 +: 32];
+                        if (body_bytes != QSHELL_FENCE_ROUTE_BYTES || key == 32'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1 && free_service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else if (service_index >= 0 &&
-                                     (service_desired_available[service_index] !=
-                                          command_buffer[128 + 32] ||
-                                      service_desired_quarantined[service_index] !=
-                                          command_buffer[128 + 40]) &&
-                                     service_generation[service_index] == 32'hffff_ffff) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
-                            if (service_index == -1)
-                                service_index = free_service_index;
-                            if (!service_state_valid[service_index]) begin
-                                service_state_valid[service_index] <= 1'b1;
-                                service_endpoint_id[service_index] <= command_buffer[128 +: 32];
-                                service_generation[service_index] <= 32'd1;
-                                service_scheduler_configured[service_index] <= 1'b0;
-                                service_scheduler_shared[service_index] <= 1'b0;
-                                service_scheduler_max_streams[service_index] <= 32'd1;
-                                service_scheduler_max_records[service_index] <= 32'd1;
-                                service_scheduler_max_record_beats[service_index] <= 32'd1;
-                                service_scheduler_interval_cycles[service_index] <= 32'd1;
-                            end else if (service_desired_available[service_index] !=
-                                         command_buffer[128 + 32] ||
-                                         service_desired_quarantined[service_index] !=
-                                         command_buffer[128 + 40]) begin
-                                service_generation[service_index] <=
-                                    service_generation[service_index] + 1'b1;
-                            end
-                            service_desired_available[service_index] <=
-                                command_buffer[128 + 32];
-                            service_desired_quarantined[service_index] <=
-                                command_buffer[128 + 40];
-                            service_init_count[service_index] <= '0;
-                            if (command_buffer[128 + 40]) begin
-                                service_lifecycle[service_index] <= SERVICE_FAULTY;
-                            end else if (!command_buffer[128 + 32]) begin
-                                service_lifecycle[service_index] <= SERVICE_EMPTY;
-                            end else if (slot_decoupled[service_index]) begin
-                                service_lifecycle[service_index] <= SERVICE_LOADING;
-                            end else begin
-                                service_lifecycle[service_index] <= SERVICE_RESETTING;
-                                service_init_count[service_index] <= SERVICE_INIT_CYCLES;
-                            end
-                            response_body[0 +: 64] = command_buffer[128 +: 64];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SET_SERVICE_STATE_BYTES,
-                                            response_body, 1'b0);
+                            route_operation <= ROUTE_FENCE;
+                            state <= STATE_ROUTE_REQUEST;
                         end
                     end
 
-                    16'd17: begin // read_service_state
-                        key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_STATE_BYTES || key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[0 +: 32] = service_endpoint_id[service_index];
-                            response_body[32 +: 8] = {7'd0,
-                                service_desired_available[service_index]};
-                            response_body[40 +: 8] = {7'd0,
-                                service_desired_quarantined[service_index]};
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SET_SERVICE_STATE_BYTES,
-                                            response_body, 1'b1);
-                        end
-                    end
-
-                    16'd18: begin // configure_service_scheduler
-                        if (body_bytes != QSHELL_SERVICE_SCHEDULER_POLICY_BYTES ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] >
-                                QSHELL_SCHEDULER_MODE_BOUNDED ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_RESERVED_LSB +: 24] != 24'd0 ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] == 32'd0 ||
-                            command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] == 32'd0 ||
-                            (command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] ==
-                                 QSHELL_SCHEDULER_MODE_EXCLUSIVE &&
-                             command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] != 32'd1)) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
-                        end else if (service_desired_available[service_index] ||
-                                     route_config.table_nonempty) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else if ((!service_scheduler_configured[service_index] ||
-                                      service_scheduler_shared[service_index] !=
-                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
-                                      service_scheduler_max_streams[service_index] !=
-                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
-                                      service_scheduler_max_records[service_index] !=
-                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
-                                      service_scheduler_max_record_beats[service_index] !=
-                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
-                                      service_scheduler_interval_cycles[service_index] !=
-                                          command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32]) &&
-                                     service_generation[service_index] == 32'hffff_ffff) begin
-                            finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
-                        end else begin
-                            if (!service_scheduler_configured[service_index] ||
-                                service_scheduler_shared[service_index] !=
-                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB] ||
-                                service_scheduler_max_streams[service_index] !=
-                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] ||
-                                service_scheduler_max_records[service_index] !=
-                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] ||
-                                service_scheduler_max_record_beats[service_index] !=
-                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] ||
-                                service_scheduler_interval_cycles[service_index] !=
-                                    command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32])
-                                service_generation[service_index] <=
-                                    service_generation[service_index] + 1'b1;
-                            service_scheduler_configured[service_index] <= 1'b1;
-                            service_scheduler_shared[service_index] <=
-                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB];
-                            service_scheduler_max_streams[service_index] <=
-                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32];
-                            service_scheduler_max_records[service_index] <=
-                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32];
-                            service_scheduler_max_record_beats[service_index] <=
-                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32];
-                            service_scheduler_interval_cycles[service_index] <=
-                                command_buffer[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32];
-                            response_body[0 +: 192] = command_buffer[128 +: 192];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
-                                            response_body, 1'b0);
-                        end
-                    end
-
-                    16'd19: begin // read_service_scheduler
-                        key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_SCHEDULER_BYTES || key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
-                                service_endpoint_id[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
-                                {7'd0, service_scheduler_shared[service_index]};
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
-                                service_scheduler_max_streams[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
-                                service_scheduler_max_records[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
-                                service_scheduler_max_record_beats[service_index];
-                            response_body[QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
-                                service_scheduler_interval_cycles[service_index];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
-                                            response_body, 1'b1);
-                        end
-                    end
-
-                    16'd58: begin // read_service_binding
-                        key = command_buffer[128 +: 32];
-                        if (body_bytes != QSHELL_READ_SERVICE_BINDING_BYTES ||
-                            key == 32'd0) begin
-                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
-                                            16'd0, '0, 1'b0);
-                        end else if (service_index == -1) begin
-                            finish_response(opcode, request_id, RESULT_NOT_FOUND,
-                                            16'd0, '0, 1'b1);
-                        end else begin
-                            response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
-                                service_endpoint_id[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
-                                service_generation[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
-                                16'(service_index);
-                            response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
-                                service_lifecycle[service_index];
-                            response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
-                                {7'd0, service_desired_available[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
-                                {7'd0, service_desired_quarantined[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
-                                {7'd0, service_scheduler_configured[service_index]};
-                            response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
-                                {7'd0, slot_decoupled[service_index]};
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_SERVICE_BINDING_BYTES,
-                                            response_body, 1'b1);
-                        end
+                    16'd16, 16'd17, 16'd18, 16'd19, 16'd58: begin
+                        capture_service_request(opcode, request_id, body_bytes);
                     end
 
                     16'd32: begin // snapshot_counters
@@ -897,15 +1165,15 @@ module qshell_control_target #(
 
                     16'd34: begin // set_quiesce
                         if (body_bytes != QSHELL_SET_QUIESCE_BYTES ||
-                            command_buffer[128 +: 8] > 8'd1 ||
-                            command_buffer[136 +: 56] != 56'd0) begin
+                            execution_command[128 +: 8] > 8'd1 ||
+                            execution_command[136 +: 56] != 56'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
                         end else begin
-                            if (quiesced != command_buffer[128])
+                            if (quiesced != execution_command[128])
                                 quiesce_changes <=
                                     saturating_increment(quiesce_changes);
-                            quiesced <= command_buffer[128];
-                            response_body[0 +: 64] = command_buffer[128 +: 64];
+                            quiesced <= execution_command[128];
+                            response_body[0 +: 64] = execution_command[128 +: 64];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_SET_QUIESCE_BYTES,
                                             response_body, 1'b0);
@@ -918,134 +1186,23 @@ module qshell_control_target #(
                         end else if (datapath_snapshot_generation == 32'hffff_ffff) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT, 16'd0, '0, 1'b0);
                         end else begin
-                            next_snapshot_generation =
-                                datapath_snapshot_generation + 1'b1;
-                            datapath_snapshot_generation <= next_snapshot_generation;
-                            snapshot_shell_cycles <= shell_cycles;
-                            snapshot_ingress_accepted <= datapath_ingress_accepted;
-                            snapshot_ingress_rejected <= datapath_ingress_rejected;
-                            snapshot_corrections_accepted <=
-                                datapath_corrections_accepted;
-                            snapshot_corrections_rejected <=
-                                datapath_corrections_rejected;
-                            snapshot_route_capability_id <=
-                                datapath_route_capability_id;
-                            snapshot_route_occupancy <= datapath_route_occupancy;
-                            snapshot_route_high_water_occupancy <=
-                                datapath_route_high_water_occupancy;
-                            snapshot_route_enqueued_records <=
-                                datapath_route_enqueued_records;
-                            snapshot_route_dequeued_records <=
-                                datapath_route_dequeued_records;
-                            snapshot_route_overflow_attempts <=
-                                datapath_route_overflow_attempts;
-                            snapshot_route_backpressure_cycles <=
-                                datapath_route_backpressure_cycles;
-                            snapshot_service_endpoint_id <= service_endpoint_id;
-                            snapshot_service_generation <= service_generation;
-                            snapshot_service_lifecycle <= service_lifecycle;
-                            snapshot_service_request_records <=
-                                datapath_service_request_records;
-                            snapshot_service_output_beats <=
-                                datapath_service_output_beats;
-                            snapshot_service_backpressure_cycles <=
-                                datapath_service_backpressure_cycles;
-                            snapshot_service_invalidated_records <=
-                                datapath_service_invalidated_records;
-                            snapshot_service_lifecycle_changes <=
-                                effective_service_lifecycle_changes;
-                            snapshot_service_generation_changes <=
-                                effective_service_generation_changes;
-                            snapshot_service_healthy_entries <=
-                                effective_service_healthy_entries;
-                            snapshot_service_fault_entries <=
-                                effective_service_fault_entries;
-                            snapshot_route_dispatch_latency_samples <=
-                                datapath_route_dispatch_latency_samples;
-                            snapshot_route_dispatch_latency_minimum <=
-                                datapath_route_dispatch_latency_minimum;
-                            snapshot_route_dispatch_latency_maximum <=
-                                datapath_route_dispatch_latency_maximum;
-                            snapshot_route_dispatch_latency_total <=
-                                datapath_route_dispatch_latency_total;
-                            snapshot_route_queue_latency_samples <=
-                                datapath_route_queue_latency_samples;
-                            snapshot_route_queue_latency_minimum <=
-                                datapath_route_queue_latency_minimum;
-                            snapshot_route_queue_latency_maximum <=
-                                datapath_route_queue_latency_maximum;
-                            snapshot_route_queue_latency_total <=
-                                datapath_route_queue_latency_total;
-                            snapshot_route_return_latency_samples <=
-                                datapath_route_return_latency_samples;
-                            snapshot_route_return_latency_minimum <=
-                                datapath_route_return_latency_minimum;
-                            snapshot_route_return_latency_maximum <=
-                                datapath_route_return_latency_maximum;
-                            snapshot_route_return_latency_total <=
-                                datapath_route_return_latency_total;
-                            snapshot_service_round_trip_latency_samples <=
-                                datapath_service_round_trip_latency_samples;
-                            snapshot_service_round_trip_latency_minimum <=
-                                datapath_service_round_trip_latency_minimum;
-                            snapshot_service_round_trip_latency_maximum <=
-                                datapath_service_round_trip_latency_maximum;
-                            snapshot_service_round_trip_latency_total <=
-                                datapath_service_round_trip_latency_total;
-                            snapshot_route_health_event_valid <=
-                                datapath_route_health_event_valid;
-                            snapshot_route_health_event_route_version <=
-                                datapath_route_health_event_route_version;
-                            snapshot_route_health_event_service_generation <=
-                                datapath_route_health_event_service_generation;
-                            snapshot_route_health_event_observed_cycles <=
-                                datapath_route_health_event_observed_cycles;
-                            snapshot_route_health_event_threshold_cycles <=
-                                datapath_route_health_event_threshold_cycles;
-                            snapshot_route_health_event_cycle <=
-                                datapath_route_health_event_cycle;
-                            snapshot_ingress_rejection_reasons <=
-                                datapath_ingress_rejection_reasons;
-                            snapshot_correction_rejection_reasons <=
-                                datapath_correction_rejection_reasons;
-                            snapshot_route_installs <= datapath_route_installs;
-                            snapshot_route_commits <= datapath_route_commits;
-                            snapshot_route_removals <= datapath_route_removals;
-                            snapshot_quiesce_changes <= quiesce_changes;
-                            snapshot_threshold_crossings <=
-                                datapath_threshold_crossings;
-                            snapshot_route_change_reason_commits <=
-                                datapath_route_change_reason_commits;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_SNAPSHOT_GENERATION_LSB +: 32] =
-                                next_snapshot_generation;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_RESET_GENERATION_LSB +: 32] =
-                                reset_generation;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_SHELL_CYCLES_LSB +: 64] =
-                                shell_cycles;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_ACCEPTED_LSB +: 64] =
-                                datapath_ingress_accepted;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_INGRESS_REJECTED_LSB +: 64] =
-                                datapath_ingress_rejected;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_ACCEPTED_LSB +: 64] =
-                                datapath_corrections_accepted;
-                            response_body[QSHELL_DATAPATH_SNAPSHOT_CORRECTIONS_REJECTED_LSB +: 64] =
-                                datapath_corrections_rejected;
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_DATAPATH_SNAPSHOT_BYTES,
-                                            response_body, 1'b1);
+                            // Capture on the following edge from a registered
+                            // request and publish the response only afterwards.
+                            datapath_snapshot_capture <= 1'b1;
+                            state <= STATE_DATAPATH_SNAPSHOT;
                         end
                     end
 
                     16'd36: begin // read_datapath_route
-                        route_index = command_buffer[
+                        route_index = execution_command[
                             128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32];
                         if (body_bytes !=
                             QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1077,15 +1234,15 @@ module qshell_control_target #(
                     end
 
                     16'd37: begin // read_datapath_service
-                        datapath_service_index = command_buffer[
+                        datapath_service_index = execution_command[
                             128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
                         if (body_bytes !=
                             QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1094,10 +1251,10 @@ module qshell_control_target #(
                                      datapath_service_index >= SERVICE_SLOTS) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
                                          snapshot_service_endpoint_id[datapath_service_index] ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
                                          snapshot_service_generation[datapath_service_index]) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1128,15 +1285,15 @@ module qshell_control_target #(
                     end
 
                     16'd38: begin // read_datapath_service_health
-                        datapath_service_index = command_buffer[
+                        datapath_service_index = execution_command[
                             128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
                         if (body_bytes !=
                             QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1145,10 +1302,10 @@ module qshell_control_target #(
                                      datapath_service_index >= SERVICE_SLOTS) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
                                          snapshot_service_endpoint_id[datapath_service_index] ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
                                          snapshot_service_generation[datapath_service_index]) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1179,22 +1336,22 @@ module qshell_control_target #(
                     end
 
                     16'd39: begin // read_datapath_route_latency
-                        datapath_latency_route_index = command_buffer[
+                        datapath_latency_route_index = execution_command[
                             128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: 32];
-                        latency_metric = command_buffer[
+                        latency_metric = execution_command[
                             128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_METRIC_LSB +: 8];
                         if (body_bytes !=
                                 QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_BYTES ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_RESERVED_LSB +: 24] != 0 ||
                             (latency_metric != QSHELL_LATENCY_METRIC_DISPATCH &&
                              latency_metric != QSHELL_LATENCY_METRIC_QUEUE &&
                              latency_metric != QSHELL_LATENCY_METRIC_RETURN_PATH)) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1203,7 +1360,7 @@ module qshell_control_target #(
                                      datapath_latency_route_index >= ROUTE_SLOTS) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_LATENCY_SNAPSHOT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] !=
                                      snapshot_route_capability_id[
                                          datapath_latency_route_index]) begin
@@ -1270,15 +1427,15 @@ module qshell_control_target #(
                     end
 
                     16'd40: begin // read_datapath_service_latency
-                        datapath_service_index = command_buffer[
+                        datapath_service_index = execution_command[
                             128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
                         if (body_bytes !=
                             QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1287,10 +1444,10 @@ module qshell_control_target #(
                                      datapath_service_index >= SERVICE_SLOTS) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32] !=
                                          snapshot_service_endpoint_id[datapath_service_index] ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32] !=
                                          snapshot_service_generation[datapath_service_index]) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1326,19 +1483,19 @@ module qshell_control_target #(
 
                     16'd41: begin // configure_route_health_threshold
                         if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_BYTES ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_CAPABILITY_ID_LSB +: 32] == 0 ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] > 1 ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_ROUTE_HEALTH_THRESHOLD_RESERVED_LSB +: 24] != 0 ||
-                            (command_buffer[
+                            (execution_command[
                                  128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] == 1 &&
-                             command_buffer[
+                             execution_command[
                                  128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] == 0) ||
-                            (command_buffer[
+                            (execution_command[
                                  128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB +: 8] == 0 &&
-                             command_buffer[
+                             execution_command[
                                  128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64] != 0)) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
@@ -1350,7 +1507,7 @@ module qshell_control_target #(
 
                     16'd42: begin // read_route_health_threshold
                         if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
@@ -1360,14 +1517,14 @@ module qshell_control_target #(
                     end
 
                     16'd43: begin // read_route_health_event
-                        route_index = command_buffer[
+                        route_index = execution_command[
                             128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_SLOT_LSB +: 32];
                         if (body_bytes != QSHELL_ROUTE_HEALTH_EVENT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1375,7 +1532,7 @@ module qshell_control_target #(
                         end else if (route_index < 0 || route_index >= ROUTE_SLOTS) begin
                             finish_response(opcode, request_id, RESULT_NOT_FOUND,
                                             16'd0, '0, 1'b1);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_ROUTE_HEALTH_EVENT_REQUEST_ROUTE_CAPABILITY_ID_LSB +: 32] !=
                                      snapshot_route_capability_id[route_index]) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1407,7 +1564,7 @@ module qshell_control_target #(
 
                     16'd44: begin // clear_route_health_event
                         if (body_bytes != QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
@@ -1417,13 +1574,13 @@ module qshell_control_target #(
                     end
 
                     16'd45: begin // read_datapath_rejection_reason
-                        telemetry_path = command_buffer[
+                        telemetry_path = execution_command[
                             128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_PATH_LSB +: 8];
-                        rejection_code = command_buffer[
+                        rejection_code = execution_command[
                             128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 16];
                         if (body_bytes !=
                                 QSHELL_DATAPATH_REJECTION_REASON_REQUEST_BYTES ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_RESERVED_LSB +: 8] != 0 ||
                             (telemetry_path != QSHELL_TELEMETRY_PATH_INGRESS &&
                              telemetry_path != QSHELL_TELEMETRY_PATH_CORRECTION) ||
@@ -1431,31 +1588,18 @@ module qshell_control_target #(
                             rejection_code >= QSHELL_ERROR_CODE_COUNT) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
                                             16'd0, '0, 1'b1);
                         end else begin
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_SNAPSHOT_GENERATION_LSB +: 32] =
-                                datapath_snapshot_generation;
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_PATH_LSB +: 8] =
-                                telemetry_path;
-                            response_body[QSHELL_DATAPATH_REJECTION_REASON_ERROR_CODE_LSB +: 16] =
-                                rejection_code;
-                            if (telemetry_path == QSHELL_TELEMETRY_PATH_INGRESS)
-                                response_body[QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
-                                    snapshot_ingress_rejection_reasons[
-                                        rejection_code];
-                            else
-                                response_body[QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
-                                    snapshot_correction_rejection_reasons[
-                                        rejection_code];
-                            finish_response(opcode, request_id, RESULT_SUCCESS,
-                                            QSHELL_DATAPATH_REJECTION_REASON_BYTES,
-                                            response_body, 1'b1);
+                            pending_rejection_telemetry_path <= telemetry_path;
+                            pending_rejection_code <= rejection_code;
+                            telemetry_rejection_read_index <= rejection_code[6:0];
+                            state <= STATE_REJECTION_READ;
                         end
                     end
 
@@ -1464,9 +1608,9 @@ module qshell_control_target #(
                             QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_BYTES) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_CONTROL_EVENT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id, RESULT_CONFLICT,
@@ -1494,9 +1638,9 @@ module qshell_control_target #(
 
                     16'd47: begin // install_route_fallback
                         if (body_bytes != QSHELL_ROUTE_FALLBACK_BYTES ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_ROUTE_FALLBACK_CAPABILITY_ID_LSB +: 32] == 0 ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_ROUTE_FALLBACK_DECODER_ENDPOINT_ID_LSB +: 32] == 0) begin
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
@@ -1509,7 +1653,7 @@ module qshell_control_target #(
 
                     16'd48: begin // remove_route_fallback
                         if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
                                             '0, 1'b0);
@@ -1521,7 +1665,7 @@ module qshell_control_target #(
 
                     16'd49: begin // trigger_route_fallback
                         if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
                                             '0, 1'b0);
@@ -1533,7 +1677,7 @@ module qshell_control_target #(
 
                     16'd50: begin // cancel_route_change
                         if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
                                             '0, 1'b0);
@@ -1545,7 +1689,7 @@ module qshell_control_target #(
 
                     16'd51: begin // read_route_binding
                         if (body_bytes != QSHELL_ROUTE_CHANGE_KEY_BYTES ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
                                             '0, 1'b0);
@@ -1556,11 +1700,11 @@ module qshell_control_target #(
                     end
 
                     16'd52: begin // read_datapath_route_change_reason
-                        route_change_reason = command_buffer[
+                        route_change_reason = execution_command[
                             128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 8];
                         if (body_bytes !=
                                 QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_BYTES ||
-                            command_buffer[
+                            execution_command[
                                 128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_RESERVED_LSB +: 24] != 0 ||
                             route_change_reason ==
                                 QSHELL_ROUTE_CHANGE_REASON_NONE ||
@@ -1569,9 +1713,9 @@ module qshell_control_target #(
                             finish_response(opcode, request_id,
                                             RESULT_INVALID_BODY, 16'd0,
                                             '0, 1'b0);
-                        end else if (command_buffer[
+                        end else if (execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] == 0 ||
-                                     command_buffer[
+                                     execution_command[
                                          128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_SNAPSHOT_GENERATION_LSB +: 32] !=
                                          datapath_snapshot_generation) begin
                             finish_response(opcode, request_id,
@@ -1597,13 +1741,13 @@ module qshell_control_target #(
 
                     16'd53: begin // initialize_frame_context
                         if (body_bytes != 16'(QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES) ||
-                            command_buffer[128 +
+                            execution_command[128 +
                                 QSHELL_INITIALIZE_FRAME_CONTEXT_RESERVED_LSB +: 16] != 0 ||
-                            command_buffer[128 +
+                            execution_command[128 +
                                 QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] == 0 ||
-                            command_buffer[128 +
+                            execution_command[128 +
                                 QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] == 0 ||
-                            command_buffer[128 +
+                            execution_command[128 +
                                 QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] > 16'd256) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
@@ -1614,7 +1758,7 @@ module qshell_control_target #(
                     end
                     16'd54: begin // read_frame_context
                         if (body_bytes != 16'(QSHELL_FRAME_CONTEXT_ID_KEY_BYTES) ||
-                            command_buffer[128 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
@@ -1624,9 +1768,9 @@ module qshell_control_target #(
                     end
                     16'd55: begin // read_frame_word
                         if (body_bytes != 16'(QSHELL_FRAME_WORD_REQUEST_BYTES) ||
-                            command_buffer[128 +: 32] == 0 ||
-                            command_buffer[160 +: 32] == 0 ||
-                            command_buffer[128 +
+                            execution_command[128 +: 32] == 0 ||
+                            execution_command[160 +: 32] == 0 ||
+                            execution_command[128 +
                                 QSHELL_FRAME_WORD_REQUEST_RESERVED_LSB +: 16] != 0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
@@ -1637,8 +1781,8 @@ module qshell_control_target #(
                     end
                     16'd56, 16'd57: begin // clear/release_frame_context
                         if (body_bytes != 16'(QSHELL_FRAME_CONTEXT_KEY_BYTES) ||
-                            command_buffer[128 +: 32] == 0 ||
-                            command_buffer[160 +: 32] == 0) begin
+                            execution_command[128 +: 32] == 0 ||
+                            execution_command[160 +: 32] == 0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
@@ -1666,46 +1810,46 @@ module qshell_control_target #(
     always_comb begin
         route_config.valid = state == STATE_ROUTE_REQUEST;
         route_config.op = route_operation;
-        route_config.capability_id = command_buffer[128 +: 32];
+        route_config.capability_id = execution_command[128 +: 32];
         route_config.context_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32];
         route_config.source_endpoint_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32];
         route_config.decoder_endpoint_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
         if (route_operation == ROUTE_STAGE)
             route_config.decoder_endpoint_id =
-                command_buffer[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
+                execution_command[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32];
         if (route_operation == ROUTE_INSTALL_FALLBACK)
-            route_config.decoder_endpoint_id = command_buffer[
+            route_config.decoder_endpoint_id = execution_command[
                 128 + QSHELL_ROUTE_FALLBACK_DECODER_ENDPOINT_ID_LSB +: 32];
         route_config.correction_endpoint_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32];
         route_config.syndrome_schema_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32];
         route_config.correction_schema_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32];
         route_config.initial_round_id =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32];
         route_config.initial_route_version =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32];
         route_config.output_window_rounds =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32];
         route_config.queue_limit_records =
-            command_buffer[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32];
+            execution_command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32];
         route_config.threshold_enabled =
-            command_buffer[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB];
-        route_config.maximum_round_trip_cycles = command_buffer[
+            execution_command[128 + QSHELL_ROUTE_HEALTH_THRESHOLD_ENABLED_LSB];
+        route_config.maximum_round_trip_cycles = execution_command[
             128 + QSHELL_ROUTE_HEALTH_THRESHOLD_MAXIMUM_ROUND_TRIP_CYCLES_LSB +: 64];
         route_config.response_ready = state == STATE_ROUTE_RESPONSE;
 
         frame_config.valid = state == STATE_FRAME_REQUEST;
         frame_config.op = frame_operation;
-        frame_config.context_id = command_buffer[128 +: 32];
-        frame_config.frame_generation = command_buffer[160 +: 32];
-        frame_config.qubit_count = command_buffer[
+        frame_config.context_id = execution_command[128 +: 32];
+        frame_config.frame_generation = execution_command[160 +: 32];
+        frame_config.qubit_count = execution_command[
             128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16];
-        frame_config.word_index = command_buffer[
+        frame_config.word_index = execution_command[
             128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16];
         frame_config.response_ready = state == STATE_FRAME_RESPONSE;
 
@@ -1778,14 +1922,38 @@ module qshell_control_target #(
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             state <= STATE_IDLE;
-            command_buffer <= '0;
-            response_buffer <= '0;
+            // Buffer payloads are inaccessible until their published lengths
+            // and state make them valid.
             submitted_bytes <= '0;
             response_bytes <= '0;
             response_result <= '0;
             response_request_id <= '0;
             route_operation <= ROUTE_INSTALL;
             frame_operation <= '0;
+            service_request_opcode <= '0;
+            service_request_id <= '0;
+            service_request_body_bytes <= '0;
+            service_request_endpoint <= '0;
+            service_request_available <= '0;
+            service_request_quarantined <= '0;
+            service_request_state_reserved <= '0;
+            service_request_scheduler_mode <= '0;
+            service_request_scheduler_reserved <= '0;
+            service_request_max_streams <= '0;
+            service_request_max_records <= '0;
+            service_request_max_record_beats <= '0;
+            service_request_interval_cycles <= '0;
+            service_lookup_slot <= '0;
+            service_lookup_match_valid <= 1'b0;
+            service_lookup_match_slot <= '0;
+            service_lookup_free_valid <= 1'b0;
+            service_lookup_free_slot <= '0;
+            service_update_kind <= SERVICE_UPDATE_NONE;
+            service_update_slot <= '0;
+            service_update_create <= 1'b0;
+            service_update_increment_generation <= 1'b0;
+            service_update_next_generation <= 32'd1;
+            service_update_lifecycle <= SERVICE_EMPTY;
             service_state_valid <= '0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
@@ -1809,65 +1977,17 @@ module qshell_control_target #(
             shell_cycles <= '0;
             quiesce_changes <= '0;
             datapath_snapshot_generation <= '0;
-            snapshot_shell_cycles <= '0;
-            snapshot_ingress_accepted <= '0;
-            snapshot_ingress_rejected <= '0;
-            snapshot_corrections_accepted <= '0;
-            snapshot_corrections_rejected <= '0;
-            snapshot_route_capability_id <= '0;
-            snapshot_route_occupancy <= '0;
-            snapshot_route_high_water_occupancy <= '0;
-            snapshot_route_enqueued_records <= '0;
-            snapshot_route_dequeued_records <= '0;
-            snapshot_route_overflow_attempts <= '0;
-            snapshot_route_backpressure_cycles <= '0;
-            snapshot_service_endpoint_id <= '0;
-            snapshot_service_generation <= '0;
-            snapshot_service_lifecycle <= '0;
-            snapshot_service_request_records <= '0;
-            snapshot_service_output_beats <= '0;
-            snapshot_service_backpressure_cycles <= '0;
-            snapshot_service_invalidated_records <= '0;
+            datapath_snapshot_capture <= 1'b0;
+            telemetry_rejection_read_index <= '0;
+            pending_rejection_telemetry_path <= '0;
+            pending_rejection_code <= '0;
+            // Generation zero makes all snapshot payload inaccessible.
             observed_service_lifecycle <= '0;
             observed_service_generation <= '0;
             service_lifecycle_changes <= '0;
             service_generation_changes <= '0;
             service_healthy_entries <= '0;
             service_fault_entries <= '0;
-            snapshot_service_lifecycle_changes <= '0;
-            snapshot_service_generation_changes <= '0;
-            snapshot_service_healthy_entries <= '0;
-            snapshot_service_fault_entries <= '0;
-            snapshot_route_dispatch_latency_samples <= '0;
-            snapshot_route_dispatch_latency_minimum <= '0;
-            snapshot_route_dispatch_latency_maximum <= '0;
-            snapshot_route_dispatch_latency_total <= '0;
-            snapshot_route_queue_latency_samples <= '0;
-            snapshot_route_queue_latency_minimum <= '0;
-            snapshot_route_queue_latency_maximum <= '0;
-            snapshot_route_queue_latency_total <= '0;
-            snapshot_route_return_latency_samples <= '0;
-            snapshot_route_return_latency_minimum <= '0;
-            snapshot_route_return_latency_maximum <= '0;
-            snapshot_route_return_latency_total <= '0;
-            snapshot_service_round_trip_latency_samples <= '0;
-            snapshot_service_round_trip_latency_minimum <= '0;
-            snapshot_service_round_trip_latency_maximum <= '0;
-            snapshot_service_round_trip_latency_total <= '0;
-            snapshot_route_health_event_valid <= '0;
-            snapshot_route_health_event_route_version <= '0;
-            snapshot_route_health_event_service_generation <= '0;
-            snapshot_route_health_event_observed_cycles <= '0;
-            snapshot_route_health_event_threshold_cycles <= '0;
-            snapshot_route_health_event_cycle <= '0;
-            snapshot_ingress_rejection_reasons <= '0;
-            snapshot_correction_rejection_reasons <= '0;
-            snapshot_route_installs <= '0;
-            snapshot_route_commits <= '0;
-            snapshot_route_removals <= '0;
-            snapshot_quiesce_changes <= '0;
-            snapshot_threshold_crossings <= '0;
-            snapshot_route_change_reason_commits <= '0;
             aw_held <= 1'b0;
             w_held <= 1'b0;
             held_awaddr <= '0;
@@ -1942,8 +2062,112 @@ module qshell_control_target #(
                 end
             end
 
-            if (state == STATE_EXECUTE)
+            if (state == STATE_RESPONSE_BUILD) begin
+                response_buffer[response_build_word*64 +: 64] <=
+                    response_staging[response_build_word*64 +: 64];
+                if (response_build_word == 3'd7) begin
+                    state <= STATE_DONE;
+                    response_build_word <= '0;
+                end else begin
+                    response_build_word <= response_build_word + 1'b1;
+                end
+            end else if (state == STATE_CAPTURE) begin
+                // Isolate AXI-Lite writes from command decode and all
+                // operation-specific control.  The payload bank itself has no
+                // execution fanout.
+                execution_command <= command_buffer;
+                state <= STATE_EXECUTE;
+            end else if (state == STATE_EXECUTE) begin
                 execute_command();
+            end else if (state == STATE_SERVICE_LOOKUP) begin
+                if (!service_lookup_match_valid &&
+                    service_state_valid[service_lookup_slot] &&
+                    service_endpoint_id[service_lookup_slot] ==
+                        service_request_endpoint) begin
+                    service_lookup_match_valid <= 1'b1;
+                    service_lookup_match_slot <= service_lookup_slot;
+                end
+                if (!service_lookup_free_valid &&
+                    !service_state_valid[service_lookup_slot]) begin
+                    service_lookup_free_valid <= 1'b1;
+                    service_lookup_free_slot <= service_lookup_slot;
+                end
+                if (service_lookup_slot ==
+                    SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                    state <= STATE_SERVICE_POLICY;
+                end else begin
+                    service_lookup_slot <= service_lookup_slot + 1'b1;
+                end
+            end else if (state == STATE_SERVICE_POLICY) begin
+                if (service_request_opcode == 16'd18) begin : capture_scheduler_change
+                    int slot;
+                    service_scheduler_changed <= 1'b0;
+                    if (service_lookup_match_valid) begin
+                        slot = int'(service_lookup_match_slot);
+                        service_scheduler_changed <=
+                            !service_scheduler_configured[slot] ||
+                            service_scheduler_shared[slot] !=
+                                service_request_scheduler_mode[0] ||
+                            service_scheduler_max_streams[slot] !=
+                                service_request_max_streams ||
+                            service_scheduler_max_records[slot] !=
+                                service_request_max_records ||
+                            service_scheduler_max_record_beats[slot] !=
+                                service_request_max_record_beats ||
+                            service_scheduler_interval_cycles[slot] !=
+                                service_request_interval_cycles;
+                    end
+                    state <= STATE_SERVICE_SCHEDULER_POLICY;
+                end else begin
+                    execute_service_policy();
+                end
+            end else if (state == STATE_SERVICE_SCHEDULER_POLICY) begin
+                execute_service_policy();
+            end else if (state == STATE_SERVICE_APPLY) begin
+                apply_service_update();
+            end
+            // The request register is asserted only in the snapshot state.
+            // Gate the wide bank directly from that FD so synthesis can honor
+            // MAX_FANOUT instead of creating one unreplicable state/capture LUT.
+            if (datapath_snapshot_capture) begin
+                // Producer-local snapshot banks capture on this edge. Wait a
+                // cycle before consuming their registered outputs.
+                datapath_snapshot_capture <= 1'b0;
+                state <= STATE_SNAPSHOT_WAIT;
+            end else if (state == STATE_SNAPSHOT_WAIT &&
+                         telemetry_snapshot_ready) begin
+                state <= STATE_SNAPSHOT_FINISH;
+            end else if (state == STATE_SNAPSHOT_FINISH) begin
+                finish_datapath_snapshot();
+            end else if (state == STATE_REJECTION_READ) begin
+                state <= STATE_REJECTION_RESPONSE;
+            end else if (state == STATE_REJECTION_RESPONSE) begin : finish_rejection_read
+                logic [383:0] rejection_body;
+                rejection_body = '0;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_SNAPSHOT_GENERATION_LSB +: 32] =
+                    datapath_snapshot_generation;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_PATH_LSB +: 8] =
+                    pending_rejection_telemetry_path;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_ERROR_CODE_LSB +: 16] =
+                    pending_rejection_code;
+                rejection_body[
+                    QSHELL_DATAPATH_REJECTION_REASON_COUNT_LSB +: 64] =
+                    pending_rejection_telemetry_path ==
+                        QSHELL_TELEMETRY_PATH_INGRESS ?
+                        telemetry_ingress_rejection_read_data :
+                        telemetry_correction_rejection_read_data;
+                finish_response(
+                    16'd45,
+                    execution_command[
+                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                    RESULT_SUCCESS,
+                    QSHELL_DATAPATH_REJECTION_REASON_BYTES,
+                    rejection_body,
+                    1'b1);
+            end
             if (state == STATE_ROUTE_REQUEST && route_config.ready)
                 state <= STATE_ROUTE_RESPONSE;
             if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
@@ -1979,10 +2203,9 @@ module qshell_control_target #(
                         end
                     end else if (write_addr[11:0] == REG_DOORBELL) begin
                         submitted_bytes <= write_data[15:0];
-                        state <= STATE_EXECUTE;
+                        state <= STATE_CAPTURE;
                     end else if (write_addr[11:0] == REG_ACK) begin
                         state <= STATE_IDLE;
-                        response_buffer <= '0;
                         response_bytes <= '0;
                         response_result <= '0;
                         response_request_id <= '0;

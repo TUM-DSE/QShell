@@ -71,6 +71,7 @@ The mandatory command-body marker is currently `1`; only the layouts machine-des
 | install route | capability, context, source, decoder, correction endpoint, syndrome schema, correction schema, initial round, initial nonzero version, output-window rounds, and route queue-limit records (eleven u32 fields) |
 | stage route | capability and new decoder endpoint (two u32 fields) |
 | remove route | capability (u32) |
+| fence route | capability (u32); succeeds only after all retained authority drains or becomes stale |
 | read route | capability (u32); response returns the complete install-route body |
 | set service state | endpoint (u32), available (u8 boolean), quarantined (u8 boolean), reserved zero (u16) |
 | read service state | endpoint (u32); response returns the complete service-state body |

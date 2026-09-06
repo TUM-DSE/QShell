@@ -62,6 +62,41 @@ fleet_snapshot fleet() {
   return value;
 }
 
+fleet_snapshot hybrid_fleet() {
+  auto value = fleet();
+  value.shell.coprocessor_port_count = 1;
+  auto &primary = value.artifacts.front();
+  primary.auxiliary.kind = auxiliary_kind::coprocessor;
+  primary.auxiliary.exclusive = true;
+  primary.auxiliary.time_sharing_model = "exclusive";
+  primary.auxiliary.coprocessor = coprocessor_requirement{
+      0,
+      1,
+      1,
+      "baremetal",
+      "fixture-provider-v1",
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      4,
+      true,
+  };
+  coprocessor_provider_state provider;
+  provider.endpoint_id = 1;
+  provider.processor_class = "r5";
+  provider.reachable_slots = {"slot-a"};
+  provider.stream_abi = 1;
+  provider.mmio_abi = 1;
+  provider.runtime_abi = "baremetal";
+  provider.firmware_abi = "fixture-provider-v1";
+  provider.image_identity =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  provider.maximum_packet_beats = 64;
+  provider.available = true;
+  provider.healthy = true;
+  provider.endpoint_generation = 8;
+  value.coprocessors = {provider};
+  return value;
+}
+
 decoder_request request() {
   decoder_request value;
   value.context_id = 0x44;
@@ -90,14 +125,19 @@ class fake_driver final : public qshell_driver {
 public:
   std::string fail_forward;
   std::string fail_rollback;
+  std::set<std::string> fail_rollbacks;
   bool return_unhealthy_service = false;
+  bool fail_bind_after_effect = false;
+  bool fail_bind_containment = false;
   std::vector<std::string> operations;
   std::set<std::string> images;
   std::map<std::string, loaded_service_state> services;
   std::set<std::pair<std::string, std::uint32_t>> contexts;
   std::optional<resident_frame_binding> frame;
   std::optional<qshell::abi::install_route_body> route;
+  bool route_enabled = false;
   std::optional<std::uint32_t> fallback_endpoint;
+  std::optional<coprocessor_binding_state> coprocessor_binding;
 
   void load_image(const service_plan &plan) override {
     forward("load_image:" + plan.slot_id);
@@ -175,19 +215,36 @@ public:
     contexts.erase({service.service_id, context_id});
   }
 
-  void install_route(const qshell::abi::install_route_body &value) override {
+  void install_route(const qshell::abi::install_route_body &value,
+                     std::uint32_t expected_generation) override {
     forward("install_route");
+    assert(
+        std::any_of(services.begin(), services.end(), [&](const auto &entry) {
+          return entry.second.endpoint_id == value.decoder_endpoint_id &&
+                 entry.second.generation == expected_generation;
+        }));
     route = value;
+    route_enabled = true;
   }
 
   void remove_route(std::uint32_t) override {
     rollback("remove_route");
+    route_enabled = false;
+    fallback_endpoint.reset();
+  }
+
+  void fence_route(std::uint32_t) override {
+    rollback("fence_route");
+    if (route_enabled) {
+      throw std::runtime_error("route remains enabled");
+    }
     route.reset();
   }
 
-  void install_fallback(std::uint32_t,
-                        std::uint32_t decoder_endpoint_id) override {
+  void install_fallback(std::uint32_t, std::uint32_t decoder_endpoint_id,
+                        std::uint32_t expected_generation) override {
     forward("install_fallback");
+    assert(expected_generation == services.at("service-slot-b").generation);
     fallback_endpoint = decoder_endpoint_id;
   }
 
@@ -196,10 +253,101 @@ public:
     fallback_endpoint.reset();
   }
 
+  void quiesce_routing() override {
+    rollback("quiesce_routing");
+    route_enabled = false;
+  }
+
+  loaded_service_state
+  quarantine_service(const loaded_service_state &service) override {
+    rollback("quarantine_service:" + service.slot_id);
+    auto result = service;
+    ++result.generation;
+    result.health = service_health::quarantined;
+    services[result.service_id] = result;
+    route_enabled = false;
+    return result;
+  }
+
+  coprocessor_binding_state
+  bind_coprocessor(const service_plan &plan,
+                   const loaded_service_state &service) override {
+    forward("bind_coprocessor:" + service.slot_id);
+    const auto &selection = *plan.coprocessor;
+    coprocessor_binding =
+        coprocessor_binding_state{selection.logical_port,
+                                  selection.endpoint_id,
+                                  selection.endpoint_generation,
+                                  1,
+                                  coprocessor_binding_status::ready,
+                                  service.service_id,
+                                  false,
+                                  true,
+                                  true,
+                                  true,
+                                  service.physical_slot};
+    if (fail_bind_after_effect) {
+      operations.push_back("contain_coprocessor:" + service.slot_id);
+      if (fail_bind_containment) {
+        throw coprocessor_lifecycle_error(
+            "lost bind response; injected containment failure", true);
+      }
+      coprocessor_binding.reset();
+      throw coprocessor_lifecycle_error("lost bind response", false);
+    }
+    return *coprocessor_binding;
+  }
+
+  coprocessor_binding_state
+  verify_coprocessor(const service_plan &,
+                     const loaded_service_state &service) override {
+    forward("verify_coprocessor:" + service.slot_id);
+    if (!service.coprocessor.has_value()) {
+      throw std::runtime_error("loaded co-processor binding is absent");
+    }
+    return *service.coprocessor;
+  }
+
+  coprocessor_binding_state
+  quiesce_coprocessor(const loaded_service_state &service) override {
+    rollback("quiesce_coprocessor:" + service.slot_id);
+    auto result = *service.coprocessor;
+    result.status = coprocessor_binding_status::quiesced;
+    result.streams_idle = true;
+    result.mmio_idle = true;
+    result.provider_idle = true;
+    coprocessor_binding = result;
+    return result;
+  }
+
+  coprocessor_binding_state
+  contain_coprocessor(const loaded_service_state &service) override {
+    rollback("contain_coprocessor:" + service.slot_id);
+    auto result = *service.coprocessor;
+    result.endpoint_id = 0;
+    result.endpoint_generation = 0;
+    result.status = coprocessor_binding_status::unbound;
+    result.streams_idle = true;
+    result.mmio_idle = true;
+    result.provider_idle = true;
+    coprocessor_binding.reset();
+    return result;
+  }
+
+  void unbind_coprocessor(const loaded_service_state &service) override {
+    rollback("unbind_coprocessor:" + service.slot_id);
+    coprocessor_binding.reset();
+  }
+
+  void recover_coprocessor(const loaded_service_state &service) override {
+    rollback("recover_coprocessor:" + service.slot_id);
+    coprocessor_binding.reset();
+  }
+
   bool clean() const {
     return images.empty() && services.empty() && contexts.empty() &&
-           !frame.has_value() && !route.has_value() &&
-           !fallback_endpoint.has_value();
+           !frame.has_value() && !route.has_value() && !route_enabled &&
+           !fallback_endpoint.has_value() && !coprocessor_binding.has_value();
   }
 
 private:
@@ -212,7 +360,7 @@ private:
 
   void rollback(const std::string &operation) {
     operations.push_back(operation);
-    if (operation == fail_rollback) {
+    if (operation == fail_rollback || fail_rollbacks.count(operation) != 0) {
       throw std::runtime_error("injected rollback " + operation);
     }
   }
@@ -298,8 +446,8 @@ int main() {
 
   {
     const std::vector<std::string> release_failures = {
-        "remove_fallback", "remove_route", "release_context:slot-b",
-        "release_context:slot-a", "release_frame"};
+        "remove_fallback",        "remove_route",           "fence_route",
+        "release_context:slot-b", "release_context:slot-a", "release_frame"};
     for (const auto &failure : release_failures) {
       host_registry registry(fleet(), 0x2400);
       fake_driver driver;
@@ -316,6 +464,14 @@ int main() {
       }
       assert(rejected);
       assert(registry.recovery_required());
+      if (failure == "remove_route" || failure == "fence_route") {
+        assert(std::none_of(driver.operations.begin(), driver.operations.end(),
+                            [](const auto &operation) {
+                              return operation.rfind("release_context", 0) ==
+                                         0 ||
+                                     operation == "release_frame";
+                            }));
+      }
       const auto state = registry.snapshot();
       assert(std::all_of(state.services.begin(), state.services.end(),
                          [](const auto &service) {
@@ -421,6 +577,237 @@ int main() {
     assert(quarantined != state.services.end());
     assert(quarantined->health == service_health::quarantined);
     assert(driver.images.count("slot-b") == 1);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5780);
+    fake_driver driver;
+    driver.fail_forward = "bind_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(driver.clean());
+    assert_registry_clean(registry);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5800);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    const auto view = registry.lookup(handle);
+    assert(view.plan.primary.coprocessor.has_value());
+    assert(view.plan.primary.coprocessor->binding_generation == 1);
+    executor.release(handle);
+    auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].coprocessor.has_value());
+    assert(state.coprocessors[0].binding.has_value());
+    assert(driver.coprocessor_binding.has_value());
+    executor.evict(state.services[0].service_id);
+    state = registry.snapshot();
+    assert(state.services.empty());
+    assert(!state.coprocessors[0].binding.has_value());
+    assert(!driver.coprocessor_binding.has_value());
+    assert(!registry.recovery_required());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry first_registry(hybrid_fleet(), 0x5820);
+    fake_driver driver;
+    admission_executor first_executor(first_registry, driver);
+    const auto handle = first_executor.admit(hybrid_request);
+    first_executor.release(handle);
+    host_registry registry(first_registry.snapshot(), 0x5821);
+    driver.fail_forward = "verify_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(!registry.recovery_required());
+    assert(registry.snapshot().services.size() == 1);
+    assert(driver.coprocessor_binding.has_value());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5840);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    driver.fail_rollback = "remove_route";
+    bool rejected = false;
+    try {
+      executor.release(handle);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(state.services[0].coprocessor->status ==
+           coprocessor_binding_status::quiesced);
+    assert(state.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    assert(driver.coprocessor_binding->status ==
+           coprocessor_binding_status::quiesced);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5860);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    driver.fail_rollbacks = {"remove_route", "quiesce_coprocessor:slot-a"};
+    bool rejected = false;
+    try {
+      executor.release(handle);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services.size() == 1);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(!state.services[0].coprocessor.has_value());
+    assert(!state.coprocessors[0].binding.has_value());
+    assert(!driver.coprocessor_binding.has_value());
+    assert(std::find(driver.operations.begin(), driver.operations.end(),
+                     "contain_coprocessor:slot-a") != driver.operations.end());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5880);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    executor.release(handle);
+    const auto service_id = registry.snapshot().services[0].service_id;
+    driver.fail_rollback = "quiesce_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      executor.evict(service_id);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    assert(registry.recovery_required());
+    const auto contained = registry.snapshot();
+    assert(contained.services.size() == 1);
+    assert(contained.services[0].health == service_health::quarantined);
+    assert(!contained.services[0].coprocessor.has_value());
+    assert(!contained.coprocessors[0].binding.has_value());
+    assert(driver.images.count("slot-a") == 1);
+    assert(std::none_of(driver.operations.begin(), driver.operations.end(),
+                        [](const auto &operation) {
+                          return operation == "stop_service:slot-a" ||
+                                 operation == "unload_image:slot-a";
+                        }));
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x58c0);
+    fake_driver driver;
+    admission_executor executor(registry, driver);
+    const auto handle = executor.admit(hybrid_request);
+    executor.release(handle);
+    const auto service_id = registry.snapshot().services[0].service_id;
+    driver.fail_rollback = "unbind_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      executor.evict(service_id);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    const auto state = registry.snapshot();
+    assert(state.services[0].health == service_health::quarantined);
+    assert(state.services[0].coprocessor->status ==
+           coprocessor_binding_status::quiesced);
+    assert(state.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    assert(driver.coprocessor_binding->status ==
+           coprocessor_binding_status::quiesced);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5900);
+    fake_driver driver;
+    driver.fail_bind_after_effect = true;
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = !error.recovery_required();
+    }
+    assert(rejected);
+    assert(!registry.recovery_required());
+    assert(!driver.coprocessor_binding.has_value());
+    assert(driver.images.empty());
+    assert_registry_clean(registry);
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5980);
+    fake_driver driver;
+    driver.fail_bind_after_effect = true;
+    driver.fail_bind_containment = true;
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    assert(registry.recovery_required());
+    assert(driver.coprocessor_binding.has_value());
+    assert(driver.images.count("slot-a") == 1);
+    assert(std::find(driver.operations.begin(), driver.operations.end(),
+                     "quiesce_routing") != driver.operations.end());
+  }
+
+  {
+    auto hybrid_request = request();
+    hybrid_request.fallback.required = false;
+    host_registry registry(hybrid_fleet(), 0x5a00);
+    fake_driver driver;
+    driver.fail_forward = "install_route";
+    driver.fail_rollback = "quiesce_coprocessor:slot-a";
+    bool rejected = false;
+    try {
+      (void)admission_executor(registry, driver).admit(hybrid_request);
+    } catch (const transaction_error &error) {
+      rejected = error.recovery_required();
+    }
+    assert(rejected);
+    assert(registry.recovery_required());
+    assert(driver.images.count("slot-a") == 1);
+    assert(driver.coprocessor_binding.has_value());
   }
 
   {

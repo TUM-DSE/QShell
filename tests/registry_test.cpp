@@ -99,6 +99,55 @@ loaded_service_state loaded(const service_plan &plan, std::string service_id,
   return service;
 }
 
+fleet_snapshot hybrid_loaded_fleet() {
+  auto value = fleet();
+  value.shell.coprocessor_port_count = 1;
+  auto &decoder = value.artifacts.front();
+  decoder.auxiliary.kind = auxiliary_kind::coprocessor;
+  decoder.auxiliary.exclusive = true;
+  decoder.auxiliary.time_sharing_model = "exclusive";
+  decoder.auxiliary.coprocessor = coprocessor_requirement{
+      0,
+      1,
+      1,
+      "baremetal",
+      "fixture-provider-v1",
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      4,
+      true,
+  };
+  coprocessor_provider_state provider;
+  provider.endpoint_id = 1;
+  provider.processor_class = "r5";
+  provider.reachable_slots = {"slot-a"};
+  provider.stream_abi = 1;
+  provider.mmio_abi = 1;
+  provider.runtime_abi = "baremetal";
+  provider.firmware_abi = "fixture-provider-v1";
+  provider.image_identity =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  provider.maximum_packet_beats = 64;
+  provider.available = true;
+  provider.healthy = true;
+  provider.endpoint_generation = 8;
+  value.coprocessors = {provider};
+
+  const auto plan = admission_planner().plan(value, request()).plan->primary;
+  auto service = loaded(plan, "hybrid-service", 7);
+  coprocessor_binding_state binding;
+  binding.logical_port = 0;
+  binding.endpoint_id = 1;
+  binding.endpoint_generation = 8;
+  binding.binding_generation = 5;
+  binding.status = coprocessor_binding_status::ready;
+  binding.service_id = service.service_id;
+  service.coprocessor = binding;
+  value.coprocessors[0].binding = binding;
+  value.slots[0].loaded_service_id = service.service_id;
+  value.services = {service};
+  return value;
+}
+
 template <typename Function>
 void expect_registry_error(Function function, registry_result expected) {
   bool rejected = false;
@@ -181,7 +230,7 @@ int main() {
     assert(!registry.snapshot().slots[0].loaded_service_id.has_value());
 
     const auto reused = registry.reserve(request());
-    assert(reused.hardware_capability_id == 1);
+    assert(reused.hardware_capability_id == 2);
     registry.cancel(reused.handle);
     expect_registry_error([&] { registry.cancel(reused.handle); },
                           registry_result::not_found);
@@ -244,6 +293,145 @@ int main() {
              rejection_reason::endpoint_schema_mismatch);
     }
     assert(rejected);
+  }
+
+  {
+    auto initial = hybrid_loaded_fleet();
+    initial.services.clear();
+    initial.slots[0].loaded_service_id.reset();
+    initial.coprocessors[0].binding.reset();
+    host_registry registry(initial, 0x1700);
+    const auto reservation = registry.reserve(request());
+    auto service = loaded(reservation.plan.primary, "hybrid-new", 7);
+    const auto &selection = *reservation.plan.primary.coprocessor;
+    service.coprocessor = coprocessor_binding_state{
+        selection.logical_port,
+        selection.endpoint_id,
+        selection.endpoint_generation,
+        9,
+        coprocessor_binding_status::ready,
+        service.service_id,
+        false,
+        true,
+        true,
+        true,
+        service.physical_slot,
+    };
+    registry.register_loaded_service(service);
+    assert(registry.snapshot().coprocessors[0].binding->service_id ==
+           service.service_id);
+    const auto handle =
+        registry.commit(reservation.handle, service.service_id, std::nullopt);
+    assert(
+        registry.lookup(handle).plan.primary.coprocessor->binding_generation ==
+        9);
+    expect_registry_error(
+        [&] {
+          registry.complete_service_eviction(service.service_id,
+                                             service.generation, 9);
+        },
+        registry_result::conflict);
+    registry.release(handle);
+    assert(registry.snapshot().services[0].coprocessor.has_value());
+    expect_registry_error(
+        [&] {
+          registry.complete_service_eviction(service.service_id,
+                                             service.generation, 8);
+        },
+        registry_result::stale_generation);
+    registry.complete_service_eviction(service.service_id, service.generation,
+                                       9);
+    assert(!registry.snapshot().coprocessors[0].binding.has_value());
+    assert(registry.snapshot().services.empty());
+  }
+
+  {
+    host_registry registry(hybrid_loaded_fleet(), 0x1780);
+    auto binding = *registry.snapshot().services[0].coprocessor;
+    binding.status = coprocessor_binding_status::quiesced;
+    binding.streams_idle = true;
+    binding.mmio_idle = true;
+    binding.provider_idle = true;
+    registry.update_contained_service("hybrid-service", 7,
+                                      service_health::quarantined, 8, binding);
+    auto contained = registry.snapshot();
+    assert(contained.services[0].generation == 8);
+    assert(contained.services[0].health == service_health::quarantined);
+    assert(contained.coprocessors[0].binding->status ==
+           coprocessor_binding_status::quiesced);
+    registry.detach_coprocessor("hybrid-service", 8, 5);
+    auto detached = registry.snapshot();
+    assert(!detached.services[0].coprocessor.has_value());
+    assert(!detached.coprocessors[0].binding.has_value());
+    host_registry reconstructed(detached, 0x1781);
+    reconstructed.remove_loaded_service("hybrid-service", 8);
+    assert(reconstructed.snapshot().services.empty());
+  }
+
+  {
+    host_registry registry(hybrid_loaded_fleet(), 0x1790);
+    registry.update_detached_service("hybrid-service", 7,
+                                     service_health::quarantined, 8, 5);
+    const auto state = registry.snapshot();
+    assert(state.services[0].generation == 8);
+    assert(state.services[0].health == service_health::quarantined);
+    assert(!state.services[0].coprocessor.has_value());
+    assert(!state.coprocessors[0].binding.has_value());
+  }
+
+  {
+    host_registry registry(hybrid_loaded_fleet(), 0x1800);
+    const auto reservation = registry.reserve(request());
+    assert(reservation.plan.primary.kind == candidate_kind::loaded_dedicated);
+    assert(reservation.plan.primary.coprocessor.has_value());
+    assert(reservation.plan.primary.coprocessor->binding_generation == 5);
+    registry.cancel(reservation.handle);
+    expect_registry_error(
+        [&] { registry.remove_loaded_service("hybrid-service", 7); },
+        registry_result::conflict);
+  }
+
+  {
+    auto invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].endpoint_generation = 0;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1810); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors.push_back(invalid.coprocessors[0]);
+    expect_registry_error([&] { host_registry registry(invalid, 0x1815); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].mmio_abi = 2;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1820); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.coprocessors[0].reachable_slots.clear();
+    expect_registry_error([&] { host_registry registry(invalid, 0x1830); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.services[0].coprocessor.reset();
+    expect_registry_error([&] { host_registry registry(invalid, 0x1840); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    ++invalid.coprocessors[0].binding->binding_generation;
+    expect_registry_error([&] { host_registry registry(invalid, 0x1850); },
+                          registry_result::invalid_state);
+    invalid = hybrid_loaded_fleet();
+    invalid.services[0].coprocessor->service_id = "other-service";
+    expect_registry_error([&] { host_registry registry(invalid, 0x1860); },
+                          registry_result::invalid_state);
+  }
+
+  {
+    host_registry registry(fleet(), 0x1900);
+    registry.begin_maintenance();
+    expect_registry_error([&] { (void)registry.reserve(request()); },
+                          registry_result::busy);
+    registry.end_maintenance();
+    registry.require_recovery();
+    auto authoritative = registry.snapshot();
+    registry.reconcile(authoritative);
+    assert(!registry.recovery_required());
   }
 
   {

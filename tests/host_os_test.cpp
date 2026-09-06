@@ -67,6 +67,35 @@ decoder_request make_request() {
   return request;
 }
 
+constexpr const char *coprocessor_image_identity =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+void require_coprocessor(decoder_contract &artifact) {
+  artifact.auxiliary.kind = auxiliary_kind::coprocessor;
+  artifact.auxiliary.exclusive = true;
+  artifact.auxiliary.time_sharing_model = "exclusive";
+  artifact.auxiliary.coprocessor = coprocessor_requirement{
+      0, 1,   1, "baremetal", "fixture-provider-v1", coprocessor_image_identity,
+      4, true};
+}
+
+coprocessor_provider_state make_coprocessor(std::uint16_t endpoint) {
+  coprocessor_provider_state provider;
+  provider.endpoint_id = endpoint;
+  provider.processor_class = endpoint == 1 ? "r5" : "a72";
+  provider.reachable_slots = {"slot-a", "slot-b"};
+  provider.stream_abi = 1;
+  provider.mmio_abi = 1;
+  provider.runtime_abi = "baremetal";
+  provider.firmware_abi = "fixture-provider-v1";
+  provider.image_identity = coprocessor_image_identity;
+  provider.maximum_packet_beats = 64;
+  provider.available = true;
+  provider.healthy = true;
+  provider.endpoint_generation = 7 + endpoint;
+  return provider;
+}
+
 fleet_snapshot make_fleet() {
   fleet_snapshot fleet;
   fleet.shell.fpga_id = "fpga-0";
@@ -295,6 +324,166 @@ int main() {
     const auto result = planner.plan(fleet, make_request());
     assert(result.accepted());
     assert(result.plan->primary.slot_id == "slot-a");
+  }
+
+  {
+    auto fleet = make_fleet();
+    require_coprocessor(fleet.artifacts[0]);
+    fleet.shell.coprocessor_port_count = 1;
+    fleet.coprocessors = {make_coprocessor(2), make_coprocessor(1)};
+    const auto result = planner.plan(fleet, make_request());
+    assert(result.accepted());
+    assert(result.plan->primary.coprocessor.has_value());
+    assert(result.plan->primary.coprocessor->logical_port == 0);
+    assert(result.plan->primary.coprocessor->endpoint_id == 1);
+    assert(result.plan->primary.coprocessor->endpoint_generation == 8);
+    assert(result.plan->primary.coprocessor->stream_abi == 1);
+    assert(result.plan->primary.coprocessor->mmio_abi == 1);
+    assert(result.plan->primary.coprocessor->runtime_abi == "baremetal");
+    assert(result.plan->primary.coprocessor->firmware_abi ==
+           "fixture-provider-v1");
+    assert(result.plan->primary.coprocessor->image_identity ==
+           coprocessor_image_identity);
+    assert(result.plan->primary.coprocessor->maximum_packet_beats == 64);
+    std::reverse(fleet.coprocessors.begin(), fleet.coprocessors.end());
+    assert(planner.plan(fleet, make_request())
+               .plan->primary.coprocessor->endpoint_id == 1);
+  }
+
+  {
+    auto fleet = make_fleet();
+    require_coprocessor(fleet.artifacts[0]);
+    fleet.shell.coprocessor_port_count = 1;
+    fleet.coprocessors = {make_coprocessor(1)};
+    load_primary(fleet, queue_kind::exclusive, false);
+    coprocessor_binding_state binding;
+    binding.logical_port = 0;
+    binding.endpoint_id = 1;
+    binding.endpoint_generation = 8;
+    binding.binding_generation = 5;
+    binding.status = coprocessor_binding_status::ready;
+    binding.service_id = "service-primary";
+    fleet.services[0].coprocessor = binding;
+    fleet.coprocessors[0].binding = binding;
+    const auto result = planner.plan(fleet, make_request());
+    assert(result.accepted());
+    assert(result.plan->primary.kind == candidate_kind::loaded_dedicated);
+    assert(result.plan->primary.coprocessor->binding_generation == 5);
+    ++fleet.coprocessors[0].binding->binding_generation;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
+    fleet.coprocessors[0].binding = binding;
+    fleet.coprocessors[0].binding->status =
+        coprocessor_binding_status::quiesced;
+    fleet.services[0].coprocessor->status =
+        coprocessor_binding_status::quiesced;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
+    fleet.coprocessors[0].binding = binding;
+    fleet.services[0].coprocessor = binding;
+    fleet.coprocessors[0].binding->application_decoupled = true;
+    fleet.services[0].coprocessor->application_decoupled = true;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
+  }
+
+  {
+    auto fleet = make_fleet();
+    require_coprocessor(fleet.artifacts[0]);
+    fleet.shell.coprocessor_port_count = 1;
+    fleet.coprocessors = {make_coprocessor(1)};
+    fleet.coprocessors[0].stream_abi = 2;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].mmio_abi = 2;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].runtime_abi = "linux";
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].firmware_abi = "other";
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].image_identity[0] = 'f';
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].maximum_packet_beats = 3;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_incompatible);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].reachable_slots.clear();
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors.clear();
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors = {make_coprocessor(1)};
+    fleet.coprocessors[0].available = false;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unavailable);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].faulted = true;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_faulted);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].healthy = false;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_unhealthy);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    fleet.coprocessors[0].endpoint_generation = 0;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_generation_invalid);
+    fleet.coprocessors[0] = make_coprocessor(1);
+    coprocessor_binding_state occupied;
+    occupied.logical_port = 0;
+    occupied.endpoint_id = 1;
+    occupied.endpoint_generation = 8;
+    occupied.binding_generation = 3;
+    occupied.status = coprocessor_binding_status::ready;
+    occupied.service_id = "other-service";
+    fleet.coprocessors[0].binding = occupied;
+    expect_failure(planner.plan(fleet, make_request()),
+                   rejection_reason::coprocessor_occupied);
+  }
+
+  {
+    auto fleet = make_fleet();
+    require_coprocessor(fleet.artifacts[0]);
+    auto fallback_artifact =
+        make_artifact("artifact-fallback", "union-find", "bounded");
+    require_coprocessor(fallback_artifact);
+    fallback_artifact.auxiliary.coprocessor->logical_port = 1;
+    fleet.artifacts.push_back(fallback_artifact);
+    fleet.shell.coprocessor_port_count = 2;
+    fleet.coprocessors = {make_coprocessor(1), make_coprocessor(2)};
+    fleet.coprocessors[1].reachable_slots = {"slot-a"};
+    auto request = make_request();
+    request.fallback.required = true;
+    request.fallback.decoder_classes = {"union-find"};
+    request.fallback.quality_classes = {"bounded"};
+    const auto result = planner.plan(fleet, request);
+    assert(result.accepted());
+    assert(result.plan->primary.coprocessor.has_value());
+    assert(result.plan->fallback->coprocessor.has_value());
+    assert(result.plan->primary.coprocessor->endpoint_id == 2);
+    assert(result.plan->fallback->coprocessor->endpoint_id == 1);
+    fleet.artifacts[1].auxiliary.coprocessor->logical_port = 0;
+    const auto same_local_port = planner.plan(fleet, request);
+    assert(same_local_port.accepted());
+    assert(same_local_port.plan->primary.slot_id !=
+           same_local_port.plan->fallback->slot_id);
+    fleet.coprocessors.resize(1);
+    const auto one_provider = planner.plan(fleet, request);
+    assert(!one_provider.accepted());
+    assert(one_provider.failure.reason ==
+               rejection_reason::fallback_unavailable ||
+           one_provider.failure.reason ==
+               rejection_reason::coprocessor_unavailable);
   }
 
   {

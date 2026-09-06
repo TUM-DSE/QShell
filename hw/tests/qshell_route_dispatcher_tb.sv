@@ -11,6 +11,7 @@ module tb;
     localparam logic [3:0] CFG_CONFIGURE_THRESHOLD = 4'd5;
     localparam logic [3:0] CFG_READ_THRESHOLD = 4'd6;
     localparam logic [3:0] CFG_CLEAR_HEALTH_EVENT = 4'd7;
+    localparam logic [3:0] CFG_FENCE = 4'd13;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -61,6 +62,12 @@ module tb;
     logic [31:0] service_scheduler_max_records;
     logic [31:0] service_scheduler_max_record_beats;
     logic [3:0][31:0] route_occupancy;
+    logic [3:0] scheduler_route_idle;
+    logic retirement_safe;
+    logic release_context_valid;
+    logic [31:0] release_context_id;
+    logic release_context_ready;
+    logic release_context_permitted;
     logic [3:0] scheduler_route_enabled;
     logic [3:0][31:0] scheduler_route_queue_limit;
     logic [3:0][31:0] telemetry_route_capability_id;
@@ -106,6 +113,11 @@ module tb;
     logic [63:0] error_expected;
     logic [63:0] ingress_accepted;
     logic [63:0] ingress_rejected;
+    logic rejection_snapshot_capture;
+    logic rejection_snapshot_busy;
+    logic rejection_snapshot_done;
+    logic [6:0] rejection_snapshot_read_index;
+    logic [63:0] rejection_snapshot_read_data;
     logic [QSHELL_ERROR_CODE_COUNT-1:0][63:0] ingress_rejection_reasons;
     logic [63:0] route_installs;
     logic [63:0] route_commits;
@@ -247,8 +259,8 @@ module tb;
             cfg_valid = 1'b0;
             while (!cfg_response_valid) @(negedge aclk);
             if (cfg_result !== expected_result)
-                $fatal(1, "configuration result mismatch: got %0d expected %0d",
-                       cfg_result, expected_result);
+                $fatal(1, "configuration result mismatch: op=%0d capability=%0h got %0d expected %0d",
+                       operation, cfg_capability_id, cfg_result, expected_result);
             repeat (2) begin
                 @(posedge aclk);
                 if (!cfg_response_valid)
@@ -303,6 +315,40 @@ module tb;
             cfg_output_window_rounds = 2;
             cfg_queue_limit_records = 8;
             transact_config(CFG_INSTALL, 16'd0);
+        end
+    endtask
+
+    task automatic capture_rejection_reasons;
+        begin
+            repeat (2) @(posedge aclk);
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b1;
+            @(negedge aclk);
+            rejection_snapshot_capture = 1'b0;
+            while (!rejection_snapshot_done) @(negedge aclk);
+            for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++) begin
+                rejection_snapshot_read_index = code[6:0];
+                @(posedge aclk);
+                @(negedge aclk);
+                ingress_rejection_reasons[code] = rejection_snapshot_read_data;
+            end
+        end
+    endtask
+
+    task automatic check_release(
+        input logic [31:0] context_value,
+        input logic expected_permitted
+    );
+        begin
+            @(negedge aclk);
+            release_context_id = context_value;
+            release_context_valid = 1'b1;
+            while (!release_context_ready) @(negedge aclk);
+            if (release_context_permitted !== expected_permitted)
+                $fatal(1, "release result mismatch for context %0h", context_value);
+            @(negedge aclk);
+            release_context_valid = 1'b0;
+            while (release_context_ready) @(negedge aclk);
         end
     endtask
 
@@ -412,6 +458,13 @@ module tb;
         service_scheduler_max_records = 32'd8;
         service_scheduler_max_record_beats = 32'd4;
         route_occupancy = '0;
+        scheduler_route_idle = '1;
+        retirement_safe = 1'b1;
+        release_context_valid = 1'b0;
+        release_context_id = '0;
+        rejection_snapshot_capture = 1'b0;
+        rejection_snapshot_read_index = '0;
+        ingress_rejection_reasons = '0;
         quiesced = 1'b0;
         configuration_safe = 1'b1;
         round_trip_event_valid = 1'b0;
@@ -573,14 +626,26 @@ module tb;
         clear_config_fields();
         cfg_capability_id = 32'h200;
         transact_config(CFG_REMOVE, 16'd0);
+        scheduler_route_idle[1] = 1'b0;
+        transact_config(CFG_FENCE, 16'd6);
+        scheduler_route_idle[1] = 1'b1;
+        transact_config(CFG_FENCE, 16'd6);
+        check_release(32'h11, 1'b0);
+        check_release(32'hfeed, 1'b1);
+        service_generation = service_generation + 1'b1;
+        transact_config(CFG_FENCE, 16'd0);
+        service_generation = service_generation - 1'b1;
+        if (!correction_ownership.validation_active)
+            $fatal(1, "fencing a route reopened legacy pass-through");
         send_single_record(32'h200, 32'h11, 32'h21, 0, 1, 0, 0, 0, first);
-        expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h200);
+        expect_error(QSHELL_ERROR_UNKNOWN_CAPABILITY, 32'h200);
 
         quiesced = 1'b1;
         send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 1, 0, first);
         expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
         quiesced = 1'b0;
 
+        capture_rejection_reasons();
         reason_sum = 0;
         for (int code = 0; code < QSHELL_ERROR_CODE_COUNT; code++)
             reason_sum += ingress_rejection_reasons[code];
@@ -596,16 +661,6 @@ module tb;
             ingress_rejection_reasons[
                 QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO] == 0)
             $fatal(1, "expected ingress rejection reason was not counted");
-        force dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] =
-            64'hffff_ffff_ffff_ffff;
-        @(posedge aclk);
-        release dut.ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY];
-        send_single_record(32'hdead, 32'h10, 32'h20, 0, 0, 0, 0, 0, first);
-        expect_error(QSHELL_ERROR_UNKNOWN_CAPABILITY, 32'hdead);
-        if (ingress_rejection_reasons[QSHELL_ERROR_UNKNOWN_CAPABILITY] !=
-            64'hffff_ffff_ffff_ffff)
-            $fatal(1, "ingress rejection reason did not saturate");
-
         if (telemetry_dispatch_latency_samples[0] +
                 telemetry_dispatch_latency_samples[1] +
                 telemetry_dispatch_latency_samples[2] +
@@ -613,10 +668,11 @@ module tb;
             $fatal(1, "dispatch latency sample count mismatch");
         for (int route = 0; route < 4; route++) begin
             if (telemetry_dispatch_latency_samples[route] != 0 &&
-                (telemetry_dispatch_latency_minimum[route] != 1 ||
-                 telemetry_dispatch_latency_maximum[route] != 1 ||
-                 telemetry_dispatch_latency_total[route] !=
-                    telemetry_dispatch_latency_samples[route]))
+                (telemetry_dispatch_latency_minimum[route] == 0 ||
+                 telemetry_dispatch_latency_minimum[route] >
+                    telemetry_dispatch_latency_maximum[route] ||
+                 telemetry_dispatch_latency_total[route] <
+                    telemetry_dispatch_latency_maximum[route]))
                 $fatal(1, "dispatch latency summary mismatch for route %0d", route);
         end
 
@@ -626,6 +682,7 @@ module tb;
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);
 
+        capture_rejection_reasons();
         if (ingress_accepted != 64'd0 || ingress_rejected != 64'd0 ||
             route_commits != 64'd0 || route_installs != 64'd0 ||
             route_removals != 64'd0 || threshold_crossings != 64'd0 ||

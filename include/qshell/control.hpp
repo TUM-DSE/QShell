@@ -257,6 +257,7 @@ public:
   abi::stage_route_body stage_route(const abi::stage_route_body &route);
   abi::install_route_body read_route(std::uint32_t capability_id);
   void remove_route(std::uint32_t capability_id);
+  void fence_route(std::uint32_t capability_id);
   void install_route_fallback(std::uint32_t capability_id,
                               std::uint32_t decoder_endpoint_id);
   void remove_route_fallback(std::uint32_t capability_id);

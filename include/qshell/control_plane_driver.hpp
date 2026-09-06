@@ -3,9 +3,13 @@
 #include "qshell/admission_executor.hpp"
 #include "qshell/control.hpp"
 
+#include <coyote/cCoprocessor.hpp>
+
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace qshell::os {
 
@@ -58,10 +62,72 @@ public:
   virtual abi::install_route_body
   install_route(const abi::install_route_body &route) = 0;
   virtual void remove_route(std::uint32_t capability_id) = 0;
+  virtual void fence_route(std::uint32_t capability_id) = 0;
   virtual void install_route_fallback(std::uint32_t capability_id,
                                       std::uint32_t endpoint_id) = 0;
   virtual void remove_route_fallback(std::uint32_t capability_id) = 0;
   virtual route_binding read_route_binding(std::uint32_t capability_id) = 0;
+  virtual bool set_quiesced(bool value) = 0;
+};
+
+struct coprocessor_port_key {
+  std::uint16_t physical_slot = 0;
+  std::uint16_t logical_port = 0;
+};
+
+class coprocessor_control {
+public:
+  virtual ~coprocessor_control() = default;
+  virtual coprocessor_provider_state
+  read_provider(std::uint16_t endpoint_id) = 0;
+  virtual coprocessor_binding_state
+  read_binding(const coprocessor_port_key &port) = 0;
+  virtual void bind(const coprocessor_port_key &port, std::uint16_t endpoint_id,
+                    std::uint32_t expected_endpoint_generation) = 0;
+  virtual void quiesce(const coprocessor_port_key &port,
+                       std::uint32_t expected_binding_generation) = 0;
+  virtual void unbind(const coprocessor_port_key &port,
+                      std::uint32_t expected_binding_generation) = 0;
+  virtual void recover(const coprocessor_port_key &port,
+                       std::uint32_t expected_binding_generation) = 0;
+  // Status-driven containment is used only when bind completion is uncertain.
+  // It must either prove the port canonically unbound or quiesce/abort and
+  // unbind the expected provider without relying on a host-known binding epoch.
+  virtual coprocessor_binding_state
+  contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+          std::uint32_t expected_endpoint_generation) = 0;
+};
+
+class coyote_coprocessor_control final : public coprocessor_control {
+public:
+  coyote_coprocessor_control(coyote::cCoprocessorControl &control,
+                             std::vector<std::string> reachable_slots,
+                             std::uint16_t physical_slot = 0,
+                             std::size_t lifecycle_poll_limit = 64)
+      : control_(control), reachable_slots_(std::move(reachable_slots)),
+        physical_slot_(physical_slot),
+        lifecycle_poll_limit_(lifecycle_poll_limit) {}
+
+  coprocessor_provider_state read_provider(std::uint16_t endpoint_id) override;
+  coprocessor_binding_state
+  read_binding(const coprocessor_port_key &port) override;
+  void bind(const coprocessor_port_key &port, std::uint16_t endpoint_id,
+            std::uint32_t expected_endpoint_generation) override;
+  void quiesce(const coprocessor_port_key &port,
+               std::uint32_t expected_binding_generation) override;
+  void unbind(const coprocessor_port_key &port,
+              std::uint32_t expected_binding_generation) override;
+  void recover(const coprocessor_port_key &port,
+               std::uint32_t expected_binding_generation) override;
+  coprocessor_binding_state
+  contain(const coprocessor_port_key &port, std::uint16_t expected_endpoint_id,
+          std::uint32_t expected_endpoint_generation) override;
+
+private:
+  coyote::cCoprocessorControl &control_;
+  std::vector<std::string> reachable_slots_;
+  std::uint16_t physical_slot_;
+  std::size_t lifecycle_poll_limit_;
 };
 
 class control_client_resident_control final : public resident_control {
@@ -82,10 +148,12 @@ public:
   abi::install_route_body
   install_route(const abi::install_route_body &route) override;
   void remove_route(std::uint32_t capability_id) override;
+  void fence_route(std::uint32_t capability_id) override;
   void install_route_fallback(std::uint32_t capability_id,
                               std::uint32_t endpoint_id) override;
   void remove_route_fallback(std::uint32_t capability_id) override;
   route_binding read_route_binding(std::uint32_t capability_id) override;
+  bool set_quiesced(bool value) override;
 
 private:
   control_client &client_;
@@ -97,6 +165,13 @@ public:
                        context_backend &contexts,
                        std::size_t lifecycle_poll_limit = 64)
       : control_(control), images_(images), contexts_(contexts),
+        lifecycle_poll_limit_(lifecycle_poll_limit) {}
+  control_plane_driver(resident_control &control, image_backend &images,
+                       context_backend &contexts,
+                       coprocessor_control &coprocessors,
+                       std::size_t lifecycle_poll_limit = 64)
+      : control_(control), images_(images), contexts_(contexts),
+        coprocessors_(&coprocessors),
         lifecycle_poll_limit_(lifecycle_poll_limit) {}
 
   void load_image(const service_plan &plan) override;
@@ -115,18 +190,38 @@ public:
       const std::optional<resident_frame_binding> &frame) override;
   void release_context(const loaded_service_state &service,
                        std::uint32_t context_id) override;
-  void install_route(const abi::install_route_body &route) override;
+  void install_route(const abi::install_route_body &route,
+                     std::uint32_t expected_service_generation) override;
   void remove_route(std::uint32_t hardware_capability_id) override;
+  void fence_route(std::uint32_t hardware_capability_id) override;
   void install_fallback(std::uint32_t hardware_capability_id,
-                        std::uint32_t decoder_endpoint_id) override;
+                        std::uint32_t decoder_endpoint_id,
+                        std::uint32_t expected_service_generation) override;
   void remove_fallback(std::uint32_t hardware_capability_id) override;
+  void quiesce_routing() override;
+  loaded_service_state
+  quarantine_service(const loaded_service_state &service) override;
+  coprocessor_binding_state
+  bind_coprocessor(const service_plan &plan,
+                   const loaded_service_state &service) override;
+  coprocessor_binding_state
+  verify_coprocessor(const service_plan &plan,
+                     const loaded_service_state &service) override;
+  coprocessor_binding_state
+  quiesce_coprocessor(const loaded_service_state &service) override;
+  coprocessor_binding_state
+  contain_coprocessor(const loaded_service_state &service) override;
+  void unbind_coprocessor(const loaded_service_state &service) override;
+  void recover_coprocessor(const loaded_service_state &service) override;
 
 private:
-  service_binding wait_for_healthy(std::uint32_t endpoint_id);
+  service_binding wait_for_healthy(std::uint32_t endpoint_id,
+                                   std::uint32_t expected_generation);
 
   resident_control &control_;
   image_backend &images_;
   context_backend &contexts_;
+  coprocessor_control *coprocessors_ = nullptr;
   std::size_t lifecycle_poll_limit_;
 };
 

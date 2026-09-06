@@ -82,6 +82,7 @@
     "clear_frame_context": 56,
     "release_frame_context": 57,
     "read_service_binding": 58,
+    "fence_route": 59,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -178,6 +179,12 @@
       ]
     },
     "remove_route": {
+      "bytes": 4,
+      "fields": [
+        {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "fence_route": {
       "bytes": 4,
       "fields": [
         {"name": "capability_id", "offset": 0, "bytes": 4, "kind": "u32"}

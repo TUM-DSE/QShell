@@ -144,6 +144,8 @@ int main() {
   static_assert(frame_word_bytes == 32);
   static_assert(
       static_cast<std::uint16_t>(control_opcode::read_service_binding) == 58);
+  static_assert(static_cast<std::uint16_t>(control_opcode::fence_route) == 59);
+  static_assert(fence_route_bytes == 4);
   static_assert(read_service_binding_bytes == 4);
   static_assert(service_binding_bytes == 16);
   static_assert(service_binding_offset::service_generation == 4);

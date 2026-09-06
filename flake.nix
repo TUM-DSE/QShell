@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/5326e9d025204ad19b1db94ff1d897fa8be59687";
+      url = "github:taugoust/Coyote/bd251b86eb5bd9b8859aa72b17f523da7c853c8c";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/8003a7b8dc4d329ea478d0fffc6f4b30958750f8";
+      url = "github:TUM-DSE/coyote-nix/6deb2ab9e074b26b8815bce8dae32e90c3bfbc67";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -280,6 +280,37 @@
           };
         };
 
+        qshellV80StaticSynthesis =
+          (coyoteNix.lib.mkCoyoteBoardPackages {
+            inherit pkgs tools coyoteRoot xilinxShareRoot;
+            xilinxShell = doctor.xilinxShell;
+            hwSource = qshellV80CoprocessorStaticHwSource;
+            projectName = "qshell-fpga";
+            pnamePrefix = "qshell-v80-static";
+            requiresVitisHls = false;
+            boards.v80 = {
+              xilinxVersion = qshellBoards.v80.xilinxVersion;
+              staticBuild = true;
+              cmakeFlags = [
+                "-DBUILD_STATIC:STRING=1"
+                "-DBUILD_SHELL:STRING=0"
+                "-DBUILD_APP:STRING=0"
+                "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
+                "-DEN_V80_R5_PLATFORM:STRING=0"
+                "-DEN_V80_R5_PROVIDER:STRING=0"
+                "-DPCIE_GEN:STRING=4"
+                "-DSCLK_F:STRING=333"
+              ];
+            };
+          }).qshell-v80-static-v80-synth;
+        # Versal application DFX links synthesized static logic into the whole
+        # implementation. Do not substitute the legacy precompiled debug ABI.
+        qshellV80StaticInputs = pkgs.runCommand "qshell-v80-static-synthesis-inputs" { } ''
+          mkdir -p "$out/checkpoints"
+          cp ${qshellV80StaticSynthesis}/checkpoints/static/static_synthed.dcp \
+            "$out/checkpoints/static_synthed_v80_gen4.dcp"
+        '';
+
         mkQshellShellPackage =
           board:
           coyoteNix.lib.mkCoyoteShellPackage {
@@ -291,6 +322,7 @@
               board
               ;
             inherit (qshellBoards.${board}) xilinxVersion;
+            staticPath = if board == "v80" then "${qshellV80StaticInputs}/checkpoints" else "${coyoteRoot}/hw/checkpoints";
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellShellHwSource;
             pname = "qshell-${board}-shell";
@@ -2957,6 +2989,8 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-static-synth = qshellV80StaticSynthesis;
+            qshell-v80-config-link = qshellShells.v80.coyoteTwoStage.physical.units.config_0.link;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =

@@ -680,6 +680,7 @@
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-v80-coprocessor-project-preflight";
+          requiresVitisHls = false;
           platform = "v80";
           coyotePlatform = "versal";
           xilinxVersion = qshellBoards.v80.xilinxVersion;
@@ -741,6 +742,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellV80CoprocessorStaticHwSource;
             projectName = "qshell-fpga";
+            requiresVitisHls = false;
             boards.v80 = {
               xilinxVersion = qshellBoards.v80.xilinxVersion;
               staticBuild = true;
@@ -823,6 +825,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
             pname = "qshell-v80-coprocessor-shell";
+            requiresVitisHls = false;
             board = "v80";
             xilinxVersion = qshellBoards.v80.xilinxVersion;
             staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
@@ -905,6 +908,7 @@
           xilinxShell = doctor.xilinxShell;
           hwSource = qshellProviderShellHwSource;
           pname = "qshell-coprocessor-loopback-v80-app";
+          requiresVitisHls = false;
           board = "v80";
           shellPackage = qshellV80CoprocessorShell;
           cmakeFlags = [

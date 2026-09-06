@@ -127,7 +127,7 @@ module qshell_record_scheduler_model_top (
         .ROUTE_SLOTS(2),
         .SERVICE_SLOTS(2),
         .QUEUE_DEPTH(4),
-        .MAX_RECORD_BEATS(4)
+        .MAX_RECORD_BEATS(17)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),

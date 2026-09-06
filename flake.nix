@@ -1667,17 +1667,6 @@
             }
             ''
               scheduler="$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
-              grep -F 'route_latency_event_valid' "$scheduler" >/dev/null
-              grep -F 'qshell_latency_statistics' "$scheduler" >/dev/null
-              grep -F 'counter_backpressure_cycle <= telemetry_backpressure_cycle' \
-                "$scheduler" >/dev/null
-              grep -F 'counter_service_invalidation_delta <=' \
-                "$scheduler" >/dev/null
-              if grep -F 'task automatic record_queue_latency' "$scheduler" >/dev/null; then
-                echo 'scheduler latency mutation regressed into the output path' >&2
-                exit 1
-              fi
-
               verilator --binary --timing --top-module tb -Wno-fatal \
                 --Mdir obj_latency \
                 "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
@@ -1733,7 +1722,6 @@
               synth_design -top qshell_record_scheduler \
                 -part xcu280-fsvh2892-2L-e -mode out_of_context
               create_clock -name aclk -period 4.000 [get_ports aclk]
-              set_false_path -from [get_ports aresetn]
               set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
               set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
               set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
@@ -1741,12 +1729,38 @@
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"
               }
-              if {[llength $flops] > 10000} {
+              # Budget includes four elastic payload slots per route; neither
+              # payload RAM nor the skid banks may expand without a bound.
+              if {[llength $flops] > 20000} {
                 error "scheduler synthesized to too many flip-flops"
               }
               if {[llength $luts] > 20000} {
                 error "scheduler synthesized to too many LUTs"
               }
+              # The read port must be driven by registered commands, not a
+              # selected-route combinational cone. Check the synthesized RAM
+              # interface rather than RTL register names or module structure.
+              set registered_read_pins 0
+              foreach ram $brams {
+                foreach pin [get_pins -of_objects $ram -filter {
+                    DIRECTION == IN && (REF_PIN_NAME =~ ADDRB* || REF_PIN_NAME =~ ENBWREN*)}] {
+                  set drivers [get_pins -leaf -of_objects [get_nets -of_objects $pin] \
+                    -filter {DIRECTION == OUT}]
+                  foreach driver $drivers {
+                    set cell [get_cells -of_objects $driver]
+                    set primitive [get_property REF_NAME $cell]
+                    if {[string match FD* $primitive]} {
+                      incr registered_read_pins
+                    } elseif {$primitive ne "VCC" && $primitive ne "GND"} {
+                      error "scheduler RAM read command is not registered: $pin <- $driver ($primitive)"
+                    }
+                  }
+                }
+              }
+              if {$registered_read_pins == 0} {
+                error "scheduler RAM read command coverage is empty"
+              }
+              puts "QSHELL_SCHEDULER_REGISTERED_READ_PINS=$registered_read_pins"
               set setup_path [get_timing_paths -delay_type max -max_paths 1]
               set setup_wns [get_property SLACK $setup_path]
               puts "QSHELL_SCHEDULER_TIMING setup_wns_ns=$setup_wns target_period_ns=4.000"

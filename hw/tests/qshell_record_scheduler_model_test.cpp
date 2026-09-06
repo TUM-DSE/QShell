@@ -81,7 +81,7 @@ record syndrome(const route_install &route, std::uint32_t round) {
 }
 
 std::uint32_t beat_count(std::uint32_t route_slot, std::uint32_t round) {
-  return 1 + ((route_slot + round) % 4);
+  return 1 + ((route_slot + round * 7) % 17);
 }
 
 std::uint32_t tag(std::uint32_t route_slot, std::uint32_t round) {
@@ -125,8 +125,7 @@ std::uint64_t enqueue(Vqshell_record_scheduler_model_top &top,
 
 } // namespace
 
-int main(int argc, char **argv) {
-  Verilated::commandArgs(argc, argv);
+void run_trial(std::uint32_t seed, bool stalls) {
   Vqshell_record_scheduler_model_top top;
   top.aclk = 0;
   top.aresetn = 0;
@@ -145,8 +144,8 @@ int main(int argc, char **argv) {
   top.aresetn = 1;
 
   reference_model model;
-  const service_state shared{0x30, 4, true, false, queue_policy::bounded,
-                             2,    4, 8};
+  const service_state shared{0x30, 4,  true, false, queue_policy::bounded,
+                             2,    17, 8};
   if (!model.add_service(shared)) {
     throw std::runtime_error("model service configuration failed");
   }
@@ -156,7 +155,11 @@ int main(int argc, char **argv) {
     throw std::runtime_error("model route configuration failed");
   }
 
-  std::mt19937 random(0x51534835U);
+  std::mt19937 random(seed);
+  std::uint64_t expected_beats = 0;
+  for (std::uint32_t slot = 0; slot < 2; ++slot)
+    for (std::uint32_t round = 0; round < 4; ++round)
+      expected_beats += beat_count(slot, round);
   std::unordered_map<std::uint32_t, std::uint64_t> enqueue_cycles;
   for (std::uint32_t round = 0; round < 4; ++round) {
     const auto accepted = model.accept_syndrome(syndrome(route0, round));
@@ -205,9 +208,11 @@ int main(int argc, char **argv) {
   bool held_last = false;
   bool held = false;
   std::array<latency_summary, 2> expected_latency;
+  const auto ready_cycle = top.telemetry_cycle_value;
+  std::size_t records_started = 0;
   for (std::uint32_t cycles = 0; !expected.empty() && cycles < 10000;
        ++cycles) {
-    top.m_0_tready = (random() & 3U) != 0;
+    top.m_0_tready = !stalls || (random() & 3U) != 0;
     top.m_1_tready = (random() & 1U) != 0;
     top.eval();
     if (top.m_1_tvalid) {
@@ -228,6 +233,14 @@ int main(int argc, char **argv) {
       if (top.m_0_tready) {
         held = false;
         if (beat == 0) {
+          if (!stalls &&
+              top.telemetry_cycle_value - ready_cycle >
+                  qshell::model::queue_delay_cycles(
+                      1, records_started + 1, 17, 8,
+                      qshell::model::shared_scheduler_latency_cycles)) {
+            throw std::runtime_error("RTL exceeded admitted queue-delay bound");
+          }
+          ++records_started;
           const auto route_slot = (record.tag >> 16) & 1U;
           expected_latency[route_slot].record(top.telemetry_cycle_value -
                                               enqueue_cycles.at(record.tag));
@@ -263,7 +276,8 @@ int main(int argc, char **argv) {
       top.route_enqueued_records_1 - top.route_dequeued_records_1 !=
           top.route_occupancy_1 ||
       top.service_request_records_0 != 8 ||
-      top.service_request_records_1 != 0 || top.service_output_beats_0 != 20 ||
+      top.service_request_records_1 != 0 ||
+      top.service_output_beats_0 != expected_beats ||
       top.service_output_beats_1 != 0 ||
       top.service_backpressure_cycles_0 == 0 ||
       top.service_invalidated_records_0 != 0 ||
@@ -289,7 +303,12 @@ int main(int argc, char **argv) {
           "RTL queue latency summary diverged from timestamp model");
     }
   }
+}
 
-  std::cout << "qshell_record_scheduler_model_test: PASS\n";
+int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
+  for (std::uint32_t seed = 0; seed < 32; ++seed)
+    run_trial(0x51534835U + seed, seed != 0);
+  std::cout << "qshell_record_scheduler_model_test: PASS (32 seeds)\n";
   return 0;
 }

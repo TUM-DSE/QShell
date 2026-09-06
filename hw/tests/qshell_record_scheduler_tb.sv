@@ -6,6 +6,7 @@ module tb;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
+    logic flush = 1'b0;
     always #5 aclk = ~aclk;
 
     logic [ROUTE_SLOTS-1:0] route_enabled;
@@ -23,6 +24,7 @@ module tb;
     logic [SERVICE_SLOTS-1:0][63:0] service_backpressure_cycles;
     logic [SERVICE_SLOTS-1:0][63:0] service_invalidated_records;
     logic [63:0] telemetry_cycle;
+    logic [63:0] last_input_cycle;
     logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_samples;
     logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_minimum;
     logic [ROUTE_SLOTS-1:0][63:0] route_queue_latency_maximum;
@@ -51,12 +53,12 @@ module tb;
     qshell_record_scheduler #(
         .ROUTE_SLOTS(ROUTE_SLOTS),
         .SERVICE_SLOTS(SERVICE_SLOTS),
-        .QUEUE_DEPTH(2),
-        .MAX_RECORD_BEATS(3)
+        .QUEUE_DEPTH(3),
+        .MAX_RECORD_BEATS(17)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
-        .flush(1'b0),
+        .flush(flush),
         .route_enabled(route_enabled),
         .route_queue_limit(route_queue_limit),
         .service_shared(service_shared),
@@ -126,6 +128,8 @@ module tb;
                 #1;
             end
             @(posedge aclk);
+            if (s_tlast)
+                last_input_cycle = telemetry_cycle;
         end
         @(negedge aclk);
         s_tvalid = 1'b0;
@@ -381,6 +385,115 @@ module tb;
             route_queue_latency_maximum != '0 ||
             route_queue_latency_total != '0 || m_tvalid != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
+
+        @(negedge aclk);
+        aresetn = 1'b1;
+        route_queue_limit = {ROUTE_SLOTS{32'd2}};
+        service_generation = {SERVICE_SLOTS{32'd1}};
+        s_service_generation = 1;
+        service_available = '1;
+
+        // Measure from complete-record acceptance to first possible external
+        // transfer, for both policies. Admission must use the measured path,
+        // not the historical combinational-bypass constant.
+        for (int shared = 0; shared < 2; shared++) begin
+            service_shared[0] = 1'(shared);
+            send_record(0, 0, 32'h900 + 32'(shared), 1);
+            while (!m_tvalid[0]) @(negedge aclk);
+            $display("SCHEDULER_STARTUP shared=%0d cycles=%0d", shared,
+                     telemetry_cycle - last_input_cycle);
+            if (telemetry_cycle - last_input_cycle > 6)
+                $fatal(1, "scheduler startup exceeds admission bound");
+            receive_record(0, 32'h900 + 32'(shared), 1, 0);
+        end
+        service_shared[0] = 1'b1;
+        send_record(0, 0, 32'h910, 1);
+        send_record(0, 0, 32'h911, 1);
+        begin
+            logic [63:0] previous_transfer;
+            for (int record_index = 0; record_index < 2; record_index++) begin
+                while (!m_tvalid[0]) @(negedge aclk);
+                if (m_tdata[0] !== beat_data(32'h910 + 32'(record_index), 0))
+                    $fatal(1, "single-beat turnaround changed record ordering");
+                if (record_index != 0) begin
+                    $display("SCHEDULER_SINGLE_BEAT_INTERVAL cycles=%0d",
+                             telemetry_cycle - previous_transfer);
+                    if (telemetry_cycle - previous_transfer > 4)
+                        $fatal(1, "scheduler turnaround exceeds admission bound");
+                end
+                previous_transfer = telemetry_cycle;
+                m_tready[0] = 1'b1;
+                @(posedge aclk);
+                @(negedge aclk);
+                m_tready[0] = 1'b0;
+            end
+        end
+
+        // Long non-power-of-two records exercise address wrap, every skid
+        // position, full-stall recovery, and sustained one-beat/cycle output.
+        for (int trial = 0; trial < 34; trial++) begin
+            send_record(0, 0, 32'h1000 + 32'(trial), 17);
+            while (!m_tvalid[0]) @(negedge aclk);
+            for (int beat = 0; beat < 17; beat++) begin
+                if (beat == trial % 17) begin
+                    m_tready[0] = 1'b0;
+                    repeat (7) begin
+                        @(negedge aclk);
+                        if (!m_tvalid[0] ||
+                            m_tdata[0] !== beat_data(32'h1000 + 32'(trial), beat))
+                            $fatal(1, "prefetch payload changed while full");
+                    end
+                end
+                m_tready[0] = 1'b1;
+                #1;
+                if (!m_tvalid[0] ||
+                    m_tdata[0] !== beat_data(32'h1000 + 32'(trial), beat) ||
+                    m_tkeep[0] !== (beat == 16 ? 64'hffff : 64'hffffffffffffffff) ||
+                    m_tlast[0] != (beat == 16))
+                    $fatal(1, "prefetch lost II1 or beat at trial=%0d beat=%0d", trial, beat);
+                @(posedge aclk);
+                @(negedge aclk);
+            end
+            m_tready[0] = 1'b0;
+        end
+
+        // Invalidate at each command/response/output pipeline phase. No stale
+        // payload may reach the replacement, even when old data remains in RAM.
+        for (int phase = 0; phase < 12; phase++) begin
+            send_record(0, 0, 32'h2000 + 32'(phase), 17);
+            repeat (phase) @(negedge aclk);
+            service_generation[0] = service_generation[0] + 1;
+            s_service_generation = service_generation[0];
+            repeat (12) begin
+                @(negedge aclk);
+                if (m_tvalid[0])
+                    $fatal(1, "generation change exposed stale prefetched data");
+            end
+            if (route_occupancy[0] != 0)
+                $fatal(1, "prefetch invalidation leaked occupancy");
+            send_record(0, 0, 32'h3000 + 32'(phase), 1);
+            receive_record(0, 32'h3000 + 32'(phase), 1, 0);
+        end
+
+        // Flush an incomplete input record with old payload still resident.
+        @(negedge aclk);
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_tvalid = 1'b1;
+        s_tlast = 1'b0;
+        s_tkeep = '1;
+        s_tdata = beat_data(32'hdead, 0);
+        @(posedge aclk);
+        @(negedge aclk);
+        s_tvalid = 1'b0;
+        flush = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        flush = 1'b0;
+        if (m_tvalid != 0 || route_occupancy != 0)
+            $fatal(1, "flush retained accessible scheduler payload");
+        send_record(0, 0, 32'h4000, 17);
+        receive_record(0, 32'h4000, 17, 0);
 
         $display("qshell_record_scheduler_tb: PASS");
         $finish;

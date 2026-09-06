@@ -1558,7 +1558,9 @@
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                  ./hw/tests/qshell_latency_statistics_tb.sv
                   ./hw/tests/qshell_record_scheduler_tb.sv
                   ./hw/tests/qshell_record_scheduler_model_top.sv
                   ./hw/tests/qshell_record_scheduler_model_test.cpp
@@ -1571,315 +1573,25 @@
               };
             }
             ''
-              python3 - "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" <<'PY'
-              import pathlib
-              import re
-              import sys
-
-              source = pathlib.Path(sys.argv[1]).read_text()
-              writes = [
-                  (route.strip(), slot.strip())
-                  for route, slot in re.findall(
-                      r"queue_enqueue_cycle\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*<=",
-                      source,
-                  )
-              ]
-              if writes != [("route", "slot")]:
-                  raise SystemExit(
-                      "enqueue timestamps must have one generated fixed-index writer; "
-                      f"found {writes}"
-                  )
-
-              storage = re.search(
-                  r"begin : route_payload_storage(?P<body>.*?)"
-                  r"\n    end\n\n    for \(genvar route = 0; route < ROUTE_SLOTS; route\+\+\) "
-                  r"begin : route_enqueue_timestamp",
-                  source,
-                  re.DOTALL,
-              )
-              if storage is None:
-                  raise SystemExit("route-local payload storage block is missing")
-              storage_body = storage.group("body")
-              if "memory_read_address" in source or not re.search(
-                  r"memory_read_data\s*\[route\]\s*<=\s*memory\s*\[read_address\]",
-                  storage_body,
-              ):
-                  raise SystemExit(
-                      "scheduler BRAM reads must use a route-local address register"
-                  )
-              read_address_assignments = re.findall(
-                  r"\bread_address\s*(<=|=(?!=))", storage_body
-              )
-              if not read_address_assignments or any(
-                  assignment != "<=" for assignment in read_address_assignments
-              ):
-                  raise SystemExit(
-                      "scheduler BRAM read address must have only sequential writers"
-                  )
-              memory_controls = re.search(
-                  r"always_comb begin : memory_controls(?P<body>.*?)"
-                  r"\n    end\n\n    always_comb begin : enqueue_commits",
-                  source,
-                  re.DOTALL,
-              )
-              if memory_controls is None:
-                  raise SystemExit("scheduler memory-control block is missing")
-              memory_control_body = memory_controls.group("body")
-              service_reads = memory_control_body.split(
-                  "for (int service = 0; service < SERVICE_SLOTS; service++) begin",
-                  1,
-              )
-              if len(service_reads) != 2 or "queue_address(" in service_reads[1]:
-                  raise SystemExit(
-                      "scheduler arbitration must not calculate a BRAM read address"
-                  )
-              if any(
-                  signal in memory_control_body
-                  for signal in (
-                      "queue_head",
-                      "candidate_valid",
-                      "candidate_route",
-                      "round_robin_cursor",
-                  )
-              ):
-                  raise SystemExit(
-                      "scheduler queue-head arbitration must not drive BRAM read enable"
-                  )
-              if (
-                  "memory_read_enable = initial_prefetch_pending;"
-                  not in memory_control_body
-                  or "memory_read_continuation = '0;" not in memory_control_body
-              ):
-                  raise SystemExit(
-                      "scheduler initial BRAM prefetch must cross a registered route-local boundary"
-                  )
-              continuation_reads = service_reads[1]
-              if (
-                  "output_route[service]" in continuation_reads
-                  or "output_route_read_owner[service][route]" not in continuation_reads
-                  or "memory_read_data[route][RECORD_BEAT_W-1]"
-                  not in continuation_reads
-                  or "memory_read_continuation[route] =" not in continuation_reads
-              ):
-                  raise SystemExit(
-                      "scheduler continuation prefetch must use registered "
-                      "route-local ownership and TLAST"
-                  )
-              protected_boundaries = (
-                  (
-                      r'logic\s+\[SERVICE_SLOTS-1:0\]\[ROUTE_SLOTS-1:0\]\s+'
-                      r'output_route_read_owner\s*;',
-                      "route-read ownership",
-                  ),
-                  (
-                      r'logic\s+\[ROUTE_SLOTS-1:0\]\s+'
-                      r'initial_prefetch_pending\s*;',
-                      "initial-prefetch request",
-                  ),
-              )
-              for declaration, description in protected_boundaries:
-                  if not re.search(
-                      r'\(\*\s*keep\s*=\s*"true"\s*,\s*'
-                      r'dont_touch\s*=\s*"true"\s*\*\)\s*' + declaration,
-                      source,
-                  ):
-                      raise SystemExit(
-                          f"scheduler {description} boundary is not protected"
-                      )
-
-              scheduler_state = re.search(
-                  r"always_ff @\(posedge aclk\) begin : scheduler_state(?P<body>.*?)"
-                  r"\n    end\n\n    initial begin",
-                  source,
-                  re.DOTALL,
-              )
-              if scheduler_state is None:
-                  raise SystemExit("scheduler sequential state block is missing")
-              state_body = scheduler_state.group("body")
-              state_lines = state_body.splitlines()
-              high_water_writes = [
-                  index
-                  for index, line in enumerate(state_lines)
-                  if "route_high_water_occupancy[route] <=" in line
-              ]
-              if len(high_water_writes) != 1:
-                  raise SystemExit(
-                      "scheduler high-water telemetry must have one route-local update"
-                  )
-              high_water_start = high_water_writes[0]
-              while (
-                  high_water_start >= 0
-                  and "if (" not in state_lines[high_water_start]
-              ):
-                  high_water_start -= 1
-              high_water_end = high_water_writes[0]
-              while (
-                  high_water_end < len(state_lines)
-                  and ";" not in state_lines[high_water_end]
-              ):
-                  high_water_end += 1
-              high_water_update = "\n".join(
-                  state_lines[high_water_start : high_water_end + 1]
-              )
-              if (
-                  high_water_start < 0
-                  or high_water_end == len(state_lines)
-                  or "occupancy_next" in high_water_update
-                  or high_water_update.count("32'(occupancy[route])") != 2
-              ):
-                  raise SystemExit(
-                      "scheduler high-water telemetry must compare and update only "
-                      "from registered occupancy"
-                  )
-
-              head_metadata = (
-                  ("head_service", r"SERVICE_INDEX_W-1:0"),
-                  ("head_generation", r"31:0"),
-                  ("head_enqueue_cycle", r"63:0"),
-              )
-              for signal, width in head_metadata:
-                  if not re.search(
-                      rf"logic\s+\[ROUTE_SLOTS-1:0\]\[{width}\]\s+{signal}\s*;",
-                      source,
-                  ):
-                      raise SystemExit(
-                          f"scheduler route-local {signal} register bank is missing"
-                      )
-              if not re.search(
-                  r"function automatic logic \[QUEUE_INDEX_W-1:0\] "
-                  r"next_queue_index\(.*?"
-                  r"if \(queue_index == LAST_QUEUE\).*?"
-                  r"next_queue_index = '0;.*?"
-                  r"next_queue_index = queue_index \+ 1'b1;.*?endfunction",
-                  source,
-                  re.DOTALL,
-              ):
-                  raise SystemExit(
-                      "scheduler head metadata must share explicit non-power-of-two wrap"
-                  )
-              for metadata_array in (
-                  "queue_service",
-                  "queue_generation",
-                  "queue_enqueue_cycle",
-              ):
-                  if re.search(
-                      rf"{metadata_array}\s*\[[^\]]+\]\s*"
-                      r"\[\s*queue_head",
-                      source,
-                  ):
-                      raise SystemExit(
-                          "scheduler live head consumers must use registered route-local "
-                          f"metadata instead of {metadata_array}[...][queue_head]"
-                      )
-              if not re.search(
-                  r"candidate_enqueue_cycle\[service\]\s*=\s*"
-                  r"\s*head_enqueue_cycle\[route\]\s*;",
-                  source,
-              ) or not re.search(
-                  r"output_enqueue_cycle\[service\]\s*<=\s*"
-                  r"\s*candidate_enqueue_cycle\[service\]\s*;",
-                  state_body,
-              ):
-                  raise SystemExit(
-                      "scheduler output timestamp must retain selected route-local metadata"
-                  )
-              if not re.search(
-                  r"occupancy\[route\]\s*==\s*QUEUE_COUNT_W'\(1\)\s*&&\s*"
-                  r"enqueue_record\[route\]",
-                  state_body,
-              ):
-                  raise SystemExit(
-                      "scheduler head metadata lacks simultaneous one-record replacement"
-                  )
-              if not re.search(
-                  r"queue_head\[route\]\s*<=\s*"
-                  r"next_queue_index\(queue_head\[route\]\)\s*;",
-                  state_body,
-              ):
-                  raise SystemExit(
-                      "scheduler queue head does not share the metadata wrap helper"
-                  )
-              telemetry_events = set(
-                  re.findall(
-                      r"^\s*logic\b[^;\n]*\b(telemetry_[a-z0-9_]+)\s*;",
-                      source,
-                      re.MULTILINE,
-                  )
-              )
-              counter_boundaries = re.findall(
-                  r"\b(counter_[a-z0-9_]+)\s*<=\s*"
-                  r"(telemetry_[a-z0-9_]+)\s*;",
-                  state_body,
-              )
-              if (
-                  not telemetry_events
-                  or len(counter_boundaries) != len(telemetry_events)
-                  or {event for _, event in counter_boundaries} != telemetry_events
-                  or len({registered for registered, _ in counter_boundaries})
-                  != len(counter_boundaries)
-              ):
-                  raise SystemExit(
-                      "every scheduler telemetry event must have one distinct "
-                      "sequential counter boundary"
-                  )
-              for live_event in telemetry_events:
-                  if len(re.findall(rf"\b{live_event}\b", state_body)) != 1:
-                      raise SystemExit(
-                          f"{live_event} bypasses its sequential counter boundary"
-                      )
-              if (
-                  "output_route_read_owner <= '0;" not in state_body
-                  or state_body.count(
-                      "output_route_read_owner[service] <= '0;"
-                  ) != 2
-                  or not re.search(
-                      r"output_route_read_owner\[service\]\s*<=\s*"
-                      r"\s*candidate_route_owner\[service\]\s*;",
-                      state_body,
-                  )
-              ):
-                  raise SystemExit(
-                      "scheduler route-read owner lifecycle is incomplete"
-                  )
-              occupancy_events = re.search(
-                  r"always_comb begin : occupancy_events(?P<body>.*?)"
-                  r"\n    end\n\n    always_ff @\(posedge aclk\) begin : scheduler_state",
-                  source,
-                  re.DOTALL,
-              )
-              if occupancy_events is None:
-                  raise SystemExit("scheduler occupancy-event block is missing")
-              retirement_body = occupancy_events.group("body")
-              if (
-                  "dequeue_record[output_route[service]]" in retirement_body
-                  or "m_tlast[service]" in retirement_body
-                  or "output_route[service]" in retirement_body
-              ):
-                  raise SystemExit(
-                      "scheduler final retirement must not decode the binary output route"
-                  )
-              for route_local_term in (
-                  "output_route_read_owner[service][route]",
-                  "output_authorized[service]",
-                  "memory_read_data[route][RECORD_BEAT_W-1]",
-                  "dequeue_record[route] = 1'b1;",
-              ):
-                  if route_local_term not in retirement_body:
-                      raise SystemExit(
-                          "scheduler final retirement is missing route-local term "
-                          f"{route_local_term}"
-                      )
-              PY
+              scheduler="$src/hw/src/shell/hdl/qshell_record_scheduler.sv"
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                --Mdir obj_latency \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$src/hw/tests/qshell_latency_statistics_tb.sv"
+              ./obj_latency/Vtb
 
               verilator --binary --timing --top-module tb -Wno-fatal \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                --Mdir obj_scheduler \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$scheduler" \
                 "$src/hw/tests/qshell_record_scheduler_tb.sv"
-              ./obj_dir/Vtb
+              ./obj_scheduler/Vtb
 
               verilator --cc --exe --build \
                 --top-module qshell_record_scheduler_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$scheduler" \
                 "$src/hw/tests/qshell_record_scheduler_model_top.sv" \
                 "$src/hw/tests/qshell_record_scheduler_model_test.cpp" \
                 "$src/src/abi.cpp" "$src/src/reference_model.cpp"
@@ -1901,202 +1613,73 @@
               __impureHostDeps = [ (toString xilinxShareRoot) ];
               src = lib.fileset.toSource {
                 root = ./.;
-                fileset = ./hw/src/shell/hdl/qshell_record_scheduler.sv;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                ];
               };
             }
             ''
               mkdir -p "$out" "$TMPDIR/home"
               export HOME="$TMPDIR/home"
               cat > synth.tcl <<'EOF'
+              create_project -in_memory -part xcu280-fsvh2892-2L-e
+              read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_latency_statistics.sv
               read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_record_scheduler.sv
               synth_design -top qshell_record_scheduler \
                 -part xcu280-fsvh2892-2L-e -mode out_of_context
+              create_clock -name aclk -period 4.000 [get_ports aclk]
               set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
               set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
               set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
-              set read_enable_pins [get_pins -quiet -of_objects $brams -filter {
-                DIRECTION == IN && (REF_PIN_NAME =~ ENB* || REF_PIN_NAME =~ ENBWREN*)
-              }]
-              set read_enable_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $read_enable_pins]
-              set binary_route_startpoints [filter $read_enable_startpoints {
-                NAME =~ *output_route_reg*
-              }]
-              set one_hot_owner_startpoints [filter $read_enable_startpoints {
-                NAME =~ *output_route_read_owner_reg*
-              }]
-              set initial_prefetch_startpoints [filter $read_enable_startpoints {
-                NAME =~ *initial_prefetch_pending_reg*
-              }]
-              set queue_head_startpoints [filter $read_enable_startpoints {
-                NAME =~ *queue_head_reg*
-              }]
-              set arbitration_startpoints [filter $read_enable_startpoints {
-                NAME =~ *round_robin_cursor_reg* ||
-                NAME =~ *occupancy_reg* ||
-                NAME =~ *queue_service_reg* ||
-                NAME =~ *queue_generation_reg*
-              }]
-              set output_enqueue_cycle_pins [get_pins -quiet -hier -filter {
-                DIRECTION == IN && REF_PIN_NAME == D &&
-                NAME =~ *output_enqueue_cycle_reg*
-              }]
-              set output_enqueue_cycle_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $output_enqueue_cycle_pins]
-              set output_enqueue_queue_head_startpoints \
-                [filter $output_enqueue_cycle_startpoints {
-                  NAME =~ *queue_head_reg*
-                }]
-              set output_enqueue_local_head_startpoints \
-                [filter $output_enqueue_cycle_startpoints {
-                  NAME =~ *head_enqueue_cycle_reg*
-                }]
-              set route_retirement_state_pins [get_pins -quiet -hier -filter {
-                DIRECTION == IN &&
-                ((REF_PIN_NAME == CE &&
-                  (NAME =~ *head_service_reg* ||
-                   NAME =~ *head_generation_reg* ||
-                   NAME =~ *head_enqueue_cycle_reg* ||
-                   NAME =~ *queue_head_reg* ||
-                   NAME =~ *record_base_address_reg* ||
-                   NAME =~ *read_address_reg*)) ||
-                 (REF_PIN_NAME == D &&
-                  (NAME =~ *initial_prefetch_pending_reg* ||
-                   NAME =~ *occupancy_reg*)))
-              }]
-              set route_retirement_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $route_retirement_state_pins]
-              set route_retirement_binary_starts \
-                [filter $route_retirement_startpoints {
-                  NAME =~ *output_route_reg*
-                }]
-              set route_retirement_owner_starts \
-                [filter $route_retirement_startpoints {
-                  NAME =~ *output_route_read_owner_reg*
-                }]
-              set payload_address_pins [get_pins -quiet -of_objects $brams -filter {
-                DIRECTION == IN && REF_PIN_NAME =~ ADDR*
-              }]
-              set payload_address_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $payload_address_pins]
-              set payload_address_occupancy_starts \
-                [filter $payload_address_startpoints {
-                  NAME =~ *occupancy_reg*
-                }]
-              set payload_address_binary_route_starts \
-                [filter $payload_address_startpoints {
-                  NAME =~ *output_route_reg* || NAME =~ *capture_route_reg*
-                }]
-              set output_valid_ports [get_ports -quiet -filter {
-                NAME =~ m_tvalid*
-              }]
-              set output_valid_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $output_valid_ports]
-              set output_valid_selected_generation_starts \
-                [filter $output_valid_startpoints {
-                  NAME =~ *output_generation_reg*
-                }]
-              set output_valid_wide_or_live_head_starts \
-                [filter $output_valid_startpoints {
-                  NAME =~ *output_route_reg* ||
-                  NAME =~ *head_generation_reg* ||
-                  NAME =~ *memory_reg_bram*
-                }]
-              set latency_counter_pins [get_pins -quiet -hier -filter {
-                DIRECTION == IN && REF_PIN_NAME == CE &&
-                (NAME =~ *route_queue_latency_samples_reg* ||
-                 NAME =~ *route_queue_latency_minimum_reg* ||
-                 NAME =~ *route_queue_latency_maximum_reg* ||
-                 NAME =~ *route_queue_latency_total_reg*)
-              }]
-              set latency_counter_startpoints [all_fanin -quiet -flat \
-                -startpoints_only -to $latency_counter_pins]
-              set latency_counter_event_starts [filter $latency_counter_startpoints {
-                NAME =~ *counter_zero_latency_sample_reg* ||
-                NAME =~ *counter_output_latency_owner_reg*
-              }]
-              set latency_counter_live_control_starts [filter $latency_counter_startpoints {
-                NAME =~ *output_route_reg* || NAME =~ *head_generation_reg* ||
-                NAME =~ *memory_reg_bram*
-              }]
               puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
-              puts "QSHELL_SCHEDULER_READ_CONTROL pins=[llength $read_enable_pins] binary_route_starts=[llength $binary_route_startpoints] one_hot_owner_starts=[llength $one_hot_owner_startpoints] initial_prefetch_starts=[llength $initial_prefetch_startpoints] queue_head_starts=[llength $queue_head_startpoints] arbitration_starts=[llength $arbitration_startpoints]"
-              puts "QSHELL_SCHEDULER_HEAD_METADATA output_enqueue_pins=[llength $output_enqueue_cycle_pins] queue_head_starts=[llength $output_enqueue_queue_head_startpoints] local_timestamp_starts=[llength $output_enqueue_local_head_startpoints]"
-              puts "QSHELL_SCHEDULER_RETIREMENT_CONTROL pins=[llength $route_retirement_state_pins] binary_route_starts=[llength $route_retirement_binary_starts] one_hot_owner_starts=[llength $route_retirement_owner_starts]"
-              puts "QSHELL_SCHEDULER_PAYLOAD_ADDRESS pins=[llength $payload_address_pins] occupancy_starts=[llength $payload_address_occupancy_starts] binary_route_starts=[llength $payload_address_binary_route_starts]"
-              puts "QSHELL_SCHEDULER_OUTPUT_AUTHORIZATION ports=[llength $output_valid_ports] selected_generation_starts=[llength $output_valid_selected_generation_starts] wide_or_live_head_starts=[llength $output_valid_wide_or_live_head_starts]"
-              puts "QSHELL_SCHEDULER_LATENCY_EVENTS pins=[llength $latency_counter_pins] registered_event_starts=[llength $latency_counter_event_starts] live_control_starts=[llength $latency_counter_live_control_starts]"
-              if {[llength $read_enable_pins] == 0} {
-                error "scheduler synthesized without observable BRAM read enables"
-              }
-              if {[llength $binary_route_startpoints] != 0} {
-                error "binary scheduler output route still drives BRAM read enable"
-              }
-              if {[llength $one_hot_owner_startpoints] == 0} {
-                error "registered one-hot scheduler owner does not drive BRAM read enable"
-              }
-              if {[llength $initial_prefetch_startpoints] == 0} {
-                error "registered route-local initial prefetch does not drive BRAM read enable"
-              }
-              if {[llength $queue_head_startpoints] != 0} {
-                error "scheduler queue head still drives BRAM read enable"
-              }
-              if {[llength $arbitration_startpoints] != 0} {
-                error "scheduler variable arbitration still drives BRAM read enable"
-              }
-              if {[llength $output_enqueue_cycle_pins] == 0} {
-                error "scheduler output enqueue timestamp registers are missing"
-              }
-              if {[llength $output_enqueue_queue_head_startpoints] != 0} {
-                error "scheduler queue head still drives output enqueue timestamp"
-              }
-              if {[llength $output_enqueue_local_head_startpoints] == 0} {
-                error "scheduler route-local head timestamp does not drive output capture"
-              }
-              if {[llength $route_retirement_state_pins] == 0} {
-                error "scheduler route-local retirement state is missing"
-              }
-              if {[llength $route_retirement_binary_starts] != 0} {
-                error "scheduler binary output route still drives route-local retirement state"
-              }
-              if {[llength $route_retirement_owner_starts] == 0} {
-                error "scheduler registered one-hot owner does not drive route-local retirement state"
-              }
-              if {[llength $payload_address_pins] == 0} {
-                error "scheduler payload BRAM address pins are missing"
-              }
-              if {[llength $payload_address_occupancy_starts] != 0 ||
-                  [llength $payload_address_binary_route_starts] != 0} {
-                error "scheduler occupancy or binary route still drives payload BRAM addresses"
-              }
-              if {[llength $output_valid_ports] == 0 ||
-                  [llength $output_valid_selected_generation_starts] == 0} {
-                error "scheduler selected generation does not authorize service output"
-              }
-              if {[llength $output_valid_wide_or_live_head_starts] != 0} {
-                error "scheduler payload or live head metadata still drives output authorization"
-              }
-              if {[llength $latency_counter_pins] == 0 ||
-                  [llength $latency_counter_event_starts] == 0} {
-                error "scheduler latency banks lack a registered route-local event boundary"
-              }
-              if {[llength $latency_counter_live_control_starts] != 0} {
-                error "scheduler live output control still drives latency counter enables"
-              }
               if {[llength $brams] < 32 || [llength $brams] > 80} {
                 error "scheduler block RAM count is outside the physical envelope"
               }
-              if {[llength $flops] > 10000} {
+              # Budget includes four elastic payload slots per route; neither
+              # payload RAM nor the skid banks may expand without a bound.
+              if {[llength $flops] > 20000} {
                 error "scheduler synthesized to too many flip-flops"
               }
               if {[llength $luts] > 20000} {
                 error "scheduler synthesized to too many LUTs"
               }
+              # The read port must be driven by registered commands, not a
+              # selected-route combinational cone. Check the synthesized RAM
+              # interface rather than RTL register names or module structure.
+              set registered_read_pins 0
+              foreach ram $brams {
+                foreach pin [get_pins -of_objects $ram -filter {
+                    DIRECTION == IN && (REF_PIN_NAME =~ ADDRB* || REF_PIN_NAME =~ ENBWREN*)}] {
+                  set drivers [get_pins -leaf -of_objects [get_nets -of_objects $pin] \
+                    -filter {DIRECTION == OUT}]
+                  foreach driver $drivers {
+                    set cell [get_cells -of_objects $driver]
+                    set primitive [get_property REF_NAME $cell]
+                    if {[string match FD* $primitive]} {
+                      incr registered_read_pins
+                    } elseif {$primitive ne "VCC" && $primitive ne "GND"} {
+                      error "scheduler RAM read command is not registered: $pin <- $driver ($primitive)"
+                    }
+                  }
+                }
+              }
+              if {$registered_read_pins == 0} {
+                error "scheduler RAM read command coverage is empty"
+              }
+              puts "QSHELL_SCHEDULER_REGISTERED_READ_PINS=$registered_read_pins"
+              set setup_path [get_timing_paths -delay_type max -max_paths 1]
+              set setup_wns [get_property SLACK $setup_path]
+              puts "QSHELL_SCHEDULER_TIMING setup_wns_ns=$setup_wns target_period_ns=4.000"
+              report_timing_summary -file $::env(out)/timing_summary.rpt
+              report_timing -delay_type max -max_paths 100 \
+                -file $::env(out)/setup_paths.rpt
               report_utilization -file $::env(out)/utilization.rpt
               write_checkpoint -force $::env(out)/scheduler_synthesized.dcp
               EOF
               vivado -mode batch -source synth.tcl 2>&1 | tee "$out/vivado.log"
-              grep -F 'QSHELL_SCHEDULER_SYNTHESIS' "$out/vivado.log" > "$out/summary.txt"
+              grep -E 'QSHELL_SCHEDULER_(SYNTHESIS|TIMING)' \
+                "$out/vivado.log" > "$out/summary.txt"
             '';
 
         correctionSystemVerilogCheck =

@@ -225,19 +225,21 @@ bool compose_timing(const fleet_snapshot &fleet,
   }
 
   std::uint64_t queue_cycles = 0;
-  if (scheduler.kind == queue_kind::bounded) {
-    try {
-      queue_cycles = model::queue_delay_cycles(
-          stream_count, queue_records, scheduler.maximum_record_beats,
-          scheduler.service_interval_cycles,
-          model::shared_scheduler_latency_cycles);
-    } catch (const std::overflow_error &) {
-      failure = {rejection_reason::timing_overflow, "queue"};
-      return false;
-    } catch (const std::invalid_argument &) {
-      failure = {rejection_reason::queue_model_invalid, artifact.artifact_id};
-      return false;
-    }
+  try {
+    // Exclusive admission prohibits sharing, not buffering. Its own queued
+    // records and fixed memory/output latency still spend deadline budget.
+    queue_cycles = model::queue_delay_cycles(
+        stream_count, queue_records, scheduler.maximum_record_beats,
+        scheduler.service_interval_cycles,
+        scheduler.kind == queue_kind::bounded
+            ? model::shared_scheduler_latency_cycles
+            : model::exclusive_scheduler_latency_cycles);
+  } catch (const std::overflow_error &) {
+    failure = {rejection_reason::timing_overflow, "queue"};
+    return false;
+  } catch (const std::invalid_argument &) {
+    failure = {rejection_reason::queue_model_invalid, artifact.artifact_id};
+    return false;
   }
   if (!cycles_to_ns(queue_cycles, fleet.shell.clock_hz, composition.queue_ns)) {
     failure = {rejection_reason::timing_overflow, "queue"};

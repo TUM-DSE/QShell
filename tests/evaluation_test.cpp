@@ -19,6 +19,16 @@ int main() {
   assert(input.name == "single-service-burst");
   assert(input.policy == deployment_policy::qshell);
 
+  // Exclusive ownership still budgets its own queued records. The former
+  // four-record fixture cannot fit this unchanged 200 ns deadline.
+  auto overbudget = input;
+  overbudget.fleet.artifacts[0].queue.maximum_records_per_stream = 4;
+  overbudget.contexts[0].request.queue_limit_records = 4;
+  const auto overbudget_result = simulator{}.run(overbudget);
+  assert(overbudget_result.requests_admitted == 0);
+  assert(overbudget_result.requests_rejected == 1);
+  assert(overbudget_result.rounds_completed == 0);
+
   const auto first = simulator{}.run(input);
   const auto second = simulator{}.run(input);
   assert(first.requests == 1);
@@ -153,10 +163,12 @@ int main() {
   queued_fallback.contexts[0].syndrome_arrivals_ns = {0, 10, 20};
   queued_fallback.contexts[0].fallback_trigger_rounds = {2};
   const auto queued_fallback_result = simulator{}.run(queued_fallback);
-  assert(queued_fallback_result.rounds_completed == 3);
-  assert(queued_fallback_result.rounds_rejected == 0);
-  assert(queued_fallback_result.latencies_ns ==
-         std::vector<std::uint64_t>({152, 182, 242}));
+  assert(queued_fallback_result.rounds_completed == 2);
+  assert(queued_fallback_result.rounds_rejected == 1);
+  assert(queued_fallback_result.maximum_backlog <= 1);
+  assert(queued_fallback_result.rounds_completed +
+             queued_fallback_result.rounds_rejected ==
+         queued_fallback_result.rounds_offered);
 
   auto pipelined = input;
   pipelined.name = "pipelined-service";

@@ -12,8 +12,12 @@ namespace qshell::model {
 
 enum class queue_policy { exclusive, bounded };
 
-inline constexpr std::size_t shared_scheduler_latency_cycles = 2;
-inline constexpr std::size_t exclusive_scheduler_latency_cycles = 0;
+// From complete-record input acceptance to first external transfer, with
+// downstream service ready. Both policies cross the same bounded memory path.
+inline constexpr std::size_t shared_scheduler_latency_cycles = 6;
+inline constexpr std::size_t exclusive_scheduler_latency_cycles = 6;
+// Non-payload cycles between complete queued records (one-beat interval = 4).
+inline constexpr std::size_t scheduler_record_gap_cycles = 3;
 
 struct service_state {
   std::uint32_t endpoint_id = 0;

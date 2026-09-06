@@ -14,7 +14,7 @@
     "decoder_latency_ns": 100,
     "service_rate_records_per_second": 10000000,
     "max_streams": 1,
-    "queue_records": 4,
+    "queue_records": 1,
     "output_window_rounds": 4
   },
   "fallback_service": {
@@ -26,7 +26,7 @@
     "decoder_latency_ns": 50,
     "service_rate_records_per_second": 10000000,
     "max_streams": 1,
-    "queue_records": 4,
+    "queue_records": 1,
     "output_window_rounds": 4
   },
   "workload": {

@@ -24,9 +24,13 @@ std::uint64_t queue_delay_cycles(std::size_t admitted_streams,
     throw std::invalid_argument("queue bounds must be positive");
   }
 
-  const auto record_cycles =
-      std::max(max_record_beats, service_interval_cycles);
   const auto maximum = std::numeric_limits<std::uint64_t>::max();
+  const auto transfer_cycles =
+      std::max(max_record_beats, service_interval_cycles);
+  if (transfer_cycles > maximum - scheduler_record_gap_cycles) {
+    throw std::overflow_error("queue record interval overflow");
+  }
+  const auto record_cycles = transfer_cycles + scheduler_record_gap_cycles;
   if (admitted_streams > maximum / records_per_stream) {
     throw std::overflow_error("queue record bound overflow");
   }

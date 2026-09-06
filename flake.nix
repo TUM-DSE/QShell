@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/v80-opt-report-production";
+      url = "github:taugoust/Coyote/df3d9c95de3437a85a350a4038bdaac7a8b82bb5";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/f61d8a87f6f11bb2ec888c4ef6b6dfbdbc5bbbfa";
+      url = "github:TUM-DSE/coyote-nix/55a6869d25ff07019e184367bcea9ec9e4322bf1";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -26,7 +26,7 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
-    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git";
+    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git?rev=ce34aac85ebed773484dc62d5fe1531ac45150d2";
   };
 
   outputs =
@@ -3048,6 +3048,7 @@
       "/share/xilinx"
       "/bin/touch=/run/current-system/sw/bin/touch"
       "/bin/lscpu=/run/current-system/sw/bin/lscpu"
+      "/usr/bin/lscpu=/run/current-system/sw/bin/lscpu"
     ];
   };
 }

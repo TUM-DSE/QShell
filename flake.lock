@@ -3,17 +3,17 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1788567181,
-        "narHash": "sha256-BrFmVRq07z9/p+1Q6JOboOPgEwKp0lBsz8BAAxsq36g=",
+        "lastModified": 1788687049,
+        "narHash": "sha256-SGvbTAD68yPAcZhY3OmtpUgdMbFmR//ZT8buNam4Zng=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "be6fb65fcb2204596adf274c875ee33c1cc18b32",
+        "rev": "df3d9c95de3437a85a350a4038bdaac7a8b82bb5",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
-        "ref": "v80-opt-report-production",
         "repo": "Coyote",
+        "rev": "df3d9c95de3437a85a350a4038bdaac7a8b82bb5",
         "type": "github"
       }
     },
@@ -22,8 +22,6 @@
         "coyote": [
           "coyote"
         ],
-        "coyoteDeltaBase": "coyoteDeltaBase",
-        "coyoteDeltaCandidate": "coyoteDeltaCandidate",
         "flake-utils": [
           "flake-utils"
         ],
@@ -32,51 +30,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1788603193,
-        "narHash": "sha256-FXCg+Hj5z/wVFXU3WVWPI7NE/s0tlzUSnBDBoyorYV0=",
+        "lastModified": 1788687131,
+        "narHash": "sha256-/YwnXmKvso0bBCWcoWQf9DFi6/HAGh4mkbZJM3wYsL0=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "f61d8a87f6f11bb2ec888c4ef6b6dfbdbc5bbbfa",
+        "rev": "55a6869d25ff07019e184367bcea9ec9e4322bf1",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "f61d8a87f6f11bb2ec888c4ef6b6dfbdbc5bbbfa",
-        "type": "github"
-      }
-    },
-    "coyoteDeltaBase": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1788366318,
-        "narHash": "sha256-ExJfvp12lzcdxCp3ZQXvj5vUYhIxrgljQDQv9ViyJCc=",
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "d0e293778b2e14c3b69c3e9e6295b10dabafe24e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "d0e293778b2e14c3b69c3e9e6295b10dabafe24e",
-        "type": "github"
-      }
-    },
-    "coyoteDeltaCandidate": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1788507391,
-        "narHash": "sha256-5SzpnHUIPCVIl2rHqtE1XuM4PtjyJMObEE1yZOulD7k=",
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "a2ea6a76e93e526fc264d4a8eaa11291fc2f33e8",
-        "type": "github"
-      },
-      "original": {
-        "owner": "taugoust",
-        "repo": "Coyote",
-        "rev": "a2ea6a76e93e526fc264d4a8eaa11291fc2f33e8",
+        "rev": "55a6869d25ff07019e184367bcea9ec9e4322bf1",
         "type": "github"
       }
     },
@@ -195,15 +159,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1782811272,
-        "narHash": "sha256-IiamOq9WADvEBsMZmxyt960I8TPEjB4CR5LubXf3jyc=",
+        "lastModified": 1787844945,
+        "narHash": "sha256-qzVOOl1ZAbP+SQ3VJMX6L/WJF4elItyrsbcuWa/sVYw=",
         "ref": "refs/heads/master",
-        "rev": "b60a95c7572f25d3e95bb0dfb2160775e73184ab",
-        "revCount": 7,
+        "rev": "ce34aac85ebed773484dc62d5fe1531ac45150d2",
+        "revCount": 11,
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git"
       },
       "original": {
+        "rev": "ce34aac85ebed773484dc62d5fe1531ac45150d2",
         "type": "git",
         "url": "ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git"
       }

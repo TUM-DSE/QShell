@@ -1,5 +1,149 @@
 `timescale 1ns / 1ps
 
+// A two-entry registered boundary prevents scheduler arbitration, latency, and
+// queue state from reaching the application AXI-stream register slice.
+module qshell_scheduler_output_queue #(
+    parameter int DATA_W = 512,
+    parameter int KEEP_W = DATA_W / 8,
+    parameter int ROUTE_W = 1
+) (
+    input  logic              aclk,
+    input  logic              aresetn,
+    input  logic              flush,
+    input  logic [DATA_W-1:0] s_tdata,
+    input  logic [KEEP_W-1:0] s_tkeep,
+    input  logic              s_tlast,
+    input  logic              s_tvalid,
+    output logic              s_tready,
+    input  logic [ROUTE_W-1:0] s_route,
+    input  logic [31:0]       s_generation,
+    input  logic              s_first,
+    input  logic [63:0]       s_enqueue_cycle,
+    input  logic              service_available,
+    input  logic [31:0]       service_generation,
+    output logic [DATA_W-1:0] m_tdata,
+    output logic [KEEP_W-1:0] m_tkeep,
+    output logic              m_tlast,
+    output logic              m_tvalid,
+    input  logic              m_tready,
+    output logic              record_complete,
+    output logic              record_delivered,
+    output logic [ROUTE_W-1:0] completed_route,
+    output logic              delivered_beat,
+    output logic              first_delivered,
+    output logic [63:0]       delivered_enqueue_cycle,
+    output logic              backpressured,
+    output logic              idle
+);
+    // Spell out both slots instead of using an indexed array. Vivado mapped
+    // the original two-entry boundary into LUTRAM, recreating a route and
+    // generation cone at the application boundary. These banks are explicit
+    // flip-flop stages by construction.
+    logic [DATA_W-1:0] data_slot0;
+    logic [DATA_W-1:0] data_slot1;
+    logic [KEEP_W-1:0] keep_slot0;
+    logic [KEEP_W-1:0] keep_slot1;
+    logic last_slot0;
+    logic last_slot1;
+    logic [ROUTE_W-1:0] route_slot0;
+    logic [ROUTE_W-1:0] route_slot1;
+    logic [31:0] generation_slot0;
+    logic [31:0] generation_slot1;
+    logic first_slot0;
+    logic first_slot1;
+    logic [63:0] enqueue_cycle_slot0;
+    logic [63:0] enqueue_cycle_slot1;
+    logic read_pointer;
+    logic write_pointer;
+    logic [1:0] count;
+    logic push;
+    logic pop;
+    logic drop;
+    logic head_authorized;
+    logic input_record_active;
+    logic completed_record_pending;
+
+    always_comb begin
+        if (read_pointer) begin
+            m_tdata = data_slot1;
+            m_tkeep = keep_slot1;
+            m_tlast = last_slot1;
+            completed_route = route_slot1;
+            delivered_enqueue_cycle = enqueue_cycle_slot1;
+            head_authorized = generation_slot1 == service_generation;
+        end else begin
+            m_tdata = data_slot0;
+            m_tkeep = keep_slot0;
+            m_tlast = last_slot0;
+            completed_route = route_slot0;
+            delivered_enqueue_cycle = enqueue_cycle_slot0;
+            head_authorized = generation_slot0 == service_generation;
+        end
+        m_tvalid = count != 0 && head_authorized && service_available;
+        drop = count != 0 && !head_authorized;
+        // Upstream readiness depends only on registered local capacity and
+        // local invalidation. Application ready cannot reach scheduler BRAM
+        // controls. A queue that was completely full incurs one refill bubble
+        // after release; ordinary simultaneous push/pop remains one beat/cycle.
+        s_tready = count != 2 &&
+                   (input_record_active || !completed_record_pending);
+        push = s_tvalid && s_tready;
+        pop = drop || (m_tvalid && m_tready);
+        record_complete = pop && m_tlast;
+        record_delivered = m_tvalid && m_tready && m_tlast;
+        delivered_beat = m_tvalid && m_tready;
+        first_delivered = delivered_beat &&
+                          (read_pointer ? first_slot1 : first_slot0);
+        backpressured = m_tvalid && !m_tready;
+        idle = count == 0;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            read_pointer <= 1'b0;
+            write_pointer <= 1'b0;
+            count <= '0;
+            input_record_active <= 1'b0;
+            completed_record_pending <= 1'b0;
+        end else begin
+            if (push) begin
+                if (write_pointer) begin
+                    data_slot1 <= s_tdata;
+                    keep_slot1 <= s_tkeep;
+                    last_slot1 <= s_tlast;
+                    route_slot1 <= s_route;
+                    generation_slot1 <= s_generation;
+                    first_slot1 <= s_first;
+                    enqueue_cycle_slot1 <= s_enqueue_cycle;
+                end else begin
+                    data_slot0 <= s_tdata;
+                    keep_slot0 <= s_tkeep;
+                    last_slot0 <= s_tlast;
+                    route_slot0 <= s_route;
+                    generation_slot0 <= s_generation;
+                    first_slot0 <= s_first;
+                    enqueue_cycle_slot0 <= s_enqueue_cycle;
+                end
+                write_pointer <= !write_pointer;
+                input_record_active <= !s_tlast;
+            end
+            if (pop)
+                read_pointer <= !read_pointer;
+            case ({push, pop})
+                2'b10: count <= count + 1'b1;
+                2'b01: count <= count - 1'b1;
+                default: count <= count;
+            endcase
+            case ({push && s_tlast, pop && m_tlast})
+                2'b10: completed_record_pending <= 1'b1;
+                2'b01: completed_record_pending <= 1'b0;
+                default: completed_record_pending <=
+                    completed_record_pending;
+            endcase
+        end
+    end
+endmodule
+
 module qshell_record_scheduler #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
@@ -18,6 +162,7 @@ module qshell_record_scheduler #(
     input  logic [SERVICE_SLOTS-1:0]                  service_available,
     input  logic [SERVICE_SLOTS-1:0][31:0]            service_generation,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_occupancy,
+    output logic [ROUTE_SLOTS-1:0]                    route_idle,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_high_water_occupancy,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_enqueued_records,
     output logic [ROUTE_SLOTS-1:0][63:0]              route_dequeued_records,
@@ -50,7 +195,10 @@ module qshell_record_scheduler #(
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
-    localparam int QUEUE_COUNT_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH + 1);
+    localparam int OCCUPANCY_W = $clog2(QUEUE_DEPTH + 1);
+    localparam int BUFFERED_OCCUPANCY_W = $clog2(SERVICE_SLOTS + 1);
+    localparam int TOTAL_OCCUPANCY_W =
+        $clog2(QUEUE_DEPTH + SERVICE_SLOTS + 1);
     localparam int BEAT_INDEX_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
     localparam int RECORD_BEAT_W = DATA_W + KEEP_W + 1;
     localparam int ROUTE_MEMORY_DEPTH = QUEUE_DEPTH * MAX_RECORD_BEATS;
@@ -58,63 +206,56 @@ module qshell_record_scheduler #(
                                       1 : $clog2(ROUTE_MEMORY_DEPTH);
     localparam logic [ROUTE_INDEX_W-1:0] LAST_ROUTE = ROUTE_INDEX_W'(ROUTE_SLOTS - 1);
     localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
-    localparam logic [MEMORY_ADDRESS_W-1:0] RECORD_ADDRESS_STRIDE =
-        MEMORY_ADDRESS_W'(MAX_RECORD_BEATS);
-    localparam logic [MEMORY_ADDRESS_W-1:0] LAST_RECORD_BASE_ADDRESS =
-        MEMORY_ADDRESS_W'((QUEUE_DEPTH - 1) * MAX_RECORD_BEATS);
-    localparam logic [QUEUE_COUNT_W-1:0] QUEUE_DEPTH_COUNT =
-        QUEUE_COUNT_W'(QUEUE_DEPTH);
     localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
 
-    logic [ROUTE_SLOTS-1:0]                    memory_write_enable;
-    logic [ROUTE_SLOTS-1:0][MEMORY_ADDRESS_W-1:0] memory_write_address;
+    logic [SERVICE_SLOTS-1:0][DATA_W-1:0] scheduler_tdata;
+    logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] scheduler_tkeep;
+    logic [SERVICE_SLOTS-1:0] scheduler_tlast;
+    logic [SERVICE_SLOTS-1:0] scheduler_tvalid;
+    logic [SERVICE_SLOTS-1:0] scheduler_tready;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] scheduler_route;
+    logic [SERVICE_SLOTS-1:0][31:0] scheduler_generation;
+
+    logic                                      incoming_memory_write_valid;
+    logic [ROUTE_INDEX_W-1:0]                  incoming_memory_write_route;
+    logic [MEMORY_ADDRESS_W-1:0]               incoming_memory_write_address;
+    logic [RECORD_BEAT_W-1:0]                  incoming_memory_write_data;
+    logic                                      memory_write_enable;
+    logic [ROUTE_INDEX_W-1:0]                  memory_write_route;
+    logic [MEMORY_ADDRESS_W-1:0]               memory_write_address;
     logic [RECORD_BEAT_W-1:0]                  memory_write_data;
     logic [ROUTE_SLOTS-1:0]                    memory_read_enable;
-    logic [ROUTE_SLOTS-1:0]                    memory_read_continuation;
+    logic [ROUTE_SLOTS-1:0][MEMORY_ADDRESS_W-1:0]
+                                               memory_read_address;
     logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data;
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [63:0] queue_enqueue_cycle [ROUTE_SLOTS][QUEUE_DEPTH];
-    logic [ROUTE_SLOTS-1:0] head_valid;
-    logic [ROUTE_SLOTS-1:0] head_valid_next;
-    logic [ROUTE_SLOTS-1:0][SERVICE_INDEX_W-1:0] head_service;
-    logic [ROUTE_SLOTS-1:0][31:0] head_generation;
-    logic [ROUTE_SLOTS-1:0][63:0] head_enqueue_cycle;
 
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_head;
     logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] queue_tail;
-    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] installed_queue_limit;
-    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy;
-    logic [ROUTE_SLOTS-1:0][QUEUE_COUNT_W-1:0] occupancy_next;
-    // Request each new route head through a register before it reaches the
-    // BRAM enable. Arbitration may consume an already buffered first beat or
-    // select a route on the same edge as this route-local synchronous read.
-    (* keep = "true", dont_touch = "true" *)
-    logic [ROUTE_SLOTS-1:0] initial_prefetch_pending;
+    logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_occupancy;
+    logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0]
+                                               total_occupancy;
 
     logic capture_active;
     logic drop_active;
     logic [ROUTE_INDEX_W-1:0] capture_route;
-    logic [ROUTE_SLOTS-1:0] capture_route_owner;
-    logic [SERVICE_INDEX_W-1:0] capture_service;
-    logic [31:0] capture_generation;
     logic [BEAT_INDEX_W-1:0] capture_beat;
 
     logic bypass_active;
     logic [ROUTE_INDEX_W-1:0] bypass_route;
-    logic [ROUTE_SLOTS-1:0] bypass_route_owner;
     logic [SERVICE_INDEX_W-1:0] bypass_service;
     logic [31:0] bypass_generation;
 
     logic [SERVICE_SLOTS-1:0] output_active;
-    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
-    // Preserve a route one-hot and the selected head generation at the
-    // service-selection edge. Binary route state then selects only the wide
-    // payload; authorization, prefetch, retirement, and telemetry stay on
-    // bounded route-local summaries.
+    // This is the registered arbitration-to-BRAM boundary. Preserve it so
+    // synthesis cannot forward-retime route selection through the output
+    // queue and back into BRAM address/enable logic.
     (* keep = "true", dont_touch = "true" *)
-    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] output_route_read_owner;
-    (* keep = "true" *)
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
     logic [SERVICE_SLOTS-1:0][31:0] output_generation;
     logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
@@ -122,19 +263,24 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_latency_sampled;
     logic [SERVICE_SLOTS-1:0] candidate_valid;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
-    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] candidate_route_owner;
-    logic [SERVICE_SLOTS-1:0][31:0] candidate_generation;
-    logic [SERVICE_SLOTS-1:0][63:0] candidate_enqueue_cycle;
-    logic [SERVICE_SLOTS-1:0][DATA_W+KEEP_W-1:0] selected_output_payload;
-    logic [SERVICE_SLOTS-1:0] selected_output_last;
-    logic [SERVICE_SLOTS-1:0] output_authorized;
-    logic [ROUTE_SLOTS-1:0] input_route_select;
-    logic [ROUTE_SLOTS-1:0] route_enqueue_ready;
-    logic [ROUTE_SLOTS-1:0] route_enqueue_accept;
-    logic [ROUTE_SLOTS-1:0][QUEUE_DEPTH-1:0] enqueue_commit_enable;
+    logic [SERVICE_SLOTS-1:0] candidate_pending;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] pending_candidate_route;
+    logic [SERVICE_SLOTS-1:0] output_queue_record_complete;
+    logic [SERVICE_SLOTS-1:0] output_queue_record_delivered;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_completed_route;
+    logic [SERVICE_SLOTS-1:0] output_queue_delivered_beat;
+    logic [SERVICE_SLOTS-1:0] output_queue_first_delivered;
+    logic [SERVICE_SLOTS-1:0][63:0] output_queue_enqueue_cycle;
+    logic [SERVICE_SLOTS-1:0] output_queue_backpressured;
+    logic [SERVICE_SLOTS-1:0] output_queue_idle;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_record_complete;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_record_enqueued;
+    logic enqueue_commit_valid;
+    logic [ROUTE_INDEX_W-1:0] enqueue_commit_route;
+    logic [SERVICE_INDEX_W-1:0] enqueue_commit_service;
     logic [ROUTE_SLOTS-1:0] enqueue_record;
-    logic [ROUTE_SLOTS-1:0][SERVICE_INDEX_W-1:0] enqueue_service;
-    logic [ROUTE_SLOTS-1:0][31:0] enqueue_generation;
     logic [ROUTE_SLOTS-1:0] dequeue_record;
     logic [ROUTE_SLOTS-1:0] telemetry_enqueue_record;
     logic [ROUTE_SLOTS-1:0] telemetry_dequeue_record;
@@ -143,9 +289,6 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] telemetry_service_output_beat;
     logic [SERVICE_SLOTS-1:0] telemetry_service_backpressure_cycle;
     logic [SERVICE_SLOTS-1:0][63:0] telemetry_service_invalidation_delta;
-    logic [ROUTE_SLOTS-1:0] telemetry_zero_latency_sample;
-    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] telemetry_output_latency_owner;
-    logic [SERVICE_SLOTS-1:0][63:0] telemetry_output_latency_value;
     logic [ROUTE_SLOTS-1:0] counter_enqueue_record;
     logic [ROUTE_SLOTS-1:0] counter_dequeue_record;
     logic [ROUTE_SLOTS-1:0] counter_backpressure_cycle;
@@ -153,15 +296,20 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] counter_service_output_beat;
     logic [SERVICE_SLOTS-1:0] counter_service_backpressure_cycle;
     logic [SERVICE_SLOTS-1:0][63:0] counter_service_invalidation_delta;
-    logic [ROUTE_SLOTS-1:0] counter_zero_latency_sample;
-    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] counter_output_latency_owner;
-    logic [SERVICE_SLOTS-1:0][63:0] counter_output_latency_value;
-    logic [ROUTE_SLOTS-1:0] counter_latency_sample;
-    logic [ROUTE_SLOTS-1:0][63:0] counter_latency_value;
     logic [ROUTE_SLOTS-1:0] stale_head;
+    // Preserve the local telemetry command boundary; otherwise retiming can
+    // absorb occupancy and timestamp arithmetic into these registers' control
+    // pins and couple it back into scheduler state.
+    (* keep = "true", dont_touch = "true" *)
+    logic [ROUTE_SLOTS-1:0] route_latency_event_valid;
+    (* keep = "true", dont_touch = "true" *)
+    logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;
+    logic [SERVICE_SLOTS-1:0] latency_command_valid;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] latency_command_route;
+    logic [SERVICE_SLOTS-1:0][63:0] latency_command_start;
+    logic [SERVICE_SLOTS-1:0][63:0] latency_command_finish;
 
     logic input_route_valid;
-    logic input_route_enabled;
     logic input_service_valid;
     logic [ROUTE_INDEX_W-1:0] input_route;
     logic [SERVICE_INDEX_W-1:0] input_service;
@@ -175,94 +323,47 @@ module qshell_record_scheduler #(
             int'(queue_index) * MAX_RECORD_BEATS + int'(beat_index));
     endfunction
 
-    function automatic logic [QUEUE_INDEX_W-1:0] next_queue_index(
-        input logic [QUEUE_INDEX_W-1:0] queue_index
-    );
-        if (queue_index == LAST_QUEUE)
-            next_queue_index = '0;
-        else
-            next_queue_index = queue_index + 1'b1;
-    endfunction
-
     function automatic logic [63:0] saturating_add(
         input logic [63:0] value,
         input logic [63:0] delta
     );
-        saturating_add = delta > 64'hffff_ffff_ffff_ffff - value ?
-                         64'hffff_ffff_ffff_ffff : value + delta;
+        logic [64:0] extended_sum;
+        begin
+            extended_sum = {1'b0, value} + {1'b0, delta};
+            saturating_add = extended_sum[64] ? {64{1'b1}} :
+                             extended_sum[63:0];
+        end
     endfunction
 
-    task automatic record_queue_latency(
-        input logic [ROUTE_INDEX_W-1:0] route,
-        input logic [63:0] latency
-    );
-        begin
-            if (route_queue_latency_samples[route] == 0 ||
-                latency < route_queue_latency_minimum[route])
-                route_queue_latency_minimum[route] <= latency;
-            if (route_queue_latency_samples[route] == 0 ||
-                latency > route_queue_latency_maximum[route])
-                route_queue_latency_maximum[route] <= latency;
-            route_queue_latency_samples[route] <= saturating_add(
-                route_queue_latency_samples[route], 64'd1);
-            route_queue_latency_total[route] <= saturating_add(
-                route_queue_latency_total[route], latency);
-        end
-    endtask
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_latency_statistics
+        qshell_latency_statistics #(
+            .SLOTS(1),
+            .INDEX_W(1),
+            .VALUE_W(64)
+        ) inst_statistics (
+            .aclk(aclk),
+            .aresetn(aresetn),
+            .clear(flush),
+            .event_valid(route_latency_event_valid[route]),
+            .event_index(1'b0),
+            .event_value(route_latency_event_value[route]),
+            .samples(route_queue_latency_samples[route]),
+            .minimum(route_queue_latency_minimum[route]),
+            .maximum(route_queue_latency_maximum[route]),
+            .total(route_queue_latency_total[route])
+        );
+    end
 
     for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_payload_storage
         (* ram_style = "block" *)
         logic [RECORD_BEAT_W-1:0] memory [0:ROUTE_MEMORY_DEPTH-1];
-        logic [MEMORY_ADDRESS_W-1:0] record_base_address;
-        logic [MEMORY_ADDRESS_W-1:0] read_address;
-
-        // Keep the BRAM address route-local and sequential. A registered
-        // initial prefetch or an accepted continuation advances the cursor;
-        // retiring any head atomically rebases both cursors to the next slot.
-        always_ff @(posedge aclk) begin
-            if (!aresetn || flush) begin
-                record_base_address <= '0;
-                read_address <= '0;
-            end else if (dequeue_record[route]) begin
-                if (record_base_address == LAST_RECORD_BASE_ADDRESS) begin
-                    record_base_address <= '0;
-                    read_address <= '0;
-                end else begin
-                    record_base_address <=
-                        record_base_address + RECORD_ADDRESS_STRIDE;
-                    read_address <=
-                        record_base_address + RECORD_ADDRESS_STRIDE;
-                end
-            end else if (memory_read_enable[route]) begin
-                read_address <= read_address + 1'b1;
-            end
-        end
 
         always_ff @(posedge aclk) begin
-            if (memory_write_enable[route])
-                memory[memory_write_address[route]] <= memory_write_data;
+            if (memory_write_enable &&
+                memory_write_route == ROUTE_INDEX_W'(route))
+                memory[memory_write_address] <= memory_write_data;
             if (memory_read_enable[route])
-                memory_read_data[route] <= memory[read_address];
-        end
-
-`ifndef SYNTHESIS
-        always_ff @(posedge aclk) begin
-            if (aresetn && !flush && record_base_address !=
-                queue_address(queue_head[route], '0))
-                $fatal(1, "scheduler record base address diverged from queue head");
-            // A pending initial read may safely overlap stale-head retirement:
-            // dequeue priority rebases the cursor and the old BRAM result is
-            // ignored while the next head receives a fresh registered request.
-        end
-`endif
-    end
-
-    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : route_enqueue_timestamp
-        for (genvar slot = 0; slot < QUEUE_DEPTH; slot++) begin : queue_slot
-            always_ff @(posedge aclk) begin
-                if (enqueue_commit_enable[route][slot])
-                    queue_enqueue_cycle[route][slot] <= telemetry_cycle;
-            end
+                memory_read_data[route] <= memory[memory_read_address[route]];
         end
     end
 
@@ -271,45 +372,22 @@ module qshell_record_scheduler #(
         input_service_valid = s_service_slot < SERVICE_SLOTS;
         input_route = s_route_slot[ROUTE_INDEX_W-1:0];
         input_service = s_service_slot[SERVICE_INDEX_W-1:0];
-        input_shared = input_service_valid && service_shared[input_service];
-    end
-
-    always_comb begin : route_admission
-        installed_queue_limit = '0;
-        input_route_select = '0;
-        route_enqueue_ready = '0;
-        route_enqueue_accept = '0;
-        for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (route_queue_limit[route] >= 32'(QUEUE_DEPTH))
-                installed_queue_limit[route] = QUEUE_DEPTH_COUNT;
-            else
-                installed_queue_limit[route] =
-                    QUEUE_COUNT_W'(route_queue_limit[route]);
-            input_route_select[route] = input_route_valid &&
-                input_route == ROUTE_INDEX_W'(route);
-            route_enqueue_ready[route] = route_enabled[route] &&
-                installed_queue_limit[route] != 0 &&
-                occupancy[route] < installed_queue_limit[route];
-            route_enqueue_accept[route] = s_tvalid &&
-                input_route_select[route] && route_enqueue_ready[route] &&
-                input_service_valid && input_shared &&
-                service_available[input_service] &&
-                s_service_generation == service_generation[input_service];
-        end
-        input_route_enabled = |(input_route_select & route_enabled);
+        // Every admitted record crosses the bounded complete-record queue.
+        // This removes the dedicated combinational bypass across the
+        // reconfigurable application boundary. Service policy still controls
+        // admission, but no payload is exposed before the complete record is
+        // resident.
+        input_shared = input_service_valid;
     end
 
     always_comb begin : select_candidates
         candidate_valid = '0;
         candidate_route = '0;
-        candidate_route_owner = '0;
-        candidate_generation = '0;
-        candidate_enqueue_cycle = '0;
         stale_head = '0;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (head_valid[route] &&
-                head_generation[route] !=
-                    service_generation[head_service[route]])
+            if (occupancy[route] != 0 &&
+                queue_generation[route][queue_head[route]] !=
+                    service_generation[queue_service[route][queue_head[route]]])
                 stale_head[route] = 1'b1;
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
@@ -318,184 +396,184 @@ module qshell_record_scheduler #(
                 route = int'(round_robin_cursor[service]) + offset;
                 if (route >= ROUTE_SLOTS)
                     route = route - ROUTE_SLOTS;
-                if (!candidate_valid[service] && head_valid[route] &&
+                if (!candidate_valid[service] && occupancy[route] != 0 &&
                     !stale_head[route] &&
-                    head_service[route] == SERVICE_INDEX_W'(service)) begin
+                    queue_service[route][queue_head[route]] ==
+                        SERVICE_INDEX_W'(service)) begin
                     candidate_valid[service] = 1'b1;
                     candidate_route[service] = route[ROUTE_INDEX_W-1:0];
-                    candidate_route_owner[service][route] = 1'b1;
-                    candidate_generation[service] = head_generation[route];
-                    candidate_enqueue_cycle[service] =
-                        head_enqueue_cycle[route];
                 end
             end
-        end
-    end
-
-    // Keep the wide payload mux separate from the small route-local control
-    // reduction. Payload is don't-care while invalid, so generation and
-    // availability never become payload-wide zeroing selects.
-    always_comb begin : selected_output
-        selected_output_payload = '0;
-        selected_output_last = '0;
-        output_authorized = '0;
-        for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            selected_output_payload[service] =
-                memory_read_data[output_route[service]][DATA_W+KEEP_W-1:0];
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                if (output_route_read_owner[service][route])
-                    selected_output_last[service] =
-                        memory_read_data[route][RECORD_BEAT_W-1];
-            end
-            output_authorized[service] = output_active[service] &&
-                service_available[service] &&
-                output_generation[service] == service_generation[service];
         end
     end
 
     always_comb begin : stream_outputs
         s_tready = 1'b0;
-        m_tdata = '0;
-        m_tkeep = '0;
-        m_tlast = selected_output_last;
-        m_tvalid = output_authorized;
+        scheduler_tdata = '0;
+        scheduler_tkeep = '0;
+        scheduler_tlast = '0;
+        scheduler_tvalid = '0;
+        scheduler_route = '0;
+        scheduler_generation = '0;
         route_occupancy = '0;
-        for (int route = 0; route < ROUTE_SLOTS; route++)
-            route_occupancy[route] = 32'(occupancy[route]);
+        route_idle = '1;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            total_occupancy[route] =
+                TOTAL_OCCUPANCY_W'(occupancy[route]) +
+                TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
+            route_occupancy[route] = 32'(total_occupancy[route]);
+            if (total_occupancy[route] != 0 ||
+                (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
+                (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
+                route_idle[route] = 1'b0;
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (output_active[service] &&
+                    output_route[service] == ROUTE_INDEX_W'(route))
+                    route_idle[route] = 1'b0;
+            end
+        end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            m_tdata[service] = selected_output_payload[service][DATA_W-1:0];
-            m_tkeep[service] =
-                selected_output_payload[service][DATA_W +: KEEP_W];
+            if (output_active[service] && service_available[service] &&
+                output_generation[service] == service_generation[service]) begin
+                scheduler_tdata[service] = memory_read_data[output_route[service]]
+                    [DATA_W-1:0];
+                scheduler_tkeep[service] = memory_read_data[output_route[service]]
+                    [DATA_W +: KEEP_W];
+                scheduler_tlast[service] = memory_read_data[output_route[service]]
+                    [RECORD_BEAT_W-1];
+                scheduler_tvalid[service] = 1'b1;
+                scheduler_route[service] = output_route[service];
+                scheduler_generation[service] = output_generation[service];
+            end
         end
 
         if (capture_active || drop_active) begin
             s_tready = 1'b1;
         end else if (bypass_active) begin
-            m_tdata[bypass_service] = s_tdata;
-            m_tkeep[bypass_service] = s_tkeep;
-            m_tlast[bypass_service] = s_tlast;
-            m_tvalid[bypass_service] = s_tvalid &&
+            scheduler_tdata[bypass_service] = s_tdata;
+            scheduler_tkeep[bypass_service] = s_tkeep;
+            scheduler_tlast[bypass_service] = s_tlast;
+            scheduler_tvalid[bypass_service] = s_tvalid &&
                                        service_available[bypass_service] &&
                                        bypass_generation ==
                                            service_generation[bypass_service];
-            s_tready = m_tready[bypass_service] &&
+            scheduler_route[bypass_service] = bypass_route;
+            scheduler_generation[bypass_service] = bypass_generation;
+            s_tready = scheduler_tready[bypass_service] &&
                        service_available[bypass_service] &&
                        bypass_generation == service_generation[bypass_service];
         end else if (input_route_valid && input_service_valid &&
-                     input_route_enabled && service_available[input_service]) begin
+                     route_enabled[input_route] &&
+                     service_available[input_service]) begin
             if (s_service_generation != service_generation[input_service]) begin
                 s_tready = 1'b1;
             end else if (input_shared) begin
-                s_tready = |(input_route_select & route_enqueue_ready);
+                s_tready = route_queue_limit[input_route] != 0 &&
+                           total_occupancy[input_route] < QUEUE_DEPTH &&
+                           total_occupancy[input_route] <
+                               route_queue_limit[input_route];
             end else if (!output_active[input_service]) begin
-                m_tdata[input_service] = s_tdata;
-                m_tkeep[input_service] = s_tkeep;
-                m_tlast[input_service] = s_tlast;
-                m_tvalid[input_service] = s_tvalid;
-                s_tready = m_tready[input_service];
+                scheduler_tdata[input_service] = s_tdata;
+                scheduler_tkeep[input_service] = s_tkeep;
+                scheduler_tlast[input_service] = s_tlast;
+                scheduler_tvalid[input_service] = s_tvalid;
+                scheduler_route[input_service] = input_route;
+                scheduler_generation[input_service] = s_service_generation;
+                s_tready = scheduler_tready[input_service];
+            end
+        end
+    end
+
+    always_ff @(posedge aclk) begin : register_memory_write_command
+        if (!aresetn || flush) begin
+            memory_write_enable <= 1'b0;
+        end else begin
+            memory_write_enable <= incoming_memory_write_valid;
+            if (incoming_memory_write_valid) begin
+                memory_write_route <= incoming_memory_write_route;
+                memory_write_address <= incoming_memory_write_address;
+                memory_write_data <= incoming_memory_write_data;
             end
         end
     end
 
     always_comb begin : memory_controls
-        memory_write_enable = '0;
-        memory_write_address = '0;
-        memory_write_data = {s_tlast, s_tkeep, s_tdata};
-        memory_read_enable = initial_prefetch_pending;
-        memory_read_continuation = '0;
+        incoming_memory_write_valid = 1'b0;
+        incoming_memory_write_route = '0;
+        incoming_memory_write_address = '0;
+        incoming_memory_write_data = {s_tlast, s_tkeep, s_tdata};
+        memory_read_enable = '0;
+        memory_read_address = '0;
 
-        // Each BRAM bank sees only its own tail and the current record beat.
-        // Admission/occupancy controls select the local write enable but never
-        // mux or zero the address bus shared by every payload bank.
-        for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            memory_write_address[route] = queue_address(
-                queue_tail[route], capture_beat);
-        end
         if (s_tvalid && s_tready && !drop_active) begin
             if (capture_active) begin
-                memory_write_enable = capture_route_owner;
+                incoming_memory_write_valid = 1'b1;
+                incoming_memory_write_route = capture_route;
+                incoming_memory_write_address = queue_address(
+                    queue_tail[capture_route], capture_beat);
             end else if (!bypass_active && input_route_valid &&
                          input_service_valid && input_shared &&
                          s_service_generation ==
                              service_generation[input_service]) begin
-                memory_write_enable = route_enqueue_accept;
+                incoming_memory_write_valid = 1'b1;
+                incoming_memory_write_route = input_route;
+                incoming_memory_write_address = queue_address(
+                    queue_tail[input_route], '0);
             end
         end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_active[service]) begin
-                for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                    if (output_route_read_owner[service][route]) begin
-                        // Generation invalidation may permit one harmless stale
-                        // read on its retirement edge. No stale data can become
-                        // valid, and dequeue priority rebases the local cursor.
-                        memory_read_enable[route] =
-                            service_available[service] &&
-                            m_tready[service] &&
-                            !memory_read_data[route][RECORD_BEAT_W-1];
-                        memory_read_continuation[route] =
-                            memory_read_enable[route];
-                    end
+                // Prefetch depends on local queue capacity and the stored
+                // record boundary, not on the 32-bit service-generation
+                // authorization compare. A stale/unavailable service may
+                // cause one harmless unread prefetch before output_active is
+                // cleared, but no unauthorized beat can become valid.
+                // Speculatively read the sequential address even for the
+                // final beat. The extra read is never exposed after the
+                // record completes, and removing the BRAM-output TLAST test
+                // keeps one BRAM's data pin from driving another BRAM's
+                // address pins while preserving one beat/cycle service.
+                if (scheduler_tready[service]) begin
+                    memory_read_enable[output_route[service]] = 1'b1;
+                    memory_read_address[output_route[service]] = queue_address(
+                        queue_head[output_route[service]],
+                        output_beat[service] + 1'b1);
                 end
+            end else if (candidate_pending[service] &&
+                         service_available[service]) begin
+                memory_read_enable[pending_candidate_route[service]] = 1'b1;
+                memory_read_address[pending_candidate_route[service]] =
+                    queue_address(
+                        queue_head[pending_candidate_route[service]], '0);
             end
-        end
-    end
-
-    always_comb begin : enqueue_commits
-        enqueue_commit_enable = '0;
-        enqueue_record = '0;
-        enqueue_service = '0;
-        enqueue_generation = '0;
-        if (s_tlast && !drop_active) begin
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                if ((capture_active && s_tvalid &&
-                     capture_route_owner[route]) ||
-                    (!capture_active && !bypass_active &&
-                     route_enqueue_accept[route])) begin
-                    for (int slot = 0; slot < QUEUE_DEPTH; slot++) begin
-                        if (queue_tail[route] == QUEUE_INDEX_W'(slot))
-                            enqueue_commit_enable[route][slot] = 1'b1;
-                    end
-                    if (capture_active) begin
-                        enqueue_service[route] = capture_service;
-                        enqueue_generation[route] = capture_generation;
-                    end else begin
-                        enqueue_service[route] = input_service;
-                        enqueue_generation[route] = s_service_generation;
-                    end
-                end
-                enqueue_record[route] = |enqueue_commit_enable[route];
-            end
-        end
-    end
-
-    always_comb begin : occupancy_transition
-        for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            occupancy_next[route] = occupancy[route] +
-                QUEUE_COUNT_W'(enqueue_record[route]) -
-                QUEUE_COUNT_W'(dequeue_record[route]);
-            head_valid_next[route] = occupancy_next[route] != 0;
         end
     end
 
     always_comb begin : occupancy_events
+        enqueue_record = '0;
         dequeue_record = stale_head;
         telemetry_enqueue_record = '0;
         telemetry_dequeue_record = stale_head;
         telemetry_backpressure_cycle = '0;
         telemetry_service_request_record = '0;
+        buffered_record_enqueued = '0;
+        buffered_record_complete = '0;
+        if (enqueue_commit_valid) begin
+            enqueue_record[enqueue_commit_route] = 1'b1;
+            telemetry_enqueue_record[enqueue_commit_route] = 1'b1;
+            telemetry_service_request_record[enqueue_commit_service] = 1'b1;
+        end
         telemetry_service_output_beat = '0;
         telemetry_service_backpressure_cycle = '0;
         telemetry_service_invalidation_delta = '0;
-        telemetry_zero_latency_sample = '0;
-        telemetry_output_latency_owner = '0;
-        telemetry_output_latency_value = '0;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             if (stale_head[route])
-                telemetry_service_invalidation_delta[head_service[route]] =
-                    telemetry_service_invalidation_delta[head_service[route]] +
-                    1'b1;
+                telemetry_service_invalidation_delta[
+                    queue_service[route][queue_head[route]]] =
+                    telemetry_service_invalidation_delta[
+                        queue_service[route][queue_head[route]]] + 1'b1;
         end
         if (bypass_active &&
             bypass_generation != service_generation[bypass_service])
@@ -503,75 +581,47 @@ module qshell_record_scheduler #(
                 telemetry_service_invalidation_delta[bypass_service] + 1'b1;
         if (s_tvalid && !s_tready) begin
             if (capture_active)
-                telemetry_backpressure_cycle |= capture_route_owner;
+                telemetry_backpressure_cycle[capture_route] = 1'b1;
             else if (bypass_active)
-                telemetry_backpressure_cycle |= bypass_route_owner;
+                telemetry_backpressure_cycle[bypass_route] = 1'b1;
             else if (input_route_valid)
-                telemetry_backpressure_cycle |= input_route_select;
+                telemetry_backpressure_cycle[input_route] = 1'b1;
         end
         if (s_tvalid && s_tready && s_tlast && !drop_active) begin
-            if (capture_active) begin
-                telemetry_service_request_record[capture_service] = 1'b1;
-            end else if (bypass_active) begin
-                telemetry_enqueue_record |= bypass_route_owner;
-                telemetry_dequeue_record |= bypass_route_owner;
+            if (bypass_active) begin
+                telemetry_enqueue_record[bypass_route] = 1'b1;
+                telemetry_dequeue_record[bypass_route] = 1'b1;
                 telemetry_service_request_record[bypass_service] = 1'b1;
-                telemetry_zero_latency_sample |= bypass_route_owner;
             end else if (input_route_valid && input_service_valid &&
-                         s_service_generation == service_generation[input_service]) begin
+                         s_service_generation == service_generation[input_service] &&
+                         !input_shared) begin
+                telemetry_enqueue_record[input_route] = 1'b1;
+                telemetry_dequeue_record[input_route] = 1'b1;
                 telemetry_service_request_record[input_service] = 1'b1;
-                if (!input_shared) begin
-                    telemetry_enqueue_record |= input_route_select;
-                    telemetry_dequeue_record |= input_route_select;
-                    telemetry_zero_latency_sample |= input_route_select;
-                end
             end
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             telemetry_service_output_beat[service] =
-                m_tvalid[service] && m_tready[service];
+                output_queue_delivered_beat[service];
             telemetry_service_backpressure_cycle[service] =
-                m_tvalid[service] && !m_tready[service];
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                // Attribute an accepted final beat through the registered
-                // route-local owner and selected generation. The wide payload
-                // mux and binary route never enter route retirement controls.
-                if (output_route_read_owner[service][route] &&
-                    output_authorized[service] && m_tready[service] &&
-                    memory_read_data[route][RECORD_BEAT_W-1]) begin
-                    dequeue_record[route] = 1'b1;
-                    telemetry_dequeue_record[route] = 1'b1;
-                end
-                // Queue latency is sampled from the same coherent owner, then
-                // crosses the ordinary telemetry register before wide banks.
-                if (output_route_read_owner[service][route] &&
-                    m_tvalid[service] && m_tready[service] &&
-                    !output_latency_sampled[service] &&
-                    telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                    output_enqueue_cycle[service] !=
-                        64'hffff_ffff_ffff_ffff) begin
-                    telemetry_output_latency_owner[service][route] = 1'b1;
-                    telemetry_output_latency_value[service] =
-                        telemetry_cycle - output_enqueue_cycle[service];
-                end
+                output_queue_backpressured[service];
+            if (output_active[service] && scheduler_tvalid[service] &&
+                scheduler_tready[service] && scheduler_tlast[service]) begin
+                dequeue_record[output_route[service]] = 1'b1;
+                buffered_record_enqueued[output_route[service]] =
+                    buffered_record_enqueued[output_route[service]] + 1'b1;
             end
-        end
-        telemetry_enqueue_record |= enqueue_record;
-        telemetry_dequeue_record |= dequeue_record;
-    end
-
-    // A service retains one latency value and a bounded route owner. Resolve
-    // that registered summary locally before the fixed-index counter banks;
-    // do not replicate timestamp datapaths across all payload routes.
-    always_comb begin : select_counter_latency_events
-        counter_latency_sample = counter_zero_latency_sample;
-        counter_latency_value = '0;
-        for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                if (counter_output_latency_owner[service][route]) begin
-                    counter_latency_sample[route] = 1'b1;
-                    counter_latency_value[route] =
-                        counter_output_latency_value[service];
+            if (output_queue_record_complete[service]) begin
+                buffered_record_complete[
+                    output_queue_completed_route[service]] =
+                    buffered_record_complete[
+                        output_queue_completed_route[service]] + 1'b1;
+                if (output_queue_record_delivered[service]) begin
+                    telemetry_dequeue_record[
+                        output_queue_completed_route[service]] = 1'b1;
+                end else begin
+                    telemetry_service_invalidation_delta[service] =
+                        telemetry_service_invalidation_delta[service] + 1'b1;
                 end
             end
         end
@@ -582,11 +632,7 @@ module qshell_record_scheduler #(
             queue_head <= '0;
             queue_tail <= '0;
             occupancy <= '0;
-            head_valid <= '0;
-            head_service <= '0;
-            head_generation <= '0;
-            head_enqueue_cycle <= '0;
-            initial_prefetch_pending <= '0;
+            buffered_occupancy <= '0;
             route_high_water_occupancy <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
@@ -595,10 +641,6 @@ module qshell_record_scheduler #(
             service_output_beats <= '0;
             service_backpressure_cycles <= '0;
             service_invalidated_records <= '0;
-            route_queue_latency_samples <= '0;
-            route_queue_latency_minimum <= '0;
-            route_queue_latency_maximum <= '0;
-            route_queue_latency_total <= '0;
             counter_enqueue_record <= '0;
             counter_dequeue_record <= '0;
             counter_backpressure_cycle <= '0;
@@ -606,24 +648,23 @@ module qshell_record_scheduler #(
             counter_service_output_beat <= '0;
             counter_service_backpressure_cycle <= '0;
             counter_service_invalidation_delta <= '0;
-            counter_zero_latency_sample <= '0;
-            counter_output_latency_owner <= '0;
-            counter_output_latency_value <= '0;
+            route_latency_event_valid <= '0;
+            // Event payload is inaccessible while valid is clear. Keeping
+            // reset off it prevents occupancy/timestamp selection from being
+            // absorbed into the wide payload registers' reset pins.
+            latency_command_valid <= '0;
+            enqueue_commit_valid <= 1'b0;
             capture_active <= 1'b0;
             drop_active <= 1'b0;
             capture_route <= '0;
-            capture_route_owner <= '0;
-            capture_service <= '0;
-            capture_generation <= '0;
             capture_beat <= '0;
             bypass_active <= 1'b0;
             bypass_route <= '0;
-            bypass_route_owner <= '0;
             bypass_service <= '0;
             bypass_generation <= '0;
             output_active <= '0;
+            candidate_pending <= '0;
             output_route <= '0;
-            output_route_read_owner <= '0;
             output_generation <= '0;
             output_beat <= '0;
             output_enqueue_cycle <= '0;
@@ -631,8 +672,10 @@ module qshell_record_scheduler #(
             for (int service = 0; service < SERVICE_SLOTS; service++)
                 round_robin_cursor[service] <= LAST_ROUTE;
         end else begin
-            // Telemetry crosses one register before the wide counters so
-            // scheduler output selection cannot enter their carry enables.
+            // Telemetry events cross a register before wide saturating
+            // counters. Scheduler ready/occupancy/queue decisions therefore
+            // cannot be absorbed into 64-bit counter carry chains.
+            enqueue_commit_valid <= 1'b0;
             counter_enqueue_record <= telemetry_enqueue_record;
             counter_dequeue_record <= telemetry_dequeue_record;
             counter_backpressure_cycle <= telemetry_backpressure_cycle;
@@ -642,46 +685,43 @@ module qshell_record_scheduler #(
                 telemetry_service_backpressure_cycle;
             counter_service_invalidation_delta <=
                 telemetry_service_invalidation_delta;
-            counter_zero_latency_sample <= telemetry_zero_latency_sample;
-            counter_output_latency_owner <= telemetry_output_latency_owner;
-            counter_output_latency_value <= telemetry_output_latency_value;
 
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                occupancy[route] <= occupancy_next[route];
-                head_valid[route] <= head_valid_next[route];
-                if (dequeue_record[route] && head_valid_next[route]) begin
-                    if (occupancy[route] == QUEUE_COUNT_W'(1) &&
-                        enqueue_record[route]) begin
-                        head_service[route] <= enqueue_service[route];
-                        head_generation[route] <= enqueue_generation[route];
-                        head_enqueue_cycle[route] <= telemetry_cycle;
-                    end else begin
-                        head_service[route] <= queue_service[route][
-                            next_queue_index(queue_head[route])];
-                        head_generation[route] <= queue_generation[route][
-                            next_queue_index(queue_head[route])];
-                        head_enqueue_cycle[route] <= queue_enqueue_cycle[route][
-                            next_queue_index(queue_head[route])];
-                    end
-                end else if (!head_valid[route] && enqueue_record[route]) begin
-                    head_service[route] <= enqueue_service[route];
-                    head_generation[route] <= enqueue_generation[route];
-                    head_enqueue_cycle[route] <= telemetry_cycle;
+            // Capture both timestamp operands before subtraction.  This keeps
+            // dynamic queue metadata and the application handshake away from
+            // the statistics carry chain.
+            route_latency_event_valid <= '0;
+            latency_command_valid <= '0;
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (latency_command_valid[service] &&
+                    latency_command_finish[service] != {64{1'b1}} &&
+                    latency_command_start[service] != {64{1'b1}}) begin
+                    route_latency_event_valid[
+                        latency_command_route[service]] <= 1'b1;
+                    route_latency_event_value[
+                        latency_command_route[service]] <=
+                        latency_command_finish[service] -
+                        latency_command_start[service];
                 end
-                if (dequeue_record[route])
-                    initial_prefetch_pending[route] <= head_valid_next[route];
-                else if (initial_prefetch_pending[route] &&
-                         memory_read_enable[route] &&
-                         !memory_read_continuation[route])
-                    initial_prefetch_pending[route] <= 1'b0;
-                else if (!head_valid[route] && head_valid_next[route])
-                    initial_prefetch_pending[route] <= 1'b1;
-                // Observe every committed occupancy before replacing it, so
-                // a following dequeue cannot hide the preceding cycle's peak.
-                if (32'(occupancy[route]) >
-                    route_high_water_occupancy[route])
-                    route_high_water_occupancy[route] <=
-                        32'(occupancy[route]);
+            end
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                case ({enqueue_record[route], dequeue_record[route]})
+                    2'b10: occupancy[route] <= occupancy[route] + 1'b1;
+                    2'b01: occupancy[route] <= occupancy[route] - 1'b1;
+                    default: begin end
+                endcase
+                if (buffered_record_enqueued[route] !=
+                    buffered_record_complete[route])
+                    buffered_occupancy[route] <= BUFFERED_OCCUPANCY_W'(
+                        buffered_occupancy[route] +
+                        buffered_record_enqueued[route] -
+                        buffered_record_complete[route]);
+                if (enqueue_record[route] &&
+                    !buffered_record_complete[route] &&
+                    total_occupancy[route] + 1'b1 >
+                        route_high_water_occupancy[route])
+                    route_high_water_occupancy[route] <= 32'(
+                        TOTAL_OCCUPANCY_W'(total_occupancy[route]) +
+                        TOTAL_OCCUPANCY_W'(1));
                 if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=
@@ -694,20 +734,17 @@ module qshell_record_scheduler #(
                     !(&route_backpressure_cycles[route]))
                     route_backpressure_cycles[route] <=
                         route_backpressure_cycles[route] + 1'b1;
-                if (counter_latency_sample[route])
-                    record_queue_latency(
-                        ROUTE_INDEX_W'(route), counter_latency_value[route]);
-                if (dequeue_record[route])
-                    queue_head[route] <= next_queue_index(queue_head[route]);
-                if (enqueue_record[route])
-                    queue_tail[route] <= next_queue_index(queue_tail[route]);
+                if (dequeue_record[route]) begin
+                    if (queue_head[route] == LAST_QUEUE)
+                        queue_head[route] <= '0;
+                    else
+                        queue_head[route] <= queue_head[route] + 1'b1;
+                end
             end
 
             if (bypass_active &&
-                bypass_generation != service_generation[bypass_service]) begin
+                bypass_generation != service_generation[bypass_service])
                 bypass_active <= 1'b0;
-                bypass_route_owner <= '0;
-            end
 
             if (s_tvalid && s_tready) begin
                 if (drop_active) begin
@@ -715,16 +752,27 @@ module qshell_record_scheduler #(
                         drop_active <= 1'b0;
                 end else if (capture_active) begin
                     if (s_tlast) begin
+                        queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
+                            telemetry_cycle;
+                        enqueue_commit_valid <= 1'b1;
+                        enqueue_commit_route <= capture_route;
+                        enqueue_commit_service <= queue_service[capture_route][
+                            queue_tail[capture_route]];
                         capture_active <= 1'b0;
-                        capture_route_owner <= '0;
                         capture_beat <= '0;
+                        if (queue_tail[capture_route] == LAST_QUEUE)
+                            queue_tail[capture_route] <= '0;
+                        else
+                            queue_tail[capture_route] <=
+                                queue_tail[capture_route] + 1'b1;
                     end else begin
                         capture_beat <= capture_beat + 1'b1;
                     end
                 end else if (bypass_active) begin
                     if (s_tlast) begin
+                        route_latency_event_valid[bypass_route] <= 1'b1;
+                        route_latency_event_value[bypass_route] <= 64'd0;
                         bypass_active <= 1'b0;
-                        bypass_route_owner <= '0;
                         round_robin_cursor[bypass_service] <= bypass_route;
                     end
                 end else if (s_service_generation !=
@@ -735,21 +783,29 @@ module qshell_record_scheduler #(
                     queue_service[input_route][queue_tail[input_route]] <= input_service;
                     queue_generation[input_route][queue_tail[input_route]] <=
                         s_service_generation;
-                    if (!s_tlast) begin
+                    if (s_tlast) begin
+                        queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
+                            telemetry_cycle;
+                        enqueue_commit_valid <= 1'b1;
+                        enqueue_commit_route <= input_route;
+                        enqueue_commit_service <= input_service;
+                        if (queue_tail[input_route] == LAST_QUEUE)
+                            queue_tail[input_route] <= '0;
+                        else
+                            queue_tail[input_route] <= queue_tail[input_route] + 1'b1;
+                    end else begin
                         capture_active <= 1'b1;
                         capture_route <= input_route;
-                        capture_route_owner <= input_route_select;
-                        capture_service <= input_service;
-                        capture_generation <= s_service_generation;
                         capture_beat <= 1;
                     end
                 end else if (!s_tlast) begin
                     bypass_active <= 1'b1;
                     bypass_route <= input_route;
-                    bypass_route_owner <= input_route_select;
                     bypass_service <= input_service;
                     bypass_generation <= s_service_generation;
                 end else begin
+                    route_latency_event_valid[input_route] <= 1'b1;
+                    route_latency_event_value[input_route] <= 64'd0;
                     round_robin_cursor[input_service] <= input_route;
                 end
             end
@@ -768,19 +824,25 @@ module qshell_record_scheduler #(
                     service_invalidated_records[service] <= saturating_add(
                         service_invalidated_records[service],
                         counter_service_invalidation_delta[service]);
+                if (output_queue_first_delivered[service]) begin
+                    latency_command_valid[service] <= 1'b1;
+                    latency_command_route[service] <=
+                        output_queue_completed_route[service];
+                    latency_command_start[service] <=
+                        output_queue_enqueue_cycle[service];
+                    latency_command_finish[service] <= telemetry_cycle;
+                end
                 if (output_active[service]) begin
                     if (output_generation[service] !=
                         service_generation[service]) begin
                         output_active[service] <= 1'b0;
-                        output_route_read_owner[service] <= '0;
                         output_beat[service] <= '0;
                         output_latency_sampled[service] <= 1'b0;
-                    end else if (m_tvalid[service] && m_tready[service]) begin
+                    end else if (scheduler_tvalid[service] && scheduler_tready[service]) begin
                         if (!output_latency_sampled[service])
                             output_latency_sampled[service] <= 1'b1;
-                        if (m_tlast[service]) begin
+                        if (scheduler_tlast[service]) begin
                             output_active[service] <= 1'b0;
-                            output_route_read_owner[service] <= '0;
                             output_beat[service] <= '0;
                             output_latency_sampled[service] <= 1'b0;
                             round_robin_cursor[service] <= output_route[service];
@@ -788,18 +850,26 @@ module qshell_record_scheduler #(
                             output_beat[service] <= output_beat[service] + 1'b1;
                         end
                     end
-                end else if (service_shared[service] &&
+                end else if (candidate_pending[service] &&
                              service_available[service] &&
-                             candidate_valid[service]) begin
+                             output_queue_idle[service]) begin
                     output_active[service] <= 1'b1;
-                    output_route[service] <= candidate_route[service];
-                    output_route_read_owner[service] <=
-                        candidate_route_owner[service];
-                    output_generation[service] <= candidate_generation[service];
+                    candidate_pending[service] <= 1'b0;
+                    output_route[service] <= pending_candidate_route[service];
+                    output_generation[service] <= queue_generation[
+                        pending_candidate_route[service]][
+                            queue_head[pending_candidate_route[service]]];
                     output_beat[service] <= '0;
-                    output_enqueue_cycle[service] <=
-                        candidate_enqueue_cycle[service];
+                    output_enqueue_cycle[service] <= queue_enqueue_cycle[
+                        pending_candidate_route[service]][
+                            queue_head[pending_candidate_route[service]]];
                     output_latency_sampled[service] <= 1'b0;
+                end else if (service_available[service] &&
+                             output_queue_idle[service] &&
+                             candidate_valid[service]) begin
+                    candidate_pending[service] <= 1'b1;
+                    pending_candidate_route[service] <=
+                        candidate_route[service];
                 end
             end
         end
@@ -825,49 +895,41 @@ module qshell_record_scheduler #(
             (s_route_slot != 32'(bypass_route) ||
              s_service_slot != 32'(bypass_service)))
             $fatal(1, "bypass metadata changed within a record");
-        if (aresetn && !flush) begin
-            if (capture_active &&
-                (!$onehot(capture_route_owner) ||
-                 !capture_route_owner[capture_route]))
-                $fatal(1, "scheduler capture route owner diverged");
-            if (!capture_active && capture_route_owner != '0)
-                $fatal(1, "inactive scheduler retained capture route owner");
-            if (bypass_active &&
-                (!$onehot(bypass_route_owner) ||
-                 !bypass_route_owner[bypass_route]))
-                $fatal(1, "scheduler bypass route owner diverged");
-            if (!bypass_active && bypass_route_owner != '0)
-                $fatal(1, "inactive scheduler retained bypass route owner");
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                if (head_valid[route] != (occupancy[route] != 0))
-                    $fatal(1, "scheduler route head validity diverged");
-            end
-            for (int service = 0; service < SERVICE_SLOTS; service++) begin
-                if (candidate_valid[service] &&
-                    (!$onehot(candidate_route_owner[service]) ||
-                     !candidate_route_owner[service]
-                         [candidate_route[service]]))
-                    $fatal(1, "scheduler candidate route owner diverged");
-                if (!candidate_valid[service] &&
-                    candidate_route_owner[service] != '0)
-                    $fatal(1, "invalid scheduler candidate retained an owner");
-                if (output_active[service] &&
-                    (!$onehot(output_route_read_owner[service]) ||
-                     !output_route_read_owner[service]
-                         [output_route[service]] ||
-                     output_generation[service] !=
-                         head_generation[output_route[service]]))
-                    $fatal(1, "scheduler selected output metadata diverged");
-                if (!output_active[service] &&
-                    output_route_read_owner[service] != '0)
-                    $fatal(1, "inactive scheduler retained route-read owner");
-                for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                    if (initial_prefetch_pending[route] &&
-                        output_route_read_owner[service][route])
-                        $fatal(1, "scheduler initial and continuation reads overlap");
-                end
-            end
-        end
     end
 `endif
+    for (genvar service = 0; service < SERVICE_SLOTS; service++) begin : output_queues
+        qshell_scheduler_output_queue #(
+            .DATA_W(DATA_W),
+            .KEEP_W(KEEP_W),
+            .ROUTE_W(ROUTE_INDEX_W)
+        ) inst_output_queue (
+            .aclk(aclk),
+            .aresetn(aresetn),
+            .flush(flush),
+            .s_tdata(scheduler_tdata[service]),
+            .s_tkeep(scheduler_tkeep[service]),
+            .s_tlast(scheduler_tlast[service]),
+            .s_tvalid(scheduler_tvalid[service]),
+            .s_tready(scheduler_tready[service]),
+            .s_route(scheduler_route[service]),
+            .s_generation(scheduler_generation[service]),
+            .s_first(!output_latency_sampled[service]),
+            .s_enqueue_cycle(output_enqueue_cycle[service]),
+            .service_available(service_available[service]),
+            .service_generation(service_generation[service]),
+            .m_tdata(m_tdata[service]),
+            .m_tkeep(m_tkeep[service]),
+            .m_tlast(m_tlast[service]),
+            .m_tvalid(m_tvalid[service]),
+            .m_tready(m_tready[service]),
+            .record_complete(output_queue_record_complete[service]),
+            .record_delivered(output_queue_record_delivered[service]),
+            .completed_route(output_queue_completed_route[service]),
+            .delivered_beat(output_queue_delivered_beat[service]),
+            .first_delivered(output_queue_first_delivered[service]),
+            .delivered_enqueue_cycle(output_queue_enqueue_cycle[service]),
+            .backpressured(output_queue_backpressured[service]),
+            .idle(output_queue_idle[service])
+        );
+    end
 endmodule

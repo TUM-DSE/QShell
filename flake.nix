@@ -2423,7 +2423,8 @@
             qshell-u280-shell-nonstrict-resident-synth =
               qshellNonStrictShells.u280.coyoteTwoStage.stages.residentShellSynthesis;
             qshell-u280-shell-nonstrict = qshellNonStrictShells.u280;
-            qshell-u280-shell-link-nonstrict = qshellNonStrictShells.u280.coyoteTwoStage.physical.units.shell.link;
+            qshell-u280-shell-link-nonstrict =
+              qshellNonStrictShells.u280.coyoteTwoStage.physical.units.shell.link;
             qshell-u280-shell-synthesis-analysis = qshellShells.u280.coyoteTwoStage.stages.synthesisAnalysis;
             qshell-u280-shell-synthesis-check = qshellShells.u280.coyoteTwoStage.stages.synthesisGate;
             qshell-u280-shell-synth = qshellShells.u280.coyoteTwoStage.stages.synth;

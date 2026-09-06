@@ -23,10 +23,13 @@ int main() {
   // four-record fixture cannot fit this unchanged 200 ns deadline.
   auto overbudget = input;
   overbudget.fleet.artifacts[0].queue.maximum_records_per_stream = 4;
+  overbudget.fleet.shell.maximum_queue_records = 4;
   overbudget.contexts[0].request.queue_limit_records = 4;
   const auto overbudget_result = simulator{}.run(overbudget);
   assert(overbudget_result.requests_admitted == 0);
   assert(overbudget_result.requests_rejected == 1);
+  assert(overbudget_result.request_rejections ==
+         std::vector<std::string>({"deadline_not_met"}));
   assert(overbudget_result.rounds_completed == 0);
 
   const auto first = simulator{}.run(input);

@@ -19,11 +19,11 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1789319650,
-        "narHash": "sha256-6NjdiG9aF/WhbF46f8DVr6168jXxuA0uXAf41S6Gj3E=",
+        "lastModified": 1789333136,
+        "narHash": "sha256-47JXCuw73ebhBpxvOia2nenbS3bIZ+UUBylc1De+tGw=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "a3b9c09384c73c21f7674b8aec1218f933acf862",
+        "rev": "2d00605d4f32796c4e04937936f5ff6dd42ecc1a",
         "type": "github"
       },
       "original": {
@@ -49,11 +49,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1789323207,
-        "narHash": "sha256-6d/er/+RPZNo0swwbkCUjO92btXI4qTxtDZC4aPRiYA=",
+        "lastModified": 1789333238,
+        "narHash": "sha256-9u9ciy5QdMm147Wle+MSpIOEWngUG9B1uIN9cAKju28=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "07caf68a50d0b67f118051d70677a3cee1c577a7",
+        "rev": "4a0128f587af4c47df3203f380f09b80a8472c1a",
         "type": "github"
       },
       "original": {
@@ -100,11 +100,11 @@
     "coyoteDriver": {
       "flake": false,
       "locked": {
-        "lastModified": 1789319650,
-        "narHash": "sha256-6NjdiG9aF/WhbF46f8DVr6168jXxuA0uXAf41S6Gj3E=",
+        "lastModified": 1789333136,
+        "narHash": "sha256-47JXCuw73ebhBpxvOia2nenbS3bIZ+UUBylc1De+tGw=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "a3b9c09384c73c21f7674b8aec1218f933acf862",
+        "rev": "2d00605d4f32796c4e04937936f5ff6dd42ecc1a",
         "type": "github"
       },
       "original": {

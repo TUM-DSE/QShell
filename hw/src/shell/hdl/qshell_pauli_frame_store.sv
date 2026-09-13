@@ -69,6 +69,7 @@ module qshell_pauli_frame_store #(
     typedef enum logic [2:0] {
         UPDATE_IDLE,
         UPDATE_LOOKUP,
+        UPDATE_VALIDATE_CONTEXT,
         UPDATE_CHECK_ENTRY,
         UPDATE_COMMIT_SELECT,
         UPDATE_COMMIT_WRITE
@@ -110,6 +111,10 @@ module qshell_pauli_frame_store #(
     logic [MAX_UPDATE_ENTRIES*64-1:0] pending_update_z_masks;
 
     logic [SLOT_W-1:0] update_lookup_slot;
+    logic lookup_context_valid;
+    logic [31:0] lookup_context_id;
+    logic [31:0] lookup_frame_generation;
+    logic [15:0] lookup_qubit_count;
     logic [2:0] update_check_entry;
     logic [31:0] update_previous_word;
     logic [31:0] update_word_count;
@@ -369,14 +374,20 @@ module qshell_pauli_frame_store #(
                 update_lookup_slot <= '0;
                 update_phase <= UPDATE_LOOKUP;
             end else if (update_phase == UPDATE_LOOKUP) begin
-                // Resolve one context slot per cycle.  Context matching and
-                // entry validation never share a combinational cone.
-                if (context_valid[update_lookup_slot] &&
-                    context_id[update_lookup_slot] ==
-                        pending_update_context_id) begin
+                // Isolate indexed context selection from comparison and
+                // validation control. Management remains excluded throughout
+                // the lookup, so these fields describe one stable context.
+                lookup_context_valid <= context_valid[update_lookup_slot];
+                lookup_context_id <= context_id[update_lookup_slot];
+                lookup_frame_generation <= frame_generation[update_lookup_slot];
+                lookup_qubit_count <= qubit_count[update_lookup_slot];
+                update_phase <= UPDATE_VALIDATE_CONTEXT;
+            end else if (update_phase == UPDATE_VALIDATE_CONTEXT) begin
+                if (lookup_context_valid &&
+                    lookup_context_id == pending_update_context_id) begin
                     if (pending_update_frame_generation == 0 ||
                         pending_update_frame_generation !=
-                            frame_generation[update_lookup_slot]) begin
+                            lookup_frame_generation) begin
                         update_response_valid <= 1'b1;
                         update_result <= RESULT_STALE;
                         update_physical_slot <= 16'(update_lookup_slot);
@@ -395,9 +406,8 @@ module qshell_pauli_frame_store #(
                     end else begin
                         commit_slot <= update_lookup_slot;
                         update_word_count <=
-                            (32'(qubit_count[update_lookup_slot]) + 63) >> 6;
-                        update_final_word_bits <=
-                            qubit_count[update_lookup_slot][5:0];
+                            (32'(lookup_qubit_count) + 63) >> 6;
+                        update_final_word_bits <= lookup_qubit_count[5:0];
                         update_check_entry <= '0;
                         update_previous_word <= '0;
                         update_phase <= UPDATE_CHECK_ENTRY;
@@ -411,6 +421,7 @@ module qshell_pauli_frame_store #(
                     update_phase <= UPDATE_IDLE;
                 end else begin
                     update_lookup_slot <= update_lookup_slot + 1'b1;
+                    update_phase <= UPDATE_LOOKUP;
                 end
             end else if (update_phase == UPDATE_CHECK_ENTRY) begin
                 logic [31:0] word_index;

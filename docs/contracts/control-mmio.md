@@ -9,15 +9,17 @@ QShell control ABI `qshell-control` occupies Coyote's generic 4 KiB resident-ser
 | `0x000` | RO | identity `QSC1` (`0x0000000031435351`) |
 | `0x008` | RO | ABI version, command bytes, response bytes, and object-slot dimensions |
 | `0x010` | RO | mailbox state, response-valid, quiesce/fault/object-valid bits, reset generation |
-| `0x018` | WO | submit doorbell: bit 63 plus command byte length in bits 15:0 |
-| `0x020` | WO | response acknowledgement: bit 63 plus request ID in bits 31:0 |
+| `0x018` | W / read zero | submit doorbell: bit 63 plus command byte length in bits 15:0 |
+| `0x020` | W / read zero | response acknowledgement: bit 63 plus request ID in bits 31:0 |
 | `0x028` | RO | result code, response byte length, echoed request ID |
 | `0x030` | RO | committed route capability/version summary |
 | `0x038` | RO | latest coherent snapshot generation |
 | `0x100–0x13f` | RW while idle | eight-word command staging bank |
 | `0x180–0x1bf` | RO | stable eight-word response bank |
 
-Unmapped or state-invalid accesses return AXI `SLVERR`. The page does not alias through the rest of Coyote's shell BAR.
+Reads select the containing 64-bit word, including byte-offset addresses. Reads of the doorbell and acknowledgement words return zero without submitting a command or releasing a response. Writes retain their alignment and strobe requirements. Unmapped or state-invalid accesses return AXI `SLVERR`. The page does not alias through the rest of Coyote's shell BAR.
+
+Diagnostic binding reads can complete during an incomplete ingress record without exposing its prefix to the scheduler. Mutating commands retain the idle and complete-record fences; reads still serialize with configuration and correction-ownership operations.
 
 ## Transaction protocol
 
@@ -87,6 +89,8 @@ A health event latches only when an accepted syndrome-EOR-to-correction-EOR samp
 `initialize_frame_context` (`opcode 53`) binds a nonzero context ID and 1–256 qubits to one of four resident frame slots and returns the independent nonzero frame generation. `read_frame_context` (`opcode 54`) accepts a four-byte context key and returns the 16-byte context/qubit/physical-slot/generation identity. `read_frame_word` (`opcode 55`) accepts a 12-byte context/generation/word key and returns the complete identity plus 64-bit X and Z values in a 32-byte response. `clear_frame_context` (`opcode 56`) and `release_frame_context` (`opcode 57`) accept and echo an eight-byte context/generation key. Clear scrubs words while preserving identity; release is legal only after route and retained-correction authority is drained, scrubs before reuse, and advances the physical-slot generation on its next binding. All requests and responses require canonical zero reserved bytes.
 
 Schema `pauli_frame_xor` payloads contain a nonzero frame generation and one to four strictly increasing 20-byte `(word_index, x_mask, z_mask)` entries after an eight-byte prefix. The trusted frame boundary accepts only complete, validated correction records for a bound context/generation, rejects zero masks and out-of-range final-word bits without mutation, atomically XORs all entries, and then presents the unchanged canonical record as the applied update. Existing opaque decoder-native schemas cannot mutate resident frame state.
+
+The frame store takes at most `2*C + 3*E` shell cycles from an accepted update to response presentation for `C` context slots and `E` entries (20 cycles at the four-slot/four-entry limits), excluding request waiting and response backpressure. Each context probe has a registered read followed by validation; management remains excluded until completion. This contributes up to four additional cycles to the composed return path compared with a single-cycle context probe. Admission timing supplied for a resident-frame path must include this store contribution as well as correction validation and record-adapter overhead; scheduler bounds are unchanged.
 
 All counters use the resident shell clock; `qshell-control` is the package-visible counter ABI/timebase identifier for these banks. Shared timing and occupancy telemetry is privileged and may expose a timing side channel.
 

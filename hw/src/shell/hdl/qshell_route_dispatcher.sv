@@ -1090,11 +1090,14 @@ module qshell_route_dispatcher #(
                                                 OWNERSHIP_LOOKUP_IDLE &&
                                             !route_config.response_valid &&
                                             !error_valid;
-        route_config.ready = state == ST_IDLE &&
+        // Diagnostic reads may cross a stalled partial record; mutations
+        // retain both the idle-state and complete-record fences.
+        route_config.ready = ((state == ST_IDLE && configuration_safe) ||
+                              (route_config.valid &&
+                               route_config.op == CFG_READ_BINDING)) &&
                              config_phase == CONFIG_IDLE &&
                              ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
                              release_lookup_state == RELEASE_LOOKUP_IDLE &&
-                             configuration_safe &&
                              correction_ownership.validator_idle &&
                              !correction_ownership.accept_valid &&
                              !route_config.response_valid && !error_valid;
@@ -1453,6 +1456,7 @@ module qshell_route_dispatcher #(
                 if (!automatic_fallback_condition[index])
                     route_automatic_trigger_seen[index] <= 1'b0;
                 if (state == ST_IDLE && config_phase == CONFIG_IDLE &&
+                    !quiesced &&
                     !(s_tvalid && s_tready) &&
                     !(route_config.valid && route_config.ready) &&
                     automatic_fallback_condition[index] &&

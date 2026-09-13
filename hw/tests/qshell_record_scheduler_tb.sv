@@ -333,6 +333,25 @@ module tb;
             #1;
         end
 
+        // A wide installed limit must clamp, not truncate to the local
+        // count width. Physical capacity still includes stalled output records.
+        @(negedge aclk);
+        route_queue_limit[0] = 32'h8000_0000;
+        send_record(0, 0, 32'hfc, 1);
+        send_record(0, 0, 32'hfd, 1);
+        repeat (12) @(posedge aclk);
+        @(negedge aclk);
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_tvalid = 1'b1;
+        s_tlast = 1'b1;
+        #1;
+        if (s_tready || route_occupancy[0] != 2)
+            $fatal(1, "wide installed limit bypassed physical capacity");
+        s_tvalid = 1'b0;
+        receive_record(0, 32'hfc, 1, 0);
+        receive_record(0, 32'hfd, 1, 0);
+
         // Disabled routes and zero installed limits fail closed.
         service_generation[0] = 32'd2;
         route_enabled[0] = 1'b0;

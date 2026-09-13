@@ -212,18 +212,20 @@ module qshell_small_event_counter_bank #(
     input  logic [INDEX_W-1:0]                 event_index,
     output logic [COUNTERS-1:0][COUNTER_W-1:0] counters
 );
-    logic [COUNTER_W:0] incremented_value;
-
-    always_comb begin
-        incremented_value = {1'b0, counters[event_index]} +
-                            {{COUNTER_W{1'b0}}, 1'b1};
-    end
-
     always_ff @(posedge aclk) begin
-        if (!aresetn || clear)
+        if (!aresetn || clear) begin
             counters <= '0;
-        else if (event_valid && int'(event_index) < COUNTERS)
-            counters[event_index] <= incremented_value[COUNTER_W] ?
-                {COUNTER_W{1'b1}} : incremented_value[COUNTER_W-1:0];
+        end else begin
+            // Keep event selection out of the counter data path. A dynamic
+            // counter read followed by increment and dynamic write creates a
+            // mux/add/demux cone; static per-counter enables leave only the
+            // saturating increment on each counter's data input.
+            for (int counter = 0; counter < COUNTERS; counter++) begin
+                if (event_valid && event_index == INDEX_W'(counter)) begin
+                    counters[counter] <= &counters[counter] ?
+                        {COUNTER_W{1'b1}} : counters[counter] + 1'b1;
+                end
+            end
+        end
     end
 endmodule

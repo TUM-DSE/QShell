@@ -77,6 +77,7 @@ module tb;
         input logic [255:0] z_masks,
         input logic [2:0] expected_result
     );
+        int response_cycles;
         @(negedge clk);
         update_context_id = context_id;
         update_frame_generation = generation;
@@ -88,7 +89,14 @@ module tb;
         do @(posedge clk); while (!update_ready);
         @(negedge clk);
         update_valid = 0;
-        do @(posedge clk); while (!update_response_valid);
+        response_cycles = 0;
+        while (!update_response_valid) begin
+            @(negedge clk);
+            response_cycles++;
+            // Four context slots and four entries: lookup plus atomic commit.
+            if (response_cycles > 20)
+                $fatal(1, "frame update exceeded its 20-cycle store bound");
+        end
         if (update_result != expected_result)
             $fatal(1, "update result mismatch got=%0d", update_result);
         @(posedge clk);
@@ -155,9 +163,52 @@ module tb;
         if (mgmt_read_x != 0 || mgmt_read_z != 0)
             $fatal(1, "released frame was not scrubbed");
 
-        flush = 1;
-        @(posedge clk);
-        flush = 0;
+        // Search every slot and preserve error priority when several request
+        // fields are invalid. An absent context must not reuse prior lookup.
+        manage(0, 32'h21, 0, 64, 0, 0);
+        manage(0, 32'h22, 0, 64, 0, 0);
+        manage(0, 32'h23, 0, 256, 0, 0);
+        apply_update(32'h23, 1, 4, {32'd3, 32'd2, 32'd1, 32'd0},
+                     {64'h4, 64'h2, 64'h1, 64'h40}, 0, 0);
+        manage(2, 32'h23, 1, 0, 0, 0);
+        if (mgmt_read_x != 64'h40 || mgmt_read_z != 0)
+            $fatal(1, "last-slot lookup mismatch");
+        apply_update(32'h23, 0, 0, 0, 0, 0, 3);
+        apply_update(32'h23, 1, 0, 0, 0, 0, 1);
+        apply_update(32'h99, 0, 0, 0, 0, 0, 2);
+        manage(2, 32'h23, 1, 0, 0, 0);
+        if (mgmt_read_x != 64'h40)
+            $fatal(1, "lookup rejection changed frame");
+
+        // Abort at successive cycles while a missing-context lookup is in
+        // flight. Flush invalidates all captured state and cannot release a
+        // stale response or admit management during the active transaction.
+        for (int delay_cycles = 0; delay_cycles < 8; delay_cycles++) begin
+            @(negedge clk);
+            update_context_id = 32'h99;
+            update_frame_generation = 1;
+            update_entry_count = 1;
+            update_word_indices = 0;
+            update_x_masks = 1;
+            update_z_masks = 0;
+            update_valid = 1;
+            do @(posedge clk); while (!update_ready);
+            @(negedge clk);
+            update_valid = 0;
+            repeat (delay_cycles) begin
+                if (mgmt_ready || update_ready || idle)
+                    $fatal(1, "lookup failed to exclude other operations");
+                @(negedge clk);
+            end
+            flush = 1;
+            @(negedge clk);
+            flush = 0;
+            repeat (12) begin
+                @(negedge clk);
+                if (update_response_valid || !idle)
+                    $fatal(1, "flushed lookup leaked a response");
+            end
+        end
         manage(1, 32'h20, 0, 0, 0, 2);
         $display("QSHELL_PAULI_FRAME_STORE_PASS");
         $finish;

@@ -538,7 +538,19 @@ module tb;
         install_route(32'hbabe, 32'h12, 32'h22,
                       32'h30, 32'h52, 32'd0, 32'h1e);
         install_fallback(32'hbabe, 32'h40, 32'h1f);
+        // A live global quiesce must suppress automatic ownership changes,
+        // even if the primary becomes unavailable while fallback is qualified.
+        initialize_command(16'd34, 32'h30, QSHELL_SET_QUIESCE_BYTES);
+        command[128] = 1'b1;
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h30, 16'd0);
         set_service_state(32'h30, 1'b0, 1'b0, 32'h20);
+        repeat (16) @(posedge aclk);
+        if (dut.inst_route_dispatcher.route_active_endpoint[2] != 32'h30 ||
+            dut.inst_route_dispatcher.route_pending_valid[2] ||
+            !dut.inst_route_dispatcher.route_fallback_valid[2])
+            $fatal(1, "quiesce permitted an automatic fallback");
+        initialize_command(16'd34, 32'h31, QSHELL_SET_QUIESCE_BYTES);
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h31, 16'd0);
         while (dut.inst_route_dispatcher.route_active_endpoint[2] != 32'h40)
             @(posedge aclk);
         if (dut.inst_route_dispatcher.route_active_version[2] != 32'd8 ||

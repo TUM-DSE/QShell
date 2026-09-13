@@ -26,7 +26,7 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
-    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git?rev=ce34aac85ebed773484dc62d5fe1531ac45150d2";
+    doctor-cluster-xilinx.url = "git+ssh://git@github.com/TUM-DSE/doctor-cluster-xilinx.git?ref=master";
   };
 
   outputs =

@@ -240,6 +240,9 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0]
                                                total_occupancy;
 
+    logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0] admission_limit;
+    logic [ROUTE_SLOTS-1:0] route_has_capacity;
+
     logic capture_active;
     logic drop_active;
     logic [ROUTE_INDEX_W-1:0] capture_route;
@@ -422,6 +425,12 @@ module qshell_record_scheduler #(
                 TOTAL_OCCUPANCY_W'(occupancy[route]) +
                 TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
             route_occupancy[route] = 32'(total_occupancy[route]);
+            // Clamp before narrowing, then compare occupancy within each bank.
+            admission_limit[route] = route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
+                TOTAL_OCCUPANCY_W'(QUEUE_DEPTH) :
+                TOTAL_OCCUPANCY_W'(route_queue_limit[route]);
+            route_has_capacity[route] =
+                total_occupancy[route] < admission_limit[route];
             if (total_occupancy[route] != 0 ||
                 (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
                 (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
@@ -469,10 +478,7 @@ module qshell_record_scheduler #(
             if (s_service_generation != service_generation[input_service]) begin
                 s_tready = 1'b1;
             end else if (input_shared) begin
-                s_tready = route_queue_limit[input_route] != 0 &&
-                           total_occupancy[input_route] < QUEUE_DEPTH &&
-                           total_occupancy[input_route] <
-                               route_queue_limit[input_route];
+                s_tready = route_has_capacity[input_route];
             end else if (!output_active[input_service]) begin
                 scheduler_tdata[input_service] = s_tdata;
                 scheduler_tkeep[input_service] = s_tkeep;

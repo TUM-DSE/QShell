@@ -1687,8 +1687,8 @@
               assert {path.name for path in fixtures} == {
                   "loopback.json",
                   "synthetic-exclusive-d3.json",
+                  "synthetic-host-assisted-d3.json",
                   "hybrid-coprocessor.json",
-                  "microblossom-d3-host.json",
               }
               values = []
               for fixture in fixtures:
@@ -1708,7 +1708,7 @@
               wrong_class = copy.deepcopy(values[0])
               wrong_class["correction_interface"]["record_classes"] = ["syndrome"]
               invalid_values.append(wrong_class)
-              unbounded_exclusive = copy.deepcopy(values[0])
+              unbounded_exclusive = copy.deepcopy(by_name["synthetic-exclusive-d3"])
               unbounded_exclusive["queue_model"]["max_streams"] = 2
               invalid_values.append(unbounded_exclusive)
               version_two_without_coprocessor = copy.deepcopy(by_name["qshell-loopback"])

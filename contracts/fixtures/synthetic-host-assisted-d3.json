@@ -1,19 +1,19 @@
 {
   "contract_version": 1,
-  "service": {"name": "microblossom-d3-host-baseline", "family": "microblossom", "quality_class": "mwpm-exact"},
+  "service": {"name": "synthetic-host-assisted-d3", "family": "synthetic", "quality_class": "mwpm-exact"},
   "qec": {"code_family": "repetition-code-capacity", "problem_sizes": [3], "decoder_class": "mwpm-hybrid"},
   "placement": {
     "targets": ["u280", "v80"], "slot_classes": ["coyote-region-0"],
-    "bitstream_id": "4b078d3b6c6db24ea9726414569a97b3899be4e532be1c0ebd84b5fa875316c5"
+    "bitstream_id": "7f0200017f0200027f0200017f0200027f0200017f0200027f0200017f020002"
   },
   "resources": {"luts": 0, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
-  "auxiliary": {"kind": "hard_cpu", "exclusive": true, "runtime": "x86-host-baseline", "time_sharing_model": "exclusive"},
+  "auxiliary": {"kind": "hard_cpu", "exclusive": true, "runtime": "synthetic-host-runtime", "time_sharing_model": "exclusive"},
   "syndrome_interface": {
-    "schema_id": 131073, "schema_name": "microblossom-command", "record_classes": ["syndrome"],
+    "schema_id": 2130837505, "schema_name": "synthetic-d3-syndrome", "record_classes": ["syndrome"],
     "max_payload_bytes": 64, "requires_end_of_round": true
   },
   "correction_interface": {
-    "schema_id": 131074, "schema_name": "microblossom-response", "record_classes": ["correction"],
+    "schema_id": 2130837506, "schema_name": "synthetic-d3-correction", "record_classes": ["correction"],
     "max_payload_bytes": 64, "requires_end_of_round": true
   },
   "context_model": {"kind": "single", "max_contexts": 1, "reset_between_tenants": true},
@@ -22,7 +22,7 @@
   "lifecycle": {"commands": ["identify", "start", "quiesce", "reset", "health"], "quiesce_requires_empty": true, "reset_clears_context": true},
   "provenance": {
     "record_abi": 2, "control_abi": 1,
-    "shell_compatibility_id": "090d82cad5b0886137c49adeee11ad7a8b967a0be724b26145336e16ec5cea72",
-    "source_revision": "5da52ca0d0bba233a296b937d3ca4dfd9ea8b93a"
+    "shell_compatibility_id": "7f0200017f0200027f0200017f0200027f0200017f0200027f0200017f020002",
+    "source_revision": "7f0200017f0200017f0200017f0200017f020001"
   }
 }

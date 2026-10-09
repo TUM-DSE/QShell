@@ -129,8 +129,6 @@ int main() {
   static_assert(datapath_route_change_reason_bytes == 16);
   static_assert(datapath_route_change_reason_offset::commits == 8);
   static_assert(schema_pauli_frame_xor == 0x00030001u);
-  static_assert(schema_quekuf_d3_syndrome == 0x00050001u);
-  static_assert(schema_quekuf_d3_correction == 0x00050002u);
   static_assert(static_cast<std::uint16_t>(
                     control_opcode::initialize_frame_context) == 53);
   static_assert(
@@ -162,14 +160,13 @@ int main() {
     assert(encoded == fixture.beats);
     assert(decode_record(encoded) == fixture.value);
   }
-
-  const auto &microblossom = fixtures.at(2);
-  assert(microblossom.value.payload.size() == 64);
-  assert(microblossom.beats.size() == 2);
-  assert(microblossom.beats[0].keep == ~std::uint64_t{0});
-  assert(!microblossom.beats[0].last);
-  assert(microblossom.beats[1].keep == ((std::uint64_t{1} << 48) - 1));
-  assert(microblossom.beats[1].last);
+  const auto &opaque_two_beat = fixtures.at(2);
+  assert(opaque_two_beat.value.payload.size() == 64);
+  assert(opaque_two_beat.beats.size() == 2);
+  assert(opaque_two_beat.beats[0].keep == ~std::uint64_t{0});
+  assert(!opaque_two_beat.beats[0].last);
+  assert(opaque_two_beat.beats[1].keep == ((std::uint64_t{1} << 48) - 1));
+  assert(opaque_two_beat.beats[1].last);
 
   assert(rejects([&] { decode_record({}); }));
 

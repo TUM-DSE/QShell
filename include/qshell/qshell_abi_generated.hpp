@@ -129,13 +129,7 @@ inline constexpr std::uint16_t flag_control_response = 0x0002u;
 inline constexpr std::uint16_t known_flags = 0x0003u;
 
 inline constexpr std::uint32_t schema_opaque_loopback = 0x00000001u;
-inline constexpr std::uint32_t schema_microblossom_command = 0x00020001u;
-inline constexpr std::uint32_t schema_microblossom_response = 0x00020002u;
-inline constexpr std::uint32_t schema_microblossom_decode_request = 0x00020003u;
-inline constexpr std::uint32_t schema_microblossom_decode_result = 0x00020004u;
 inline constexpr std::uint32_t schema_pauli_frame_xor = 0x00030001u;
-inline constexpr std::uint32_t schema_quekuf_d3_syndrome = 0x00050001u;
-inline constexpr std::uint32_t schema_quekuf_d3_correction = 0x00050002u;
 inline constexpr std::uint32_t schema_control = 0xffff0001u;
 inline constexpr std::uint32_t schema_error = 0xffff0002u;
 

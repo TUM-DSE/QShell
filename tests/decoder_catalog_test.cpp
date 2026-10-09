@@ -60,15 +60,19 @@ int main() {
   assert(synthetic.lifecycle.commands.size() == 5);
   assert(synthetic.record_abi == 2 && synthetic.control_abi == 1);
 
-  const auto microblossom =
-      load_decoder_contract(fixture_path("microblossom-d3-host.json"));
-  assert(microblossom.targets.size() == 2);
-  assert(microblossom.auxiliary.kind == auxiliary_kind::hard_cpu);
-  assert(microblossom.auxiliary.exclusive);
-  assert(microblossom.auxiliary.resource_id == "hard_cpu");
-  assert(microblossom.auxiliary.runtime == "x86-host-baseline");
-  assert(microblossom.auxiliary.time_sharing_model == "exclusive");
-  assert(microblossom.queue.maximum_records_per_stream == 16);
+  const auto host_assisted =
+      load_decoder_contract(fixture_path("synthetic-host-assisted-d3.json"));
+  assert(host_assisted.service_name == "synthetic-host-assisted-d3");
+  assert(host_assisted.service_family == "synthetic");
+  assert(host_assisted.auxiliary.kind == auxiliary_kind::hard_cpu);
+  assert(host_assisted.auxiliary.exclusive);
+  assert(host_assisted.targets.size() == 2);
+  assert(host_assisted.auxiliary.resource_id == "hard_cpu");
+  assert(host_assisted.auxiliary.time_sharing_model == "exclusive");
+  assert(host_assisted.auxiliary.runtime == "synthetic-host-runtime");
+  assert(host_assisted.syndrome.schema_id == 0x7f020001);
+  assert(host_assisted.correction.schema_id == 0x7f020002);
+  assert(host_assisted.queue.maximum_records_per_stream == 16);
 
   const auto hybrid =
       load_decoder_contract(fixture_path("hybrid-coprocessor.json"));
@@ -91,7 +95,7 @@ int main() {
 
   decoder_catalog catalog;
   catalog.register_artifact(synthetic);
-  catalog.register_artifact(microblossom);
+  catalog.register_artifact(host_assisted);
   catalog.register_artifact(hybrid);
   catalog.register_artifact(loopback);
   assert(catalog.artifacts().size() == 4);

@@ -9,6 +9,7 @@
   hwSource,
   qshellRevision,
   floorplan,
+  placementHints ? null,
 }:
 let
   topology = {
@@ -94,6 +95,7 @@ let
     common
     // {
       pname = "qshell-v80-slots-shell";
+      inherit placementHints;
       board = "v80";
       staticPath = "${staticSynthesis}/checkpoints";
       cmakeFlags = flags;

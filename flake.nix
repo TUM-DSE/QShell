@@ -669,19 +669,24 @@
           v80 = mkQshellShellPackage "v80";
         };
 
-        qshellV80Slots = import ./nix/decoder-slot-profile.nix {
-          inherit
-            pkgs
-            coyoteNix
-            coyoteRoot
-            tools
-            xilinxShareRoot
-            qshellRevision
-            ;
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellShellHwSource;
-          floorplan = ./hw/floorplans/qshell_v80_slots.xdc;
-        };
+        mkQshellV80Slots =
+          placementHints:
+          import ./nix/decoder-slot-profile.nix {
+            inherit placementHints;
+            inherit
+              pkgs
+              coyoteNix
+              coyoteRoot
+              tools
+              xilinxShareRoot
+              qshellRevision
+              ;
+            xilinxShell = doctor.xilinxShell;
+            hwSource = qshellShellHwSource;
+            floorplan = ./hw/floorplans/qshell_v80_slots.xdc;
+          };
+        qshellV80Slots = mkQshellV80Slots null;
+        qshellV80SlotsLocality = mkQshellV80Slots (import ./nix/slot-placement-hints.nix);
 
         qshellV80CoprocessorPcieGeneration = 5;
         qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
@@ -2390,7 +2395,10 @@
         streamBoundarySystemVerilogCheck =
           pkgs.runCommand "qshell-stream-boundary-check"
             {
-              nativeBuildInputs = [ pkgs.stdenv.cc pkgs.verilator ];
+              nativeBuildInputs = [
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.unions [
@@ -3404,6 +3412,12 @@
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-slots-project = qshellV80Slots.project;
             qshell-v80-slots-shell = qshellV80Slots.shell;
+            qshell-v80-slots-locality-shell = qshellV80SlotsLocality.shell;
+            qshell-v80-slots-locality-place = qshellV80SlotsLocality.shell.coyoteTwoStage.stages.place;
+            qshell-v80-slots-locality-route = qshellV80SlotsLocality.shell.coyoteTwoStage.stages.route;
+            qshell-v80-slots-locality-validate = qshellV80SlotsLocality.shell.coyoteTwoStage.stages.validate;
+            coyote-compare-physical = coyoteNix.packages.${system}.coyote-compare-physical;
+            coyote-retain-physical = coyoteNix.packages.${system}.coyote-retain-physical;
             qshell-v80-slots-synthesis-check = qshellV80Slots.shell.coyoteTwoStage.stages.synthesisGate;
             qshell-v80-slots-timing-check = qshellV80Slots.shell.coyoteTwoStage.stages.timingGate;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;

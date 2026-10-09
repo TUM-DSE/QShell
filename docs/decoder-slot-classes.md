@@ -15,10 +15,11 @@ The default one-region outputs are unchanged. The additional outputs are:
 - `qshell-v80-slots-shell`: complete seeded shell with region-specific seed
   artifacts and exact parent compatibility metadata.
 
-These outputs require the matching generic multi-region Coyote/coyote-nix
-feature implementations. Use temporary command-line input overrides during local
-integration; do not commit workspace paths or relabel old artifacts as new builds.
-Dependency pins will be updated in publication order when the features are ready.
+The flake pins coyote-nix physical iteration tools. The generic multi-region
+Coyote/coyote-nix extensions must also be integrated before building this
+profile: the current pinned physical-stage implementation rejects three regions.
+Do not bypass that guard, commit workspace paths, or relabel old artifacts as new
+builds.
 
 ## Geometry is provisional
 
@@ -38,6 +39,30 @@ No partial image relocation is assumed, even between otherwise equivalent classe
 The profile uses PCIe Gen4, a 333 MHz static clock and 250 MHz application clock,
 matching its historical PL-only reference. It does not enable R5 or peer support;
 those integrations retain their separate topology restrictions.
+
+## Placement-only locality experiment
+
+`qshell-v80-slots-locality-shell` uses the same RTL, hard geometry and clocks as
+`qshell-v80-slots-shell`, adding only `nix/slot-placement-hints.nix`. That file is
+outside the hardware source fileset and is passed only to the place-stage API.
+The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
+physical stages for inspection and retention. `coyote-compare-physical` and
+`coyote-retain-physical` are available from this flake as well.
+
+The candidate puts the whole slot-1 output queue in a soft group in the
+`SLICE_X164..203,Y332..619` corridor between RP1 and RP2. Historical native
+reports counted 11,520 sites there without Pblock membership, but only 804 were
+unoccupied in that old placement. This is a candidate region, not a current
+capacity or legality guarantee: native pre-place admission must resolve the
+exact hierarchy and every site and reject protected/overlapping membership.
+
+The current queue is a monolithic two-entry FIFO, not a split source/output
+pipeline. Moving it toward RP1 may improve queue-to-RP timing while worsening
+source-to-queue paths across the SLR boundary. Inspect both directions, all
+clocks, all slots and DRCs; a selected-path improvement is not timing closure.
+Hard RP geometry, clock periods and RTL are not changed by this experiment.
+The existing experimental profile reports timing without enforcing final timing
+closure; successful construction is not strict signoff or deployment approval.
 
 ## Configuration and tests
 

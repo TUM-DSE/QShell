@@ -722,44 +722,58 @@ module qshell_route_dispatcher #(
         automatic_fallback_condition = '0;
         automatic_fallback_reason = '0;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
-            int active_slot;
-            int fallback_slot;
-            active_slot = -1;
-            fallback_slot = -1;
+            logic [SERVICE_SLOTS-1:0] active_match;
+            logic [SERVICE_SLOTS-1:0] fallback_match;
+            logic [SERVICE_SLOTS-1:0] active_first;
+            logic [SERVICE_SLOTS-1:0] fallback_first;
+            logic [SERVICE_SLOTS-1:0] active_quarantined;
+            logic [SERVICE_SLOTS-1:0] active_available;
+            logic [SERVICE_SLOTS-1:0] active_generation_changed;
+            logic [SERVICE_SLOTS-1:0] fallback_qualified;
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == route_active_endpoint[index] &&
-                    active_slot < 0)
-                    active_slot = slot;
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == route_fallback_endpoint[index] &&
-                    fallback_slot < 0)
-                    fallback_slot = slot;
+                active_match[slot] = service_state_valid[slot] &&
+                    service_endpoint_id[slot] == route_active_endpoint[index];
+                fallback_match[slot] = service_state_valid[slot] &&
+                    service_endpoint_id[slot] == route_fallback_endpoint[index];
+            end
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                active_first[slot] = active_match[slot];
+                fallback_first[slot] = fallback_match[slot];
+                // First endpoint match wins even when it is unhealthy. Mask
+                // duplicates before qualification, never choose the first healthy one.
+                for (int earlier = 0; earlier < slot; earlier++) begin
+                    active_first[slot] &= !active_match[earlier];
+                    fallback_first[slot] &= !fallback_match[earlier];
+                end
+                active_quarantined[slot] = active_first[slot] &&
+                    service_quarantined[slot];
+                active_available[slot] = active_first[slot] &&
+                    service_available[slot];
+                active_generation_changed[slot] = active_first[slot] &&
+                    service_generation[slot] != route_service_generation[index];
+                // Compare each service in parallel; reduce qualified matches
+                // rather than encode an index and mux wide service fields.
+                fallback_qualified[slot] = fallback_first[slot] &&
+                    service_available[slot] && !service_quarantined[slot] &&
+                    service_generation[slot] ==
+                        route_fallback_service_generation[index] &&
+                    (!service_scheduler_configured[slot] ||
+                     route_queue_limit[index] <= service_scheduler_max_records[slot]);
             end
             if (route_valid[index] && route_enabled[index] &&
                 route_fallback_valid[index] &&
                 route_active_version[index] != 32'hffff_ffff &&
-                fallback_slot >= 0 &&
-                service_available[fallback_slot] &&
-                !service_quarantined[fallback_slot] &&
-                service_generation[fallback_slot] ==
-                    route_fallback_service_generation[index] &&
-                route_queue_limit[index] <= QUEUE_DEPTH &&
-                (!service_scheduler_configured[fallback_slot] ||
-                 route_queue_limit[index] <=
-                     service_scheduler_max_records[fallback_slot])) begin
-                if (active_slot >= 0 &&
-                    service_quarantined[active_slot]) begin
+                (|fallback_qualified) &&
+                route_queue_limit[index] <= QUEUE_DEPTH) begin
+                if (|active_quarantined) begin
                     automatic_fallback_condition[index] = 1'b1;
                     automatic_fallback_reason[index] =
                         QSHELL_ROUTE_CHANGE_REASON_SERVICE_QUARANTINED;
-                end else if (active_slot < 0 ||
-                             !service_available[active_slot]) begin
+                end else if (!(|active_available)) begin
                     automatic_fallback_condition[index] = 1'b1;
                     automatic_fallback_reason[index] =
                         QSHELL_ROUTE_CHANGE_REASON_SERVICE_UNAVAILABLE;
-                end else if (service_generation[active_slot] !=
-                             route_service_generation[index]) begin
+                end else if (|active_generation_changed) begin
                     automatic_fallback_condition[index] = 1'b1;
                     automatic_fallback_reason[index] =
                         QSHELL_ROUTE_CHANGE_REASON_SERVICE_GENERATION_CHANGED;

@@ -40,6 +40,19 @@ module tb;
     logic [SERVICE_SLOTS-1:0] m_tlast;
     logic [SERVICE_SLOTS-1:0] m_tvalid;
     logic [SERVICE_SLOTS-1:0] m_tready;
+    logic passthrough_enable;
+    logic passthrough_flush;
+    logic [511:0] passthrough_tdata;
+    logic [63:0] passthrough_tkeep;
+    logic passthrough_tlast;
+    logic passthrough_tvalid;
+    logic passthrough_tready;
+    logic [SERVICE_SLOTS-1:0] output_queue_idle;
+    integer passthrough_accepted;
+    integer passthrough_delivered;
+    integer passthrough_cycles;
+    logic passthrough_did_push;
+    logic passthrough_did_pop;
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -88,7 +101,16 @@ module tb;
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),
         .m_tvalid(m_tvalid),
-        .m_tready(m_tready)
+        .m_tready(m_tready),
+        .passthrough_enable(passthrough_enable),
+        .passthrough_flush(passthrough_flush),
+        .passthrough_generation(service_generation[0]),
+        .passthrough_tdata(passthrough_tdata),
+        .passthrough_tkeep(passthrough_tkeep),
+        .passthrough_tlast(passthrough_tlast),
+        .passthrough_tvalid(passthrough_tvalid),
+        .passthrough_tready(passthrough_tready),
+        .output_queue_idle(output_queue_idle)
     );
 
     function automatic logic [511:0] beat_data(input logic [31:0] tag,
@@ -184,6 +206,12 @@ module tb;
         s_tlast = 1'b0;
         s_tvalid = 1'b0;
         m_tready = '0;
+        passthrough_enable = 1'b0;
+        passthrough_flush = 1'b0;
+        passthrough_tdata = '0;
+        passthrough_tkeep = '0;
+        passthrough_tlast = 1'b0;
+        passthrough_tvalid = 1'b0;
 
         repeat (3) @(posedge aclk);
         @(negedge aclk);
@@ -400,6 +428,186 @@ module tb;
             route_queue_latency_maximum != '0 ||
             route_queue_latency_total != '0 || m_tvalid != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
+
+        // Passthrough uses the same per-service registered output frontier,
+        // but must not alter scheduler route/service accounting. Exercise
+        // multi-beat records, record boundaries, and one-beat/cycle throughput.
+        @(negedge aclk);
+        aresetn = 1'b1;
+        passthrough_enable = 1'b1;
+        passthrough_flush = 1'b0;
+        passthrough_tvalid = 1'b0;
+        passthrough_tdata = '0;
+        passthrough_tkeep = '0;
+        passthrough_tlast = 1'b0;
+        m_tready = '0;
+        m_tready[0] = 1'b1;
+        passthrough_accepted = 0;
+        passthrough_delivered = 0;
+        passthrough_cycles = 0;
+        while (passthrough_delivered < 32 && passthrough_cycles < 48) begin
+            passthrough_tvalid = passthrough_accepted < 32;
+            passthrough_tdata = 512'(64'hd00d_0000 + passthrough_accepted);
+            passthrough_tkeep =
+                64'hffff_ffff_ffff_fffe ^ 64'(passthrough_accepted);
+            passthrough_tlast = (passthrough_accepted % 4) == 3;
+            #1;
+            passthrough_did_push = passthrough_tvalid && passthrough_tready;
+            passthrough_did_pop = m_tvalid[0] && m_tready[0];
+            if (passthrough_did_pop &&
+                (m_tdata[0] !== 512'(64'hd00d_0000 + passthrough_delivered) ||
+                 m_tkeep[0] !==
+                    (64'hffff_ffff_ffff_fffe ^ 64'(passthrough_delivered)) ||
+                 m_tlast[0] !== ((passthrough_delivered % 4) == 3)))
+                $fatal(1, "passthrough output queue reordered or corrupted a beat");
+            @(posedge aclk);
+            if (passthrough_did_push) passthrough_accepted++;
+            if (passthrough_did_pop) passthrough_delivered++;
+            passthrough_cycles++;
+            @(negedge aclk);
+            if (passthrough_delivered > 1 && passthrough_delivered < 32 &&
+                !m_tvalid[0])
+                $fatal(1, "passthrough output queue inserted a steady-state bubble");
+        end
+        passthrough_tvalid = 1'b0;
+        passthrough_enable = 1'b0;
+        m_tready = '0;
+        if (passthrough_accepted != 32 || passthrough_delivered != 32 ||
+            passthrough_cycles >= 48 || output_queue_idle != '1)
+            $fatal(1, "passthrough output queue failed capacity/throughput/drain");
+        if (route_occupancy != '0 || route_enqueued_records != '0 ||
+            route_dequeued_records != '0 || service_request_records != '0 ||
+            service_output_beats != '0 || route_queue_latency_samples != '0)
+            $fatal(1, "passthrough traffic polluted scheduler accounting");
+
+        // Resident passthrough entries are invalidated by a service-generation
+        // transition, and a reset while occupied cannot leak them after restart.
+        @(negedge aclk);
+        passthrough_enable = 1'b1;
+        passthrough_tvalid = 1'b0;
+        m_tready = '0;
+        for (int beat = 0; beat < 2; beat++) begin
+            passthrough_tdata = 512'(64'hca11_0000 + beat);
+            passthrough_tkeep = 64'hffff;
+            passthrough_tlast = (beat == 1);
+            passthrough_tvalid = 1'b1;
+            do @(posedge aclk); while (!passthrough_tready);
+            @(negedge aclk);
+        end
+        passthrough_tvalid = 1'b0;
+        if (output_queue_idle[0])
+            $fatal(1, "passthrough invalidation fixture did not occupy output queue");
+        service_generation[0] = 32'd3;
+        repeat (3) @(posedge aclk);
+        #1;
+        if (!output_queue_idle[0] || m_tvalid[0])
+            $fatal(1, "service-generation change leaked resident passthrough data gen=%h idle=%b valid=%b",
+                   service_generation[0], output_queue_idle, m_tvalid);
+
+        @(negedge aclk);
+        passthrough_tdata = 512'hbead;
+        passthrough_tkeep = 64'hf0;
+        passthrough_tlast = 1'b1;
+        passthrough_tvalid = 1'b1;
+        do @(posedge aclk); while (!passthrough_tready);
+        @(negedge aclk);
+        passthrough_tvalid = 1'b0;
+        if (output_queue_idle[0])
+            $fatal(1, "reset invalidation fixture did not occupy output queue");
+        passthrough_enable = 1'b0;
+        aresetn = 1'b0;
+        repeat (2) @(posedge aclk);
+        #1;
+        if (!output_queue_idle[0] || m_tvalid[0])
+            $fatal(1, "reset did not clear a resident passthrough entry");
+        @(negedge aclk);
+        aresetn = 1'b1;
+        repeat (2) @(posedge aclk);
+        #1;
+        if (m_tvalid[0])
+            $fatal(1, "passthrough entry survived reset release");
+
+        // Keep a scheduled multi-beat record active while the bypass source is
+        // valid. A temporary service pause creates an internal scheduler-valid
+        // bubble while its output queue has room; the scheduler source must
+        // retain record ownership until TLAST, then bypass may follow in order.
+        begin : serialize_overlapping_sources
+            integer delivered;
+            integer accepted_bypass;
+            integer cycles;
+            logic did_push;
+            logic did_pop;
+            route_enabled = '1;
+            route_queue_limit[0] = 2;
+            route_queue_limit[1] = 2;
+            service_shared = '1;
+            service_available = '1;
+            service_generation = {SERVICE_SLOTS{32'd1}};
+            s_service_generation = 32'd1;
+            passthrough_enable = 1'b0;
+            passthrough_tvalid = 1'b0;
+            m_tready = '0;
+            send_record(0, 0, 32'hf200, 3);
+            while (!m_tvalid[0]) @(negedge aclk);
+            passthrough_enable = 1'b1;
+            passthrough_tdata = 512'hbadd;
+            passthrough_tkeep = 64'h55aa;
+            passthrough_tlast = 1'b1;
+            passthrough_tvalid = 1'b1;
+            service_available[0] = 1'b0;
+            #1;
+            if (passthrough_tready)
+                $fatal(1, "bypass source preempted an active scheduler record");
+            repeat (2) begin
+                @(posedge aclk);
+                #1;
+                if (passthrough_tready)
+                    $fatal(1, "bypass source entered during scheduler-valid bubble");
+            end
+            @(negedge aclk);
+            service_available[0] = 1'b1;
+            m_tready[0] = 1'b1;
+            delivered = 0;
+            accepted_bypass = 0;
+            cycles = 0;
+            while (delivered < 4 && cycles < 24) begin
+                #1;
+                did_push = passthrough_tvalid && passthrough_tready;
+                did_pop = m_tvalid[0] && m_tready[0];
+                if (did_pop && delivered < 3 &&
+                    (m_tdata[0] !== beat_data(32'hf200, delivered) ||
+                     m_tkeep[0] !== (delivered == 2 ? 64'hffff : 64'hffff_ffff_ffff_ffff) ||
+                     m_tlast[0] !== (delivered == 2)))
+                    $fatal(1, "scheduler record/bypass order mismatch beat=%0d data=%h expected=%h keep=%h last=%0b",
+                           delivered, m_tdata[0][31:0],
+                           32'(32'hf200 + delivered),
+                           m_tkeep[0], m_tlast[0]);
+                if (did_pop && delivered == 3 &&
+                    (m_tdata[0] !== 512'hbadd || m_tkeep[0] !== 64'h55aa ||
+                     !m_tlast[0]))
+                    $fatal(1, "bypass did not follow the complete scheduler record data=%h keep=%h last=%0b",
+                           m_tdata[0][31:0], m_tkeep[0], m_tlast[0]);
+                @(posedge aclk);
+                if (did_push) accepted_bypass++;
+                if (did_pop) delivered++;
+                cycles++;
+                @(negedge aclk);
+                if (did_push) passthrough_tvalid = 1'b0;
+            end
+            repeat (3) @(posedge aclk);
+            if (delivered != 4 || accepted_bypass != 1 ||
+                route_occupancy != '0 || route_enqueued_records[0] != 1 ||
+                route_dequeued_records[0] != 1 ||
+                service_request_records[0] != 1 ||
+                service_output_beats[0] != 3 || output_queue_idle != '1)
+                $fatal(1, "mixed-source accounting mismatch delivered=%0d bypass=%0d cycles=%0d occupancy=%p enq=%p deq=%p requests=%p beats=%p idle=%b",
+                       delivered, accepted_bypass, cycles, route_occupancy,
+                       route_enqueued_records, route_dequeued_records,
+                       service_request_records, service_output_beats,
+                       output_queue_idle);
+            passthrough_enable = 1'b0;
+            m_tready = '0;
+        end
 
         $display("qshell_record_scheduler_tb: PASS");
         $finish;

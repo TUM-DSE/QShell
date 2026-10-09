@@ -53,6 +53,21 @@ module qshell_dynamic_service (
 
     logic passthrough_record_active;
     logic passthrough_correction_active;
+    logic [31:0] legacy_service_generation;
+    logic legacy_service_bound;
+    logic legacy_flush;
+    logic legacy_enable;
+    logic legacy_configuration_pending;
+    logic legacy_ingress_idle;
+    logic [N_REGIONS-1:0] scheduler_output_queue_idle;
+    logic legacy_return_idle;
+    logic legacy_ingress_ready;
+    logic legacy_output_ready;
+    logic legacy_return_ready;
+    logic [511:0] legacy_ingress_data, legacy_return_data;
+    logic [63:0] legacy_ingress_keep, legacy_return_keep;
+    logic legacy_ingress_last, legacy_return_last;
+    logic legacy_ingress_valid, legacy_return_valid;
     logic configuration_safe;
     logic dispatcher_s_ready;
     logic [511:0] dispatcher_m_data;
@@ -196,11 +211,6 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] host_in_s_last;
     logic [N_REGIONS-1:0] host_in_s_valid;
     logic [N_REGIONS-1:0] host_in_s_ready;
-    logic [N_REGIONS-1:0][511:0] host_in_m_data;
-    logic [N_REGIONS-1:0][63:0] host_in_m_keep;
-    logic [N_REGIONS-1:0] host_in_m_last;
-    logic [N_REGIONS-1:0] host_in_m_valid;
-    logic [N_REGIONS-1:0] host_in_m_ready;
     logic [N_REGIONS-1:0][511:0] host_out_s_data;
     logic [N_REGIONS-1:0][63:0] host_out_s_keep;
     logic [N_REGIONS-1:0] host_out_s_last;
@@ -218,11 +228,11 @@ module qshell_dynamic_service (
         assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
         assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
         assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
-        assign m_axis_host_in[slot].tdata = host_in_m_data[slot];
-        assign m_axis_host_in[slot].tkeep = host_in_m_keep[slot];
-        assign m_axis_host_in[slot].tlast = host_in_m_last[slot];
-        assign m_axis_host_in[slot].tvalid = host_in_m_valid[slot];
-        assign host_in_m_ready[slot] = m_axis_host_in[slot].tready;
+        assign m_axis_host_in[slot].tdata = scheduler_m_data[slot];
+        assign m_axis_host_in[slot].tkeep = scheduler_m_keep[slot];
+        assign m_axis_host_in[slot].tlast = scheduler_m_last[slot];
+        assign m_axis_host_in[slot].tvalid = scheduler_m_valid[slot];
+        assign scheduler_m_ready[slot] = m_axis_host_in[slot].tready;
 
         assign host_out_s_data[slot] = s_axis_host_out[slot].tdata;
         assign host_out_s_keep[slot] = s_axis_host_out[slot].tkeep;
@@ -380,8 +390,63 @@ module qshell_dynamic_service (
                                  (service_state_valid[0] &&
                                   service_available[0] &&
                                   !service_quarantined[0] && !quiesced);
+    // A generation/decouple transition cancels old slot ownership. Global
+    // quiesce is only a pause: it must not discard an accepted record prefix.
+    assign legacy_flush = scheduler_flush || s_slot_decoupled[0] ||
+                          legacy_service_generation != service_generation[0] ||
+                          legacy_service_bound != service_state_valid[0];
+    assign legacy_enable = !correction_ownership.validation_active &&
+                           !legacy_configuration_pending && service_zero_usable;
+    // The request fence is not the mode-commit edge: table lookup/validation
+    // takes multiple cycles. Reserve the empty legacy boundary until the
+    // response, so a late source cannot enqueue behind a pending first install.
+    // Diagnostic requests admitted during a partial record do not reserve it.
+    always_ff @(posedge aclk) begin
+        if (!aresetn || scheduler_flush)
+            legacy_configuration_pending <= 1'b0;
+        else if (route_config.response_valid && route_config.response_ready)
+            legacy_configuration_pending <= 1'b0;
+        else if (!correction_ownership.validation_active && configuration_safe &&
+                 route_config.valid && route_config.ready)
+            legacy_configuration_pending <= 1'b1;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            legacy_service_generation <= '0;
+            legacy_service_bound <= 1'b0;
+        end else begin
+            legacy_service_generation <= service_generation[0];
+            legacy_service_bound <= service_state_valid[0];
+        end
+    end
+
+    qshell_stream_boundary inst_legacy_ingress_boundary (
+        .aclk(aclk), .aresetn(aresetn), .flush(legacy_flush),
+        .enable(legacy_enable),
+        .s_tdata(host_in_s_data[0]), .s_tkeep(host_in_s_keep[0]),
+        .s_tlast(host_in_s_last[0]), .s_tvalid(host_in_s_valid[0]),
+        .s_tready(legacy_ingress_ready),
+        .m_tdata(legacy_ingress_data), .m_tkeep(legacy_ingress_keep),
+        .m_tlast(legacy_ingress_last), .m_tvalid(legacy_ingress_valid),
+        .m_tready(legacy_output_ready), .idle(legacy_ingress_idle)
+    );
+    qshell_stream_boundary inst_legacy_return_boundary (
+        .aclk(aclk), .aresetn(aresetn), .flush(legacy_flush),
+        .enable(legacy_enable),
+        .s_tdata(host_out_s_data[0]), .s_tkeep(host_out_s_keep[0]),
+        .s_tlast(host_out_s_last[0]), .s_tvalid(host_out_s_valid[0]),
+        .s_tready(legacy_return_ready),
+        .m_tdata(legacy_return_data), .m_tkeep(legacy_return_keep),
+        .m_tlast(legacy_return_last), .m_tvalid(legacy_return_valid),
+        .m_tready(host_out_m_ready[0]), .idle(legacy_return_idle)
+    );
+
     assign configuration_safe = correction_ownership.validation_active ||
-                                (!passthrough_record_active &&
+                                (legacy_ingress_idle &&
+                                 (&scheduler_output_queue_idle) &&
+                                 legacy_return_idle &&
+                                 !passthrough_record_active &&
                                  !s_axis_host_in[0].tvalid &&
                                  !passthrough_correction_active &&
                                  !s_axis_host_out[0].tvalid);
@@ -520,39 +585,32 @@ module qshell_dynamic_service (
         .m_tkeep(scheduler_m_keep),
         .m_tlast(scheduler_m_last),
         .m_tvalid(scheduler_m_valid),
-        .m_tready(scheduler_m_ready)
+        .m_tready(scheduler_m_ready),
+        .passthrough_enable(legacy_enable && !legacy_flush),
+        .passthrough_flush(legacy_flush &&
+                           !correction_ownership.validation_active),
+        .passthrough_generation(legacy_service_generation),
+        .passthrough_tdata(legacy_ingress_data),
+        .passthrough_tkeep(legacy_ingress_keep),
+        .passthrough_tlast(legacy_ingress_last),
+        .passthrough_tvalid(legacy_ingress_valid),
+        .passthrough_tready(legacy_output_ready),
+        .output_queue_idle(scheduler_output_queue_idle)
     );
 
-    always_comb begin : ingress_slot_steering
-        for (int slot = 0; slot < N_REGIONS; slot++) begin
+    always_comb begin : ingress_source_control
+        for (int slot = 0; slot < N_REGIONS; slot++)
             host_in_s_ready[slot] = 1'b0;
-            scheduler_m_ready[slot] = 1'b0;
-            host_in_m_data[slot] = '0;
-            host_in_m_keep[slot] = '0;
-            host_in_m_last[slot] = 1'b0;
-            host_in_m_valid[slot] = 1'b0;
-        end
 
         if (correction_ownership.validation_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
-            for (int slot = 0; slot < N_REGIONS; slot++) begin
-                host_in_m_data[slot] = scheduler_m_data[slot];
-                host_in_m_keep[slot] = scheduler_m_keep[slot];
-                host_in_m_last[slot] = scheduler_m_last[slot];
-                host_in_m_valid[slot] = scheduler_m_valid[slot];
-                scheduler_m_ready[slot] = host_in_m_ready[slot];
-            end
         end else if (service_zero_usable) begin
-            host_in_s_ready[0] = host_in_m_ready[0];
-            host_in_m_data[0] = host_in_s_data[0];
-            host_in_m_keep[0] = host_in_s_keep[0];
-            host_in_m_last[0] = host_in_s_last[0];
-            host_in_m_valid[0] = host_in_s_valid[0];
+            host_in_s_ready[0] = legacy_ingress_ready;
         end
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (!aresetn || legacy_flush) begin
             passthrough_record_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
             passthrough_record_active <= 1'b0;
@@ -676,8 +734,11 @@ module qshell_dynamic_service (
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
             host_out_m_valid[slot] = 1'b0;
-            if (correction_ownership.validation_active &&
-                correction_selected_valid && correction_selected_slot == slot) begin
+            // Only a registered grant can expose a producer to the parser.
+            // Raw valid participates in next-cycle arbitration, never ready.
+            if (aresetn && !scheduler_flush &&
+                correction_ownership.validation_active &&
+                correction_source_active && correction_source_slot == slot) begin
                 correction_input_data = host_out_s_data[slot];
                 correction_input_keep = host_out_s_keep[slot];
                 correction_input_last = host_out_s_last[slot];
@@ -694,20 +755,20 @@ module qshell_dynamic_service (
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
         end else if (service_zero_usable) begin
-            host_out_s_ready[0] = host_out_m_ready[0];
-            host_out_m_data[0] = host_out_s_data[0];
-            host_out_m_keep[0] = host_out_s_keep[0];
-            host_out_m_last[0] = host_out_s_last[0];
-            host_out_m_valid[0] = host_out_s_valid[0];
+            host_out_s_ready[0] = legacy_return_ready;
+            host_out_m_data[0] = legacy_return_data;
+            host_out_m_keep[0] = legacy_return_keep;
+            host_out_m_last[0] = legacy_return_last;
+            host_out_m_valid[0] = legacy_return_valid;
         end
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || !correction_ownership.validation_active) begin
+        if (!aresetn || scheduler_flush ||
+            !correction_ownership.validation_active) begin
             correction_source_active <= 1'b0;
             correction_source_slot <= '0;
-        end else if (!correction_source_active && correction_input_valid &&
-                     correction_s_ready) begin
+        end else if (!correction_source_active && correction_selected_valid) begin
             correction_source_active <= 1'b1;
             correction_source_slot <= correction_selected_slot;
         end else if (correction_source_active &&
@@ -719,7 +780,7 @@ module qshell_dynamic_service (
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (!aresetn || legacy_flush) begin
             passthrough_correction_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
             passthrough_correction_active <= 1'b0;

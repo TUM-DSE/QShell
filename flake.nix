@@ -669,6 +669,20 @@
           v80 = mkQshellShellPackage "v80";
         };
 
+        qshellV80Slots = import ./nix/decoder-slot-profile.nix {
+          inherit
+            pkgs
+            coyoteNix
+            coyoteRoot
+            tools
+            xilinxShareRoot
+            qshellRevision
+            ;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellShellHwSource;
+          floorplan = ./hw/floorplans/qshell_v80_slots.xdc;
+        };
+
         qshellV80CoprocessorPcieGeneration = 5;
         qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
           inherit
@@ -1295,21 +1309,28 @@
             cmakeFlags ? [ ],
             provenance ? { },
             implementation ? { },
+            shellPackage ? qshellShells.${board},
+            targetRegion ? 0,
+            implementedParentReference ? null,
+            appflowSourceDelta ? null,
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
               pkgs
               tools
-              coyoteRoot
               hwSource
               xilinxShareRoot
               pname
               version
               board
               cmakeFlags
+              shellPackage
+              targetRegion
+              implementedParentReference
+              appflowSourceDelta
               ;
+            coyoteRoot = shellPackage.coyoteTwoStage.coyoteSource;
             xilinxShell = doctor.xilinxShell;
-            shellPackage = qshellShells.${board};
             provenance = {
               inherit qshellRevision;
               qshellService = "qshell";
@@ -1804,6 +1825,7 @@
                   ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_route_dispatcher.sv
                   ./hw/tests/qshell_route_dispatcher_tb.sv
+                  ./hw/tests/qshell_fallback_qualification_tb.sv
                   ./hw/tests/qshell_route_dispatcher_model_top.sv
                   ./hw/tests/qshell_route_dispatcher_model_test.cpp
                   ./include/qshell/abi.hpp
@@ -1948,6 +1970,19 @@
                 "$src/hw/tests/qshell_route_dispatcher_model_test.cpp" \
                 "$src/src/abi.cpp" "$src/src/reference_model.cpp"
               ./obj_model/Vqshell_route_dispatcher_model_top
+              for services in 1 2 3; do
+                verilator --binary --timing --top-module tb -Wno-fatal \
+                  --Mdir "obj_fallback_$services" -GSERVICE_SLOTS="$services" \
+                  -I"$src/hw/src/abi/hdl" \
+                  "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                  "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                  "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                  "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                  "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                  "$route_dispatcher" \
+                  "$src/hw/tests/qshell_fallback_qualification_tb.sv"
+                ./obj_fallback_$services/Vtb
+              done
               touch "$out"
             '';
 
@@ -2336,15 +2371,38 @@
               };
             }
             ''
-              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
-                -I${coyoteRoot}/hw/hdl/pkg \
-                -I"$src/hw/src/abi/hdl" \
-                "$src/hw/tests/qshell_control_test_pkg.sv" \
-                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
-                "$src/hw/src/control/hdl/qshell_route_config.sv" \
-                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
-                "$src/hw/src/control/hdl/qshell_control_target.sv" \
-                "$src/hw/tests/qshell_service_lifecycle_tb.sv"
+              for slots in 2 3; do
+                verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                  --Mdir "obj_$slots" -GSERVICE_SLOTS="$slots" \
+                  -I${coyoteRoot}/hw/hdl/pkg \
+                  -I"$src/hw/src/abi/hdl" \
+                  "$src/hw/tests/qshell_control_test_pkg.sv" \
+                  ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                  "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                  "$src/hw/src/control/hdl/qshell_frame_config.sv" \
+                  "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                  "$src/hw/tests/qshell_service_lifecycle_tb.sv"
+                "./obj_$slots/Vtb"
+              done
+              touch "$out"
+            '';
+
+        streamBoundarySystemVerilogCheck =
+          pkgs.runCommand "qshell-stream-boundary-check"
+            {
+              nativeBuildInputs = [ pkgs.stdenv.cc pkgs.verilator ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_stream_boundary.sv
+                  ./hw/tests/qshell_stream_boundary_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                "$src/hw/src/shell/hdl/qshell_stream_boundary.sv" \
+                "$src/hw/tests/qshell_stream_boundary_tb.sv"
               ./obj_dir/Vtb
               touch "$out"
             '';
@@ -2373,6 +2431,7 @@
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                  ./hw/src/shell/hdl/qshell_stream_boundary.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_slot_test_pkg.sv
                   ./hw/tests/qshell_slot_routing_tb.sv
@@ -2397,6 +2456,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_stream_boundary.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_slot_routing_tb.sv"
               ./obj_dir/Vtb
@@ -2428,6 +2488,7 @@
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                  ./hw/src/shell/hdl/qshell_stream_boundary.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
@@ -2583,6 +2644,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_stream_boundary.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -3340,6 +3402,10 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-slots-project = qshellV80Slots.project;
+            qshell-v80-slots-shell = qshellV80Slots.shell;
+            qshell-v80-slots-synthesis-check = qshellV80Slots.shell.coyoteTwoStage.stages.synthesisGate;
+            qshell-v80-slots-timing-check = qshellV80Slots.shell.coyoteTwoStage.stages.timingGate;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =
@@ -3487,6 +3553,19 @@
           };
 
           checks = {
+            build-configuration =
+              pkgs.runCommand "qshell-build-configuration"
+                {
+                  nativeBuildInputs = [
+                    pkgs.cmake
+                    pkgs.ninja
+                    pkgs.stdenv.cc
+                    (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+                  ];
+                }
+                ''
+                  python3 ${./hw/tests/build_configuration_test.py} ${qshellShellHwSource} ${coyoteRoot} "$out"
+                '';
             cpp-tests = qshellHost;
             portable-evaluator = qshellEvaluation;
             evaluation-fixture-results = evaluationFixtureResults;
@@ -3499,6 +3578,7 @@
             contract-formatting = contractFormattingCheck;
             formatting = treefmtEval.config.build.check inputs.self;
             coyote-route-validation = coyoteSourceChecks.routeValidationContract;
+            coyote-selected-application-flow = coyoteSourceChecks.selectedApplicationFlowContract;
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
@@ -3514,6 +3594,7 @@
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
+            qshell-stream-boundary = streamBoundarySystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             architecture-diagram = architectureDiagram;
           }
@@ -3562,6 +3643,7 @@
               serviceMmio = true;
             };
             shellPackages = qshellShells;
+            slotApplicationFloorplan = ./hw/floorplans/qshell_v80_slot_app.tcl;
           };
 
           formatter = treefmtEval.config.build.wrapper;

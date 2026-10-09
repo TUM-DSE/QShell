@@ -367,6 +367,7 @@ module tb;
                                    input logic expect_accept);
         logic [511:0] record_data;
         logic [63:0] rejected_before;
+        logic ready_before_valid;
         begin
             record_data = record_header(QSHELL_CLASS_CORRECTION,
                 capability, context_id, producer_endpoint,
@@ -374,18 +375,26 @@ module tb;
             rejected_before = dut.corrections_rejected;
             @(negedge aclk);
             if (physical_slot == 0) begin
+                ready_before_valid = axis_host_out_user[0].tready;
                 axis_host_out_user[0].tdata = record_data;
                 axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
                 axis_host_out_user[0].tlast = 1'b1;
                 axis_host_out_user[0].tvalid = 1'b1;
+                #1;
+                if (axis_host_out_user[0].tready !== ready_before_valid)
+                    $fatal(1, "slot valid fed combinationally back into ready");
                 do @(posedge aclk); while (!axis_host_out_user[0].tready);
                 @(negedge aclk);
                 axis_host_out_user[0].tvalid = 1'b0;
             end else begin
+                ready_before_valid = axis_host_out_user[1].tready;
                 axis_host_out_user[1].tdata = record_data;
                 axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
                 axis_host_out_user[1].tlast = 1'b1;
                 axis_host_out_user[1].tvalid = 1'b1;
+                #1;
+                if (axis_host_out_user[1].tready !== ready_before_valid)
+                    $fatal(1, "slot valid fed combinationally back into ready");
                 do @(posedge aclk); while (!axis_host_out_user[1].tready);
                 @(negedge aclk);
                 axis_host_out_user[1].tvalid = 1'b0;
@@ -412,6 +421,122 @@ module tb;
         end
     endtask
 
+    task automatic legacy_enqueue(input logic [511:0] payload,
+                                  input logic last);
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = payload;
+        axis_host_in_shell[0].tkeep = 64'h0fff;
+        axis_host_in_shell[0].tlast = last;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_out_user[0].tdata = ~payload;
+        axis_host_out_user[0].tkeep = 64'h00ff;
+        axis_host_out_user[0].tlast = last;
+        axis_host_out_user[0].tvalid = 1'b1;
+        fork
+            begin
+                do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+                @(negedge aclk);
+                axis_host_in_shell[0].tvalid = 1'b0;
+            end
+            begin
+                do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                @(negedge aclk);
+                axis_host_out_user[0].tvalid = 1'b0;
+            end
+        join
+    endtask
+
+    task automatic legacy_ingress_enqueue(input logic [511:0] payload,
+                                          input logic last);
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = payload;
+        axis_host_in_shell[0].tkeep = 64'h0fff;
+        axis_host_in_shell[0].tlast = last;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+    endtask
+
+    task automatic legacy_ingress_drain(input logic [511:0] payload,
+                                        input logic last);
+        @(negedge aclk);
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata !== payload ||
+            axis_host_in_user[0].tkeep !== 64'h0fff ||
+            axis_host_in_user[0].tlast !== last)
+            $fatal(1, "registered legacy ingress lost or reordered a beat");
+        axis_host_in_user[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_in_user[0].tready = 1'b0;
+    endtask
+
+    task automatic legacy_ingress_throughput;
+        integer accepted;
+        integer delivered;
+        integer cycles;
+        logic did_push;
+        logic did_pop;
+        logic output_started;
+        begin
+            accepted = 0;
+            delivered = 0;
+            cycles = 0;
+            output_started = 1'b0;
+            @(negedge aclk);
+            axis_host_in_user[0].tready = 1'b1;
+            while (delivered < 32 && cycles < 48) begin
+                axis_host_in_shell[0].tvalid = accepted < 32;
+                axis_host_in_shell[0].tdata = 512'(64'hd00d_0000 + accepted);
+                axis_host_in_shell[0].tkeep = 64'hffff_ffff_ffff_fffe ^ 64'(accepted);
+                axis_host_in_shell[0].tlast = (accepted % 4) == 3;
+                #1;
+                did_push = axis_host_in_shell[0].tvalid && axis_host_in_shell[0].tready;
+                did_pop = axis_host_in_user[0].tvalid && axis_host_in_user[0].tready;
+                if (output_started && !axis_host_in_user[0].tvalid)
+                    $fatal(1, "registered legacy ingress pipeline inserted a steady-state bubble");
+                if (did_pop) begin
+                    if (axis_host_in_user[0].tdata !== 512'(64'hd00d_0000 + delivered) ||
+                        axis_host_in_user[0].tkeep !== (64'hffff_ffff_ffff_fffe ^ 64'(delivered)) ||
+                        axis_host_in_user[0].tlast !== ((delivered % 4) == 3))
+                        $fatal(1, "registered legacy ingress pipeline reordered/corrupted data or packet boundary");
+                    output_started = 1'b1;
+                end
+                @(posedge aclk);
+                if (did_push) accepted++;
+                if (did_pop) delivered++;
+                cycles++;
+                @(negedge aclk);
+            end
+            axis_host_in_shell[0].tvalid = 1'b0;
+            axis_host_in_user[0].tready = 1'b0;
+            if (accepted != 32 || delivered != 32 || cycles >= 48)
+                $fatal(1, "registered legacy ingress did not sustain its source/consumer stream");
+        end
+    endtask
+
+    task automatic legacy_drain(input logic [511:0] payload,
+                                input logic last);
+        @(negedge aclk);
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata !== payload ||
+            axis_host_in_user[0].tkeep !== 64'h0fff ||
+            axis_host_in_user[0].tlast !== last ||
+            !axis_host_out_shell[0].tvalid ||
+            axis_host_out_shell[0].tdata !== ~payload ||
+            axis_host_out_shell[0].tkeep !== 64'h00ff ||
+            axis_host_out_shell[0].tlast !== last)
+            $fatal(1, "legacy boundary lost or relabeled a beat");
+        axis_host_in_user[0].tready = 1'b1;
+        axis_host_out_shell[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_in_user[0].tready = 1'b0;
+        axis_host_out_shell[0].tready = 1'b0;
+    endtask
+
+    logic legacy_install_done;
     initial begin
         control.araddr = '0;
         control.arprot = '0;
@@ -444,10 +569,159 @@ module tb;
         @(negedge aclk);
         aresetn = 1'b1;
 
+        // Physical isolation flushes the legacy ingress and final per-slot
+        // output queue atomically before the slot can be reused.
+        for (int beat = 0; beat < 4; beat++)
+            legacy_ingress_enqueue(512'hdead + beat, 1'b1);
+        @(negedge aclk);
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata !== 512'hdead ||
+            axis_host_in_shell[0].tready)
+            $fatal(1, "legacy flush fixture did not fill both queues");
+        slot_decoupled[0] = 1'b1;
+        #1;
+        if (axis_host_in_user[0].tvalid || axis_host_out_shell[0].tvalid ||
+            axis_host_in_shell[0].tready || axis_host_out_user[0].tready)
+            $fatal(1, "decouple acknowledged or exposed legacy traffic");
+        repeat (2) @(posedge aclk);
+        @(negedge aclk);
+        slot_decoupled[0] = 1'b0;
+        repeat (2) @(posedge aclk);
+        if (axis_host_in_user[0].tvalid || axis_host_out_shell[0].tvalid)
+            $fatal(1, "cancelled legacy data survived recouple");
+        // The final per-slot output bank is after the legacy/scheduler source
+        // selection: ingress acceptance reaches its valid one cycle later.
+        axis_host_in_user[0].tready = 1'b0;
+        legacy_ingress_enqueue(512'hf00d, 1'b1);
+        if (axis_host_in_user[0].tvalid)
+            $fatal(1, "legacy output cut did not add exactly one cycle");
+        @(posedge aclk);
+        #1;
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata !== 512'hf00d ||
+            axis_host_in_user[0].tkeep !== 64'h0fff ||
+            !axis_host_in_user[0].tlast)
+            $fatal(1, "legacy output cut did not preserve its full tuple");
+        axis_host_in_user[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_in_user[0].tready = 1'b0;
+        legacy_ingress_throughput();
+
         set_service(32'h30, 32'h10);
         set_service(32'h40, 32'h11);
-        install_route(32'hcafe, 32'h10, 32'h20,
-                      32'h40, 32'h50, 32'd0, 32'h12);
+
+        // Fill both two-entry registered legacy ingress stages with ordered
+        // complete records, then hold another beat at the full upstream edge.
+        for (int beat = 0; beat < 4; beat++)
+            legacy_ingress_enqueue(512'h9000 + beat, 1'b1);
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = 512'h9004;
+        axis_host_in_shell[0].tkeep = 64'h0fff;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        repeat (4) begin
+            @(posedge aclk);
+            @(negedge aclk);
+            if (axis_host_in_shell[0].tready ||
+                !axis_host_in_user[0].tvalid ||
+                axis_host_in_user[0].tdata !== 512'h9000)
+                $fatal(1, "full staged legacy ingress failed to hold backpressure/head beat");
+        end
+        initialize_command(16'd34, 32'h70, QSHELL_SET_QUIESCE_BYTES);
+        command[128 +: 8] = 8'd1;
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h70, 16'd0);
+        repeat (4) begin
+            @(posedge aclk);
+            #1;
+            if (axis_host_in_shell[0].tready || axis_host_in_user[0].tvalid)
+                $fatal(1, "global quiesce did not pause the full ingress pipeline");
+        end
+        initialize_command(16'd34, 32'h71, QSHELL_SET_QUIESCE_BYTES);
+        command[128 +: 8] = 8'd0;
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h71, 16'd0);
+        fork
+            begin
+                for (int beat = 0; beat < 4; beat++)
+                    legacy_ingress_drain(512'h9000 + beat, 1'b1);
+            end
+            begin
+                do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+                @(negedge aclk);
+                axis_host_in_shell[0].tvalid = 1'b0;
+            end
+        join
+        legacy_ingress_drain(512'h9004, 1'b1);
+
+        legacy_enqueue(512'h1234, 1'b0);
+        initialize_command(16'd34, 32'h80, QSHELL_SET_QUIESCE_BYTES);
+        command[128 +: 8] = 8'd1;
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h80, 16'd0);
+        if (axis_host_in_user[0].tvalid || axis_host_out_shell[0].tvalid)
+            $fatal(1, "legacy pause leaked buffered traffic");
+        initialize_command(16'd34, 32'h81, QSHELL_SET_QUIESCE_BYTES);
+        command[128 +: 8] = 8'd0;
+        submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h81, 16'd0);
+        legacy_install_done = 1'b0;
+        fork
+            begin
+                install_route(32'hcafe, 32'h10, 32'h20,
+                              32'h40, 32'h50, 32'd0, 32'h12);
+                legacy_install_done = 1'b1;
+            end
+            begin
+                repeat (500) @(posedge aclk);
+                if (legacy_install_done)
+                    $fatal(1, "route configured over queued legacy data");
+                legacy_drain(512'h1234, 1'b0);
+                repeat (100) @(posedge aclk);
+                if (legacy_install_done)
+                    $fatal(1, "route configured inside an empty partial record");
+                legacy_enqueue(512'h5678, 1'b1);
+                repeat (4) @(posedge aclk);
+                if (legacy_install_done)
+                    $fatal(1, "route configured before physical legacy last");
+                legacy_drain(512'h5678, 1'b1);
+            end
+            begin
+                // A late source arrives after the control request is accepted
+                // but before first-route publication. It must not be accepted
+                // into a legacy queue that will disappear at mode commit.
+                do @(posedge aclk);
+                while (!(dut.route_config.valid && dut.route_config.ready));
+                @(negedge aclk);
+                axis_host_in_shell[0].tdata = '0;
+                axis_host_in_shell[0].tkeep = '0;
+                axis_host_in_shell[0].tlast = 1'b1;
+                axis_host_in_shell[0].tvalid = 1'b1;
+                axis_host_out_user[0].tdata = '0;
+                axis_host_out_user[0].tkeep = '0;
+                axis_host_out_user[0].tlast = 1'b1;
+                axis_host_out_user[0].tvalid = 1'b1;
+                #1;
+                while (!dut.correction_ownership.validation_active) begin
+                    if (axis_host_in_shell[0].tready ||
+                        axis_host_out_user[0].tready)
+                        $fatal(1, "pending install accepted late legacy traffic");
+                    @(negedge aclk);
+                end
+                fork
+                    begin
+                        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+                        @(negedge aclk);
+                        axis_host_in_shell[0].tvalid = 1'b0;
+                    end
+                    begin
+                        do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                        @(negedge aclk);
+                        axis_host_out_user[0].tvalid = 1'b0;
+                    end
+                join
+            end
+        join
+        repeat (40) @(posedge aclk);
+        if (axis_host_in_user[0].tvalid || axis_host_out_shell[0].tvalid)
+            $fatal(1, "late malformed traffic escaped mode transition");
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
         send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,

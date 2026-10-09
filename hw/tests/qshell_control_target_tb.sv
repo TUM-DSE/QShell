@@ -188,17 +188,25 @@ module tb;
             axis_host_in_shell[0].tlast = beat == 15;
             axis_host_in_shell[0].tvalid = 1'b1;
             axis_host_in_user[0].tready = 1'b0;
-            repeat (beat % 3) @(negedge aclk);
-            axis_host_in_user[0].tready = 1'b1;
-            #1;
-            if (axis_host_in_user[0].tdata !== 512'h1000 + beat ||
-                !axis_host_in_user[0].tvalid ||
-                axis_host_in_user[0].tlast !== (beat == 15))
-                $fatal(1, "ingress stream changed during control traffic");
-            @(posedge aclk);
-            @(negedge aclk);
-            axis_host_in_shell[0].tvalid = 1'b0;
-            axis_host_in_user[0].tready = 1'b0;
+            fork
+                begin
+                    do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+                    @(negedge aclk);
+                    axis_host_in_shell[0].tvalid = 1'b0;
+                end
+                begin
+                    repeat (beat % 3 + 1) @(negedge aclk);
+                    while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+                    if (axis_host_in_user[0].tdata !== 512'h1000 + beat ||
+                        axis_host_in_user[0].tkeep !== '1 ||
+                        axis_host_in_user[0].tlast !== (beat == 15))
+                        $fatal(1, "ingress stream changed during control traffic");
+                    axis_host_in_user[0].tready = 1'b1;
+                    @(posedge aclk);
+                    @(negedge aclk);
+                    axis_host_in_user[0].tready = 1'b0;
+                end
+            join
         end
     endtask
 
@@ -210,17 +218,25 @@ module tb;
             axis_host_out_user[0].tlast = beat == 15;
             axis_host_out_user[0].tvalid = 1'b1;
             axis_host_out_shell[0].tready = 1'b0;
-            repeat ((beat + 1) % 3) @(negedge aclk);
-            axis_host_out_shell[0].tready = 1'b1;
-            #1;
-            if (axis_host_out_shell[0].tdata !== 512'h2000 + beat ||
-                !axis_host_out_shell[0].tvalid ||
-                axis_host_out_shell[0].tlast !== (beat == 15))
-                $fatal(1, "egress stream changed during control traffic");
-            @(posedge aclk);
-            @(negedge aclk);
-            axis_host_out_user[0].tvalid = 1'b0;
-            axis_host_out_shell[0].tready = 1'b0;
+            fork
+                begin
+                    do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[0].tvalid = 1'b0;
+                end
+                begin
+                    repeat ((beat + 1) % 3 + 1) @(negedge aclk);
+                    while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
+                    if (axis_host_out_shell[0].tdata !== 512'h2000 + beat ||
+                        axis_host_out_shell[0].tkeep !== '1 ||
+                        axis_host_out_shell[0].tlast !== (beat == 15))
+                        $fatal(1, "egress stream changed during control traffic");
+                    axis_host_out_shell[0].tready = 1'b1;
+                    @(posedge aclk);
+                    @(negedge aclk);
+                    axis_host_out_shell[0].tready = 1'b0;
+                end
+            join
         end
     endtask
 
@@ -585,15 +601,17 @@ module tb;
         axis_host_in_shell[0].tkeep = '1;
         axis_host_in_shell[0].tlast = 1'b0;
         axis_host_in_shell[0].tvalid = 1'b1;
-        axis_host_in_user[0].tready = 1'b1;
-        #1;
-        if (!axis_host_in_user[0].tvalid ||
-            axis_host_in_user[0].tdata != 512'h1122 ||
-            axis_host_in_user[0].tlast)
-            $fatal(1, "partial pass-through first beat mismatch");
+        axis_host_in_user[0].tready = 1'b0;
         do @(posedge aclk); while (!axis_host_in_shell[0].tready);
         @(negedge aclk);
         axis_host_in_shell[0].tvalid = 1'b0;
+        while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+        if (axis_host_in_user[0].tdata != 512'h1122 ||
+            axis_host_in_user[0].tlast)
+            $fatal(1, "partial pass-through first beat mismatch");
+        axis_host_in_user[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
         axis_host_in_user[0].tready = 1'b0;
         if (!dut.passthrough_record_active || dut.configuration_safe)
             $fatal(1, "partial pass-through did not fence configuration");
@@ -608,15 +626,17 @@ module tb;
         axis_host_in_shell[0].tkeep = 64'hff;
         axis_host_in_shell[0].tlast = 1'b1;
         axis_host_in_shell[0].tvalid = 1'b1;
-        axis_host_in_user[0].tready = 1'b1;
-        #1;
-        if (!axis_host_in_user[0].tvalid ||
-            axis_host_in_user[0].tdata != 512'h3344 ||
-            !axis_host_in_user[0].tlast)
-            $fatal(1, "partial pass-through final beat mismatch");
+        axis_host_in_user[0].tready = 1'b0;
         do @(posedge aclk); while (!axis_host_in_shell[0].tready);
         @(negedge aclk);
         axis_host_in_shell[0].tvalid = 1'b0;
+        while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+        if (axis_host_in_user[0].tdata != 512'h3344 ||
+            !axis_host_in_user[0].tlast)
+            $fatal(1, "partial pass-through final beat mismatch");
+        axis_host_in_user[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
         axis_host_in_user[0].tready = 1'b0;
         if (dut.passthrough_record_active)
             $fatal(1, "completed pass-through record remained active");

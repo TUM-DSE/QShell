@@ -163,6 +163,15 @@ module qshell_record_scheduler_model_top (
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),
         .m_tvalid(m_tvalid),
-        .m_tready(m_tready)
+        .m_tready(m_tready),
+        .passthrough_enable(1'b0),
+        .passthrough_flush(1'b0),
+        .passthrough_generation('0),
+        .passthrough_tdata('0),
+        .passthrough_tkeep('0),
+        .passthrough_tlast(1'b0),
+        .passthrough_tvalid(1'b0),
+        .passthrough_tready(),
+        .output_queue_idle()
     );
 endmodule

@@ -2,7 +2,9 @@
 
 import lynxTypes::*;
 
-module tb;
+module tb #(
+    parameter int SERVICE_SLOTS = 2
+);
     `include "qshell_abi_generated.svh"
 
     localparam logic [2:0] SERVICE_EMPTY = 3'd0;
@@ -29,19 +31,19 @@ module tb;
     assign frame_config.read_x = '0;
     assign frame_config.read_z = '0;
 
-    logic [1:0] slot_decoupled;
-    logic [1:0] service_state_valid;
-    logic [1:0][31:0] service_endpoint_id;
-    logic [1:0] service_available;
-    logic [1:0] service_quarantined;
-    logic [1:0][31:0] service_generation;
-    logic [1:0][2:0] service_lifecycle;
-    logic [1:0] service_scheduler_configured;
-    logic [1:0] service_scheduler_shared;
-    logic [1:0][31:0] service_scheduler_max_streams;
-    logic [1:0][31:0] service_scheduler_max_records;
-    logic [1:0][31:0] service_scheduler_max_record_beats;
-    logic [1:0][31:0] service_scheduler_interval_cycles;
+    logic [SERVICE_SLOTS-1:0] slot_decoupled;
+    logic [SERVICE_SLOTS-1:0] service_state_valid;
+    logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id;
+    logic [SERVICE_SLOTS-1:0] service_available;
+    logic [SERVICE_SLOTS-1:0] service_quarantined;
+    logic [SERVICE_SLOTS-1:0][31:0] service_generation;
+    logic [SERVICE_SLOTS-1:0][2:0] service_lifecycle;
+    logic [SERVICE_SLOTS-1:0] service_scheduler_configured;
+    logic [SERVICE_SLOTS-1:0] service_scheduler_shared;
+    logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_streams;
+    logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_records;
+    logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_max_record_beats;
+    logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
     logic [31:0] reset_generation;
     logic route_response_pending;
@@ -50,7 +52,7 @@ module tb;
     logic [63:0] value;
 
     qshell_control_target #(
-        .SERVICE_SLOTS(2),
+        .SERVICE_SLOTS(SERVICE_SLOTS),
         .SERVICE_INIT_CYCLES(2)
     ) dut (
         .s_axi_ctrl(control),
@@ -406,7 +408,36 @@ module tb;
         if (dut.service_fault_entries[0] != 64'hffff_ffff_ffff_ffff)
             $fatal(1, "service fault telemetry did not saturate");
 
-        set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
+        if (SERVICE_SLOTS == 3) begin
+            logic [31:0] saved_generation_0;
+            logic [31:0] saved_generation_1;
+            saved_generation_0 = service_generation[0];
+            saved_generation_1 = service_generation[1];
+            set_service(32'h50, 1'b1, 1'b0, 32'h60, 16'd0);
+            wait_healthy(2);
+            read_service_binding(32'h50, 16'd2, 32'd1, SERVICE_HEALTHY,
+                                 1'b1, 1'b0, 1'b0, 1'b0, 32'h61);
+            @(negedge aclk);
+            slot_decoupled[2] = 1'b1;
+            @(posedge aclk);
+            #1;
+            if (service_available[2] || service_generation[2] != 2 ||
+                service_generation[0] != saved_generation_0 ||
+                service_generation[1] != saved_generation_1 || !service_available[1])
+                $fatal(1, "last-slot decouple corrupted a sibling or failed isolation");
+            @(posedge aclk);
+            #1;
+            read_service_binding(32'h50, 16'd2, 32'd2, SERVICE_LOADING,
+                                 1'b1, 1'b0, 1'b0, 1'b1, 32'h62);
+            @(negedge aclk);
+            slot_decoupled[2] = 1'b0;
+            wait_healthy(2);
+            read_service_binding(32'h50, 16'd2, 32'd2, SERVICE_HEALTHY,
+                                 1'b1, 1'b0, 1'b0, 1'b0, 32'h63);
+            set_service(32'h60, 1'b1, 1'b0, 32'h64, 16'd6);
+        end else begin
+            set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
+        end
 
         force dut.service_generation[1] = 32'hffff_ffff;
         slot_decoupled[1] = 1'b1;
@@ -427,7 +458,11 @@ module tb;
             dut.service_fault_entries != '0)
             $fatal(1, "epoch reset did not clear service directory or telemetry");
 
-        $display("qshell_service_lifecycle_tb: PASS");
+        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            if (service_generation[slot] != 1)
+                $fatal(1, "epoch reset missed slot %0d", slot);
+        end
+        $display("qshell_service_lifecycle_tb: PASS slots=%0d", SERVICE_SLOTS);
         $finish;
     end
 

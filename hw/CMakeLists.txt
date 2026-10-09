@@ -21,16 +21,23 @@ if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
 endif()
 
-# The resident service uses one aggregate host stream, one privileged control
-# target, and one reconfigurable application. Card memory and networking
+# The resident service uses one aggregate host stream and privileged control
+# target, with region-backed decoder applications. Card memory and networking
 # (including peer streams) remain absent.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
 set(EN_MEM 0)
 set(EN_RDMA 0)
 set(EN_TCP 0)
-set(N_REGIONS 1)
+# Preserve Coyote's default region count or the imported parent topology.
 set(N_CONFIG 1)
+if(N_REGIONS LESS 1 OR N_REGIONS GREATER 15)
+    message(FATAL_ERROR "QShell requires between 1 and 15 application regions")
+endif()
+set(
+    QSHELL_APPLICATION_FLOORPLAN "" CACHE FILEPATH
+    "Explicit application-region floorplan; required for multi-region shells"
+)
 if(BUILD_STATIC)
     set(EN_PR 0)
 else()
@@ -76,7 +83,17 @@ elseif(FDEV_NAME STREQUAL "v80")
         set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
     endif()
 else()
-    message(FATAL_ERROR "QShell MVP hardware supports only FDEV_NAME=u280 or v80")
+    message(FATAL_ERROR "QShell hardware supports only FDEV_NAME=u280 or v80")
+endif()
+if(NOT QSHELL_STATIC_ONLY_BUILD)
+    if(QSHELL_APPLICATION_FLOORPLAN)
+        if(NOT EXISTS "${QSHELL_APPLICATION_FLOORPLAN}")
+            message(FATAL_ERROR "QShell application floorplan does not exist")
+        endif()
+        set(FPLAN_PATH "${QSHELL_APPLICATION_FLOORPLAN}")
+    elseif(N_REGIONS GREATER 1)
+        message(FATAL_ERROR "Multi-region QShell requires QSHELL_APPLICATION_FLOORPLAN")
+    endif()
 endif()
 
 # BUILD_APP imports the resident service identity and ABI from the exact shell
@@ -102,6 +119,7 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_stream_boundary.sv"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
         INCLUDE_DIRS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"
@@ -134,7 +152,17 @@ set(
     "Space-separated Coyote application source directories for config 0"
 )
 validation_checks_hw()
-load_apps(
-    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
-)
+set(qshell_applications)
+math(EXPR qshell_last_region "${N_REGIONS} - 1")
+foreach(region RANGE 0 ${qshell_last_region})
+    set(region_source "${QSHELL_APPLICATION_SOURCE_DIRS}")
+    if(DEFINED QSHELL_APPLICATION_SOURCE_DIRS_${region})
+        set(region_source "${QSHELL_APPLICATION_SOURCE_DIRS_${region}}")
+    endif()
+    if("${region_source}" STREQUAL "")
+        message(FATAL_ERROR "Application sources are required for region ${region}")
+    endif()
+    list(APPEND qshell_applications "VFPGA_C0_${region}" "${region_source}")
+endforeach()
+load_apps(${qshell_applications})
 create_hw()

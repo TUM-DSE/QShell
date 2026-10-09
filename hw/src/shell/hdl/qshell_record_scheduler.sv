@@ -14,12 +14,14 @@ module qshell_scheduler_output_queue #(
     input  logic [KEEP_W-1:0] s_tkeep,
     input  logic              s_tlast,
     input  logic              s_tvalid,
+    input  logic              s_passthrough,
     output logic              s_tready,
     input  logic [ROUTE_W-1:0] s_route,
     input  logic [31:0]       s_generation,
     input  logic              s_first,
     input  logic [63:0]       s_enqueue_cycle,
     input  logic              service_available,
+    input  logic              passthrough_enable,
     input  logic [31:0]       service_generation,
     output logic [DATA_W-1:0] m_tdata,
     output logic [KEEP_W-1:0] m_tkeep,
@@ -51,6 +53,9 @@ module qshell_scheduler_output_queue #(
     logic [31:0] generation_slot1;
     logic first_slot0;
     logic first_slot1;
+    logic passthrough_slot0;
+    logic passthrough_slot1;
+    logic head_passthrough;
     logic [63:0] enqueue_cycle_slot0;
     logic [63:0] enqueue_cycle_slot1;
     logic read_pointer;
@@ -71,6 +76,7 @@ module qshell_scheduler_output_queue #(
             completed_route = route_slot1;
             delivered_enqueue_cycle = enqueue_cycle_slot1;
             head_authorized = generation_slot1 == service_generation;
+            head_passthrough = passthrough_slot1;
         end else begin
             m_tdata = data_slot0;
             m_tkeep = keep_slot0;
@@ -78,23 +84,25 @@ module qshell_scheduler_output_queue #(
             completed_route = route_slot0;
             delivered_enqueue_cycle = enqueue_cycle_slot0;
             head_authorized = generation_slot0 == service_generation;
+            head_passthrough = passthrough_slot0;
         end
-        m_tvalid = count != 0 && head_authorized && service_available;
+        m_tvalid = count != 0 && head_authorized &&
+                   (head_passthrough ? passthrough_enable : service_available);
         drop = count != 0 && !head_authorized;
         // Upstream readiness depends only on registered local capacity and
         // local invalidation. Application ready cannot reach scheduler BRAM
         // controls. A queue that was completely full incurs one refill bubble
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
-        s_tready = count != 2 &&
-                   (input_record_active || !completed_record_pending);
+        s_tready = count != 2 && (s_passthrough ||
+                   input_record_active || !completed_record_pending);
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
-        record_complete = pop && m_tlast;
-        record_delivered = m_tvalid && m_tready && m_tlast;
-        delivered_beat = m_tvalid && m_tready;
+        record_complete = pop && m_tlast && !head_passthrough;
+        record_delivered = m_tvalid && m_tready && m_tlast && !head_passthrough;
+        delivered_beat = m_tvalid && m_tready && !head_passthrough;
         first_delivered = delivered_beat &&
                           (read_pointer ? first_slot1 : first_slot0);
-        backpressured = m_tvalid && !m_tready;
+        backpressured = m_tvalid && !m_tready && !head_passthrough;
         idle = count == 0;
     end
 
@@ -114,6 +122,7 @@ module qshell_scheduler_output_queue #(
                     route_slot1 <= s_route;
                     generation_slot1 <= s_generation;
                     first_slot1 <= s_first;
+                    passthrough_slot1 <= s_passthrough;
                     enqueue_cycle_slot1 <= s_enqueue_cycle;
                 end else begin
                     data_slot0 <= s_tdata;
@@ -122,6 +131,7 @@ module qshell_scheduler_output_queue #(
                     route_slot0 <= s_route;
                     generation_slot0 <= s_generation;
                     first_slot0 <= s_first;
+                    passthrough_slot0 <= s_passthrough;
                     enqueue_cycle_slot0 <= s_enqueue_cycle;
                 end
                 write_pointer <= !write_pointer;
@@ -134,7 +144,8 @@ module qshell_scheduler_output_queue #(
                 2'b01: count <= count - 1'b1;
                 default: count <= count;
             endcase
-            case ({push && s_tlast, pop && m_tlast})
+            case ({push && s_tlast && !s_passthrough,
+                   pop && m_tlast && !head_passthrough})
                 2'b10: completed_record_pending <= 1'b1;
                 2'b01: completed_record_pending <= 1'b0;
                 default: completed_record_pending <=
@@ -190,7 +201,16 @@ module qshell_record_scheduler #(
     output logic [SERVICE_SLOTS-1:0][KEEP_W-1:0]      m_tkeep,
     output logic [SERVICE_SLOTS-1:0]                  m_tlast,
     output logic [SERVICE_SLOTS-1:0]                  m_tvalid,
-    input  logic [SERVICE_SLOTS-1:0]                  m_tready
+    input  logic [SERVICE_SLOTS-1:0]                  m_tready,
+    input  logic                                      passthrough_enable,
+    input  logic                                      passthrough_flush,
+    input  logic [31:0]                               passthrough_generation,
+    input  logic [DATA_W-1:0]                         passthrough_tdata,
+    input  logic [KEEP_W-1:0]                         passthrough_tkeep,
+    input  logic                                      passthrough_tlast,
+    input  logic                                      passthrough_tvalid,
+    output logic                                      passthrough_tready,
+    output logic [SERVICE_SLOTS-1:0]                  output_queue_idle
 );
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
@@ -213,6 +233,16 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] scheduler_tlast;
     logic [SERVICE_SLOTS-1:0] scheduler_tvalid;
     logic [SERVICE_SLOTS-1:0] scheduler_tready;
+    logic [SERVICE_SLOTS-1:0] output_queue_s_tvalid;
+    logic [SERVICE_SLOTS-1:0] output_queue_s_tready;
+    logic [SERVICE_SLOTS-1:0] output_queue_s_passthrough;
+    logic [SERVICE_SLOTS-1:0][DATA_W-1:0] output_queue_s_tdata;
+    logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] output_queue_s_tkeep;
+    logic [SERVICE_SLOTS-1:0] output_queue_s_tlast;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_s_route;
+    logic [SERVICE_SLOTS-1:0][31:0] output_queue_s_generation;
+    logic [SERVICE_SLOTS-1:0] output_queue_s_first;
+    logic [SERVICE_SLOTS-1:0][63:0] output_queue_s_enqueue_cycle;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] scheduler_route;
     logic [SERVICE_SLOTS-1:0][31:0] scheduler_generation;
 
@@ -275,7 +305,6 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_queue_first_delivered;
     logic [SERVICE_SLOTS-1:0][63:0] output_queue_enqueue_cycle;
     logic [SERVICE_SLOTS-1:0] output_queue_backpressured;
-    logic [SERVICE_SLOTS-1:0] output_queue_idle;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
                                                buffered_record_complete;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
@@ -903,6 +932,40 @@ module qshell_record_scheduler #(
             $fatal(1, "bypass metadata changed within a record");
     end
 `endif
+    always_comb begin : output_queue_source_select
+        output_queue_s_tdata = scheduler_tdata;
+        output_queue_s_tkeep = scheduler_tkeep;
+        output_queue_s_tlast = scheduler_tlast;
+        output_queue_s_tvalid = scheduler_tvalid;
+        output_queue_s_passthrough = '0;
+        output_queue_s_route = scheduler_route;
+        output_queue_s_generation = scheduler_generation;
+        output_queue_s_first = ~output_latency_sampled;
+        output_queue_s_enqueue_cycle = output_enqueue_cycle;
+        // Do not advance the BRAM read/prefetch state while a service is
+        // paused; the registered payload must resume at the same beat.
+        scheduler_tready = output_queue_s_tready & service_available;
+        passthrough_tready = 1'b0;
+
+        // The scheduler and legacy source are mutually exclusive modes. Put
+        // their selection on the input side of the existing per-service
+        // output registers; there is no source-selection mux after the queue.
+        if (SERVICE_SLOTS > 0 && passthrough_enable &&
+            !output_active[0]) begin
+            output_queue_s_tdata[0] = passthrough_tdata;
+            output_queue_s_tkeep[0] = passthrough_tkeep;
+            output_queue_s_tlast[0] = passthrough_tlast;
+            output_queue_s_tvalid[0] = passthrough_tvalid;
+            output_queue_s_passthrough[0] = 1'b1;
+            output_queue_s_route[0] = '0;
+            output_queue_s_generation[0] = passthrough_generation;
+            output_queue_s_first[0] = 1'b0;
+            output_queue_s_enqueue_cycle[0] = telemetry_cycle;
+            scheduler_tready[0] = 1'b0;
+            passthrough_tready = output_queue_s_tready[0];
+        end
+    end
+
     for (genvar service = 0; service < SERVICE_SLOTS; service++) begin : output_queues
         qshell_scheduler_output_queue #(
             .DATA_W(DATA_W),
@@ -911,17 +974,19 @@ module qshell_record_scheduler #(
         ) inst_output_queue (
             .aclk(aclk),
             .aresetn(aresetn),
-            .flush(flush),
-            .s_tdata(scheduler_tdata[service]),
-            .s_tkeep(scheduler_tkeep[service]),
-            .s_tlast(scheduler_tlast[service]),
-            .s_tvalid(scheduler_tvalid[service]),
-            .s_tready(scheduler_tready[service]),
-            .s_route(scheduler_route[service]),
-            .s_generation(scheduler_generation[service]),
-            .s_first(!output_latency_sampled[service]),
-            .s_enqueue_cycle(output_enqueue_cycle[service]),
+            .flush(flush || ((service == 0) && passthrough_flush)),
+            .s_tdata(output_queue_s_tdata[service]),
+            .s_tkeep(output_queue_s_tkeep[service]),
+            .s_tlast(output_queue_s_tlast[service]),
+            .s_tvalid(output_queue_s_tvalid[service]),
+            .s_passthrough(output_queue_s_passthrough[service]),
+            .s_tready(output_queue_s_tready[service]),
+            .s_route(output_queue_s_route[service]),
+            .s_generation(output_queue_s_generation[service]),
+            .s_first(output_queue_s_first[service]),
+            .s_enqueue_cycle(output_queue_s_enqueue_cycle[service]),
             .service_available(service_available[service]),
+            .passthrough_enable(passthrough_enable && (service == 0)),
             .service_generation(service_generation[service]),
             .m_tdata(m_tdata[service]),
             .m_tkeep(m_tkeep[service]),

@@ -8,7 +8,7 @@ in
 {
   groups = [
     {
-      name = "queue1-locality";
+      name = "queue1_locality";
       cells = [
         "inst_shell/inst_dynamic/inst_external_dynamic_service/inst_record_scheduler/output_queues[1].inst_output_queue"
       ];

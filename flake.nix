@@ -14,7 +14,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/bf9a7395e1701951c1a66d3dc83d215e45f9b96f";
+      url = "github:TUM-DSE/coyote-nix/a4490378e23727ffa9a78dc8c4f7ac32cc80e39b";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";

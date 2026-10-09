@@ -1,19 +1,19 @@
 {
   "contract_version": 1,
-  "service": {"name": "helios-d3-phenom", "family": "helios", "quality_class": "mwpm-exact"},
+  "service": {"name": "synthetic-exclusive-d3", "family": "synthetic", "quality_class": "mwpm-exact"},
   "qec": {"code_family": "surface-phenomenological", "problem_sizes": [3], "decoder_class": "mwpm"},
   "placement": {
     "targets": ["u280"], "slot_classes": ["coyote-region-0"],
-    "bitstream_id": "b84e0d7f2e91c184410aa3caa99eac33112bb92c348f438d47cd2c2eb3532386"
+    "bitstream_id": "7f0100017f0100017f0100017f0100017f0100017f0100017f0100017f010001"
   },
-  "resources": {"luts": 5462, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
+  "resources": {"luts": 6000, "registers": 0, "bram36": 0, "uram": 0, "dsps": 0},
   "auxiliary": {"kind": "none", "exclusive": false, "runtime": null, "time_sharing_model": "none"},
   "syndrome_interface": {
-    "schema_id": 65537, "schema_name": "helios-phenom-syndrome", "record_classes": ["syndrome"],
+    "schema_id": 2130771969, "schema_name": "synthetic-d3-syndrome", "record_classes": ["syndrome"],
     "max_payload_bytes": 4096, "requires_end_of_round": true
   },
   "correction_interface": {
-    "schema_id": 65538, "schema_name": "helios-sparse-correction", "record_classes": ["correction"],
+    "schema_id": 2130771970, "schema_name": "synthetic-d3-correction", "record_classes": ["correction"],
     "max_payload_bytes": 4096, "requires_end_of_round": true
   },
   "context_model": {"kind": "single", "max_contexts": 1, "reset_between_tenants": true},
@@ -23,6 +23,6 @@
   "provenance": {
     "record_abi": 2, "control_abi": 1,
     "shell_compatibility_id": "c797bb95778e311e03a80f7790bfd9bed6ec87ccb926cf905a86bc66e31a71a1",
-    "source_revision": "11c9079830e9145f82e9248b3320e1620d98b2fa"
+    "source_revision": "7f0100017f0100017f0100017f0100017f010001"
   }
 }

@@ -38,27 +38,27 @@ template <typename Function> void expect_catalog_error(Function function) {
 int main() {
   using namespace qshell::os;
 
-  const auto helios =
-      load_decoder_contract(fixture_path("helios-d3-phenom.json"));
-  assert(helios.artifact_id ==
-         "b84e0d7f2e91c184410aa3caa99eac33112bb92c348f438d47cd2c2eb3532386");
-  assert(helios.service_family == "helios");
-  assert(helios.code_family == "surface-phenomenological");
-  assert(helios.problem_sizes == std::vector<std::uint32_t>({3}));
-  assert(helios.targets == std::vector<std::string>({"u280"}));
-  assert(helios.resources.luts == 5462);
-  assert(helios.auxiliary.kind == auxiliary_kind::none);
-  assert(helios.syndrome.schema_id == 65537);
-  assert(helios.syndrome.schema_name == "helios-phenom-syndrome");
-  assert(helios.correction.schema_id == 65538);
-  assert(helios.contexts.kind == context_kind::single);
-  assert(helios.queue.kind == queue_kind::exclusive);
-  assert(helios.queue.arbitration == "none");
-  assert(helios.queue.bound_formula.empty());
-  assert(helios.timing.decoder_latency_ns == 1000);
-  assert(helios.timing.bound_kind == "worst_case");
-  assert(helios.lifecycle.commands.size() == 5);
-  assert(helios.record_abi == 2 && helios.control_abi == 1);
+  const auto synthetic =
+      load_decoder_contract(fixture_path("synthetic-exclusive-d3.json"));
+  assert(synthetic.artifact_id ==
+         "7f0100017f0100017f0100017f0100017f0100017f0100017f0100017f010001");
+  assert(synthetic.service_family == "synthetic");
+  assert(synthetic.code_family == "surface-phenomenological");
+  assert(synthetic.problem_sizes == std::vector<std::uint32_t>({3}));
+  assert(synthetic.targets == std::vector<std::string>({"u280"}));
+  assert(synthetic.resources.luts == 6000);
+  assert(synthetic.auxiliary.kind == auxiliary_kind::none);
+  assert(synthetic.syndrome.schema_id == 2130771969);
+  assert(synthetic.syndrome.schema_name == "synthetic-d3-syndrome");
+  assert(synthetic.correction.schema_id == 2130771970);
+  assert(synthetic.contexts.kind == context_kind::single);
+  assert(synthetic.queue.kind == queue_kind::exclusive);
+  assert(synthetic.queue.arbitration == "none");
+  assert(synthetic.queue.bound_formula.empty());
+  assert(synthetic.timing.decoder_latency_ns == 1000);
+  assert(synthetic.timing.bound_kind == "worst_case");
+  assert(synthetic.lifecycle.commands.size() == 5);
+  assert(synthetic.record_abi == 2 && synthetic.control_abi == 1);
 
   const auto microblossom =
       load_decoder_contract(fixture_path("microblossom-d3-host.json"));
@@ -90,26 +90,27 @@ int main() {
   assert(loopback.syndrome.maximum_payload_bytes == 1048576);
 
   decoder_catalog catalog;
-  catalog.register_artifact(helios);
+  catalog.register_artifact(synthetic);
   catalog.register_artifact(microblossom);
   catalog.register_artifact(hybrid);
   catalog.register_artifact(loopback);
   assert(catalog.artifacts().size() == 4);
-  assert(catalog.find(helios.artifact_id) != nullptr);
+  assert(catalog.find(synthetic.artifact_id) != nullptr);
   assert(catalog.find("missing") == nullptr);
   for (std::size_t index = 1; index < catalog.artifacts().size(); ++index) {
     assert(catalog.artifacts()[index - 1].artifact_id <
            catalog.artifacts()[index].artifact_id);
   }
-  expect_catalog_error([&] { catalog.register_artifact(helios); });
+  expect_catalog_error([&] { catalog.register_artifact(synthetic); });
 
   fleet_snapshot fleet;
-  fleet.shell = {
-      "fpga-0", "u280", helios.shell_compatibility_id, true, 250000000, 3, 5, 4,
-      8,        65};
+  fleet.shell = {"fpga-0", "u280",    synthetic.shell_compatibility_id,
+                 true,     250000000, 3,
+                 5,        4,         8,
+                 65};
   fleet.endpoints = {
-      {10, true, false, true, 20, {65537}, {}},
-      {11, false, true, true, 10, {}, {65538}},
+      {10, true, false, true, 20, {2130771969}, {}},
+      {11, false, true, true, 10, {}, {2130771970}},
   };
   fleet.artifacts = catalog.artifacts();
   slot_state slot;
@@ -125,8 +126,8 @@ int main() {
   request.problem_size = 3;
   request.decoder_class = "mwpm";
   request.quality_classes = {"mwpm-exact"};
-  request.syndrome_schema_id = 65537;
-  request.correction_schema_id = 65538;
+  request.syndrome_schema_id = 2130771969;
+  request.correction_schema_id = 2130771970;
   request.maximum_syndrome_payload_bytes = 64;
   request.maximum_correction_payload_bytes = 64;
   request.source_endpoint_id = 10;
@@ -135,7 +136,7 @@ int main() {
   request.queue_limit_records = 1;
   const auto admitted = admission_planner().plan(fleet, request);
   assert(admitted.accepted());
-  assert(admitted.plan->primary.artifact_id == helios.artifact_id);
+  assert(admitted.plan->primary.artifact_id == synthetic.artifact_id);
   assert(admitted.plan->primary.timing.total_ns == 1062);
 
   auto future_family = read_file(fixture_path("loopback.json"));

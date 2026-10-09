@@ -256,17 +256,7 @@ public:
 
 route_install make_route() {
   return {
-      0x100,
-      0x10,
-      0x20,
-      0x30,
-      0x50,
-      qshell::abi::schema_helios_phenom_syndrome,
-      qshell::abi::schema_helios_sparse_correction,
-      5,
-      7,
-      2,
-      8,
+      0x100, 0x10, 0x20, 0x30, 0x50, 0x7f010001u, 0x7f010002u, 5, 7, 2, 8,
   };
 }
 
@@ -276,7 +266,7 @@ record make_syndrome(std::uint32_t round) {
   value.header.flags = qshell::abi::flag_end_of_round;
   value.header.context_id = 0x10;
   value.header.round_id = round;
-  value.header.schema_id = qshell::abi::schema_helios_phenom_syndrome;
+  value.header.schema_id = 0x7f010001u;
   value.header.source_endpoint_id = 0x20;
   value.header.route_capability_id = 0x100;
   value.header.record_sequence = 0;
@@ -291,7 +281,7 @@ record make_correction(std::uint32_t round, const correction_state &state,
   value.header.flags = end_of_round ? qshell::abi::flag_end_of_round : 0;
   value.header.context_id = 0x10;
   value.header.round_id = round;
-  value.header.schema_id = qshell::abi::schema_helios_sparse_correction;
+  value.header.schema_id = 0x7f010002u;
   value.header.source_endpoint_id = 0x30;
   value.header.destination_endpoint_id = 0x50;
   value.header.route_capability_id = 0x100;

@@ -71,25 +71,12 @@ Each workload contains 64 contexts of 32 one-microsecond rounds. Only request
 spacing changes: 6.4 us for low load, 3.2 us for nominal load, and 1.6 us for
 overload. Since a route is released after its final correction, these produce
 approximately 0.5x, 1x, and 2x peak active-context demand relative to the fixed
-ten-slot V80 capacity. The scenarios are deterministic synthetic traces, not
-application traces or decoder-noise simulation. Each round has a 1 us deadline.
-The representative service is explicitly identified as Helios d9, matching the
-distance that can use the scenario's ten-slot V80 cap. Pending direct
-measurements, it uses a modeled 160 ns decoder latency, near the public Helios
-d9 phenomenological-noise mean at `p=0.001`, and a conservative non-pipelined
-160 ns service interval. The 16 ns peer, 8 ns dispatch, and 6 ns return
-components also remain modeled inputs until FPGA evaluation replaces them.
-Static uses an explicit 2,048-record whole-device input buffer; the other
-policies retain the service contract's four-record queue. Fallback is an
-independently reserved `helios-d9-spare` with the same surface-code identity,
-d9 problem size, union-find/bounded classes, schemas, 160 ns latency, and 160 ns
-service interval. No faster decoder is assumed. These are checked experiment
-assumptions, not values fitted to prior plots or hardware measurements.
+ten-slot V80 capacity. The scenarios are deterministic synthetic traces, not application traces or decoder-noise simulation. Each round has a 1 us deadline. The representative decoder is a synthetic surface-code d9 union-find service with modeled 160 ns latency and a conservative non-pipelined 160 ns service interval. The 16 ns peer, 8 ns dispatch, and 6 ns return components are also modeled toy inputs, not measurements. Static uses an explicit 2,048-record whole-device input buffer; the other policies retain the service contract's four-record queue. Fallback is an independently reserved synthetic d9 spare with the same code identity, problem size, decoder and quality classes, 160 ns latency, and 160 ns service interval. No claim is made that these values describe a deployed decoder or hardware. These are checked experiment assumptions, not values fitted to prior plots or hardware measurements.
 
 The package also produces fixed-capacity routed-context and paired
 with/without-fallback sweeps. Every routing point retains the ten-slot V80 cap.
 The routing workload uses one-record route queues and synchronous 800 ns round
-spacing, which can overcommit a Helios shared by six admitted contexts even
+spacing, which can overcommit a service shared by six admitted contexts even
 though each round retains its 1 us deadline. Predicted-miss fallback moves an
 affected route to its pre-admitted spare; the unprotected policy leaves it on
 the congested primary. The routing figure's left panel reports admitted-context

@@ -5,7 +5,7 @@
 
 int main() {
   qshell::decoder_manifest manifest;
-  manifest.name = "helios";
+  manifest.name = "synthetic";
   manifest.distance = 21;
   manifest.syndrome_schema.id = "surface/dense-detectors";
   manifest.correction_schema.id = "surface/sparse-updates";

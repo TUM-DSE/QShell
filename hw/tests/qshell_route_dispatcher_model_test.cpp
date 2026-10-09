@@ -271,17 +271,8 @@ route_install make_route(std::uint32_t capability, std::uint32_t context,
                          std::uint32_t source, std::uint32_t round,
                          std::uint32_t version) {
   return {
-      capability,
-      context,
-      source,
-      0x30,
-      0x50,
-      qshell::abi::schema_helios_phenom_syndrome,
-      qshell::abi::schema_helios_sparse_correction,
-      round,
-      version,
-      2,
-      8,
+      capability,  context, source,  0x30, 0x50, 0x7f010001u,
+      0x7f010002u, round,   version, 2,    8,
   };
 }
 

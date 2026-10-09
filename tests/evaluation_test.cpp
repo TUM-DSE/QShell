@@ -107,7 +107,7 @@ int main() {
   const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
                              "/tests/fixtures/evaluation/paper-overload.json";
   const auto paper = load_scenario(paper_fixture);
-  assert(paper.fleet.artifacts[0].service_name == "helios-d9");
+  assert(paper.fleet.artifacts[0].service_name == "synthetic-surface-d9");
   assert(paper.fleet.artifacts[0].code_family == "surface");
   assert(paper.fleet.artifacts[0].problem_sizes ==
          std::vector<std::uint32_t>({9}));
@@ -117,7 +117,7 @@ int main() {
   assert(paper.fleet.artifacts[0].timing.service_rate_records_per_second ==
          6250000);
   assert(paper.contexts[0].request.problem_size == 9);
-  assert(paper.fleet.artifacts[1].service_name == "helios-d9-spare");
+  assert(paper.fleet.artifacts[1].service_name == "synthetic-surface-d9-spare");
   assert(paper.fleet.artifacts[1].code_family ==
          paper.fleet.artifacts[0].code_family);
   assert(paper.fleet.artifacts[1].problem_sizes ==

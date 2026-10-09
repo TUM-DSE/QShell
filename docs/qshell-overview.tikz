@@ -125,7 +125,7 @@
 \node[slot,minimum width=52,minimum height=48,anchor=north west] (slots) at (190,306) {};
 \node[tiny] at (216,313) {decoder slots};
 \node[service,minimum width=40,minimum height=10,fill=posRedFill,
-  draw=posRedLine,union find status] (helios) at (216,323) {Union-Find};
+  draw=posRedLine,union find status] (unionfind) at (216,323) {Union-Find};
 \node[service,minimum width=40,minimum height=10,mwpm status]
   (mwpm) at (216,335) {MWPM};
 \node[fallback,minimum width=40,minimum height=10,fallback service status]

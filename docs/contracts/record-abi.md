@@ -28,6 +28,23 @@ All integers and byte lanes are little-endian. The stream width is 64 bytes. The
 
 `END_OF_ROUND` (`0x0001`) is legal only for syndrome and correction records. `CONTROL_RESPONSE` (`0x0002`) is legal only for control records. Error records have zero flags.
 
+## Schema ownership
+
+Decoder integrations may define their own nonzero 32-bit schema identifiers and
+payload formats. Those identifiers need not appear in the generated QShell ABI
+constants: the catalog advertises them, routes bind them, and the data path checks
+identity without interpreting decoder payloads. Integration-specific encoders,
+constants and format tests belong with the integration. Core-owned formats such
+as control, errors and Pauli-frame updates remain QShell contracts. Generic
+fixtures exercise opaque, synthetic schema identifiers rather than a decoder's
+native request format.
+
+Regenerate the checked ABI files without building the host application:
+
+```sh
+nix develop .#abi --command bash tools/update_generated_abi.sh
+```
+
 ## Beat framing
 
 `tkeep` is always a contiguous low-lane mask:
@@ -39,7 +56,7 @@ All integers and byte lanes are little-endian. The stream width is 64 bytes. The
 5. The final continuation beat has exactly the remaining low lanes valid and asserts `tlast`.
 6. No zero-byte continuation exists. A parser that sees sparse keep, early/late last, missing/extra bytes, an unknown field, or a configured-size violation rejects the record and discards through the next `tlast`.
 
-Examples generated from [`abi/golden-fixtures.json`](../../abi/golden-fixtures.json) cover a zero payload, an existing Helios native request, a complete 64-byte `MBQ1` command, a one-byte final continuation, and an exact full continuation.
+Examples generated from [`abi/golden-fixtures.json`](../../abi/golden-fixtures.json) cover a zero payload, a synthetic decoder request, a complete 64-byte `MBQ1` command, a one-byte final continuation, and an exact full continuation.
 
 ## Ordering, replay, and wrap
 

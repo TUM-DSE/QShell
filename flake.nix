@@ -334,7 +334,7 @@
                   .workload.round_spacing_ns == 1000 and
                   .workload.deadline_ns == 1000 and
                   .workload.request_spacing_ns == $spacing and
-                  .fallback_service.service_name == "helios-d9-spare" and
+                  .fallback_service.service_name == "synthetic-surface-d9-spare" and
                   .fallback_service.code_family == .service.code_family and
                   .fallback_service.problem_size == .service.problem_size and
                   .fallback_service.decoder_class == .service.decoder_class and
@@ -1686,7 +1686,7 @@
               fixtures = sorted((root / "contracts/fixtures").glob("*.json"))
               assert {path.name for path in fixtures} == {
                   "loopback.json",
-                  "helios-d3-phenom.json",
+                  "synthetic-exclusive-d3.json",
                   "hybrid-coprocessor.json",
                   "microblossom-d3-host.json",
               }
@@ -3448,6 +3448,12 @@
           };
 
           devShells = {
+            abi = pkgs.mkShell {
+              packages = [
+                pkgs.python3
+                pkgs.gitMinimal
+              ];
+            };
             default = coyoteNix.lib.mkCoyoteDevShell {
               inherit pkgs tools coyoteRoot;
               packages = [

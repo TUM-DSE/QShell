@@ -34,8 +34,6 @@
   },
   "schemas": {
     "opaque_loopback": 1,
-    "helios_phenom_syndrome": 65537,
-    "helios_sparse_correction": 65538,
     "microblossom_command": 131073,
     "microblossom_response": 131074,
     "microblossom_decode_request": 131075,

@@ -2,7 +2,7 @@
 
 // Default QShell service-slot implementation for the standalone QShell build.
 // Decoder integrations can provide their own qshell_service_slot_0 module with
-// the same ABI, e.g. a Helios adapter in helios-coyote.
+// the same ABI in an independently maintained decoder adapter.
 module qshell_service_slot_0 #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8

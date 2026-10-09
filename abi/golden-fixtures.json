@@ -15,18 +15,18 @@
       "payload_hex": ""
     },
     {
-      "name": "helios_d3_request",
+      "name": "opaque_syndrome_record",
       "record_class": "syndrome",
       "flags": ["end_of_round"],
       "context_id": 4660,
       "round_id": 2309737967,
-      "schema_id": "helios_phenom_syndrome",
+      "schema_id": 2130771969,
       "source_endpoint_id": 17,
       "destination_endpoint_id": 0,
       "route_capability_id": 305419896,
       "route_version": 0,
       "record_sequence": 0,
-      "payload_hex": "0102aa5512"
+      "payload_hex": "a5c37e19d0"
     },
     {
       "name": "microblossom_mmio_write",
@@ -48,13 +48,13 @@
       "flags": ["end_of_round"],
       "context_id": 4660,
       "round_id": 2309737967,
-      "schema_id": "helios_sparse_correction",
+      "schema_id": 2130771970,
       "source_endpoint_id": 257,
       "destination_endpoint_id": 33,
       "route_capability_id": 305419896,
       "route_version": 9,
       "record_sequence": 0,
-      "payload_hex": "000102030405060708090a0b0c0d0e0f10"
+      "payload_hex": "d3a7610cfe42958b17e0642dc139af8052"
     },
     {
       "name": "full_continuation_boundary",
@@ -82,7 +82,7 @@
       "route_capability_id": 0,
       "route_version": 0,
       "record_sequence": 0,
-      "payload_hex": "010000004433221101002c000000000078563412341200001100000001010000210000000100010002000100efcdab89090000000200000008000000"
+      "payload_hex": "010000004433221101002c000000000078563412341200001100000001010000210000000100017f0200017fefcdab89090000000200000008000000"
     },
     {
       "name": "sequence_error",

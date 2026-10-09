@@ -85,7 +85,7 @@ int main() {
   assert(!frame.commit(correction(0x10, 2, {{0, 1, 0}})).accepted);
 
   auto unsupported = applied;
-  unsupported.header.schema_id = qshell::abi::schema_helios_sparse_correction;
+  unsupported.header.schema_id = 0x7f010002u;
   assert(frame.commit(unsupported).error == frame_error::unsupported_schema);
   auto wrong_class = applied;
   wrong_class.header.type = qshell::abi::record_class::syndrome;

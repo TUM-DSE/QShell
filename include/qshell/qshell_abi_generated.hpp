@@ -129,8 +129,6 @@ inline constexpr std::uint16_t flag_control_response = 0x0002u;
 inline constexpr std::uint16_t known_flags = 0x0003u;
 
 inline constexpr std::uint32_t schema_opaque_loopback = 0x00000001u;
-inline constexpr std::uint32_t schema_helios_phenom_syndrome = 0x00010001u;
-inline constexpr std::uint32_t schema_helios_sparse_correction = 0x00010002u;
 inline constexpr std::uint32_t schema_microblossom_command = 0x00020001u;
 inline constexpr std::uint32_t schema_microblossom_response = 0x00020002u;
 inline constexpr std::uint32_t schema_microblossom_decode_request = 0x00020003u;

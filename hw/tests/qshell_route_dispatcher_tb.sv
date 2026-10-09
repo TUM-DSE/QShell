@@ -308,8 +308,8 @@ module tb;
             cfg_source_endpoint_id = source;
             cfg_decoder_endpoint_id = decoder;
             cfg_correction_endpoint_id = 32'h50;
-            cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
-            cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
+            cfg_syndrome_schema_id = 32'h7f010001;
+            cfg_correction_schema_id = 32'h7f010002;
             cfg_initial_round_id = initial_round;
             cfg_initial_route_version = initial_version;
             cfg_output_window_rounds = 2;
@@ -431,7 +431,7 @@ module tb;
     );
         begin
             first = make_first_beat(capability, context_value, source, destination,
-                                    QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
+                                    32'h7f010001,
                                     round, version, sequence_value, flags_value, 4);
             first[48 * 8 +: 32] = 32'h4433_2211;
             send_beat(first, keep_for_bytes(52), 1'b1);
@@ -493,8 +493,8 @@ module tb;
         cfg_source_endpoint_id = 32'h22;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
-        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
+        cfg_syndrome_schema_id = 32'h7f010001;
+        cfg_correction_schema_id = 32'h7f010002;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 9;
         transact_config(CFG_INSTALL, 16'd6);
@@ -508,8 +508,8 @@ module tb;
         cfg_source_endpoint_id = 32'h20;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
-        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
+        cfg_syndrome_schema_id = 32'h7f010001;
+        cfg_correction_schema_id = 32'h7f010002;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 1;
         transact_config(CFG_INSTALL, 16'd6);
@@ -533,7 +533,7 @@ module tb;
 
         // The installed timing-model beat bound is enforced before capture.
         first = make_first_beat(32'h100, 32'h10, 32'h20, 0,
-                                QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
+                                32'h7f010001,
                                 5, 0, 0, 0, 80);
         continuation = 512'h8877_6655_4433_2211;
         service_scheduler_max_record_beats = 32'd1;
@@ -596,7 +596,7 @@ module tb;
         // Malformed continuations are discarded as a unit and recovery starts
         // only after the malformed record's final beat.
         first = make_first_beat(32'h200, 32'h11, 32'h21, 0,
-                                QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME,
+                                32'h7f010001,
                                 0, 0, 0, 0, 80);
         send_beat(first, '1, 1'b0);
         send_beat(continuation, 64'hffff_ffff_ffff_fffd, 1'b1);
@@ -706,8 +706,8 @@ module tb;
         cfg_source_endpoint_id = 32'h25;
         cfg_decoder_endpoint_id = 32'h30;
         cfg_correction_endpoint_id = 32'h50;
-        cfg_syndrome_schema_id = QSHELL_SCHEMA_HELIOS_PHENOM_SYNDROME;
-        cfg_correction_schema_id = QSHELL_SCHEMA_HELIOS_SPARSE_CORRECTION;
+        cfg_syndrome_schema_id = 32'h7f010001;
+        cfg_correction_schema_id = 32'h7f010002;
         cfg_initial_route_version = 1;
         cfg_queue_limit_records = 8;
         transact_config(CFG_INSTALL, 16'd6);

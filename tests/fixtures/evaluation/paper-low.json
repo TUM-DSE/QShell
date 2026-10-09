@@ -11,7 +11,7 @@
     "peer_ns": 16
   },
   "service": {
-    "service_name": "helios-d9",
+    "service_name": "synthetic-surface-d9",
     "code_family": "surface",
     "problem_size": 9,
     "decoder_class": "union-find",
@@ -24,7 +24,7 @@
     "output_window_rounds": 4
   },
   "fallback_service": {
-    "service_name": "helios-d9-spare",
+    "service_name": "synthetic-surface-d9-spare",
     "code_family": "surface",
     "problem_size": 9,
     "decoder_class": "union-find",

@@ -240,8 +240,8 @@ int main() {
   assert(install.source_endpoint_id == 0x11);
   assert(install.decoder_endpoint_id == 0x101);
   assert(install.correction_endpoint_id == 0x21);
-  assert(install.syndrome_schema_id == schema_helios_phenom_syndrome);
-  assert(install.correction_schema_id == schema_helios_sparse_correction);
+  assert(install.syndrome_schema_id == 0x7f010001u);
+  assert(install.correction_schema_id == 0x7f010002u);
   assert(install.initial_round_id == 0x89abcdef);
   assert(install.initial_route_version == 9);
   assert(install.output_window_rounds == 2);

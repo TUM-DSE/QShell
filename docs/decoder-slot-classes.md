@@ -15,11 +15,11 @@ The default one-region outputs are unchanged. The additional outputs are:
 - `qshell-v80-slots-shell`: complete seeded shell with region-specific seed
   artifacts and exact parent compatibility metadata.
 
-The flake pins coyote-nix physical iteration tools. The generic multi-region
-Coyote/coyote-nix extensions must also be integrated before building this
-profile: the current pinned physical-stage implementation rejects three regions.
-Do not bypass that guard, commit workspace paths, or relabel old artifacts as new
-builds.
+The flake pins the generic multi-region Coyote/coyote-nix full-shell extensions
+and physical iteration tools. All region seed checkpoints and partial images
+participate in the immutable build and exported topology contract. Selected-region
+application replacement remains fail-closed pending its separate integrity flow.
+Do not commit workspace paths or relabel old artifacts as new builds.
 
 ## Geometry is provisional
 

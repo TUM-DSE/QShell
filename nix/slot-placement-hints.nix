@@ -1,4 +1,4 @@
-# Required resident-service locality; decoder RP geometry is unchanged.
+# Resident and stream clock-conversion locality; decoder RP geometry is unchanged.
 # Keep both logic and RAM in the SLR1 corridor between the application RPs.
 # The native placement admission checks remain authoritative for each build.
 let
@@ -18,7 +18,10 @@ in
   groups = [
     {
       name = "resident_locality";
-      cells = [ "inst_shell/inst_dynamic/inst_external_dynamic_service" ];
+      cells = [
+        "inst_shell/inst_dynamic/inst_external_dynamic_service"
+        "inst_shell/inst_shell_data_cc"
+      ];
       sites = slices ++ brams;
     }
   ];

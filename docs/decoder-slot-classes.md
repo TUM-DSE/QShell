@@ -49,17 +49,18 @@ The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.
 
-The candidate puts the whole slot-1 output queue in a soft group in the
-`SLICE_X164..203,Y332..619` corridor between RP1 and RP2. Historical native
-reports counted 11,520 sites there without Pblock membership, but only 804 were
-unoccupied in that old placement. This is a candidate region, not a current
-capacity or legality guarantee: native pre-place admission must resolve the
-exact hierarchy and every site and reject protected/overlapping membership.
+The candidate groups the complete resident QShell service in the SLR1 corridor
+between RP1 and RP2: `SLICE_X164..203,Y332..619`, with memory sites
+`RAMB36_X6..8,Y84..155`. A native census of the optimized baseline confirmed
+admissible membership and capacity: 62.54% LUT, 28.71% register and 46.53% BRAM
+use. These are baseline resource measurements, not a guarantee of routability
+or that a soft Pblock will contain every cell after optimization.
 
-The current queue is a monolithic two-entry FIFO, not a split source/output
-pipeline. Moving it toward RP1 may improve queue-to-RP timing while worsening
-source-to-queue paths across the SLR boundary. Inspect both directions, all
-clocks, all slots and DRCs; a selected-path improvement is not timing closure.
+The purpose is to reduce repeated long intra-service routes between fragmented
+placement islands, rather than moving just one output queue. The current queues
+remain monolithic two-entry FIFOs. Inspect input/output paths to every RP,
+reverse ready/accounting paths, all clocks and DRCs; a selected-path improvement
+or resource-fit check is not timing closure.
 Hard RP geometry, clock periods and RTL are not changed by this experiment.
 The existing experimental profile reports timing without enforcing final timing
 closure; successful construction is not strict signoff or deployment approval.

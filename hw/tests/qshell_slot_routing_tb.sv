@@ -684,12 +684,12 @@ module tb;
                 legacy_drain(512'h5678, 1'b1);
             end
             begin
-                // A late source arrives after the control request is accepted
-                // but before first-route publication. It must not be accepted
-                // into a legacy queue that will disappear at mode commit.
-                do @(posedge aclk);
-                while (!(dut.route_config.valid && dut.route_config.ready));
-                @(negedge aclk);
+                // Arrive after boundary reservation but BEFORE the request
+                // handshake. The fence must remain continuous through request
+                // acceptance and first-route publication, even though these
+                // new valid signals make the raw idle predicate false.
+                do @(negedge aclk);
+                while (!dut.configuration_reserved);
                 axis_host_in_shell[0].tdata = '0;
                 axis_host_in_shell[0].tkeep = '0;
                 axis_host_in_shell[0].tlast = 1'b1;

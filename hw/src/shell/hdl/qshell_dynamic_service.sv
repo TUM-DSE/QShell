@@ -69,6 +69,7 @@ module qshell_dynamic_service (
     logic legacy_ingress_last, legacy_return_last;
     logic legacy_ingress_valid, legacy_return_valid;
     logic configuration_safe;
+    logic configuration_reserved;
     logic dispatcher_s_ready;
     logic [511:0] dispatcher_m_data;
     logic [63:0] dispatcher_m_keep;
@@ -396,17 +397,20 @@ module qshell_dynamic_service (
                           legacy_service_generation != service_generation[0] ||
                           legacy_service_bound != service_state_valid[0];
     assign legacy_enable = !correction_ownership.validation_active &&
-                           !legacy_configuration_pending && service_zero_usable;
-    // The request fence is not the mode-commit edge: table lookup/validation
-    // takes multiple cycles. Reserve the empty legacy boundary until the
-    // response, so a late source cannot enqueue behind a pending first install.
-    // Diagnostic requests admitted during a partial record do not reserve it.
+                           !legacy_configuration_pending && !configuration_reserved &&
+                           service_zero_usable;
+    // Reservation fences the empty boundary before request acceptance; this
+    // latch extends that fence through the multi-cycle lookup and response.
+    // Transfer the fence on acceptance even if a late source has asserted valid
+    // and invalidated the original idle predicate. Diagnostic requests admitted
+    // during a partial record do not reserve it.
     always_ff @(posedge aclk) begin
         if (!aresetn || scheduler_flush)
             legacy_configuration_pending <= 1'b0;
         else if (route_config.response_valid && route_config.response_ready)
             legacy_configuration_pending <= 1'b0;
-        else if (!correction_ownership.validation_active && configuration_safe &&
+        else if (!correction_ownership.validation_active &&
+                 (configuration_reserved || configuration_safe) &&
                  route_config.valid && route_config.ready)
             legacy_configuration_pending <= 1'b1;
     end
@@ -499,6 +503,7 @@ module qshell_dynamic_service (
         .route_health_event_cycle(route_health_event_cycle),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe),
+        .configuration_reserved(configuration_reserved),
         .s_tdata(s_axis_host_in[0].tdata),
         .s_tkeep(s_axis_host_in[0].tkeep),
         .s_tlast(s_axis_host_in[0].tlast),

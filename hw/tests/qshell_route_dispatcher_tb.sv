@@ -90,6 +90,7 @@ module tb;
     logic [3:0][63:0] route_health_event_cycle;
     logic quiesced;
     logic configuration_safe;
+    logic configuration_reserved;
 
     logic [511:0] s_tdata;
     logic [63:0] s_tkeep;
@@ -483,7 +484,26 @@ module tb;
         @(negedge aclk);
         aresetn = 1'b1;
 
-        install_route(32'h100, 32'h10, 32'h20, 32'h30, 32'd5, 32'd7);
+        configuration_safe = 1'b0;
+        fork
+            install_route(32'h100, 32'h10, 32'h20, 32'h30, 32'd5, 32'd7);
+            begin
+                do @(negedge aclk); while (!cfg_valid);
+                repeat (4) begin
+                    if (cfg_ready || configuration_reserved)
+                        $fatal(1, "unsafe boundary admitted configuration");
+                    @(negedge aclk);
+                end
+                configuration_safe = 1'b1;
+                do @(negedge aclk); while (!configuration_reserved);
+                // The integration now owns the fence. A late external valid
+                // must not undo the registered reservation or deadlock it.
+                configuration_safe = 1'b0;
+            end
+        join
+        configuration_safe = 1'b1;
+        if (configuration_reserved)
+            $fatal(1, "completed configuration retained its reservation");
         install_route(32'h200, 32'h11, 32'h21, 32'h30, 32'd0, 32'd2);
 
         // Installed service and physical limits reject excess routes/depth.

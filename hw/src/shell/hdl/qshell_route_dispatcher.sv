@@ -57,6 +57,9 @@ module qshell_route_dispatcher #(
     output logic [ROUTE_SLOTS-1:0][63:0] route_health_event_cycle,
     input  logic         quiesced,
     input  logic         configuration_safe,
+    // The integration must fence new legacy transfers while reserved, then
+    // retain that fence through the accepted management response.
+    output logic         configuration_reserved,
 
     input  logic [511:0] s_tdata,
     input  logic [63:0]  s_tkeep,
@@ -1097,6 +1100,21 @@ module qshell_route_dispatcher #(
         end
     end
 
+    // Reserve a safe legacy boundary before exposing management ready. The
+    // registered reservation keeps remote stream-valid signals out of the
+    // request payload enables and automatic-rebinding arbitration cones.
+    // A concurrent routed record can finish before the request is accepted;
+    // ready still requires the dispatcher to return to its idle state.
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            configuration_reserved <= 1'b0;
+        else if (!route_config.valid || route_config.ready)
+            configuration_reserved <= 1'b0;
+        else if (state == ST_IDLE && config_phase == CONFIG_IDLE &&
+                 configuration_safe)
+            configuration_reserved <= 1'b1;
+    end
+
     always_comb begin
         correction_ownership.accept_ready = state == ST_IDLE &&
                                             config_phase == CONFIG_IDLE &&
@@ -1106,7 +1124,7 @@ module qshell_route_dispatcher #(
                                             !error_valid;
         // Diagnostic reads may cross a stalled partial record; mutations
         // retain both the idle-state and complete-record fences.
-        route_config.ready = ((state == ST_IDLE && configuration_safe) ||
+        route_config.ready = ((state == ST_IDLE && configuration_reserved) ||
                               (route_config.valid &&
                                route_config.op == CFG_READ_BINDING)) &&
                              config_phase == CONFIG_IDLE &&

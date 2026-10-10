@@ -30,6 +30,8 @@ module qshell_scheduler_output_queue #(
     input  logic              m_tready,
     output logic              record_complete,
     output logic              record_delivered,
+    output logic              retirement_event_valid,
+    output logic [ROUTE_W-1:0] retirement_event_route,
     output logic [ROUTE_W-1:0] completed_route,
     output logic              delivered_beat,
     output logic              first_delivered,
@@ -104,6 +106,16 @@ module qshell_scheduler_output_queue #(
                           (read_pointer ? first_slot1 : first_slot0);
         backpressured = m_tvalid && !m_tready && !head_passthrough;
         idle = count == 0;
+    end
+
+    // Retain the completed owner locally before updating shared accounting.
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            retirement_event_valid <= 1'b0;
+        end else begin
+            retirement_event_valid <= record_complete;
+            if (record_complete) retirement_event_route <= completed_route;
+        end
     end
 
     always_ff @(posedge aclk) begin
@@ -305,6 +317,10 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] pending_candidate_route;
     logic [SERVICE_SLOTS-1:0] output_queue_record_complete;
     logic [SERVICE_SLOTS-1:0] output_queue_record_delivered;
+    logic [SERVICE_SLOTS-1:0] output_queue_retirement_valid;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_retirement_route;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0] buffered_enqueued_pending;
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0] buffered_retired_pending;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_completed_route;
     logic [SERVICE_SLOTS-1:0] output_queue_delivered_beat;
     logic [SERVICE_SLOTS-1:0] output_queue_first_delivered;
@@ -455,9 +471,16 @@ module qshell_record_scheduler #(
         route_occupancy = '0;
         route_idle = '1;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            // Pending registered events preserve the exact visible count while
+            // the committed state is updated from local event registers.
+            logic [TOTAL_OCCUPANCY_W:0] buffered_effective;
+            buffered_effective =
+                {1'b0, TOTAL_OCCUPANCY_W'(buffered_occupancy[route])} +
+                {1'b0, TOTAL_OCCUPANCY_W'(buffered_enqueued_pending[route])} -
+                {1'b0, TOTAL_OCCUPANCY_W'(buffered_retired_pending[route])};
             total_occupancy[route] =
                 TOTAL_OCCUPANCY_W'(occupancy[route]) +
-                TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
+                TOTAL_OCCUPANCY_W'(buffered_effective);
             route_occupancy[route] = 32'(total_occupancy[route]);
             // Clamp before narrowing, then compare occupancy within each bank.
             admission_limit[route] = route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
@@ -593,6 +616,15 @@ module qshell_record_scheduler #(
         end
     end
 
+    always_comb begin : registered_retirement_decode
+        buffered_retired_pending = '0;
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (output_queue_retirement_valid[service])
+                buffered_retired_pending[output_queue_retirement_route[service]] =
+                    buffered_retired_pending[output_queue_retirement_route[service]] + 1'b1;
+        end
+    end
+
     always_comb begin : occupancy_events
         enqueue_record = '0;
         dequeue_record = stale_head;
@@ -675,6 +707,7 @@ module qshell_record_scheduler #(
             queue_tail <= '0;
             occupancy <= '0;
             buffered_occupancy <= '0;
+            buffered_enqueued_pending <= '0;
             route_high_water_occupancy <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
@@ -718,6 +751,7 @@ module qshell_record_scheduler #(
             // counters. Scheduler ready/occupancy/queue decisions therefore
             // cannot be absorbed into 64-bit counter carry chains.
             enqueue_commit_valid <= 1'b0;
+            buffered_enqueued_pending <= buffered_record_enqueued;
             counter_enqueue_record <= telemetry_enqueue_record;
             counter_dequeue_record <= telemetry_dequeue_record;
             counter_backpressure_cycle <= telemetry_backpressure_cycle;
@@ -751,12 +785,12 @@ module qshell_record_scheduler #(
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
-                if (buffered_record_enqueued[route] !=
-                    buffered_record_complete[route])
+                if (buffered_enqueued_pending[route] !=
+                    buffered_retired_pending[route])
                     buffered_occupancy[route] <= BUFFERED_OCCUPANCY_W'(
                         buffered_occupancy[route] +
-                        buffered_record_enqueued[route] -
-                        buffered_record_complete[route]);
+                        buffered_enqueued_pending[route] -
+                        buffered_retired_pending[route]);
                 if (enqueue_record[route] &&
                     !buffered_record_complete[route] &&
                     total_occupancy[route] + 1'b1 >
@@ -930,6 +964,14 @@ module qshell_record_scheduler #(
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
+        if (aresetn && !flush) begin
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                assert ({1'b0, buffered_retired_pending[route]} <=
+                        ({1'b0, buffered_occupancy[route]} +
+                         {1'b0, buffered_enqueued_pending[route]}))
+                    else $fatal(1, "retirement exceeds charged records");
+            end
+        end
         if (aresetn && capture_active && s_tvalid && s_tready &&
             !s_tlast && capture_beat == LAST_BEAT)
             $fatal(1, "record exceeds scheduler beat capacity");
@@ -1002,6 +1044,8 @@ module qshell_record_scheduler #(
             .m_tready(m_tready[service]),
             .record_complete(output_queue_record_complete[service]),
             .record_delivered(output_queue_record_delivered[service]),
+            .retirement_event_valid(output_queue_retirement_valid[service]),
+            .retirement_event_route(output_queue_retirement_route[service]),
             .completed_route(output_queue_completed_route[service]),
             .delivered_beat(output_queue_delivered_beat[service]),
             .first_delivered(output_queue_first_delivered[service]),

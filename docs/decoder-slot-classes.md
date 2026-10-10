@@ -74,6 +74,12 @@ write payload and address are registered with a separate write-enable token.
 These boundaries retain the same queue capacity and latency while avoiding global
 admission/generation signals on every wide payload register enable.
 
+Output queues register their retirement owner locally. Shared buffered-record
+accounting commits registered enqueue/retirement events; its visible occupancy
+includes pending events so admission limits and queue-idle timing are unchanged.
+The epoch reset is a registered control event rather than a wide comparison of
+current and delayed generation counters.
+
 ## Configuration and tests
 
 `N_REGIONS` comes from Coyote configuration or the imported parent. Multi-region

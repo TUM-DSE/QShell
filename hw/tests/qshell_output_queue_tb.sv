@@ -10,7 +10,8 @@ module tb;
     logic [31:0] in_generation = 7, generation = 7;
     logic in_first = 0, out_valid, out_last, out_ready = 0;
     logic [63:0] in_cycle = 0, out_cycle;
-    logic complete, delivered, beat, first, backpressured, idle;
+    logic complete, delivered, retirement, beat, first, backpressured, idle;
+    logic [1:0] retired_route;
     qshell_scheduler_output_queue #(.DATA_W(64), .KEEP_W(8), .ROUTE_W(2)) dut (
         .aclk(clk), .aresetn(resetn), .flush(flush),
         .s_tdata(in_data), .s_tkeep(in_keep), .s_tlast(in_last),
@@ -21,6 +22,7 @@ module tb;
         .m_tdata(out_data), .m_tkeep(out_keep), .m_tlast(out_last),
         .m_tvalid(out_valid), .m_tready(out_ready),
         .record_complete(complete), .record_delivered(delivered),
+        .retirement_event_valid(retirement), .retirement_event_route(retired_route),
         .completed_route(out_route), .delivered_beat(beat),
         .first_delivered(first), .delivered_enqueue_cycle(out_cycle),
         .backpressured(backpressured), .idle(idle)
@@ -69,12 +71,14 @@ module tb;
         end
         out_ready = 1; #1; assert(complete && delivered);
         tick(); out_ready = 0; assert(!out_valid && idle);
+        assert(retirement && retired_route == 2);
         // Flush and generation invalidation still remove queued ownership.
         offer(64'habc, 8'hff, 1, 1, 64'd19);
-        flush = 1; tick(); flush = 0; assert(!out_valid && idle);
+        flush = 1; tick(); flush = 0; assert(!out_valid && idle && !retirement);
         offer(64'hdef, 8'hff, 1, 1, 64'd20);
         generation = 8; #1; assert(!out_valid && complete && !delivered);
-        tick(); assert(idle);
+        tick(); assert(idle && retirement && retired_route == 2);
+        tick(); assert(!retirement);
         $display("QSHELL_OUTPUT_QUEUE_PASS invalid-payload full-stall metadata flush generation");
         $finish;
     end

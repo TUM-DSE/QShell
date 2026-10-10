@@ -627,6 +627,7 @@ module qshell_dynamic_service (
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(scheduler_flush),
+        .configuration_accept(route_config.valid && route_config.ready),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .service_generation(correction_input_generation),

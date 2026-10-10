@@ -6,6 +6,7 @@ module tb;
     localparam logic [2:0] CFG_INSTALL = 3'd0;
     localparam logic [2:0] CFG_STAGE = 3'd1;
     localparam logic [2:0] CFG_REMOVE = 3'd2;
+    localparam logic [3:0] CFG_READ_BINDING = 4'd12;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -200,6 +201,7 @@ module tb;
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(1'b0),
+        .configuration_accept(route_config.valid && route_config.ready),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
@@ -557,8 +559,34 @@ module tb;
         install_route();
         send_syndrome_eor(32'd5, 32'd7);
 
+        // Simultaneous management and first correction beat must select one
+        // handshake, not turn remote valid into a management-ready path.
         value = correction(5, 8, 0);
-        send_correction_first(value);
+        @(negedge aclk);
+        clear_config();
+        route_config.op = CFG_READ_BINDING;
+        route_config.capability_id = 32'h100;
+        route_config.valid = 1'b1;
+        correction_s_data = value;
+        correction_s_keep = keep_for_bytes(52);
+        correction_s_last = 1'b1;
+        correction_s_valid = 1'b1;
+        #1;
+        if (!route_config.ready || correction_s_ready)
+            $fatal(1, "management/first-correction arbitration failed");
+        @(posedge aclk);
+        @(negedge aclk);
+        route_config.valid = 1'b0;
+        do @(posedge aclk); while (!correction_s_ready);
+        @(negedge aclk);
+        correction_s_valid = 1'b0;
+        while (!route_config.response_valid) @(negedge aclk);
+        if (route_config.result != 0)
+            $fatal(1, "concurrent binding read failed");
+        route_config.response_ready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        route_config.response_ready = 1'b0;
         expect_correction_error(QSHELL_ERROR_CORRECTION_VERSION_MISMATCH);
 
         value = correction(5, 7, 0);

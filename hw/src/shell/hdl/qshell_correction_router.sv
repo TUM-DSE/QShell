@@ -13,6 +13,7 @@ module qshell_correction_router #(
     input  logic              aclk,
     input  logic              aresetn,
     input  logic              flush,
+    input  logic              configuration_accept,
 
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
@@ -356,8 +357,11 @@ module qshell_correction_router #(
         correction_ownership.query_valid = state == ST_LOOKUP;
         correction_ownership.query_capability_id = first_route_capability_id;
         correction_ownership.query_round_id = first_round_id;
+        // Idle describes registered ownership, not a remote valid signal.
+        // Management and a new first beat arbitrate at the handshake below;
+        // an already-started correction must drain before management is ready.
         correction_ownership.validator_idle = state == ST_IDLE &&
-                                              !s_tvalid && !error_valid;
+                                              !error_valid;
 
         identity_error_code = '0;
         identity_error_observed = '0;
@@ -447,7 +451,8 @@ module qshell_correction_router #(
 
     always_comb begin
         s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
-                    state == ST_DISCARD) && (!error_valid || error_ready);
+                    state == ST_DISCARD) && (!error_valid || error_ready) &&
+                   !(state == ST_IDLE && configuration_accept);
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];

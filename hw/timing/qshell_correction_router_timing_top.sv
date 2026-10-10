@@ -8,6 +8,7 @@ module qshell_correction_router_timing_top #(
     input  logic aclk,
     input  logic aresetn,
     input  logic flush,
+    input  logic configuration_accept,
 
     output logic ownership_query_valid,
     output logic [31:0] ownership_query_capability_id,
@@ -115,6 +116,7 @@ module qshell_correction_router_timing_top #(
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(flush),
+        .configuration_accept(configuration_accept),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(physical_producer_endpoint_id),
         .service_generation(service_generation),

@@ -190,6 +190,7 @@ module qshell_correction_model_top (
         .aclk(aclk),
         .aresetn(aresetn),
         .flush(1'b0),
+        .configuration_accept(route_config.valid && route_config.ready),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),

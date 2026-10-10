@@ -2005,6 +2005,7 @@
                   ./hw/src/shell/hdl/qshell_latency_statistics.sv
                   ./hw/src/shell/hdl/qshell_record_scheduler.sv
                   ./hw/tests/qshell_latency_statistics_tb.sv
+                  ./hw/tests/qshell_output_queue_tb.sv
                   ./hw/tests/qshell_record_scheduler_tb.sv
                   ./hw/tests/qshell_record_scheduler_model_top.sv
                   ./hw/tests/qshell_record_scheduler_model_test.cpp
@@ -2034,6 +2035,12 @@
                 "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/tests/qshell_latency_statistics_tb.sv"
               ./obj_latency/Vtb
+
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                --Mdir obj_output_queue \
+                "$scheduler" \
+                "$src/hw/tests/qshell_output_queue_tb.sv"
+              ./obj_output_queue/Vtb
 
               verilator --binary --timing --top-module tb -Wno-fatal \
                 --Mdir obj_scheduler \

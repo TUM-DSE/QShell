@@ -114,7 +114,10 @@ module qshell_scheduler_output_queue #(
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
         end else begin
-            if (push) begin
+            // Only the free slot may change without a transfer. Keep the wide
+            // data-bank enable local to registered capacity; authorization and
+            // input valid advance ownership below, not every payload bit.
+            if (count != 2) begin
                 if (write_pointer) begin
                     data_slot1 <= s_tdata;
                     keep_slot1 <= s_tkeep;
@@ -134,6 +137,8 @@ module qshell_scheduler_output_queue #(
                     passthrough_slot0 <= s_passthrough;
                     enqueue_cycle_slot0 <= s_enqueue_cycle;
                 end
+            end
+            if (push) begin
                 write_pointer <= !write_pointer;
                 input_record_active <= !s_tlast;
             end
@@ -472,18 +477,19 @@ module qshell_record_scheduler #(
         end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            if (output_active[service] && service_available[service] &&
-                output_generation[service] == service_generation[service]) begin
-                scheduler_tdata[service] = memory_read_data[output_route[service]]
-                    [DATA_W-1:0];
-                scheduler_tkeep[service] = memory_read_data[output_route[service]]
-                    [DATA_W +: KEEP_W];
-                scheduler_tlast[service] = memory_read_data[output_route[service]]
-                    [RECORD_BEAT_W-1];
-                scheduler_tvalid[service] = 1'b1;
-                scheduler_route[service] = output_route[service];
-                scheduler_generation[service] = output_generation[service];
-            end
+            // Invalid payload is unobservable. Do not put lifecycle/generation
+            // qualification in the wide data mux as well as the valid path.
+            scheduler_tdata[service] = memory_read_data[output_route[service]]
+                [DATA_W-1:0];
+            scheduler_tkeep[service] = memory_read_data[output_route[service]]
+                [DATA_W +: KEEP_W];
+            scheduler_tlast[service] = memory_read_data[output_route[service]]
+                [RECORD_BEAT_W-1];
+            scheduler_route[service] = output_route[service];
+            scheduler_generation[service] = output_generation[service];
+            scheduler_tvalid[service] = output_active[service] &&
+                service_available[service] &&
+                output_generation[service] == service_generation[service];
         end
 
         if (capture_active || drop_active) begin
@@ -525,11 +531,12 @@ module qshell_record_scheduler #(
             memory_write_enable <= 1'b0;
         end else begin
             memory_write_enable <= incoming_memory_write_valid;
-            if (incoming_memory_write_valid) begin
-                memory_write_route <= incoming_memory_write_route;
-                memory_write_address <= incoming_memory_write_address;
-                memory_write_data <= incoming_memory_write_data;
-            end
+            // The write-enable token qualifies the registered tuple at RAM.
+            // Capturing an invalid tuple cannot write storage, and avoids a
+            // global admission/occupancy enable on the wide payload bank.
+            memory_write_route <= incoming_memory_write_route;
+            memory_write_address <= incoming_memory_write_address;
+            memory_write_data <= incoming_memory_write_data;
         end
     end
 

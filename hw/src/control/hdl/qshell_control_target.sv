@@ -25,6 +25,7 @@ module qshell_control_target #(
     output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles,
     output logic quiesced,
     output logic [31:0] reset_generation,
+    output logic epoch_reset_pulse,
     output logic [63:0] datapath_shell_cycles,
     output logic telemetry_snapshot_capture,
     input logic telemetry_snapshot_ready,
@@ -567,6 +568,7 @@ module qshell_control_target #(
                         // Submitted length invalidates the command payload.
                         submitted_bytes <= '0;
                         reset_generation <= reset_generation + 1'b1;
+                        epoch_reset_pulse <= 1'b1;
                         response_body_bytes = QSHELL_RESET_EPOCH_RESPONSE_BYTES;
                         response_body[0 +: 32] = reset_generation + 1'b1;
                     end
@@ -2027,6 +2029,7 @@ module qshell_control_target #(
             service_init_count <= '0;
             quiesced <= 1'b0;
             reset_generation <= '0;
+            epoch_reset_pulse <= 1'b0;
             snapshot_generation <= '0;
             accepted_commands <= '0;
             rejected_commands <= '0;
@@ -2057,6 +2060,7 @@ module qshell_control_target #(
             rresp <= 2'b00;
             rdata <= '0;
         end else begin
+            epoch_reset_pulse <= 1'b0;
             if (shell_cycles != 64'hffff_ffff_ffff_ffff)
                 shell_cycles <= shell_cycles + 1'b1;
 

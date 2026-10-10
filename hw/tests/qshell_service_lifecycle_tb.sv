@@ -46,6 +46,17 @@ module tb #(
     logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles;
     logic quiesced;
     logic [31:0] reset_generation;
+    logic epoch_reset_pulse;
+    logic [31:0] previous_reset_generation;
+    always_ff @(posedge aclk) begin
+        if (!aresetn) previous_reset_generation <= '0;
+        else previous_reset_generation <= reset_generation;
+    end
+    always @(negedge aclk) begin
+        if (aresetn)
+            assert (epoch_reset_pulse == (reset_generation != previous_reset_generation))
+                else $fatal(1, "epoch event must match the public generation transition");
+    end
     logic route_response_pending;
     logic [511:0] command;
     logic [511:0] response;
@@ -73,6 +84,7 @@ module tb #(
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .epoch_reset_pulse(epoch_reset_pulse),
         .datapath_shell_cycles(),
         .datapath_ingress_accepted(64'd0),
         .datapath_ingress_rejected(64'd0),

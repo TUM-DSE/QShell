@@ -150,7 +150,6 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] scheduler_m_last;
     logic [N_REGIONS-1:0] scheduler_m_valid;
     logic [N_REGIONS-1:0] scheduler_m_ready;
-    logic [31:0] scheduler_reset_generation;
     logic scheduler_flush;
     logic dispatcher_error_valid;
     logic [15:0] dispatcher_error_code;
@@ -267,6 +266,7 @@ module qshell_dynamic_service (
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .epoch_reset_pulse(scheduler_flush),
         .datapath_shell_cycles(telemetry_cycle),
         .telemetry_snapshot_capture(telemetry_snapshot_capture),
         .telemetry_snapshot_ready(telemetry_snapshot_ready),
@@ -533,14 +533,8 @@ module qshell_dynamic_service (
         .route_change_reason_commits(route_change_reason_commits)
     );
 
-    assign scheduler_flush = reset_generation != scheduler_reset_generation;
-
-    always_ff @(posedge aclk) begin
-        if (!aresetn)
-            scheduler_reset_generation <= '0;
-        else
-            scheduler_reset_generation <= reset_generation;
-    end
+    // The control target publishes the epoch-reset event with its generation
+    // update. Avoid reconstructing this pulse with a wide counter comparison.
 
     qshell_record_scheduler #(
         .DATA_W(AXI_DATA_BITS),

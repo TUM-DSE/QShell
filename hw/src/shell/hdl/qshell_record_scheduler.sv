@@ -600,11 +600,15 @@ module qshell_record_scheduler #(
                 // record completes, and removing the BRAM-output TLAST test
                 // keeps one BRAM's data pin from driving another BRAM's
                 // address pins while preserving one beat/cycle service.
+                // The address belongs to the registered record owner even
+                // while stalled. Only the read enable depends on readiness;
+                // qualifying the address too couples legacy authorization to
+                // the BRAM address arithmetic for an otherwise idle port.
+                memory_read_address[output_route[service]] = queue_address(
+                    queue_head[output_route[service]],
+                    output_beat[service] + 1'b1);
                 if (scheduler_tready[service]) begin
                     memory_read_enable[output_route[service]] = 1'b1;
-                    memory_read_address[output_route[service]] = queue_address(
-                        queue_head[output_route[service]],
-                        output_beat[service] + 1'b1);
                 end
             end else if (candidate_pending[service] &&
                          service_available[service]) begin

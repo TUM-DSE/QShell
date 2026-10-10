@@ -1,4 +1,4 @@
-# Soft resident-service locality; hard decoder RP geometry is unchanged.
+# Required resident-service locality; decoder RP geometry is unchanged.
 # Keep both logic and RAM in the SLR1 corridor between the application RPs.
 # The native placement admission checks remain authoritative for each build.
 let
@@ -14,6 +14,7 @@ let
   );
 in
 {
+  requirePlacement = true;
   groups = [
     {
       name = "resident_locality";

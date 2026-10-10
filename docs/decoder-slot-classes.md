@@ -54,13 +54,19 @@ between RP1 and RP2: `SLICE_X164..203,Y332..619`, with memory sites
 `RAMB36_X6..8,Y84..155`. A native census of the optimized baseline confirmed
 admissible membership and capacity: 62.54% LUT, 28.71% register and 46.53% BRAM
 use. These are baseline resource measurements, not a guarantee of routability
-or that a soft Pblock will contain every cell after optimization.
+under implementation. The candidate uses `requirePlacement = true` to keep
+resident cells inside this placement region. The existing protected-cell/site
+admission checks still apply; routing containment is not enabled.
 
 The purpose is to reduce repeated long intra-service routes between fragmented
 placement islands, rather than moving just one output queue. The current queues
 remain monolithic two-entry FIFOs. Inspect input/output paths to every RP,
 reverse ready/accounting paths, all clocks and DRCs; a selected-path improvement
-or resource-fit check is not timing closure.
+or resource-fit check is not timing closure. Native controlled placement with
+required membership improved overall setup WNS from -5.438 ns to -3.120 ns and
+TNS from -174802 ns to -124216 ns, but setup/hold still failed and the static
+clock domain regressed. These observations justify routed investigation, not
+strict signoff or deployment.
 Hard RP geometry, clock periods and RTL are not changed by this experiment.
 The existing experimental profile reports timing without enforcing final timing
 closure; successful construction is not strict signoff or deployment approval.

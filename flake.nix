@@ -2588,8 +2588,6 @@
                 exit 1
               fi
               grep -F 'register_memory_write_command' "$scheduler" >/dev/null
-              grep -F 'if (scheduler_tready[service]) begin' \
-                "$scheduler" >/dev/null
               if grep -F '!memory_read_data[output_route[service]]' \
                    "$scheduler"; then
                 echo 'scheduler BRAM output regressed into the next read command' >&2

@@ -16,6 +16,7 @@ module qshell_scheduler_output_queue #(
     input  logic              s_tvalid,
     input  logic              s_passthrough,
     output logic              s_tready,
+    output logic              record_ready,
     input  logic [ROUTE_W-1:0] s_route,
     input  logic [31:0]       s_generation,
     input  logic              s_first,
@@ -95,6 +96,8 @@ module qshell_scheduler_output_queue #(
         // local invalidation. Application ready cannot reach scheduler BRAM
         // controls. A queue that was completely full incurs one refill bubble
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
+        record_ready = count != 2 &&
+                       (input_record_active || !completed_record_pending);
         s_tready = count != 2 && (s_passthrough ||
                    input_record_active || !completed_record_pending);
         push = s_tvalid && s_tready;
@@ -252,6 +255,7 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] scheduler_tready;
     logic [SERVICE_SLOTS-1:0] output_queue_s_tvalid;
     logic [SERVICE_SLOTS-1:0] output_queue_s_tready;
+    logic [SERVICE_SLOTS-1:0] output_queue_record_ready;
     logic [SERVICE_SLOTS-1:0] output_queue_s_passthrough;
     logic [SERVICE_SLOTS-1:0][DATA_W-1:0] output_queue_s_tdata;
     logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] output_queue_s_tkeep;
@@ -607,7 +611,10 @@ module qshell_record_scheduler #(
                 memory_read_address[output_route[service]] = queue_address(
                     queue_head[output_route[service]],
                     output_beat[service] + 1'b1);
-                if (scheduler_tready[service]) begin
+                // An active stored record excludes legacy passthrough. Use
+                // its local queue credit directly, rather than carrying the
+                // mutually exclusive mode selector into the BRAM enable.
+                if (output_queue_record_ready[service] && service_available[service]) begin
                     memory_read_enable[output_route[service]] = 1'b1;
                 end
             end else if (candidate_pending[service] &&
@@ -1041,6 +1048,7 @@ module qshell_record_scheduler #(
             .s_tvalid(output_queue_s_tvalid[service]),
             .s_passthrough(output_queue_s_passthrough[service]),
             .s_tready(output_queue_s_tready[service]),
+            .record_ready(output_queue_record_ready[service]),
             .s_route(output_queue_s_route[service]),
             .s_generation(output_queue_s_generation[service]),
             .s_first(output_queue_s_first[service]),

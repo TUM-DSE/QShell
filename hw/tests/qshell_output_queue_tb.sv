@@ -6,6 +6,7 @@ module tb;
     logic [63:0] in_data = 0, out_data;
     logic [7:0] in_keep = '1, out_keep;
     logic in_last = 0, in_valid = 0, in_ready;
+    logic in_passthrough = 0, record_ready;
     logic [1:0] in_route = 0, out_route;
     logic [31:0] in_generation = 7, generation = 7;
     logic in_first = 0, out_valid, out_last, out_ready = 0;
@@ -15,7 +16,8 @@ module tb;
     qshell_scheduler_output_queue #(.DATA_W(64), .KEEP_W(8), .ROUTE_W(2)) dut (
         .aclk(clk), .aresetn(resetn), .flush(flush),
         .s_tdata(in_data), .s_tkeep(in_keep), .s_tlast(in_last),
-        .s_tvalid(in_valid), .s_passthrough(1'b0), .s_tready(in_ready),
+        .s_tvalid(in_valid), .s_passthrough(in_passthrough), .s_tready(in_ready),
+        .record_ready(record_ready),
         .s_route(in_route), .s_generation(in_generation), .s_first(in_first),
         .s_enqueue_cycle(in_cycle), .service_available(1'b1),
         .passthrough_enable(1'b0), .service_generation(generation),
@@ -29,6 +31,8 @@ module tb;
     );
     task automatic tick;
         @(posedge clk); #1;
+        if (resetn && !flush && !in_passthrough)
+            assert(in_ready == record_ready) else $fatal(1, "record credit disagrees with regular input readiness");
         @(negedge clk);
     endtask
     task automatic offer(input logic [63:0] data, input logic [7:0] keep,
@@ -65,6 +69,12 @@ module tb;
         out_ready = 1; tick(); out_ready = 0;
         assert(out_valid && out_data == 64'h8877665544332211 &&
                out_keep == 8'h0f && out_last && out_route == 2 && out_cycle == 18);
+        // Legacy input permission cannot advance a stored-record prefetch
+        // while that record's completed owner remains in the output queue.
+        in_passthrough = 1; #1;
+        assert(in_ready && !record_ready) else $fatal(1, "legacy permission leaked into record credit");
+        in_passthrough = 0; #1;
+        assert(!in_ready && !record_ready);
         for (int i = 0; i < 20; i++) begin
             in_data = 64'(i * 71); tick();
             assert(out_valid && out_data == 64'h8877665544332211 && out_cycle == 18);

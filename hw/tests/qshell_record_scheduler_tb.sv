@@ -653,6 +653,44 @@ module tb;
                 $fatal(1, "reconfigured route failed to drain delay=%0d", pause_delay);
         end
 
+        // A just-accepted one-beat record consumes capacity immediately,
+        // including the cycle before its registered enqueue is committed.
+        @(negedge aclk);
+        aresetn = 1'b0;
+        m_tready = '0;
+        s_tvalid = 1'b0;
+        service_available = '1;
+        service_generation = '{default:32'd1};
+        route_queue_limit = '{default:32'd1};
+        @(negedge aclk);
+        aresetn = 1'b1;
+        s_route_slot = 0;
+        s_service_slot = 0;
+        s_service_generation = 1;
+        s_tdata = beat_data(32'hf500, 0);
+        s_tkeep = 64'hffff;
+        s_tlast = 1'b1;
+        s_tvalid = 1'b1;
+        #1;
+        if (!s_tready) $fatal(1, "empty route refused first record");
+        @(posedge aclk);
+        @(negedge aclk);
+        s_tdata = beat_data(32'hf501, 0);
+        #1;
+        if (s_tready || route_occupancy[0] != 1 ||
+            route_high_water_occupancy[0] != 1)
+            $fatal(1, "pending enqueue accounting mismatch ready=%b occupancy=%0d high_water=%0d", s_tready, route_occupancy[0], route_high_water_occupancy[0]);
+        repeat (3) begin
+            @(posedge aclk);
+            if (s_tready)
+                $fatal(1, "back-to-back input exceeded the route limit");
+        end
+        @(negedge aclk);
+        if (route_high_water_occupancy[0] != 1)
+            $fatal(1, "pending enqueue was double-counted in high-water occupancy");
+        s_tvalid = 1'b0;
+        receive_record(0, 32'hf500, 1, 0);
+
         $display("qshell_record_scheduler_tb: PASS");
         $finish;
     end

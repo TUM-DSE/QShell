@@ -256,6 +256,7 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_queue_s_tvalid;
     logic [SERVICE_SLOTS-1:0] output_queue_s_tready;
     logic [SERVICE_SLOTS-1:0] output_queue_record_ready;
+    logic [ROUTE_SLOTS-1:0][31:0] retained_high_water;
     logic [SERVICE_SLOTS-1:0] output_queue_s_passthrough;
     logic [SERVICE_SLOTS-1:0][DATA_W-1:0] output_queue_s_tdata;
     logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] output_queue_s_tkeep;
@@ -482,10 +483,19 @@ module qshell_record_scheduler #(
                 {1'b0, TOTAL_OCCUPANCY_W'(buffered_occupancy[route])} +
                 {1'b0, TOTAL_OCCUPANCY_W'(buffered_enqueued_pending[route])} -
                 {1'b0, TOTAL_OCCUPANCY_W'(buffered_retired_pending[route])};
+            // The accepted final beat has already reserved its slot while
+            // enqueue_commit_valid crosses the local accounting boundary.
             total_occupancy[route] =
                 TOTAL_OCCUPANCY_W'(occupancy[route]) +
-                TOTAL_OCCUPANCY_W'(buffered_effective);
+                TOTAL_OCCUPANCY_W'(buffered_effective) +
+                TOTAL_OCCUPANCY_W'(enqueue_commit_valid &&
+                    enqueue_commit_route == ROUTE_INDEX_W'(route));
             route_occupancy[route] = 32'(total_occupancy[route]);
+            // A snapshot must not report a high-water mark below a freshly
+            // charged occupancy while the retained maximum catches up.
+            route_high_water_occupancy[route] =
+                retained_high_water[route] > 32'(total_occupancy[route]) ?
+                retained_high_water[route] : 32'(total_occupancy[route]);
             // Clamp before narrowing, then compare occupancy within each bank.
             admission_limit[route] = route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
                 TOTAL_OCCUPANCY_W'(QUEUE_DEPTH) :
@@ -719,7 +729,7 @@ module qshell_record_scheduler #(
             occupancy <= '0;
             buffered_occupancy <= '0;
             buffered_enqueued_pending <= '0;
-            route_high_water_occupancy <= '0;
+            retained_high_water <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
             route_backpressure_cycles <= '0;
@@ -802,13 +812,11 @@ module qshell_record_scheduler #(
                         buffered_occupancy[route] +
                         buffered_enqueued_pending[route] -
                         buffered_retired_pending[route]);
-                if (enqueue_record[route] &&
-                    !buffered_record_complete[route] &&
-                    total_occupancy[route] + 1'b1 >
-                        route_high_water_occupancy[route])
-                    route_high_water_occupancy[route] <= 32'(
-                        TOTAL_OCCUPANCY_W'(total_occupancy[route]) +
-                        TOTAL_OCCUPANCY_W'(1));
+                // Sample the already-charged visible occupancy, rather than
+                // charging the pending enqueue a second time or coupling the
+                // high-water enable to an external consumer's current ready.
+                if (total_occupancy[route] > retained_high_water[route])
+                    retained_high_water[route] <= 32'(total_occupancy[route]);
                 if (counter_enqueue_record[route] &&
                     !(&route_enqueued_records[route]))
                     route_enqueued_records[route] <=

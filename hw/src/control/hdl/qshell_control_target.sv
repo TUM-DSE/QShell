@@ -26,6 +26,8 @@ module qshell_control_target #(
     output logic quiesced,
     output logic [31:0] reset_generation,
     output logic epoch_reset_pulse,
+    // Asserted on the same edge that a slot's generation or binding-valid bit changes.
+    output logic [SERVICE_SLOTS-1:0] service_binding_changed,
     output logic [63:0] datapath_shell_cycles,
     output logic telemetry_snapshot_capture,
     input logic telemetry_snapshot_ready,
@@ -538,6 +540,8 @@ module qshell_control_target #(
                     end
                     ROUTE_RESET: begin
                         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                            service_binding_changed[slot] <=
+                                service_state_valid[slot] || service_generation[slot] != 32'd1;
                             service_state_valid[slot] <= 1'b0;
                             service_endpoint_id[slot] <= '0;
                             service_desired_available[slot] <= 1'b0;
@@ -1020,6 +1024,8 @@ module qshell_control_target #(
             case (service_update_kind)
                 SERVICE_UPDATE_STATE: begin
                     if (service_update_create) begin
+                        service_binding_changed[slot] <= !service_state_valid[slot] ||
+                            service_generation[slot] != service_update_next_generation;
                         service_state_valid[slot] <= 1'b1;
                         service_endpoint_id[slot] <= service_request_endpoint;
                         service_generation[slot] <= service_update_next_generation;
@@ -1030,6 +1036,8 @@ module qshell_control_target #(
                         service_scheduler_max_record_beats[slot] <= 32'd1;
                         service_scheduler_interval_cycles[slot] <= 32'd1;
                     end else if (service_update_increment_generation) begin
+                        service_binding_changed[slot] <=
+                            service_generation[slot] != service_update_next_generation;
                         service_generation[slot] <= service_update_next_generation;
                     end
                     service_desired_available[slot] <=
@@ -1050,8 +1058,11 @@ module qshell_control_target #(
                 end
 
                 SERVICE_UPDATE_SCHEDULER: begin
-                    if (service_update_increment_generation)
+                    if (service_update_increment_generation) begin
+                        service_binding_changed[slot] <=
+                            service_generation[slot] != service_update_next_generation;
                         service_generation[slot] <= service_update_next_generation;
+                    end
                     service_scheduler_configured[slot] <= 1'b1;
                     service_scheduler_shared[slot] <=
                         service_request_scheduler_mode[0];
@@ -2016,6 +2027,7 @@ module qshell_control_target #(
             service_update_increment_generation <= 1'b0;
             service_update_next_generation <= 32'd1;
             service_update_lifecycle <= SERVICE_EMPTY;
+            service_binding_changed <= '0;
             service_state_valid <= '0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
@@ -2064,6 +2076,7 @@ module qshell_control_target #(
             rdata <= '0;
         end else begin
             epoch_reset_pulse <= 1'b0;
+            service_binding_changed <= '0;
             if (shell_cycles != 64'hffff_ffff_ffff_ffff)
                 shell_cycles <= shell_cycles + 1'b1;
 
@@ -2091,6 +2104,7 @@ module qshell_control_target #(
                         if (service_generation[slot] == 32'hffff_ffff) begin
                             service_lifecycle[slot] <= SERVICE_FAULTY;
                         end else begin
+                            service_binding_changed[slot] <= 1'b1;
                             service_generation[slot] <=
                                 service_generation[slot] + 1'b1;
                             service_lifecycle[slot] <= SERVICE_QUIESCING;

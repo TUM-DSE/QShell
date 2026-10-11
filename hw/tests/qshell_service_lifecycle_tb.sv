@@ -47,6 +47,27 @@ module tb #(
     logic quiesced;
     logic [31:0] reset_generation;
     logic epoch_reset_pulse;
+    logic [SERVICE_SLOTS-1:0] service_binding_changed;
+    logic [SERVICE_SLOTS-1:0] previous_binding_valid;
+    logic [SERVICE_SLOTS-1:0][31:0] previous_binding_generation;
+    logic check_binding_transition = 1'b1;
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            previous_binding_valid <= '0;
+            previous_binding_generation <= '0;
+        end else begin
+            previous_binding_valid <= service_state_valid;
+            previous_binding_generation <= service_generation;
+        end
+    end
+    always @(negedge aclk) begin
+        if (aresetn && check_binding_transition)
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++)
+                assert (service_binding_changed[slot] ==
+                    ((service_state_valid[slot] != previous_binding_valid[slot]) ||
+                     (service_generation[slot] != previous_binding_generation[slot])))
+                    else $fatal(1, "binding event differs from generation/valid transition for slot %0d", slot);
+    end
     logic [31:0] previous_reset_generation;
     always_ff @(posedge aclk) begin
         if (!aresetn) previous_reset_generation <= '0;
@@ -85,6 +106,7 @@ module tb #(
         .quiesced(quiesced),
         .reset_generation(reset_generation),
         .epoch_reset_pulse(epoch_reset_pulse),
+        .service_binding_changed(service_binding_changed),
         .datapath_shell_cycles(),
         .datapath_ingress_accepted(64'd0),
         .datapath_ingress_rejected(64'd0),
@@ -451,14 +473,19 @@ module tb #(
             set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
         end
 
+        // The force changes state outside the control target's mutation interface.
+        check_binding_transition = 1'b0;
         force dut.service_generation[1] = 32'hffff_ffff;
         slot_decoupled[1] = 1'b1;
         @(posedge aclk);
         #1;
         if (service_lifecycle[1] != SERVICE_FAULTY ||
-            service_available[1] || service_generation[1] != 32'hffff_ffff)
+            service_available[1] || service_generation[1] != 32'hffff_ffff ||
+            service_binding_changed[1])
             $fatal(1, "generation exhaustion did not fail closed");
         release dut.service_generation[1];
+        repeat (2) @(negedge aclk);
+        check_binding_transition = 1'b1;
 
         initialize_command(16'd255, 32'h16, 16'd0);
         submit(16, 32'h16, 16'd0);

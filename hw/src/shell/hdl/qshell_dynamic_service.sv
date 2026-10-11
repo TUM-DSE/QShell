@@ -54,7 +54,7 @@ module qshell_dynamic_service (
     logic passthrough_record_active;
     logic passthrough_correction_active;
     logic [31:0] legacy_service_generation;
-    logic legacy_service_bound;
+    logic [N_REGIONS-1:0] service_binding_changed;
     logic legacy_flush;
     logic legacy_enable;
     logic legacy_configuration_pending;
@@ -254,6 +254,7 @@ module qshell_dynamic_service (
         .route_config(route_config),
         .frame_config(frame_config),
         .slot_decoupled(s_slot_decoupled),
+        .service_binding_changed(service_binding_changed),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
@@ -395,8 +396,7 @@ module qshell_dynamic_service (
     // A generation/decouple transition cancels old slot ownership. Global
     // quiesce is only a pause: it must not discard an accepted record prefix.
     assign legacy_flush = scheduler_flush || s_slot_decoupled[0] ||
-                          legacy_service_generation != service_generation[0] ||
-                          legacy_service_bound != service_state_valid[0];
+                          service_binding_changed[0];
     assign legacy_enable = !correction_ownership.validation_active &&
                            !legacy_configuration_pending && !configuration_reserved &&
                            service_zero_usable;
@@ -419,10 +419,8 @@ module qshell_dynamic_service (
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             legacy_service_generation <= '0;
-            legacy_service_bound <= 1'b0;
         end else begin
             legacy_service_generation <= service_generation[0];
-            legacy_service_bound <= service_state_valid[0];
         end
     end
 

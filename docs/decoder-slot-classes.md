@@ -58,12 +58,19 @@ under implementation. The candidate uses `requirePlacement = true` to keep
 resident cells inside this placement region. The existing protected-cell/site
 admission checks still apply; routing containment is not enabled.
 
+A separate group confines the unplaced CPM5 H2C desegmenter to
+`SLICE_X68..91,Y236..283`. Native admission/capacity checks measured 34.97% LUT
+and 16.40% register use there and rejected the same selector on a placed static
+reference. This explicitly opts into `allowUnplacedStatic`: clock resources,
+fixed or already located cells, RP geometry, and existing Pblock ownership remain
+protected. It is not permission to relocate an implemented static image.
+
 The purpose is to reduce repeated long intra-service routes between fragmented
 placement islands, rather than moving just one output queue. The current queues
 remain monolithic two-entry FIFOs. Inspect input/output paths to every RP,
 reverse ready/accounting paths, all clocks and DRCs; a selected-path improvement
-or resource-fit check is not timing closure. Native controlled placement with
-required membership improved overall setup WNS from -5.438 ns to -3.120 ns and
+or resource-fit check is not timing closure. An earlier resident-only controlled
+placement with required membership improved overall setup WNS from -5.438 ns to -3.120 ns and
 TNS from -174802 ns to -124216 ns, but setup/hold still failed and the static
 clock domain regressed. These observations justify routed investigation, not
 strict signoff or deployment.
@@ -84,7 +91,17 @@ Output queues register their retirement owner locally. Shared buffered-record
 accounting commits registered enqueue/retirement events; its visible occupancy
 includes pending events so admission limits and queue-idle timing are unchanged.
 The epoch reset is a registered control event rather than a wide comparison of
-current and delayed generation counters.
+current and delayed generation counters. Input enqueue reservations are charged
+before their accounting commit, and a pending selection is cancelled when its
+referenced queue head retires.
+
+The dispatcher presents its registered stamped first beat while prefetching the
+second RAM word. Continuations use the scheduler's registered capture/drop grant;
+ordinary consumers can connect regular ready to that grant input. Simulation
+asserts agreement with actual ready for offered continuations. This does not add
+an external queue or a dispatch cycle. Multi-region platform debug AXI routing
+has separate registered boundaries; its control-path latency is independent of
+record dispatch.
 
 ## Configuration and tests
 

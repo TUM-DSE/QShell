@@ -10,11 +10,11 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/3317044e407596f8b463914ee97cb00424d06679";
+      url = "github:taugoust/Coyote/0655838932550b013656e2939df6cf3a4c62aa11";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/9351f5390fcfd2f839dfde089de56425c8af1c50";
+      url = "github:TUM-DSE/coyote-nix/2517a3e17ca3afb9ef05094042289d6ffeb2b14d";
       inputs.coyote.follows = "coyote";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
@@ -3595,7 +3595,7 @@
             contract-formatting = contractFormattingCheck;
             formatting = treefmtEval.config.build.check inputs.self;
             coyote-route-validation = coyoteSourceChecks.routeValidationContract;
-            coyote-selected-application-flow = coyoteSourceChecks.selectedApplicationFlowContract;
+            coyote-selected-application-flow = pkgs.callPackage "${coyoteRoot}/tests/region_flow/check.nix" { };
             coyote-resident-control-render = coyoteSourceChecks.renderContract;
             coyote-resident-control-splitter = coyoteSourceChecks.splitterSimulation;
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;

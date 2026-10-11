@@ -825,7 +825,11 @@ module qshell_correction_router #(
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
-        if (aresetn && m_tvalid && !m_tready) begin
+        // Hold a previously stalled transfer through its accepting edge;
+        // reset/flush explicitly cancels ownership of that transfer.
+        if (aresetn && !flush &&
+            $past(aresetn && !flush && m_tvalid && !m_tready)) begin
+            assert (m_tvalid);
             assert ($stable(m_tdata));
             assert ($stable(m_tkeep));
             assert ($stable(m_tlast));

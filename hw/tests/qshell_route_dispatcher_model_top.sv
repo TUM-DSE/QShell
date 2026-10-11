@@ -182,6 +182,7 @@ module qshell_route_dispatcher_model_top (
         .m_tlast(m_tlast),
         .m_tvalid(m_tvalid),
         .m_tready(m_tready),
+        .m_continuation_ready(m_tready),
         .m_service_slot(),
         .m_service_generation(),
         .m_route_slot(),

@@ -216,6 +216,7 @@ module qshell_record_scheduler #(
     input  logic                                      s_tlast,
     input  logic                                      s_tvalid,
     output logic                                      s_tready,
+    output logic                                      continuation_ready,
 
     output logic [SERVICE_SLOTS-1:0][DATA_W-1:0]      m_tdata,
     output logic [SERVICE_SLOTS-1:0][KEEP_W-1:0]      m_tkeep,
@@ -466,6 +467,10 @@ module qshell_record_scheduler #(
     end
 
     always_comb begin : stream_outputs
+        // Complete-record admission reserves storage before accepting the
+        // first beat. Continuations then drain from registered capture/drop
+        // ownership without repeating service or capacity qualification.
+        continuation_ready = capture_active || drop_active;
         s_tready = 1'b0;
         scheduler_tdata = '0;
         scheduler_tkeep = '0;

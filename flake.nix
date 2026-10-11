@@ -1951,7 +1951,7 @@
                 exit 1
               fi
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
@@ -1962,7 +1962,7 @@
                 "$src/hw/tests/qshell_route_dispatcher_tb.sv"
               ./obj_dir/Vtb
 
-              verilator --cc --exe --build --top-module qshell_route_dispatcher_model_top \
+              verilator --cc --exe --build --assert --top-module qshell_route_dispatcher_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -1976,7 +1976,7 @@
                 "$src/src/abi.cpp" "$src/src/reference_model.cpp"
               ./obj_model/Vqshell_route_dispatcher_model_top
               for services in 1 2 3; do
-                verilator --binary --timing --top-module tb -Wno-fatal \
+                verilator --binary --timing --assert --top-module tb -Wno-fatal \
                   --Mdir "obj_fallback_$services" -GSERVICE_SLOTS="$services" \
                   -I"$src/hw/src/abi/hdl" \
                   "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -2030,26 +2030,26 @@
                 exit 1
               fi
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 --Mdir obj_latency \
                 "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$src/hw/tests/qshell_latency_statistics_tb.sv"
               ./obj_latency/Vtb
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 --Mdir obj_output_queue \
                 "$scheduler" \
                 "$src/hw/tests/qshell_output_queue_tb.sv"
               ./obj_output_queue/Vtb
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 --Mdir obj_scheduler \
                 "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
                 "$scheduler" \
                 "$src/hw/tests/qshell_record_scheduler_tb.sv"
               ./obj_scheduler/Vtb
 
-              verilator --cc --exe --build \
+              verilator --cc --exe --build --assert \
                 --top-module qshell_record_scheduler_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
                 "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
@@ -2227,7 +2227,7 @@
                 exit 1
               fi
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
@@ -2239,7 +2239,7 @@
                 "$src/hw/tests/qshell_correction_validator_tb.sv"
               ./obj_dir/Vtb
 
-              verilator --cc --exe --build --top-module qshell_correction_model_top \
+              verilator --cc --exe --build --assert --top-module qshell_correction_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -2454,7 +2454,7 @@
               };
             }
             ''
-              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/tests/qshell_slot_test_pkg.sv" \
@@ -2637,7 +2637,7 @@
                 exit 1
               fi
 
-              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/tests/qshell_control_test_pkg.sv" \

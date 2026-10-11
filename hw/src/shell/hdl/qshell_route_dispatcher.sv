@@ -72,6 +72,10 @@ module qshell_route_dispatcher #(
     output logic         m_tlast,
     output logic         m_tvalid,
     input  logic         m_tready,
+    // Must agree with ready while offering a continuation. A complete-record
+    // receiver can provide its registered admission grant; other receivers
+    // connect ordinary ready here.
+    input  logic         m_continuation_ready,
     output logic [31:0]  m_service_slot,
     output logic [31:0]  m_service_generation,
     output logic [31:0]  m_route_slot,
@@ -355,7 +359,8 @@ module qshell_route_dispatcher #(
     logic [31:0] pending_rejection_observed;
     logic [31:0] pending_rejection_expected;
     logic pending_rejection_ended;
-    wire [STORED_BEAT_W-1:0] output_beat = memory_read_data;
+    wire [STORED_BEAT_W-1:0] output_beat = output_index == '0 ?
+        decision_stored_beat : memory_read_data;
     logic [15:0] decision_error_code;
     logic [31:0] decision_error_capability;
     logic [31:0] decision_error_observed;
@@ -1170,10 +1175,14 @@ module qshell_route_dispatcher #(
             memory_write_data = captured_stream_beat;
         end
 
-        if (aresetn && state == ST_PREFETCH) begin
+        // The stamped first beat already has a register. Prepare word one
+        // during the existing prefetch cycle; first-beat admission therefore
+        // cannot feed the RAM enable, and no latency or throughput is added.
+        if (aresetn && state == ST_PREFETCH && record_beats > 1) begin
             memory_read_enable = 1'b1;
-            memory_read_address = output_index;
-        end else if (aresetn && m_tvalid && m_tready &&
+            memory_read_address = BEAT_INDEX_W'(1);
+        end else if (aresetn && m_tvalid && output_index != '0 &&
+                     m_continuation_ready &&
                      BEAT_COUNT_W'(output_index) + 1'b1 != record_beats) begin
             memory_read_enable = 1'b1;
             memory_read_address = output_index + 1'b1;
@@ -2482,7 +2491,13 @@ module qshell_route_dispatcher #(
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
-        if (aresetn && m_tvalid && !m_tready) begin
+        if (aresetn && m_tvalid && output_index != '0)
+            assert (m_continuation_ready == m_tready)
+                else $fatal(1, "continuation grant disagrees with receiver readiness");
+        // A previously stalled transfer owns the current beat. A new offer
+        // may change after an idle or accepted cycle, including into a stall.
+        if (aresetn && $past(aresetn) && $past(m_tvalid && !m_tready)) begin
+            assert (m_tvalid);
             assert ($stable(m_tdata));
             assert ($stable(m_tkeep));
             assert ($stable(m_tlast));

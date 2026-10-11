@@ -76,6 +76,7 @@ module qshell_dynamic_service (
     logic dispatcher_m_last;
     logic dispatcher_m_valid;
     logic dispatcher_m_ready;
+    logic dispatcher_continuation_ready;
     logic [31:0] dispatcher_service_slot;
     logic [31:0] dispatcher_service_generation;
     logic [31:0] dispatcher_route_slot;
@@ -515,6 +516,7 @@ module qshell_dynamic_service (
         .m_tlast(dispatcher_m_last),
         .m_tvalid(dispatcher_m_valid),
         .m_tready(dispatcher_m_ready),
+        .m_continuation_ready(dispatcher_continuation_ready),
         .m_service_slot(dispatcher_service_slot),
         .m_service_generation(dispatcher_service_generation),
         .m_route_slot(dispatcher_route_slot),
@@ -580,6 +582,7 @@ module qshell_dynamic_service (
         .s_tlast(dispatcher_m_last),
         .s_tvalid(dispatcher_m_valid),
         .s_tready(dispatcher_m_ready),
+        .continuation_ready(dispatcher_continuation_ready),
         .m_tdata(scheduler_m_data),
         .m_tkeep(scheduler_m_keep),
         .m_tlast(scheduler_m_last),
@@ -754,12 +757,16 @@ module qshell_dynamic_service (
             host_out_m_keep[0] = frame_m_keep;
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
-        end else if (service_zero_usable) begin
-            host_out_s_ready[0] = legacy_return_ready;
+        end else begin
+            // Pausing a legacy stream must not replace an offered, stalled
+            // tuple with zeros. Ownership/enable gates the handshakes only.
             host_out_m_data[0] = legacy_return_data;
             host_out_m_keep[0] = legacy_return_keep;
             host_out_m_last[0] = legacy_return_last;
-            host_out_m_valid[0] = legacy_return_valid;
+            if (service_zero_usable) begin
+                host_out_s_ready[0] = legacy_return_ready;
+                host_out_m_valid[0] = legacy_return_valid;
+            end
         end
     end
 

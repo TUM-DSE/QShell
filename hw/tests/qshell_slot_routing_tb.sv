@@ -659,6 +659,12 @@ module tb;
         submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h80, 16'd0);
         if (axis_host_in_user[0].tvalid || axis_host_out_shell[0].tvalid)
             $fatal(1, "legacy pause leaked buffered traffic");
+        if (axis_host_in_user[0].tdata !== 512'h1234 ||
+            axis_host_in_user[0].tkeep !== 64'h0fff ||
+            axis_host_out_shell[0].tdata !== ~512'h1234 ||
+            axis_host_out_shell[0].tkeep !== 64'h00ff ||
+            axis_host_out_shell[0].tlast)
+            $fatal(1, "legacy pause changed a stalled payload tuple");
         initialize_command(16'd34, 32'h81, QSHELL_SET_QUIESCE_BYTES);
         command[128 +: 8] = 8'd0;
         submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h81, 16'd0);

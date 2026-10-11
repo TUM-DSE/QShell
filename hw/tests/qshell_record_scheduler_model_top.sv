@@ -159,6 +159,7 @@ module qshell_record_scheduler_model_top (
         .s_tlast(s_tlast),
         .s_tvalid(s_tvalid),
         .s_tready(s_tready),
+        .continuation_ready(),
         .m_tdata(m_tdata),
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),

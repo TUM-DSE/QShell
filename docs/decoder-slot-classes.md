@@ -65,6 +65,22 @@ reference. This explicitly opts into `allowUnplacedStatic`: clock resources,
 fixed or already located cells, RP geometry, and existing Pblock ownership remain
 protected. It is not permission to relocate an implemented static image.
 
+The platform bridges (static SmartConnect/control conversion, shell data clock
+conversion and shell control interconnect) are grouped in the free east fabric
+`SLICE_X324..371,Y332..619`. Native admission reports 36.83% LUT and 38.84%
+register use; the declared cell/site sets match the native inventory. This
+addresses measured cross-device 333 MHz paths, but resource fit alone does not
+prove timing closure.
+
+The slot profile enables `EN_USER_HOST_OUTPUT_REG`. The producer places a fully
+registered host-return stage inside each application RP, after its host-write
+mux. Native vendor-IP simulation measures one additional egress cycle, preserves
+one beat per cycle when unstalled, and checks backpressure/reset behavior. Native
+synthesis confirms all 577 payload/keep/last output bits have FF drivers. Matching
+applications inherit the setting from the shell export. This is a repair
+candidate for the observed LUT-driven partition-pin failures, not evidence of
+successful DFX routing until the complete image is validated.
+
 The purpose is to reduce repeated long intra-service routes between fragmented
 placement islands, rather than moving just one output queue. The current queues
 remain monolithic two-entry FIFOs. Inspect input/output paths to every RP,

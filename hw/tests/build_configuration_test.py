@@ -27,14 +27,21 @@ with tempfile.TemporaryDirectory() as tmp:
     floorplan = root / "configuration-only.xdc"
     floorplan.write_text("# Geometry is qualified separately by native DFX checks.\n")
     cases = [
-        ("default", [], True, 1),
+        ("default", [], True, 1, 0),
         (
             "three",
             ["-DN_REGIONS=3", f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}"],
             True,
             3,
+            0,
         ),
-        ("missing-layout", ["-DN_REGIONS=3"], False, None),
+        (
+            "registered-output",
+            ["-DN_REGIONS=3", f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}",
+             "-DEN_USER_HOST_OUTPUT_REG=ON"],
+            True, 3, 1,
+        ),
+        ("missing-layout", ["-DN_REGIONS=3"], False, None, None),
         (
             "empty-last-region",
             [
@@ -44,9 +51,10 @@ with tempfile.TemporaryDirectory() as tmp:
             ],
             False,
             None,
+            None,
         ),
     ]
-    for name, flags, success, count in cases:
+    for name, flags, success, count, registered_output in cases:
         build = root / name
         command = [
             "cmake",
@@ -83,6 +91,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 f'include("{build / "export.cmake"}")\n'
                 f"if(NOT N_REGIONS EQUAL {count})\n"
                 'message(FATAL_ERROR "Exported region count mismatch")\nendif()\n'
+                f'if(NOT DEFINED EN_USER_HOST_OUTPUT_REG OR NOT EN_USER_HOST_OUTPUT_REG EQUAL {registered_output})\n'
+                'message(FATAL_ERROR "Exported host-output register setting mismatch")\nendif()\n'
             )
             subprocess.run(
                 ["cmake", "-P", str(script)], env=env, check=True, timeout=30

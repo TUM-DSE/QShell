@@ -98,7 +98,7 @@ let
       inherit placementHints;
       board = "v80";
       staticPath = "${staticSynthesis}/checkpoints";
-      cmakeFlags = flags;
+      cmakeFlags = flags ++ [ "-DEN_USER_HOST_OUTPUT_REG:BOOL=ON" ];
       implementation = {
         inherit topology;
         resources.cores = 1;

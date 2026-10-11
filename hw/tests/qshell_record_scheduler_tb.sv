@@ -609,6 +609,50 @@ module tb;
             m_tready = '0;
         end
 
+        // Sweep reconfiguration across scheduling boundaries. A paused old
+        // service must not retain a claim on a route whose stale head retires
+        // and is replaced by a record belonging to another service.
+        for (int pause_delay = 0; pause_delay < 8; pause_delay++) begin
+            @(negedge aclk);
+            aresetn = 1'b0;
+            m_tready = '0;
+            s_tvalid = 1'b0;
+            passthrough_enable = 1'b0;
+            service_available = '1;
+            service_shared = '1;
+            service_generation[0] = 32'd1;
+            service_generation[1] = 32'd2;
+            route_queue_limit = '{default:32'd2};
+            @(negedge aclk);
+            aresetn = 1'b1;
+            s_service_generation = 32'd1;
+            send_record(0, 0, 32'hf300 + 32'(pause_delay * 16), 3);
+            repeat (pause_delay) @(negedge aclk);
+            service_available[0] = 1'b0;
+            service_generation[0] = 32'd2;
+            repeat (6) @(negedge aclk);
+            s_service_generation = 32'd2;
+            send_record(0, 1, 32'hf400 + 32'(pause_delay * 16), 3);
+            // Fill the new service's output boundary while its record remains
+            // stalled, then restore the replaced service with the same epoch
+            // number. Epoch equality must not grant ownership of another slot.
+            repeat (6) @(negedge aclk);
+            service_available[0] = 1'b1;
+            m_tready[0] = 1'b1;
+            fork
+                receive_record(1, 32'hf400 + 32'(pause_delay * 16), 3, 2);
+                begin
+                    repeat (40) begin
+                        @(posedge aclk);
+                        if (m_tvalid[0])
+                            $fatal(1, "reconfigured service stole another service's route delay=%0d", pause_delay);
+                    end
+                end
+            join
+            if (route_occupancy != '0)
+                $fatal(1, "reconfigured route failed to drain delay=%0d", pause_delay);
+        end
+
         $display("qshell_record_scheduler_tb: PASS");
         $finish;
     end

@@ -931,6 +931,13 @@ module qshell_record_scheduler #(
                         end
                     end
                 end else if (candidate_pending[service] &&
+                             dequeue_record[pending_candidate_route[service]]) begin
+                    // A paused candidate refers to the current queue head,
+                    // not to whichever service owns the head after retirement.
+                    // Cancel on the same edge that advances that head, before
+                    // a replacement record can be selected by another service.
+                    candidate_pending[service] <= 1'b0;
+                end else if (candidate_pending[service] &&
                              service_available[service] &&
                              output_queue_idle[service]) begin
                     output_active[service] <= 1'b1;

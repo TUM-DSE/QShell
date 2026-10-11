@@ -554,6 +554,31 @@ module tb;
         aresetn = 1'b1;
         repeat (2) @(posedge aclk);
 
+        // Simultaneous AW/W must commit the captured request, even when the
+        // producer changes both buses immediately after their handshakes.
+        fork
+            send_aw(64'h100);
+            send_w(64'h1122_3344_5566_7788, 8'hff);
+        join
+        control.awaddr = 64'hff8;
+        control.wdata = 64'hdead_beef_0000_0000;
+        control.wstrb = 8'h00;
+        while (!control.bvalid) @(negedge aclk);
+        repeat (3) begin
+            if (!control.bvalid || control.bresp != 2'b00 ||
+                control.awready || control.wready)
+                $fatal(1, "captured write response changed under backpressure");
+            @(negedge aclk);
+        end
+        control.bready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 1'b0;
+        read64(64'h100, 2'b00, value);
+        if (value != 64'h1122_3344_5566_7788)
+            $fatal(1, "write used live bus values after request capture");
+        write64(64'h100, 64'd0, 8'hff, 1'b1, 2'b00);
+
         read64(64'h000, 2'b00, value);
         if (value != 64'h0000_0000_3143_5351)
             $fatal(1, "control identity mismatch");

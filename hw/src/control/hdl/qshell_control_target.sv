@@ -1958,10 +1958,13 @@ module qshell_control_target #(
 
         aw_accept = s_axi_ctrl.awvalid && s_axi_ctrl.awready;
         w_accept = s_axi_ctrl.wvalid && s_axi_ctrl.wready;
-        write_commit = !bvalid && (aw_held || aw_accept) && (w_held || w_accept);
-        write_addr = aw_held ? held_awaddr : s_axi_ctrl.awaddr;
-        write_data = w_held ? held_wdata : s_axi_ctrl.wdata;
-        write_strb = w_held ? held_wstrb : s_axi_ctrl.wstrb;
+        // AW and W are independent channels. Capture both before decoding a
+        // write so external bus signals cannot drive the command-bank enables.
+        // The response is still issued only when the captured write commits.
+        write_commit = !bvalid && aw_held && w_held;
+        write_addr = held_awaddr;
+        write_data = held_wdata;
+        write_strb = held_wstrb;
 
         write_allowed = 1'b0;
         if (is_command_word(write_addr[11:0])) begin

@@ -58,19 +58,22 @@ under implementation. The candidate uses `requirePlacement = true` to keep
 resident cells inside this placement region. The existing protected-cell/site
 admission checks still apply; routing containment is not enabled.
 
-A separate group confines the unplaced CPM5 H2C desegmenter to
-`SLICE_X68..91,Y236..283`. Native admission/capacity checks measured 34.97% LUT
-and 16.40% register use there and rejected the same selector on a placed static
-reference. This explicitly opts into `allowUnplacedStatic`: clock resources,
+The static-fabric groups explicitly opt into `allowUnplacedStatic`. Native
+admission has been checked before placement and rejection verified against a
+placed static reference. Clock resources,
 fixed or already located cells, RP geometry, and existing Pblock ownership remain
 protected. It is not permission to relocate an implemented static image.
 
-The platform bridges (static SmartConnect/control conversion, shell data clock
-conversion and shell control interconnect) are grouped in the free east fabric
-`SLICE_X324..371,Y332..619`. Native admission reports 36.83% LUT and 38.84%
-register use; the declared cell/site sets match the native inventory. This
-addresses measured cross-device 333 MHz paths, but resource fit alone does not
-prove timing closure.
+NoC control bridges (SmartConnect, the static AXI control stages and shell
+control interconnect) use the free east fabric `SLICE_X324..371,Y332..619`.
+DMA fabric and stream clock bridges instead use `SLICE_X68..163,Y144..283`,
+near CPM in SLR0. This keeps CPM reset/stream paths out of the remote NoC
+control cluster. The resident corridor extends east of the small RP into
+`SLICE_X124..203,Y620..715`, with RAMB36_X4..8/Y156..179, and includes the MMU.
+Native combined admission reports LUT/FF usage of 52.82%/29.07% for resident
+logic, 23.64%/24.32% for DMA and 26.05%/20.60% for NoC control. These are
+resource-fit checks, not timing closure; all hard resources and RP geometry
+remain unchanged.
 
 The slot profile enables `EN_USER_HOST_OUTPUT_REG`. The producer places a fully
 registered host-return stage inside each application RP, after its host-write

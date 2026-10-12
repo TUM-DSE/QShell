@@ -38,6 +38,7 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] service_available;
     logic [N_REGIONS-1:0] service_quarantined;
     logic [N_REGIONS-1:0][31:0] service_generation;
+    logic [N_REGIONS-1:0] service_generation_changed;
     logic [N_REGIONS-1:0][2:0] service_lifecycle;
     logic [N_REGIONS-1:0] service_scheduler_configured;
     logic [N_REGIONS-1:0] service_scheduler_shared;
@@ -255,6 +256,7 @@ module qshell_dynamic_service (
         .frame_config(frame_config),
         .slot_decoupled(s_slot_decoupled),
         .service_binding_changed(service_binding_changed),
+        .service_generation_changed(service_generation_changed),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
@@ -557,6 +559,7 @@ module qshell_dynamic_service (
         .service_shared(service_scheduler_configured & service_scheduler_shared),
         .service_available(service_available & {N_REGIONS{!quiesced}}),
         .service_generation(service_generation),
+        .service_generation_changed(service_generation_changed),
         .route_occupancy(scheduler_route_occupancy),
         .route_idle(scheduler_route_idle),
         .route_high_water_occupancy(scheduler_route_high_water_occupancy),

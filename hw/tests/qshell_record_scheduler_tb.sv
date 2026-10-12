@@ -13,6 +13,13 @@ module tb;
     logic [SERVICE_SLOTS-1:0] service_shared;
     logic [SERVICE_SLOTS-1:0] service_available;
     logic [SERVICE_SLOTS-1:0][31:0] service_generation;
+    logic [SERVICE_SLOTS-1:0][31:0] previous_service_generation;
+    logic [SERVICE_SLOTS-1:0] service_generation_changed;
+    always_ff @(posedge aclk) previous_service_generation <= service_generation;
+    for (genvar service = 0; service < SERVICE_SLOTS; service++) begin
+        assign service_generation_changed[service] =
+            service_generation[service] != previous_service_generation[service];
+    end
     logic [ROUTE_SLOTS-1:0][31:0] route_occupancy;
     logic [ROUTE_SLOTS-1:0][31:0] route_high_water_occupancy;
     logic [ROUTE_SLOTS-1:0][63:0] route_enqueued_records;
@@ -75,6 +82,7 @@ module tb;
         .service_shared(service_shared),
         .service_available(service_available),
         .service_generation(service_generation),
+        .service_generation_changed(service_generation_changed),
         .route_occupancy(route_occupancy),
         .route_high_water_occupancy(route_high_water_occupancy),
         .route_enqueued_records(route_enqueued_records),

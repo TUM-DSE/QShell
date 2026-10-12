@@ -9,6 +9,12 @@ module tb;
     logic in_passthrough = 0, record_ready;
     logic [1:0] in_route = 0, out_route;
     logic [31:0] in_generation = 7, generation = 7;
+    logic [31:0] previous_generation = 7, next_generation = 7;
+    wire generation_changed = generation != previous_generation;
+    always_ff @(posedge clk) begin
+        previous_generation <= generation;
+        generation <= next_generation;
+    end
     logic in_first = 0, out_valid, out_last, out_ready = 0;
     logic [63:0] in_cycle = 0, out_cycle;
     logic complete, delivered, retirement, beat, first, backpressured, idle;
@@ -21,6 +27,7 @@ module tb;
         .s_route(in_route), .s_generation(in_generation), .s_first(in_first),
         .s_enqueue_cycle(in_cycle), .service_available(1'b1),
         .passthrough_enable(1'b0), .service_generation(generation),
+        .generation_changed(generation_changed),
         .m_tdata(out_data), .m_tkeep(out_keep), .m_tlast(out_last),
         .m_tvalid(out_valid), .m_tready(out_ready),
         .record_complete(complete), .record_delivered(delivered),
@@ -86,8 +93,47 @@ module tb;
         offer(64'habc, 8'hff, 1, 1, 64'd19);
         flush = 1; tick(); flush = 0; assert(!out_valid && idle && !retirement);
         offer(64'hdef, 8'hff, 1, 1, 64'd20);
-        generation = 8; #1; assert(!out_valid && complete && !delivered);
+        next_generation = 8; tick();
+        assert(!out_valid && complete && !delivered);
         tick(); assert(idle && retirement && retired_route == 2);
+        tick(); assert(!retirement);
+
+        // A directory mutation on the enqueue edge must suppress the newly
+        // captured old-generation beat before it can become an output offer.
+        in_data = 64'h123; in_keep = '1; in_last = 1; in_first = 1;
+        in_route = 1; in_generation = generation; in_valid = 1;
+        next_generation = 9; tick(); in_valid = 0;
+        assert(!out_valid && complete && !delivered);
+        tick(); assert(idle && retirement && retired_route == 1);
+        tick(); assert(!retirement);
+
+        // Consecutive mutations drain a full partial record one beat at a
+        // time, with exactly one record retirement and no delivered beat.
+        offer(64'h456, 8'hff, 0, 1, 64'd21);
+        offer(64'h789, 8'hff, 1, 0, 64'd21);
+        next_generation = 10; tick();
+        assert(!out_valid && !complete && !delivered);
+        next_generation = 11; tick();
+        assert(!out_valid && complete && !delivered && !retirement);
+        tick(); assert(idle && retirement && retired_route == 2);
+        tick(); assert(!retirement);
+        offer(64'hfed, 8'hff, 1, 1, 64'd22);
+        assert(out_valid && out_data == 64'hfed);
+        out_ready = 1; #1; assert(complete && delivered);
+        tick(); assert(idle && retirement && retired_route == 2);
+        tick(); assert(!retirement);
+        // Fresh ownership arriving while an invalid partial head is retired
+        // must win over the old-generation authorization clear.
+        out_ready = 0;
+        offer(64'haaa, 8'hff, 0, 1, 64'd23);
+        next_generation = 12; tick();
+        assert(!out_valid && !complete && in_ready);
+        in_data = 64'hbbb; in_last = 1; in_first = 1;
+        in_generation = generation; in_route = 1; in_valid = 1;
+        tick(); in_valid = 0;
+        assert(out_valid && out_data == 64'hbbb && out_route == 1 && !retirement);
+        out_ready = 1; #1; assert(complete && delivered);
+        tick(); assert(idle && retirement && retired_route == 1);
         tick(); assert(!retirement);
         $display("QSHELL_OUTPUT_QUEUE_PASS invalid-payload full-stall metadata flush generation");
         $finish;

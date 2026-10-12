@@ -2,6 +2,8 @@
 
 // A two-entry registered boundary prevents scheduler arbitration, latency, and
 // queue state from reaching the application AXI-stream register slice.
+// Enqueues are admitted for the current generation, never a speculative future
+// owner. Generation mutations publish generation_changed on that same edge.
 module qshell_scheduler_output_queue #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
@@ -24,6 +26,7 @@ module qshell_scheduler_output_queue #(
     input  logic              service_available,
     input  logic              passthrough_enable,
     input  logic [31:0]       service_generation,
+    input  logic              generation_changed,
     output logic [DATA_W-1:0] m_tdata,
     output logic [KEEP_W-1:0] m_tkeep,
     output logic              m_tlast,
@@ -52,8 +55,8 @@ module qshell_scheduler_output_queue #(
     logic last_slot1;
     logic [ROUTE_W-1:0] route_slot0;
     logic [ROUTE_W-1:0] route_slot1;
-    logic [31:0] generation_slot0;
-    logic [31:0] generation_slot1;
+    logic authorized_slot0;
+    logic authorized_slot1;
     logic first_slot0;
     logic first_slot1;
     logic passthrough_slot0;
@@ -78,7 +81,7 @@ module qshell_scheduler_output_queue #(
             m_tlast = last_slot1;
             completed_route = route_slot1;
             delivered_enqueue_cycle = enqueue_cycle_slot1;
-            head_authorized = generation_slot1 == service_generation;
+            head_authorized = authorized_slot1 && !generation_changed;
             head_passthrough = passthrough_slot1;
         end else begin
             m_tdata = data_slot0;
@@ -86,7 +89,7 @@ module qshell_scheduler_output_queue #(
             m_tlast = last_slot0;
             completed_route = route_slot0;
             delivered_enqueue_cycle = enqueue_cycle_slot0;
-            head_authorized = generation_slot0 == service_generation;
+            head_authorized = authorized_slot0 && !generation_changed;
             head_passthrough = passthrough_slot0;
         end
         m_tvalid = count != 0 && head_authorized &&
@@ -110,6 +113,48 @@ module qshell_scheduler_output_queue #(
         backpressured = m_tvalid && !m_tready && !head_passthrough;
         idle = count == 0;
     end
+
+    // Authorization is captured at admission. The owner publishes mutations on
+    // the same edge as its generation, so stale offers disappear immediately.
+    // New admissions override clearing only for their newly owned free bank.
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            authorized_slot0 <= 1'b0;
+            authorized_slot1 <= 1'b0;
+        end else begin
+            if (generation_changed) begin
+                authorized_slot0 <= 1'b0;
+                authorized_slot1 <= 1'b0;
+            end
+            if (push) begin
+                if (write_pointer)
+                    authorized_slot1 <= s_generation == service_generation;
+                else
+                    authorized_slot0 <= s_generation == service_generation;
+            end
+        end
+    end
+
+`ifndef SYNTHESIS
+    logic [31:0] reference_generation0, reference_generation1;
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            reference_generation0 <= '0;
+            reference_generation1 <= '0;
+        end else begin
+            if (count != 0)
+                assert (head_authorized ==
+                    ((read_pointer ? reference_generation1 : reference_generation0) == service_generation))
+                    else $fatal(1, "cached queue authorization differs from generation ownership");
+            if (push) begin
+                assert (s_generation == service_generation)
+                    else $fatal(1, "output queue admitted a non-current generation");
+                if (write_pointer) reference_generation1 <= s_generation;
+                else reference_generation0 <= s_generation;
+            end
+        end
+    end
+`endif
 
     // Retain the completed owner locally before updating shared accounting.
     always_ff @(posedge aclk) begin
@@ -138,7 +183,6 @@ module qshell_scheduler_output_queue #(
                     keep_slot1 <= s_tkeep;
                     last_slot1 <= s_tlast;
                     route_slot1 <= s_route;
-                    generation_slot1 <= s_generation;
                     first_slot1 <= s_first;
                     passthrough_slot1 <= s_passthrough;
                     enqueue_cycle_slot1 <= s_enqueue_cycle;
@@ -147,7 +191,6 @@ module qshell_scheduler_output_queue #(
                     keep_slot0 <= s_tkeep;
                     last_slot0 <= s_tlast;
                     route_slot0 <= s_route;
-                    generation_slot0 <= s_generation;
                     first_slot0 <= s_first;
                     passthrough_slot0 <= s_passthrough;
                     enqueue_cycle_slot0 <= s_enqueue_cycle;
@@ -192,6 +235,7 @@ module qshell_record_scheduler #(
     input  logic [SERVICE_SLOTS-1:0]                  service_shared,
     input  logic [SERVICE_SLOTS-1:0]                  service_available,
     input  logic [SERVICE_SLOTS-1:0][31:0]            service_generation,
+    input  logic [SERVICE_SLOTS-1:0]                  service_generation_changed,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_occupancy,
     output logic [ROUTE_SLOTS-1:0]                    route_idle,
     output logic [ROUTE_SLOTS-1:0][31:0]              route_high_water_occupancy,
@@ -1069,6 +1113,7 @@ module qshell_record_scheduler #(
             .service_available(service_available[service]),
             .passthrough_enable(passthrough_enable && (service == 0)),
             .service_generation(service_generation[service]),
+            .generation_changed(service_generation_changed[service]),
             .m_tdata(m_tdata[service]),
             .m_tkeep(m_tkeep[service]),
             .m_tlast(m_tlast[service]),

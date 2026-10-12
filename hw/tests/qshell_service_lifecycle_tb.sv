@@ -48,6 +48,7 @@ module tb #(
     logic [31:0] reset_generation;
     logic epoch_reset_pulse;
     logic [SERVICE_SLOTS-1:0] service_binding_changed;
+    logic [SERVICE_SLOTS-1:0] service_generation_changed;
     logic [SERVICE_SLOTS-1:0] previous_binding_valid;
     logic [SERVICE_SLOTS-1:0][31:0] previous_binding_generation;
     logic check_binding_transition = 1'b1;
@@ -62,11 +63,15 @@ module tb #(
     end
     always @(negedge aclk) begin
         if (aresetn && check_binding_transition)
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++)
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 assert (service_binding_changed[slot] ==
                     ((service_state_valid[slot] != previous_binding_valid[slot]) ||
                      (service_generation[slot] != previous_binding_generation[slot])))
                     else $fatal(1, "binding event differs from generation/valid transition for slot %0d", slot);
+                assert (service_generation_changed[slot] ==
+                    (service_generation[slot] != previous_binding_generation[slot]))
+                    else $fatal(1, "generation event differs from directory transition for slot %0d", slot);
+            end
     end
     logic [31:0] previous_reset_generation;
     always_ff @(posedge aclk) begin
@@ -107,6 +112,7 @@ module tb #(
         .reset_generation(reset_generation),
         .epoch_reset_pulse(epoch_reset_pulse),
         .service_binding_changed(service_binding_changed),
+        .service_generation_changed(service_generation_changed),
         .datapath_shell_cycles(),
         .datapath_ingress_accepted(64'd0),
         .datapath_ingress_rejected(64'd0),
@@ -481,7 +487,7 @@ module tb #(
         #1;
         if (service_lifecycle[1] != SERVICE_FAULTY ||
             service_available[1] || service_generation[1] != 32'hffff_ffff ||
-            service_binding_changed[1])
+            service_binding_changed[1] || service_generation_changed[1])
             $fatal(1, "generation exhaustion did not fail closed");
         release dut.service_generation[1];
         repeat (2) @(negedge aclk);

@@ -19,17 +19,17 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1791740788,
-        "narHash": "sha256-Y2eRPUWd49gnlPjchJXdkQ3ZFNmSb8kbQvlTEytk2b4=",
+        "lastModified": 1791783200,
+        "narHash": "sha256-XshzyUCIJBJFrQVKQA4Yo63gWm+ZD5azB5FuNW6wmko=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "ba6a8aa4e7f3238c79e629a3ae1a896bd4e1165f",
+        "rev": "76b5a0bccd0acdf40d8e6fa35802abacf27b8c7c",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "ba6a8aa4e7f3238c79e629a3ae1a896bd4e1165f",
+        "rev": "76b5a0bccd0acdf40d8e6fa35802abacf27b8c7c",
         "type": "github"
       }
     },

@@ -49,14 +49,12 @@ The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.
 
-The candidate groups the complete resident QShell service in the SLR1 corridor
-between RP1 and RP2: `SLICE_X164..203,Y332..619`, with memory sites
-`RAMB36_X6..8,Y84..155`. A native census of the optimized baseline confirmed
-admissible membership and capacity: 62.54% LUT, 28.71% register and 46.53% BRAM
-use. These are baseline resource measurements, not a guarantee of routability
-under implementation. The candidate uses `requirePlacement = true` to keep
-resident cells inside this placement region. The existing protected-cell/site
-admission checks still apply; routing containment is not enabled.
+The resident QShell service stays in the SLR1 corridor between RP1 and RP2:
+`SLICE_X164..203,Y332..619`, with `RAMB36_X6..8,Y84..155`. Two narrow control
+interface areas are removed from its slice set: X164..167 and X200..203 at
+Y428..523. `requirePlacement = true` keeps selected cells inside their regions;
+the protected-cell/site admission checks still apply, and routing containment
+is not enabled.
 
 The static-fabric groups explicitly opt into `allowUnplacedStatic`. Native
 admission has been checked before placement and rejection verified against a
@@ -64,16 +62,21 @@ placed static reference. Clock resources,
 fixed or already located cells, RP geometry, and existing Pblock ownership remain
 protected. It is not permission to relocate an implemented static image.
 
-NoC control bridges (SmartConnect, the static AXI control stages and shell
-control interconnect) use the free east fabric `SLICE_X324..371,Y332..619`.
-DMA fabric and stream clock bridges instead use `SLICE_X68..163,Y144..283`,
-near CPM in SLR0. This keeps CPM reset/stream paths out of the remote NoC
-control cluster. The resident corridor extends east of the small RP into
-`SLICE_X124..203,Y620..715`, with RAMB36_X4..8/Y156..179, and includes the MMU.
-Native combined admission reports LUT/FF usage of 52.82%/29.07% for resident
-logic, 23.64%/24.32% for DMA and 26.05%/20.60% for NoC control. These are
-resource-fit checks, not timing closure; all hard resources and RP geometry
-remain unchanged.
+NoC control bridges and the debug router's ingress/demultiplexer use free east
+fabric `SLICE_X324..371,Y332..619`. DMA fabric and stream clock bridges use
+`SLICE_X68..123,Y144..283`, near CPM in SLR0. The MMU has its own SLR0 region,
+`SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a
+multi-SLR region with the resident service.
+
+The static control stages facing each RP and its debug request buffer use
+adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
+and X200..203/Y428..523 for RP2. The profile explicitly selects three control
+pipeline stages, placing only the RP-facing stage: the last stage for requests
+and completions sent to the RP, and the first stage for requests/notifications
+received from it. Intermediate stages remain available for long-distance
+pipelining. These constraints use the producer's named pipeline hierarchy,
+not generated source-line names. Every new netlist still requires native
+membership, capacity, routing and timing validation.
 
 The slot profile enables `EN_USER_HOST_OUTPUT_REG`. The producer places a fully
 registered host-return stage inside each application RP, after its host-write

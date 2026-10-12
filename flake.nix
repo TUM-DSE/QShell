@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/ba6a8aa4e7f3238c79e629a3ae1a896bd4e1165f";
+      url = "github:taugoust/Coyote/76b5a0bccd0acdf40d8e6fa35802abacf27b8c7c";
       flake = false;
     };
     coyote-nix = {

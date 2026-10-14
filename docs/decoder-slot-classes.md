@@ -49,12 +49,15 @@ The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.
 
-The resident QShell service stays in the SLR1 corridor between RP1 and RP2:
-`SLICE_X164..203,Y332..619`, with `RAMB36_X6..8,Y84..155`. Two narrow control
-interface areas are removed from its slice set: X164..167 and X200..203 at
-Y428..523. `requirePlacement = true` keeps selected cells inside their regions;
-the protected-cell/site admission checks still apply, and routing containment
-is not enabled.
+The resident core uses the SLR1 corridor between RP1 and RP2:
+`SLICE_X164..203,Y332..619`, with `RAMB36_X6..8,Y84..155`. Control-interface
+strips X164..167 and X200..203 at Y428..523, and correction logic at
+X164..179/Y524..619 with RAMB36_X6/Y132..155, are removed from its site set.
+Exact subtree exclusions put the control target at X148..203/Y620..715,
+the correction validator beside its host-return register stage, and output
+queues beside their application interfaces. `requirePlacement = true` keeps
+selected cells inside their regions; protected-cell/site admission still applies,
+and routing containment is not enabled.
 
 The static-fabric groups explicitly opt into `allowUnplacedStatic`. Native
 admission has been checked before placement and rejection verified against a
@@ -62,19 +65,24 @@ placed static reference. Clock resources,
 fixed or already located cells, RP geometry, and existing Pblock ownership remain
 protected. It is not permission to relocate an implemented static image.
 
-NoC control bridges and the debug router's ingress/demultiplexer use free east
-fabric `SLICE_X324..371,Y332..619`. DMA fabric and stream clock bridges use
+NoC control bridges use free east fabric `SLICE_X324..371,Y332..619`.
+The debug router's ingress/demultiplexer uses `SLICE_X132..147,Y620..667`,
+near the north RP rather than sending its decoded addresses across the chip.
+DMA fabric and stream clock bridges use
 `SLICE_X68..123,Y144..283`, near CPM in SLR0. The MMU has its own SLR0 region,
 `SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a
 multi-SLR region with the resident service.
 
-The static control stages facing each RP and its debug request buffer use
-adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
+The static control stages facing each RP, its debug request buffer and its
+registered output queue use adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
 and X200..203/Y428..523 for RP2. The profile explicitly selects three control
 pipeline stages, placing only the RP-facing stage: the last stage for requests
 and completions sent to the RP, and the first stage for requests/notifications
 received from it. Intermediate stages remain available for long-distance
-pipelining. These constraints use the producer's named pipeline hierarchy,
+pipelining. The north interface also owns the legacy return buffer. Static
+control and stream decouplers use separate final registers with the same two
+cycles of latency; their shared prefix remains between the interface groups.
+These constraints use the producer's named pipeline hierarchy,
 not generated source-line names. Every new netlist still requires native
 membership, capacity, routing and timing validation.
 

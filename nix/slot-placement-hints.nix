@@ -7,11 +7,25 @@ let
     builtins.concatLists (
       map (column: map (row: "${kind}_X${toString column}Y${toString row}") (range y ny)) (range x nx)
     );
+  residentRoot = "inst_shell/inst_dynamic/inst_external_dynamic_service";
+  outputQueue =
+    region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
+  decoupleRoot = "inst_static/inst_cnvrt_static/inst_decouple_pipeline/buffered";
+  residentBrams = builtins.concatLists (
+    map (
+      x:
+      map (y: "RAMB36_X${toString x}Y${toString y}") (
+        builtins.filter (y: x != 6 || y < 132) (range 84 72)
+      )
+    ) (range 6 3)
+  );
   residentSlices = builtins.concatLists (
     map (
       x:
       map (y: "SLICE_X${toString x}Y${toString y}") (
-        builtins.filter (y: y < 428 || y > 523 || (x >= 168 && x <= 199)) (range 332 288)
+        builtins.filter (y: (y < 428 || y > 523 || (x >= 168 && x <= 199)) && (y < 524 || x >= 180)) (
+          range 332 288
+        )
       )
     ) (range 164 40)
   );
@@ -53,8 +67,35 @@ in
   groups = [
     {
       name = "resident_locality";
-      cells = [ "inst_shell/inst_dynamic/inst_external_dynamic_service" ];
-      sites = residentSlices ++ rectangle "RAMB36" 6 3 84 72;
+      cells = [
+        residentRoot
+        "${decoupleRoot}.prefix[1].inst_stage"
+        "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_in/stages[2].inst_reg"
+      ];
+      excludeCells = [
+        "${residentRoot}/inst_control_target"
+        "${residentRoot}/inst_correction_validator"
+        "${residentRoot}/inst_legacy_return_boundary"
+      ]
+      ++ map outputQueue [
+        0
+        1
+        2
+      ];
+      sites = residentSlices ++ residentBrams;
+    }
+    {
+      name = "service_control";
+      cells = [ "${residentRoot}/inst_control_target" ];
+      sites = rectangle "SLICE" 148 56 620 96;
+    }
+    {
+      name = "correction_path";
+      cells = [
+        "${residentRoot}/inst_correction_validator"
+        "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_out/stages[0].inst_reg"
+      ];
+      sites = rectangle "SLICE" 164 16 524 96 ++ rectangle "RAMB36" 6 1 132 24;
     }
     {
       name = "mmu_locality";
@@ -67,6 +108,7 @@ in
         "inst_static/inst_int_static/versal_cips_0/inst/cpm_0/inst/qdma_0_wrapper_i"
         "inst_static/inst_qdma_reg_slice"
         "inst_shell/inst_shell_data_cc"
+        "${decoupleRoot}.copies[0].inst_stage"
       ]
       ++ dmaBridgeCells;
       sites = rectangle "SLICE" 68 56 144 140;
@@ -77,24 +119,34 @@ in
         "inst_static/inst_int_static/smartconnect_1"
         "inst_static/inst_cnvrt_static/inst_s0_axi_main"
         "inst_shell/inst_shell_ctrl_cc/inst_design_ctrl/axi_interconnect_0"
-        "inst_shell/inst_dynamic/inst_debug_router/buffered.ingress"
-        "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
+        "${decoupleRoot}.copies[1].inst_stage"
       ];
       sites = rectangle "SLICE" 324 48 332 288;
     }
     {
+      name = "debug_control";
+      cells = [
+        "inst_shell/inst_dynamic/inst_debug_router/buffered.ingress"
+        "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
+      ];
+      sites = rectangle "SLICE" 132 16 620 48;
+    }
+    {
       name = "region_control_north";
-      cells = gatewayCells 0;
+      cells = gatewayCells 0 ++ [
+        (outputQueue 0)
+        "${residentRoot}/inst_legacy_return_boundary"
+      ];
       sites = rectangle "SLICE" 124 8 620 96;
     }
     {
       name = "region_control_west";
-      cells = gatewayCells 1;
+      cells = gatewayCells 1 ++ [ (outputQueue 1) ];
       sites = rectangle "SLICE" 164 4 428 96;
     }
     {
       name = "region_control_east";
-      cells = gatewayCells 2;
+      cells = gatewayCells 2 ++ [ (outputQueue 2) ];
       sites = rectangle "SLICE" 200 4 428 96;
     }
   ];

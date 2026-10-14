@@ -19,17 +19,17 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1791783200,
-        "narHash": "sha256-XshzyUCIJBJFrQVKQA4Yo63gWm+ZD5azB5FuNW6wmko=",
+        "lastModified": 1791809679,
+        "narHash": "sha256-Ew+7WTp5S1YNhxzdtH6iF9EeF6nq/7WaP+/lZ3FH3FU=",
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "76b5a0bccd0acdf40d8e6fa35802abacf27b8c7c",
+        "rev": "ce8c4b432bf11618c0c48fa5b8f1efaad9e1f35c",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "Coyote",
-        "rev": "76b5a0bccd0acdf40d8e6fa35802abacf27b8c7c",
+        "rev": "ce8c4b432bf11618c0c48fa5b8f1efaad9e1f35c",
         "type": "github"
       }
     },
@@ -49,17 +49,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1791767024,
-        "narHash": "sha256-uq4jkumdUOV+0E9O/B8c4P5m3yZ5mWSAy9ZLwlDsWhQ=",
+        "lastModified": 1791810393,
+        "narHash": "sha256-C9hWfZKJQO9OvTScCoS/eX/yNduToC08NdZuJR4jdmo=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "8a6fd8af76f1b58f727f4e589375de5b85012f3d",
+        "rev": "3c7770c8c45f75238d1b3ca3885d727e24ce0047",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "8a6fd8af76f1b58f727f4e589375de5b85012f3d",
+        "rev": "3c7770c8c45f75238d1b3ca3885d727e24ce0047",
         "type": "github"
       }
     },

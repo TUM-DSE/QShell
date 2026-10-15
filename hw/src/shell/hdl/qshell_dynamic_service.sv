@@ -258,6 +258,7 @@ module qshell_dynamic_service (
         .service_binding_changed(service_binding_changed),
         .service_generation_changed(service_generation_changed),
         .service_state_valid(service_state_valid),
+        .service_directory_nonempty(service_directory_nonempty),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),
@@ -390,7 +391,6 @@ module qshell_dynamic_service (
                          service_round_trip_latency_total})
     );
 
-    assign service_directory_nonempty = |service_state_valid;
     assign service_zero_usable = !service_directory_nonempty ||
                                  (service_state_valid[0] &&
                                   service_available[0] &&

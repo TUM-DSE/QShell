@@ -33,6 +33,7 @@ module tb #(
 
     logic [SERVICE_SLOTS-1:0] slot_decoupled;
     logic [SERVICE_SLOTS-1:0] service_state_valid;
+    logic service_directory_nonempty;
     logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id;
     logic [SERVICE_SLOTS-1:0] service_available;
     logic [SERVICE_SLOTS-1:0] service_quarantined;
@@ -72,6 +73,9 @@ module tb #(
                     (service_generation[slot] != previous_binding_generation[slot]))
                     else $fatal(1, "generation event differs from directory transition for slot %0d", slot);
             end
+        if (aresetn)
+            assert (service_directory_nonempty == (|service_state_valid))
+                else $fatal(1, "registered directory-nonempty differs from valid reduction");
     end
     logic [31:0] previous_reset_generation;
     always_ff @(posedge aclk) begin
@@ -97,6 +101,7 @@ module tb #(
         .frame_config(frame_config),
         .slot_decoupled(slot_decoupled),
         .service_state_valid(service_state_valid),
+        .service_directory_nonempty(service_directory_nonempty),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
         .service_quarantined(service_quarantined),

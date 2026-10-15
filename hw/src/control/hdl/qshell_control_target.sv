@@ -14,6 +14,7 @@ module qshell_control_target #(
     qshell_frame_config.requester frame_config,
     input logic [SERVICE_SLOTS-1:0] slot_decoupled,
     output logic [SERVICE_SLOTS-1:0] service_state_valid,
+    output logic service_directory_nonempty,
     output logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id,
     output logic [SERVICE_SLOTS-1:0] service_available,
     output logic [SERVICE_SLOTS-1:0] service_quarantined,
@@ -542,6 +543,7 @@ module qshell_control_target #(
                         count_readback = 1'b1;
                     end
                     ROUTE_RESET: begin
+                        service_directory_nonempty <= 1'b0;
                         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                             service_binding_changed[slot] <=
                                 service_state_valid[slot] || service_generation[slot] != 32'd1;
@@ -1033,6 +1035,7 @@ module qshell_control_target #(
                         service_generation_changed[slot] <=
                             service_generation[slot] != service_update_next_generation;
                         service_state_valid[slot] <= 1'b1;
+                        service_directory_nonempty <= 1'b1;
                         service_endpoint_id[slot] <= service_request_endpoint;
                         service_generation[slot] <= service_update_next_generation;
                         service_scheduler_configured[slot] <= 1'b0;
@@ -2040,6 +2043,7 @@ module qshell_control_target #(
             service_binding_changed <= '0;
             service_generation_changed <= '0;
             service_state_valid <= '0;
+            service_directory_nonempty <= 1'b0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
             service_desired_quarantined <= '0;

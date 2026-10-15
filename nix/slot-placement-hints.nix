@@ -12,7 +12,9 @@ let
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
   decoupleRoot = "inst_static/inst_cnvrt_static/inst_decouple_pipeline/buffered";
   resetRoot = "inst_static/inst_int_static/proc_sys_reset_x/U0";
-  resetCopy = index: "${resetRoot}/ACTIVE_LOW_PR_OUT_DFF[${toString index}].FDRE_PER_N";
+  # The VHDL output is ascending; its Verilog wrapper reverses primitive indices.
+  # Index here is the logical reset output (normal, router, then each region).
+  resetCopy = index: "${resetRoot}/ACTIVE_LOW_PR_OUT_DFF[${toString (4 - index)}].FDRE_PER_N";
   residentBrams = builtins.concatLists (
     map (
       x:

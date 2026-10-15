@@ -4,6 +4,9 @@
 // queue state from reaching the application AXI-stream register slice.
 // Enqueues are admitted for the current generation, never a speculative future
 // owner. Generation mutations publish generation_changed on that same edge.
+// Preserve the physical queue boundary: shared accounting must not be absorbed
+// into independently placed per-service payload banks.
+(* keep_hierarchy = "yes" *)
 module qshell_scheduler_output_queue #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,

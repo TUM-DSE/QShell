@@ -2,6 +2,8 @@
 
 // Complete correction records are framed and attributed to retained round
 // ownership before any beat becomes visible at the trusted return endpoint.
+// Keep return-path logic with its registered validation and storage boundary.
+(* keep_hierarchy = "yes" *)
 module qshell_correction_router #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,

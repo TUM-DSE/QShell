@@ -2,6 +2,8 @@
 
 import lynxTypes::*;
 
+// Keep snapshot/control logic inside its independently placed boundary.
+(* keep_hierarchy = "yes" *)
 module qshell_control_target #(
     parameter int SERVICE_SLOTS = 1,
     parameter int ROUTE_SLOTS = 4,

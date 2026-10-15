@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/ce8c4b432bf11618c0c48fa5b8f1efaad9e1f35c";
+      url = "github:taugoust/Coyote/92a2110cf9d539a6bb81159e2fd35be05dc04159";
       flake = false;
     };
     coyote-nix = {
@@ -2399,6 +2399,38 @@
               touch "$out"
             '';
 
+        legacyPermissionBoundarySystemVerilogCheck =
+          pkgs.runCommand "qshell-legacy-permission-boundary-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/tests/qshell_legacy_permission_boundary_tb.sv
+                ];
+              };
+            }
+            ''
+              python3 - "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" <<'PY'
+              import sys
+              from pathlib import Path
+              source = Path(sys.argv[1]).read_text()
+              start = source.index("module qshell_legacy_permission_boundary (")
+              end = source.index("endmodule", start) + len("endmodule")
+              Path("qshell_legacy_permission_boundary.sv").write_text(source[start:end] + "\n")
+              PY
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
+                --Mdir obj_dir qshell_legacy_permission_boundary.sv \
+                "$src/hw/tests/qshell_legacy_permission_boundary_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         streamBoundarySystemVerilogCheck =
           pkgs.runCommand "qshell-stream-boundary-check"
             {
@@ -3612,6 +3644,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-stream-boundary = streamBoundarySystemVerilogCheck;
+            qshell-legacy-permission-boundary = legacyPermissionBoundarySystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             architecture-diagram = architectureDiagram;
           }

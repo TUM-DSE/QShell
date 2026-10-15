@@ -37,9 +37,46 @@ with tempfile.TemporaryDirectory() as tmp:
         ),
         (
             "registered-output",
-            ["-DN_REGIONS=3", f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}",
-             "-DEN_USER_HOST_OUTPUT_REG=ON"],
-            True, 3, 1,
+            [
+                "-DN_REGIONS=3",
+                f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}",
+                "-DEN_USER_HOST_OUTPUT_REG=ON",
+            ],
+            True,
+            3,
+            1,
+        ),
+        (
+            "debug-reset-copies",
+            [
+                "-DN_REGIONS=3",
+                f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}",
+                "-DEN_DEBUG_RESET_COPIES=ON",
+            ],
+            True,
+            3,
+            0,
+        ),
+        (
+            "static-debug-reset-copies",
+            [
+                "-DN_REGIONS=3",
+                f"-DQSHELL_APPLICATION_FLOORPLAN={floorplan}",
+                "-DEN_DEBUG_RESET_COPIES=ON",
+                "-DBUILD_STATIC=1",
+                "-DBUILD_SHELL=0",
+                "-DQSHELL_STATIC_ONLY_BUILD=ON",
+            ],
+            True,
+            3,
+            0,
+        ),
+        (
+            "single-region-reset-copies",
+            ["-DEN_DEBUG_RESET_COPIES=ON"],
+            False,
+            None,
+            None,
         ),
         ("missing-layout", ["-DN_REGIONS=3"], False, None, None),
         (
@@ -87,12 +124,15 @@ with tempfile.TemporaryDirectory() as tmp:
         if success:
             # Downstream applications consume this exported topology contract.
             script = root / f"{name}-consume.cmake"
+            reset_copies = int("-DEN_DEBUG_RESET_COPIES=ON" in flags)
             script.write_text(
                 f'include("{build / "export.cmake"}")\n'
                 f"if(NOT N_REGIONS EQUAL {count})\n"
                 'message(FATAL_ERROR "Exported region count mismatch")\nendif()\n'
-                f'if(NOT DEFINED EN_USER_HOST_OUTPUT_REG OR NOT EN_USER_HOST_OUTPUT_REG EQUAL {registered_output})\n'
+                f"if(NOT DEFINED EN_USER_HOST_OUTPUT_REG OR NOT EN_USER_HOST_OUTPUT_REG EQUAL {registered_output})\n"
                 'message(FATAL_ERROR "Exported host-output register setting mismatch")\nendif()\n'
+                f"if(NOT DEFINED EN_DEBUG_RESET_COPIES OR NOT EN_DEBUG_RESET_COPIES EQUAL {reset_copies})\n"
+                'message(FATAL_ERROR "Exported debug reset copies setting mismatch")\nendif()\n'
             )
             subprocess.run(
                 ["cmake", "-P", str(script)], env=env, check=True, timeout=30

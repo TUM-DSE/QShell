@@ -221,6 +221,7 @@ module qshell_scheduler_output_queue #(
     end
 endmodule
 
+(* keep_hierarchy = "yes" *)
 module qshell_record_scheduler #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,

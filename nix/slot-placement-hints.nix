@@ -11,6 +11,8 @@ let
   outputQueue =
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
   decoupleRoot = "inst_static/inst_cnvrt_static/inst_decouple_pipeline/buffered";
+  resetRoot = "inst_static/inst_int_static/proc_sys_reset_x/U0";
+  resetCopy = index: "${resetRoot}/ACTIVE_LOW_PR_OUT_DFF[${toString index}].FDRE_PER_N";
   residentBrams = builtins.concatLists (
     map (
       x:
@@ -59,6 +61,9 @@ let
       "${prefix}.inst_read_cq/stages[2].inst_reg"
       "${prefix}.inst_write_cq/stages[2].inst_reg"
       "inst_shell/inst_dynamic/inst_debug_router/buffered.endpoint[${toString region}].boundary"
+      "inst_shell/inst_dynamic/inst_host_dcpl_in/channels[${toString region}].inst_gate"
+      "inst_shell/inst_dynamic/inst_host_dcpl_out/channels[${toString region}].inst_gate"
+      (resetCopy (region + 2))
     ];
 in
 {
@@ -69,6 +74,7 @@ in
       name = "resident_locality";
       cells = [
         residentRoot
+        resetRoot
         "${decoupleRoot}.prefix[1].inst_stage"
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_in/stages[2].inst_reg"
       ];
@@ -76,6 +82,13 @@ in
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
+        "${residentRoot}/inst_legacy_permission_boundary"
+      ]
+      ++ map resetCopy [
+        1
+        2
+        3
+        4
       ]
       ++ map outputQueue [
         0
@@ -128,6 +141,7 @@ in
       cells = [
         "inst_shell/inst_dynamic/inst_debug_router/buffered.ingress"
         "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
+        (resetCopy 1)
       ];
       sites = rectangle "SLICE" 132 16 620 48;
     }
@@ -136,6 +150,7 @@ in
       cells = gatewayCells 0 ++ [
         (outputQueue 0)
         "${residentRoot}/inst_legacy_return_boundary"
+        "${residentRoot}/inst_legacy_permission_boundary"
       ];
       sites = rectangle "SLICE" 124 8 620 96;
     }

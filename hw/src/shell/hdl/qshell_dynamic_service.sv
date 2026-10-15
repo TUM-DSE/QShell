@@ -19,6 +19,37 @@ module qshell_snapshot_bank #(
     end
 endmodule
 
+(* keep_hierarchy = "yes" *)
+module qshell_legacy_permission_boundary (
+    input  logic service_directory_nonempty,
+    input  logic service_zero_valid,
+    input  logic service_zero_available,
+    input  logic service_zero_quarantined,
+    input  logic quiesced,
+    input  logic validation_active,
+    input  logic legacy_configuration_pending,
+    input  logic configuration_reserved,
+    input  logic scheduler_flush,
+    input  logic slot_zero_decoupled,
+    input  logic service_zero_binding_changed,
+    output logic service_zero_usable,
+    output logic legacy_enable,
+    output logic legacy_flush,
+    output logic scheduler_passthrough_enable,
+    output logic scheduler_passthrough_flush
+);
+    assign service_zero_usable = !service_directory_nonempty ||
+                                 (service_zero_valid && service_zero_available &&
+                                  !service_zero_quarantined && !quiesced);
+    assign legacy_flush = scheduler_flush || slot_zero_decoupled ||
+                          service_zero_binding_changed;
+    assign legacy_enable = !validation_active && !legacy_configuration_pending &&
+                           !configuration_reserved && service_zero_usable;
+    assign scheduler_passthrough_enable = legacy_enable && !legacy_flush;
+    assign scheduler_passthrough_flush = legacy_flush && !validation_active;
+endmodule
+
+(* keep_hierarchy = "yes" *)
 module qshell_dynamic_service (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
@@ -59,6 +90,8 @@ module qshell_dynamic_service (
     logic legacy_flush;
     logic legacy_enable;
     logic legacy_configuration_pending;
+    logic scheduler_passthrough_enable;
+    logic scheduler_passthrough_flush;
     logic legacy_ingress_idle;
     logic [N_REGIONS-1:0] scheduler_output_queue_idle;
     logic legacy_return_idle;
@@ -391,17 +424,26 @@ module qshell_dynamic_service (
                          service_round_trip_latency_total})
     );
 
-    assign service_zero_usable = !service_directory_nonempty ||
-                                 (service_state_valid[0] &&
-                                  service_available[0] &&
-                                  !service_quarantined[0] && !quiesced);
     // A generation/decouple transition cancels old slot ownership. Global
     // quiesce is only a pause: it must not discard an accepted record prefix.
-    assign legacy_flush = scheduler_flush || s_slot_decoupled[0] ||
-                          service_binding_changed[0];
-    assign legacy_enable = !correction_ownership.validation_active &&
-                           !legacy_configuration_pending && !configuration_reserved &&
-                           service_zero_usable;
+    qshell_legacy_permission_boundary inst_legacy_permission_boundary (
+        .service_directory_nonempty(service_directory_nonempty),
+        .service_zero_valid(service_state_valid[0]),
+        .service_zero_available(service_available[0]),
+        .service_zero_quarantined(service_quarantined[0]),
+        .quiesced(quiesced),
+        .validation_active(correction_ownership.validation_active),
+        .legacy_configuration_pending(legacy_configuration_pending),
+        .configuration_reserved(configuration_reserved),
+        .scheduler_flush(scheduler_flush),
+        .slot_zero_decoupled(s_slot_decoupled[0]),
+        .service_zero_binding_changed(service_binding_changed[0]),
+        .service_zero_usable(service_zero_usable),
+        .legacy_enable(legacy_enable),
+        .legacy_flush(legacy_flush),
+        .scheduler_passthrough_enable(scheduler_passthrough_enable),
+        .scheduler_passthrough_flush(scheduler_passthrough_flush)
+    );
     // Reservation fences the empty boundary before request acceptance; this
     // latch extends that fence through the multi-cycle lookup and response.
     // Transfer the fence on acceptance even if a late source has asserted valid
@@ -589,9 +631,8 @@ module qshell_dynamic_service (
         .m_tlast(scheduler_m_last),
         .m_tvalid(scheduler_m_valid),
         .m_tready(scheduler_m_ready),
-        .passthrough_enable(legacy_enable && !legacy_flush),
-        .passthrough_flush(legacy_flush &&
-                           !correction_ownership.validation_active),
+        .passthrough_enable(scheduler_passthrough_enable),
+        .passthrough_flush(scheduler_passthrough_flush),
         .passthrough_generation(legacy_service_generation),
         .passthrough_tdata(legacy_ingress_data),
         .passthrough_tkeep(legacy_ingress_keep),

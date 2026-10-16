@@ -7,6 +7,7 @@
   xilinxShareRoot,
   xilinxShell,
   hwSource,
+  staticHwSource,
   qshellRevision,
   floorplan,
   placementHints ? null,
@@ -16,7 +17,7 @@ let
     configurations = 1;
     regions = 3;
   };
-  flags = [
+  platformFlags = [
     "-DCYT_DIR:PATH=${coyoteRoot}"
     "-DPCIE_GEN:STRING=4"
     "-DSCLK_F:STRING=333"
@@ -24,8 +25,8 @@ let
     "-DNR_SD:STRING=3"
     "-DEN_DEBUG_RESET_COPIES:BOOL=ON"
     "-DEN_SHELL_PBLOCK:STRING=0"
-    "-DQSHELL_APPLICATION_FLOORPLAN:FILEPATH=${floorplan}"
   ];
+  flags = platformFlags ++ [ "-DQSHELL_APPLICATION_FLOORPLAN:FILEPATH=${floorplan}" ];
   common = {
     inherit
       pkgs
@@ -66,11 +67,13 @@ let
     common
     // {
       pname = "qshell-v80-slots-static-synthesis";
+      # Static-only configuration never registers resident RTL or seed logic.
+      hwSource = staticHwSource;
       platform = "v80";
       coyotePlatform = "versal";
       cores = 1;
       checkTimingLog = false;
-      cmakeFlags = flags ++ [
+      cmakeFlags = platformFlags ++ [
         "-DBUILD_STATIC:STRING=1"
         "-DBUILD_SHELL:STRING=0"
         "-DBUILD_APP:STRING=0"

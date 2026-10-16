@@ -45,6 +45,10 @@ those integrations retain their separate topology restrictions.
 `qshell-v80-slots-locality-shell` uses the same RTL, hard geometry and clocks as
 `qshell-v80-slots-shell`, adding only `nix/slot-placement-hints.nix`. That file is
 outside the hardware source fileset and is passed only to the place-stage API.
+Static synthesis uses only the static-only CMake configuration and fixture,
+not resident/application RTL or the application floorplan flag. A dependency
+check verifies that resident RTL edits invalidate resident synthesis without
+rebuilding static synthesis; Coyote/platform changes still invalidate static.
 The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.

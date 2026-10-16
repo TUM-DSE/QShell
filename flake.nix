@@ -669,8 +669,8 @@
           v80 = mkQshellShellPackage "v80";
         };
 
-        mkQshellV80Slots =
-          placementHints:
+        mkQshellV80SlotsWithSource =
+          hwSource: placementHints:
           import ./nix/decoder-slot-profile.nix {
             inherit placementHints;
             inherit
@@ -682,9 +682,11 @@
               qshellRevision
               ;
             xilinxShell = doctor.xilinxShell;
-            hwSource = qshellShellHwSource;
+            inherit hwSource;
+            staticHwSource = qshellV80CoprocessorStaticHwSource;
             floorplan = ./hw/floorplans/qshell_v80_slots.xdc;
           };
+        mkQshellV80Slots = mkQshellV80SlotsWithSource qshellShellHwSource;
         qshellV80Slots = mkQshellV80Slots null;
         qshellV80SlotsLocality = mkQshellV80Slots (import ./nix/slot-placement-hints.nix);
 
@@ -2739,6 +2741,18 @@
             '';
 
         coprocessorStaticSourceRenderCheck =
+          let
+            changedResidentSource = pkgs.runCommand "qshell-resident-source-invalidation-probe" { } ''
+              cp -r ${qshellShellHwSource} "$out"
+              chmod -R u+w "$out"
+              printf '\n// Resident-only source change.\n' >> "$out/src/shell/hdl/qshell_record_scheduler.sv"
+            '';
+            changedSlots = mkQshellV80SlotsWithSource changedResidentSource null;
+          in
+          assert changedSlots.staticSynthesis.drvPath == qshellV80Slots.staticSynthesis.drvPath;
+          assert
+            changedSlots.shell.coyoteTwoStage.stages.residentShellSynthesis.drvPath
+            != qshellV80Slots.shell.coyoteTwoStage.stages.residentShellSynthesis.drvPath;
           pkgs.runCommand "qshell-v80-coprocessor-static-source-render"
             {
               COYOTE_ROOT = coyoteRoot;
@@ -2783,6 +2797,21 @@
                 "$TMPDIR/static/base.tcl" >/dev/null
               grep -F '$hw_dir/constraints/$cfg(fdev)/fplan' \
                 "$TMPDIR/static/link.tcl" >/dev/null
+
+              cmake -S "$static_source" -B "$TMPDIR/static-slots" \
+                -DCYT_DIR:PATH=${coyoteRoot} \
+                -DFDEV_NAME:STRING=v80 \
+                -DBUILD_APP:STRING=0 \
+                -DBUILD_STATIC:STRING=1 \
+                -DBUILD_SHELL:STRING=0 \
+                -DN_REGIONS:STRING=3 \
+                -DEN_DEBUG_RESET_COPIES:BOOL=ON \
+                -DSCLK_F:STRING=333 \
+                -DACLK_F:STRING=250 \
+                -DPCIE_GEN:STRING=4 \
+                -DQSHELL_STATIC_ONLY_BUILD:BOOL=ON
+              grep -E '^set cfg\(en_external_dynamic_service\)[[:space:]]+0$' "$TMPDIR/static-slots/base.tcl" >/dev/null
+              grep -E '^set cfg\(n_reg\)[[:space:]]+3$' "$TMPDIR/static-slots/base.tcl" >/dev/null
 
               if cmake -S "$static_source" -B "$TMPDIR/invalid" \
                 -DCYT_DIR:PATH=${coyoteRoot} \

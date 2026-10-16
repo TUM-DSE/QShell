@@ -131,10 +131,12 @@ module qshell_scheduler_output_queue #(
                 authorized_slot1 <= 1'b0;
             end
             if (push) begin
+                // The scheduler admits only current-generation tuples; the
+                // executable contract below checks every accepted transfer.
                 if (write_pointer)
-                    authorized_slot1 <= s_generation == service_generation;
+                    authorized_slot1 <= 1'b1;
                 else
-                    authorized_slot0 <= s_generation == service_generation;
+                    authorized_slot0 <= 1'b1;
             end
         end
     end
@@ -218,6 +220,32 @@ module qshell_scheduler_output_queue #(
                 default: completed_record_pending <=
                     completed_record_pending;
             endcase
+        end
+    end
+endmodule
+
+// The source selector is colocated with its output queue, independently of
+// scheduler arbitration. It adds no storage or handshake latency.
+(* keep_hierarchy = "yes" *)
+module qshell_output_source_mux #(parameter int WIDTH = 1) (
+    input logic legacy_enable,
+    input logic record_active,
+    input logic [WIDTH-1:0] record_payload,
+    input logic record_valid,
+    input logic [WIDTH-1:0] legacy_payload,
+    input logic legacy_valid,
+    output logic [WIDTH-1:0] payload,
+    output logic valid,
+    output logic passthrough
+);
+    always_comb begin
+        payload = record_payload;
+        valid = record_valid;
+        passthrough = 1'b0;
+        if (legacy_enable && !record_active) begin
+            payload = legacy_payload;
+            valid = legacy_valid;
+            passthrough = 1'b1;
         end
     end
 endmodule
@@ -1072,16 +1100,7 @@ module qshell_record_scheduler #(
             $fatal(1, "bypass metadata changed within a record");
     end
 `endif
-    always_comb begin : output_queue_source_select
-        output_queue_s_tdata = scheduler_tdata;
-        output_queue_s_tkeep = scheduler_tkeep;
-        output_queue_s_tlast = scheduler_tlast;
-        output_queue_s_tvalid = scheduler_tvalid;
-        output_queue_s_passthrough = '0;
-        output_queue_s_route = scheduler_route;
-        output_queue_s_generation = scheduler_generation;
-        output_queue_s_first = ~output_latency_sampled;
-        output_queue_s_enqueue_cycle = output_enqueue_cycle;
+    always_comb begin : output_queue_credit_select
         // Do not advance the BRAM read/prefetch state while a service is
         // paused; the registered payload must resume at the same beat.
         // Select independent local credits, never feed the source-mode mux
@@ -1089,26 +1108,47 @@ module qshell_record_scheduler #(
         scheduler_tready = output_queue_record_ready & service_available;
         passthrough_tready = 1'b0;
 
-        // The scheduler and legacy source are mutually exclusive modes. Put
-        // their selection on the input side of the existing per-service
-        // output registers; there is no source-selection mux after the queue.
+        // Select credits locally using the same mode predicate as the remote
+        // source mux. Its selected-mode output must not feed back here.
         if (SERVICE_SLOTS > 0 && passthrough_enable &&
             !output_active[0]) begin
-            output_queue_s_tdata[0] = passthrough_tdata;
-            output_queue_s_tkeep[0] = passthrough_tkeep;
-            output_queue_s_tlast[0] = passthrough_tlast;
-            output_queue_s_tvalid[0] = passthrough_tvalid;
-            output_queue_s_passthrough[0] = 1'b1;
-            output_queue_s_route[0] = '0;
-            output_queue_s_generation[0] = passthrough_generation;
-            output_queue_s_first[0] = 1'b0;
-            output_queue_s_enqueue_cycle[0] = telemetry_cycle;
             scheduler_tready[0] = 1'b0;
             passthrough_tready = output_queue_passthrough_ready[0];
         end
     end
 
     for (genvar service = 0; service < SERVICE_SLOTS; service++) begin : output_queues
+        if (service == 0) begin : gateway
+            qshell_output_source_mux #(
+                .WIDTH(DATA_W + KEEP_W + 1 + ROUTE_INDEX_W + 32 + 1 + 64)
+            ) inst_source_mux (
+                .legacy_enable(passthrough_enable),
+                .record_active(output_active[service]),
+                .record_payload({scheduler_tdata[service], scheduler_tkeep[service],
+                    scheduler_tlast[service], scheduler_route[service], scheduler_generation[service],
+                    ~output_latency_sampled[service], output_enqueue_cycle[service]}),
+                .record_valid(scheduler_tvalid[service]),
+                .legacy_payload({passthrough_tdata, passthrough_tkeep, passthrough_tlast,
+                    {ROUTE_INDEX_W{1'b0}}, passthrough_generation, 1'b0, telemetry_cycle}),
+                .legacy_valid(passthrough_tvalid),
+                .payload({output_queue_s_tdata[service], output_queue_s_tkeep[service],
+                    output_queue_s_tlast[service], output_queue_s_route[service],
+                    output_queue_s_generation[service], output_queue_s_first[service],
+                    output_queue_s_enqueue_cycle[service]}),
+                .valid(output_queue_s_tvalid[service]),
+                .passthrough(output_queue_s_passthrough[service])
+            );
+        end else begin : record_only
+            assign output_queue_s_tdata[service] = scheduler_tdata[service];
+            assign output_queue_s_tkeep[service] = scheduler_tkeep[service];
+            assign output_queue_s_tlast[service] = scheduler_tlast[service];
+            assign output_queue_s_route[service] = scheduler_route[service];
+            assign output_queue_s_generation[service] = scheduler_generation[service];
+            assign output_queue_s_first[service] = ~output_latency_sampled[service];
+            assign output_queue_s_enqueue_cycle[service] = output_enqueue_cycle[service];
+            assign output_queue_s_tvalid[service] = scheduler_tvalid[service];
+            assign output_queue_s_passthrough[service] = 1'b0;
+        end
         qshell_scheduler_output_queue #(
             .DATA_W(DATA_W),
             .KEEP_W(KEEP_W),

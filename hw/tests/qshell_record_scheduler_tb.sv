@@ -700,6 +700,37 @@ module tb;
         s_tvalid = 1'b0;
         receive_record(0, 32'hf500, 1, 0);
 
+        // Output-queue authorization relies on the scheduler rejecting both
+        // stale and speculative future generations before queue admission.
+        for (int shared_mode = 0; shared_mode < 2; shared_mode++) begin
+            @(negedge aclk);
+            aresetn = 0;
+            s_tvalid = 0;
+            passthrough_enable = 0;
+            passthrough_tvalid = 0;
+            m_tready = '0;
+            route_enabled = '1;
+            service_available = '1;
+            service_shared = {SERVICE_SLOTS{1'(shared_mode)}};
+            service_generation = '{default:32'd5};
+            route_queue_limit = '{default:32'd2};
+            repeat (2) @(negedge aclk);
+            aresetn = 1;
+            for (int attempt = 0; attempt < 2; attempt++) begin
+                s_service_generation = attempt == 0 ? 32'd4 : 32'd6;
+                send_record(0, 0, 32'hf600 + 32'(attempt), 1);
+                repeat (8) begin
+                    @(negedge aclk);
+                    if (m_tvalid != '0 || route_occupancy != '0 ||
+                        output_queue_idle != '1)
+                        $fatal(1, "non-current generation entered output ownership mode=%0d", shared_mode);
+                end
+            end
+            s_service_generation = 5;
+            send_record(0, 0, 32'hf602, 1);
+            receive_record(0, 32'hf602, 1, 0);
+        end
+
         $display("qshell_record_scheduler_tb: PASS");
         $finish;
     end

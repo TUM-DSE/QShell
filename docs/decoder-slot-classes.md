@@ -84,8 +84,8 @@ received from it. Intermediate stages remain available for long-distance
 pipelining. The north interface also owns the legacy return buffer. Static
 control and stream decouplers use separate final registers with the same two
 cycles of latency; their shared prefix remains between the interface groups.
-The per-channel host-stream decoupler gates and legacy permission logic are
-placed with the corresponding output queues, preventing combinational valid
+The per-channel host-stream decoupler gates, legacy permission logic, and
+north queue's record/legacy source mux are placed with the corresponding output queues, preventing combinational valid
 qualification from detouring through the central scheduler. The profile enables
 `EN_DEBUG_RESET_COPIES`: the vendor reset controller supplies independent,
 cycle-equivalent final registers for the router and three debug hubs. Its shared

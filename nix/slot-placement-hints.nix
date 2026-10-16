@@ -10,6 +10,7 @@ let
   residentRoot = "inst_shell/inst_dynamic/inst_external_dynamic_service";
   outputQueue =
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
+  sourceMux = "${residentRoot}/inst_record_scheduler/output_queues[0].gateway.inst_source_mux";
   decoupleRoot = "inst_static/inst_cnvrt_static/inst_decouple_pipeline/buffered";
   resetRoot = "inst_static/inst_int_static/proc_sys_reset_x/U0";
   # The VHDL output is ascending; its Verilog wrapper reverses primitive indices.
@@ -84,6 +85,7 @@ in
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_in/stages[2].inst_reg"
       ];
       excludeCells = [
+        sourceMux
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
@@ -153,6 +155,7 @@ in
     {
       name = "region_control_north";
       cells = gatewayCells 0 ++ [
+        sourceMux
         (outputQueue 0)
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"

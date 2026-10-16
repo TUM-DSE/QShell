@@ -22,6 +22,7 @@ module qshell_scheduler_output_queue #(
     input  logic              s_passthrough,
     output logic              s_tready,
     output logic              record_ready,
+    output logic              passthrough_ready,
     input  logic [ROUTE_W-1:0] s_route,
     input  logic [31:0]       s_generation,
     input  logic              s_first,
@@ -104,8 +105,8 @@ module qshell_scheduler_output_queue #(
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
         record_ready = count != 2 &&
                        (input_record_active || !completed_record_pending);
-        s_tready = count != 2 && (s_passthrough ||
-                   input_record_active || !completed_record_pending);
+        passthrough_ready = count != 2;
+        s_tready = s_passthrough ? passthrough_ready : record_ready;
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
         record_complete = pop && m_tlast && !head_passthrough;
@@ -305,6 +306,7 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_queue_s_tvalid;
     logic [SERVICE_SLOTS-1:0] output_queue_s_tready;
     logic [SERVICE_SLOTS-1:0] output_queue_record_ready;
+    logic [SERVICE_SLOTS-1:0] output_queue_passthrough_ready;
     logic [ROUTE_SLOTS-1:0][31:0] retained_high_water;
     logic [SERVICE_SLOTS-1:0] output_queue_s_passthrough;
     logic [SERVICE_SLOTS-1:0][DATA_W-1:0] output_queue_s_tdata;
@@ -1044,6 +1046,16 @@ module qshell_record_scheduler #(
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
         if (aresetn && !flush) begin
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (output_queue_s_tvalid[service]) begin
+                    if (output_queue_s_passthrough[service])
+                        assert (passthrough_tready == output_queue_s_tready[service])
+                            else $fatal(1, "legacy credit differs from actual queue acceptance");
+                    else
+                        assert (scheduler_tready[service] == output_queue_s_tready[service])
+                            else $fatal(1, "record credit differs from actual queue acceptance");
+                end
+            end
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 assert ({1'b0, buffered_retired_pending[route]} <=
                         ({1'b0, buffered_occupancy[route]} +
@@ -1072,7 +1084,9 @@ module qshell_record_scheduler #(
         output_queue_s_enqueue_cycle = output_enqueue_cycle;
         // Do not advance the BRAM read/prefetch state while a service is
         // paused; the registered payload must resume at the same beat.
-        scheduler_tready = output_queue_s_tready & service_available;
+        // Select independent local credits, never feed the source-mode mux
+        // through the remote queue and back into scheduler arbitration.
+        scheduler_tready = output_queue_record_ready & service_available;
         passthrough_tready = 1'b0;
 
         // The scheduler and legacy source are mutually exclusive modes. Put
@@ -1090,7 +1104,7 @@ module qshell_record_scheduler #(
             output_queue_s_first[0] = 1'b0;
             output_queue_s_enqueue_cycle[0] = telemetry_cycle;
             scheduler_tready[0] = 1'b0;
-            passthrough_tready = output_queue_s_tready[0];
+            passthrough_tready = output_queue_passthrough_ready[0];
         end
     end
 
@@ -1110,6 +1124,7 @@ module qshell_record_scheduler #(
             .s_passthrough(output_queue_s_passthrough[service]),
             .s_tready(output_queue_s_tready[service]),
             .record_ready(output_queue_record_ready[service]),
+            .passthrough_ready(output_queue_passthrough_ready[service]),
             .s_route(output_queue_s_route[service]),
             .s_generation(output_queue_s_generation[service]),
             .s_first(output_queue_s_first[service]),

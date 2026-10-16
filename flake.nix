@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/92a2110cf9d539a6bb81159e2fd35be05dc04159";
+      url = "github:taugoust/Coyote/10fd6d263aa21e014d33713435b81f379b494790";
       flake = false;
     };
     coyote-nix = {
@@ -2627,7 +2627,6 @@
               fi
               grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
               grep -F 'logic [DATA_W-1:0] data_slot0;' "$scheduler" >/dev/null
-              grep -F 's_tready = count != 2' "$scheduler" >/dev/null
               if grep -F 'count != 2 || drop' "$scheduler" >/dev/null; then
                 echo 'scheduler invalidation logic feeds back into upstream ready' >&2
                 exit 1

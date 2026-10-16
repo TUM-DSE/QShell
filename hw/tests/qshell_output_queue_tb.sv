@@ -6,7 +6,7 @@ module tb;
     logic [63:0] in_data = 0, out_data;
     logic [7:0] in_keep = '1, out_keep;
     logic in_last = 0, in_valid = 0, in_ready;
-    logic in_passthrough = 0, record_ready;
+    logic in_passthrough = 0, record_ready, passthrough_ready;
     logic [1:0] in_route = 0, out_route;
     logic [31:0] in_generation = 7, generation = 7;
     logic [31:0] previous_generation = 7, next_generation = 7;
@@ -23,7 +23,7 @@ module tb;
         .aclk(clk), .aresetn(resetn), .flush(flush),
         .s_tdata(in_data), .s_tkeep(in_keep), .s_tlast(in_last),
         .s_tvalid(in_valid), .s_passthrough(in_passthrough), .s_tready(in_ready),
-        .record_ready(record_ready),
+        .record_ready(record_ready), .passthrough_ready(passthrough_ready),
         .s_route(in_route), .s_generation(in_generation), .s_first(in_first),
         .s_enqueue_cycle(in_cycle), .service_available(1'b1),
         .passthrough_enable(1'b0), .service_generation(generation),
@@ -71,7 +71,7 @@ module tb;
         for (int i = 0; i < 20; i++) begin
             in_data = 64'(i * 13); in_generation = 32'(i);
             in_last = 1'(i); tick();
-            assert(!in_ready && out_valid && out_data == 64'h1122334455667788);
+            assert(!in_ready && !passthrough_ready && out_valid && out_data == 64'h1122334455667788);
         end
         out_ready = 1; tick(); out_ready = 0;
         assert(out_valid && out_data == 64'h8877665544332211 &&
@@ -79,9 +79,9 @@ module tb;
         // Legacy input permission cannot advance a stored-record prefetch
         // while that record's completed owner remains in the output queue.
         in_passthrough = 1; #1;
-        assert(in_ready && !record_ready) else $fatal(1, "legacy permission leaked into record credit");
+        assert(in_ready && passthrough_ready && !record_ready) else $fatal(1, "legacy permission leaked into record credit");
         in_passthrough = 0; #1;
-        assert(!in_ready && !record_ready);
+        assert(!in_ready && !record_ready && passthrough_ready);
         for (int i = 0; i < 20; i++) begin
             in_data = 64'(i * 71); tick();
             assert(out_valid && out_data == 64'h8877665544332211 && out_cycle == 18);

@@ -350,6 +350,21 @@ module tb #(
         $fatal(1, "slot %0d did not become healthy", slot);
     endtask
 
+    always @(posedge aclk) begin
+        #1;
+        if (aresetn) for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            assert (service_available[slot] ===
+                    (service_state_valid[slot] &&
+                     service_lifecycle[slot] == SERVICE_HEALTHY &&
+                     !slot_decoupled[slot]))
+                else $fatal(1, "available expression mismatch at slot %0d", slot);
+            assert (service_quarantined[slot] ===
+                    (service_state_valid[slot] &&
+                     service_lifecycle[slot] == SERVICE_FAULTY))
+                else $fatal(1, "quarantined expression mismatch at slot %0d", slot);
+        end
+    end
+
     initial begin
         control.araddr = '0;
         control.arprot = '0;

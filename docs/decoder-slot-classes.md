@@ -66,8 +66,10 @@ fixed or already located cells, RP geometry, and existing Pblock ownership remai
 protected. It is not permission to relocate an implemented static image.
 
 NoC control bridges use free east fabric `SLICE_X324..371,Y332..619`.
-The debug router's ingress/demultiplexer uses `SLICE_X132..147,Y620..667`,
-near the north RP rather than sending its decoded addresses across the chip.
+The debug router's ingress/demultiplexer uses `SLICE_X180..195,Y572..619`,
+a separate area removed from the resident site set. This central location
+balances registered requests and responses across all three RPs rather than
+optimizing only the north RP.
 DMA fabric and stream clock bridges use
 `SLICE_X68..123,Y144..283`, near CPM in SLR0. The MMU has its own SLR0 region,
 `SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a

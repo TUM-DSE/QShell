@@ -27,9 +27,12 @@ let
     map (
       x:
       map (y: "SLICE_X${toString x}Y${toString y}") (
-        builtins.filter (y: (y < 428 || y > 523 || (x >= 168 && x <= 199)) && (y < 524 || x >= 180)) (
-          range 332 288
-        )
+        builtins.filter (
+          y:
+          (y < 428 || y > 523 || (x >= 168 && x <= 199))
+          && (y < 524 || x >= 180)
+          && !(x >= 180 && x <= 195 && y >= 572)
+        ) (range 332 288)
       )
     ) (range 164 40)
   );
@@ -145,7 +148,7 @@ in
         "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
         (resetCopy 1)
       ];
-      sites = rectangle "SLICE" 132 16 620 48;
+      sites = rectangle "SLICE" 180 16 572 48;
     }
     {
       name = "region_control_north";

@@ -21,14 +21,20 @@ endmodule
 
 (* keep_hierarchy = "yes" *)
 module qshell_legacy_permission_boundary (
+    input  logic aclk,
+    input  logic aresetn,
     input  logic service_directory_nonempty,
     input  logic service_zero_valid,
     input  logic service_zero_available,
     input  logic service_zero_quarantined,
     input  logic quiesced,
     input  logic validation_active,
-    input  logic legacy_configuration_pending,
     input  logic configuration_reserved,
+    input  logic configuration_safe,
+    input  logic route_config_valid,
+    input  logic route_config_ready,
+    input  logic route_config_response_valid,
+    input  logic route_config_response_ready,
     input  logic scheduler_flush,
     input  logic slot_zero_decoupled,
     input  logic service_zero_binding_changed,
@@ -36,7 +42,8 @@ module qshell_legacy_permission_boundary (
     output logic legacy_enable,
     output logic legacy_flush,
     output logic scheduler_passthrough_enable,
-    output logic scheduler_passthrough_flush
+    output logic scheduler_passthrough_flush,
+    output logic legacy_configuration_pending
 );
     assign service_zero_usable = !service_directory_nonempty ||
                                  (service_zero_valid && service_zero_available &&
@@ -47,6 +54,34 @@ module qshell_legacy_permission_boundary (
                            !configuration_reserved && service_zero_usable;
     assign scheduler_passthrough_enable = legacy_enable && !legacy_flush;
     assign scheduler_passthrough_flush = legacy_flush && !validation_active;
+
+    // Extend the reservation through the response, even if late source valid
+    // invalidates the original idle predicate after reservation. Diagnostic
+    // requests admitted during a partial record do not reserve the boundary.
+    always_ff @(posedge aclk) begin
+        if (!aresetn || scheduler_flush)
+            legacy_configuration_pending <= 1'b0;
+        else if (route_config_response_valid && route_config_response_ready)
+            legacy_configuration_pending <= 1'b0;
+        else if (!validation_active &&
+                 (configuration_reserved || configuration_safe) &&
+                 route_config_valid && route_config_ready)
+            legacy_configuration_pending <= 1'b1;
+    end
+endmodule
+
+(* keep_hierarchy = "yes" *)
+module qshell_slot_return_ready_boundary (
+    input  logic correction_owned,
+    input  logic correction_grant,
+    input  logic correction_ready,
+    input  logic legacy_usable,
+    input  logic legacy_ready,
+    output logic producer_ready
+);
+    assign producer_ready = correction_owned
+        ? (correction_grant && correction_ready)
+        : (legacy_usable && legacy_ready);
 endmodule
 
 (* keep_hierarchy = "yes" *)
@@ -435,6 +470,13 @@ module qshell_dynamic_service (
         .validation_active(correction_ownership.validation_active),
         .legacy_configuration_pending(legacy_configuration_pending),
         .configuration_reserved(configuration_reserved),
+        .configuration_safe(configuration_safe),
+        .route_config_valid(route_config.valid),
+        .route_config_ready(route_config.ready),
+        .route_config_response_valid(route_config.response_valid),
+        .route_config_response_ready(route_config.response_ready),
+        .aclk(aclk),
+        .aresetn(aresetn),
         .scheduler_flush(scheduler_flush),
         .slot_zero_decoupled(s_slot_decoupled[0]),
         .service_zero_binding_changed(service_binding_changed[0]),
@@ -444,22 +486,6 @@ module qshell_dynamic_service (
         .scheduler_passthrough_enable(scheduler_passthrough_enable),
         .scheduler_passthrough_flush(scheduler_passthrough_flush)
     );
-    // Reservation fences the empty boundary before request acceptance; this
-    // latch extends that fence through the multi-cycle lookup and response.
-    // Transfer the fence on acceptance even if a late source has asserted valid
-    // and invalidated the original idle predicate. Diagnostic requests admitted
-    // during a partial record do not reserve it.
-    always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush)
-            legacy_configuration_pending <= 1'b0;
-        else if (route_config.response_valid && route_config.response_ready)
-            legacy_configuration_pending <= 1'b0;
-        else if (!correction_ownership.validation_active &&
-                 (configuration_reserved || configuration_safe) &&
-                 route_config.valid && route_config.ready)
-            legacy_configuration_pending <= 1'b1;
-    end
-
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             legacy_service_generation <= '0;
@@ -753,6 +779,19 @@ module qshell_dynamic_service (
         .idle(frame_idle)
     );
 
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : return_ready_selection
+        qshell_slot_return_ready_boundary inst_return_ready_boundary (
+            .correction_owned(correction_ownership.validation_active),
+            .correction_grant(aresetn && !scheduler_flush &&
+                              correction_ownership.validation_active &&
+                              correction_source_active && correction_source_slot == slot),
+            .correction_ready(correction_s_ready),
+            .legacy_usable((slot == 0) && service_zero_usable),
+            .legacy_ready((slot == 0) ? legacy_return_ready : 1'b0),
+            .producer_ready(host_out_s_ready[slot])
+        );
+    end
+
     always_comb begin : correction_slot_arbitration
         correction_selected_slot = correction_source_slot;
         correction_selected_valid = correction_source_active;
@@ -774,7 +813,6 @@ module qshell_dynamic_service (
         correction_input_endpoint = '0;
         correction_input_generation = '0;
         for (int slot = 0; slot < N_REGIONS; slot++) begin
-            host_out_s_ready[slot] = 1'b0;
             host_out_m_data[slot] = '0;
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
@@ -790,7 +828,6 @@ module qshell_dynamic_service (
                 correction_input_valid = host_out_s_valid[slot];
                 correction_input_endpoint = service_endpoint_id[slot];
                 correction_input_generation = service_generation[slot];
-                host_out_s_ready[slot] = correction_s_ready;
             end
         end
 
@@ -806,7 +843,6 @@ module qshell_dynamic_service (
             host_out_m_keep[0] = legacy_return_keep;
             host_out_m_last[0] = legacy_return_last;
             if (service_zero_usable) begin
-                host_out_s_ready[0] = legacy_return_ready;
                 host_out_m_valid[0] = legacy_return_valid;
             end
         end

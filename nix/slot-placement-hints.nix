@@ -11,6 +11,11 @@ let
   outputQueue =
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
   sourceMux = "${residentRoot}/inst_record_scheduler/output_queues[0].gateway.inst_source_mux";
+  returnReady =
+    region: "${residentRoot}/return_ready_selection[${toString region}].inst_return_ready_boundary";
+  debugReady =
+    region:
+    "inst_shell/inst_dynamic/inst_debug_router/buffered.demux/routed.leaf[${toString region}].response_ready";
   decoupleRoot = "inst_static/inst_cnvrt_static/inst_decouple_pipeline/buffered";
   resetRoot = "inst_static/inst_int_static/proc_sys_reset_x/U0";
   # The VHDL output is ascending; its Verilog wrapper reverses primitive indices.
@@ -70,6 +75,8 @@ let
       "inst_shell/inst_dynamic/inst_host_dcpl_in/channels[${toString region}].inst_gate"
       "inst_shell/inst_dynamic/inst_host_dcpl_out/channels[${toString region}].inst_gate"
       (resetCopy (region + 2))
+      (returnReady region)
+      (debugReady region)
     ];
 in
 {
@@ -90,6 +97,11 @@ in
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
+      ]
+      ++ map returnReady [
+        0
+        1
+        2
       ]
       ++ map resetCopy [
         1
@@ -149,6 +161,11 @@ in
         "inst_shell/inst_dynamic/inst_debug_router/buffered.ingress"
         "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
         (resetCopy 1)
+      ];
+      excludeCells = map debugReady [
+        0
+        1
+        2
       ];
       sites = rectangle "SLICE" 180 16 572 48;
     }

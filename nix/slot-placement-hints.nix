@@ -75,6 +75,7 @@ let
       "inst_shell/inst_dynamic/inst_host_dcpl_in/channels[${toString region}].inst_gate"
       "inst_shell/inst_dynamic/inst_host_dcpl_out/channels[${toString region}].inst_gate"
       (resetCopy (region + 2))
+      "inst_shell/inst_dynamic/HD_PR_InsertedStaticInst_SharedDriver_inst_shell_inst_dynamic_inst_user_wrapper_${toString region}_dresetn"
       (returnReady region)
       (debugReady region)
     ];

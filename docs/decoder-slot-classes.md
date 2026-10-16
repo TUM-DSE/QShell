@@ -102,7 +102,10 @@ with its consumer. This adds no reset cycles or timing exceptions. Native
 integrated checks must prove distinct drivers with identical clock/data/reset/
 enable/initial-state signatures before placement. Debug request buffers and
 response-ready gates use their hub's matching reset copy; the admission audit
-checks these actual connections, not just nominal primitive indices.
+checks these actual connections, not just nominal primitive indices. Vivado's
+DFX shared-driver isolation LUTs are grouped with their RP reset consumers;
+the equivalence audit permits only a verified identity LUT between a reset
+register and its public sink, never an inversion or additional state.
 
 These constraints use the producer's named pipeline hierarchy,
 not generated source-line names. Every new netlist still requires native

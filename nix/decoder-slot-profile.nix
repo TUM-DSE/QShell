@@ -110,7 +110,7 @@ let
       ];
       implementation = {
         inherit topology;
-        resources.cores = 1;
+        resources.cores = 8;
         enforceTiming = false;
       };
       synthesisAnalysis = {

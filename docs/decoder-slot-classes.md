@@ -45,6 +45,9 @@ those integrations retain their separate topology restrictions.
 `qshell-v80-slots-locality-shell` uses the same RTL, hard geometry and clocks as
 `qshell-v80-slots-shell`, adding only `nix/slot-placement-hints.nix`. That file is
 outside the hardware source fileset and is passed only to the place-stage API.
+Physical implementation declares an eight-core tool budget. The source,
+static input and clock/partition constraints are unchanged by this budget;
+implementation artifacts retain the resource setting in their provenance.
 Static synthesis uses only the static-only CMake configuration and fixture,
 not resident/application RTL or the application floorplan flag. A dependency
 check verifies that resident RTL edits invalidate resident synthesis without

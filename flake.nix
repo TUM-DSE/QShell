@@ -2426,7 +2426,7 @@
               end = source.index("endmodule", start) + len("endmodule")
               Path("qshell_legacy_permission_boundary.sv").write_text(source[start:end] + "\n")
               PY
-              verilator --binary --timing --assert --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal -Werror-MULTIDRIVEN \
                 --Mdir obj_dir qshell_legacy_permission_boundary.sv \
                 "$src/hw/tests/qshell_legacy_permission_boundary_tb.sv"
               ./obj_dir/Vtb

@@ -52,6 +52,7 @@ module tb;
         input logic [15:0] word,
         input logic [2:0] expected_result
     );
+        int wait_cycles;
         @(negedge clk);
         mgmt_op = op;
         mgmt_context_id = context_id;
@@ -59,10 +60,22 @@ module tb;
         mgmt_qubit_count = qubits;
         mgmt_word_index = word;
         mgmt_valid = 1;
-        do @(posedge clk); while (!mgmt_ready);
+        wait_cycles = 0;
+        do begin
+            @(posedge clk);
+            wait_cycles++;
+        end while (!mgmt_ready && wait_cycles < 32);
+        if (!mgmt_ready)
+            $fatal(1, "management request not accepted op=%0d", op);
         @(negedge clk);
         mgmt_valid = 0;
-        while (!mgmt_response_valid) @(negedge clk);
+        wait_cycles = 0;
+        while (!mgmt_response_valid && wait_cycles < 32) begin
+            @(negedge clk);
+            wait_cycles++;
+        end
+        if (!mgmt_response_valid)
+            $fatal(1, "management response timeout op=%0d", op);
         if (mgmt_result != expected_result)
             $fatal(1, "management result mismatch op=%0d got=%0d", op, mgmt_result);
         @(posedge clk);
@@ -134,6 +147,43 @@ module tb;
         manage(2, 32'h10, 1, 0, 2, 0);
         if (mgmt_read_x != 2 || mgmt_read_z != 1)
             $fatal(1, "final word update mismatch");
+
+        // A successful read owns both interfaces through capture and holds a
+        // single stable response until accepted.
+        @(negedge clk);
+        mgmt_response_ready = 0;
+        mgmt_op = 2;
+        mgmt_context_id = 32'h10;
+        mgmt_frame_generation = 1;
+        mgmt_word_index = 0;
+        mgmt_valid = 1;
+        do @(posedge clk); while (!mgmt_ready);
+        @(negedge clk);
+        mgmt_valid = 0;
+        begin : wait_read_response
+            int wait_cycles;
+            wait_cycles = 0;
+            while (!mgmt_response_valid && wait_cycles < 8) begin
+                if (mgmt_ready || update_ready || idle)
+                    $fatal(1, "READ_WORD released ownership before response");
+                @(negedge clk);
+                wait_cycles++;
+            end
+            if (!mgmt_response_valid || mgmt_result != 0 ||
+                mgmt_read_x != 1 || mgmt_read_z != 2)
+                $fatal(1, "READ_WORD capture/response mismatch");
+        end
+        repeat (3) begin
+            if (!mgmt_response_valid || mgmt_ready || update_ready || idle ||
+                mgmt_read_x != 1 || mgmt_read_z != 2)
+                $fatal(1, "READ_WORD response was not held atomically");
+            @(negedge clk);
+        end
+        mgmt_response_ready = 1;
+        @(posedge clk);
+        @(negedge clk);
+        if (!mgmt_ready || !update_ready || !idle)
+            $fatal(1, "READ_WORD ownership did not release after response");
 
         // The valid first entry cannot commit when a later entry is invalid.
         apply_update(32'h10, 1, 2, {64'b0, 32'd3, 32'd0},
@@ -210,6 +260,40 @@ module tb;
             end
         end
         manage(1, 32'h20, 0, 0, 0, 2);
+
+        // Reset successful reads at several externally observed points,
+        // including both pending work and a response held under backpressure.
+        for (int reset_delay = 0; reset_delay <= 4; reset_delay++) begin
+            manage(0, 32'h99, 0, 64, 0, 0);
+            if (mgmt_read_generation == 0)
+                $fatal(1, "reset/read fixture did not allocate context");
+            @(negedge clk);
+            mgmt_response_ready = 0;
+            mgmt_op = 2;
+            mgmt_context_id = 32'h99;
+            mgmt_frame_generation = mgmt_read_generation;
+            mgmt_word_index = 0;
+            mgmt_valid = 1;
+            do @(posedge clk); while (!mgmt_ready);
+            @(negedge clk);
+            mgmt_valid = 0;
+            repeat (reset_delay) @(negedge clk);
+            if (mgmt_ready || update_ready || idle)
+                $fatal(1, "in-flight READ_WORD lost interface ownership");
+            if (mgmt_response_valid &&
+                (mgmt_result != 0 || mgmt_read_x != 0 || mgmt_read_z != 0))
+                $fatal(1, "held READ_WORD response was not successful/atomic");
+            resetn = 0;
+            @(posedge clk);
+            @(negedge clk);
+            resetn = 1;
+            mgmt_response_ready = 1;
+            @(posedge clk);
+            @(negedge clk);
+            if (mgmt_response_valid || !mgmt_ready || !update_ready || !idle)
+                $fatal(1, "reset during READ_WORD leaked response/ownership");
+        end
+
         $display("QSHELL_PAULI_FRAME_STORE_PASS");
         $finish;
     end

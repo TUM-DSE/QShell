@@ -77,13 +77,15 @@ module qshell_pauli_frame_store #(
 
     update_phase_t update_phase;
 
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         MGMT_IDLE,
         MGMT_LOOKUP,
         MGMT_EXECUTE,
+        MGMT_READ_WORD,
         MGMT_SCRUB
     } mgmt_phase_t;
 
+    // Validation and selected-word capture occupy separate management phases.
     mgmt_phase_t mgmt_phase;
     logic [2:0] pending_mgmt_op;
     logic [31:0] pending_mgmt_context_id;
@@ -316,10 +318,11 @@ module qshell_pauli_frame_store #(
                             mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
                             mgmt_read_generation <=
                                 frame_generation[mgmt_match_slot];
-                            mgmt_read_x <= frame_x[mgmt_match_slot]
-                                [pending_mgmt_word_index[WORD_W-1:0]];
-                            mgmt_read_z <= frame_z[mgmt_match_slot]
-                                [pending_mgmt_word_index[WORD_W-1:0]];
+                            // Keep validation and word selection in distinct
+                            // cycles. The slot and index remain owned by this
+                            // in-flight management request until capture.
+                            mgmt_phase <= MGMT_READ_WORD;
+                            mgmt_response_valid <= 1'b0;
                         end
                     end
                     OP_CLEAR, OP_RELEASE: begin
@@ -351,6 +354,13 @@ module qshell_pauli_frame_store #(
                     end
                     default: mgmt_result <= RESULT_INVALID;
                 endcase
+            end else if (mgmt_phase == MGMT_READ_WORD) begin
+                mgmt_read_x <= frame_x[mgmt_match_slot]
+                    [pending_mgmt_word_index[WORD_W-1:0]];
+                mgmt_read_z <= frame_z[mgmt_match_slot]
+                    [pending_mgmt_word_index[WORD_W-1:0]];
+                mgmt_response_valid <= 1'b1;
+                mgmt_phase <= MGMT_IDLE;
             end else if (mgmt_phase == MGMT_SCRUB) begin
                 frame_x[mgmt_scrub_slot][mgmt_scrub_word] <= '0;
                 frame_z[mgmt_scrub_slot][mgmt_scrub_word] <= '0;

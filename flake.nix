@@ -2319,7 +2319,7 @@
                 fi
               done
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 "$frame_store" \
                 "$src/hw/tests/qshell_pauli_frame_store_tb.sv"
               ./obj_dir/Vtb
@@ -2354,7 +2354,7 @@
                 exit 1
               fi
 
-              verilator --binary --timing --top-module tb -Wno-fatal \
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \

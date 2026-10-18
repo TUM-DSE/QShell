@@ -620,18 +620,33 @@ module qshell_record_scheduler #(
                 output_generation[service] == service_generation[service];
         end
 
+        // Choose the payload independently of admission. An inactive stored
+        // output has no valid payload to preserve; invalid or shared incoming
+        // records may therefore drive its data pins without being accepted.
+        // Lifecycle/generation qualification remains solely on valid/ready.
+        if (!capture_active && !drop_active) begin
+            if (bypass_active) begin
+                scheduler_tdata[bypass_service] = s_tdata;
+                scheduler_tkeep[bypass_service] = s_tkeep;
+                scheduler_tlast[bypass_service] = s_tlast;
+                scheduler_route[bypass_service] = bypass_route;
+                scheduler_generation[bypass_service] = bypass_generation;
+            end else if (input_service_valid && !output_active[input_service]) begin
+                scheduler_tdata[input_service] = s_tdata;
+                scheduler_tkeep[input_service] = s_tkeep;
+                scheduler_tlast[input_service] = s_tlast;
+                scheduler_route[input_service] = input_route;
+                scheduler_generation[input_service] = s_service_generation;
+            end
+        end
+
         if (capture_active || drop_active) begin
             s_tready = 1'b1;
         end else if (bypass_active) begin
-            scheduler_tdata[bypass_service] = s_tdata;
-            scheduler_tkeep[bypass_service] = s_tkeep;
-            scheduler_tlast[bypass_service] = s_tlast;
             scheduler_tvalid[bypass_service] = s_tvalid &&
                                        service_available[bypass_service] &&
                                        bypass_generation ==
                                            service_generation[bypass_service];
-            scheduler_route[bypass_service] = bypass_route;
-            scheduler_generation[bypass_service] = bypass_generation;
             s_tready = scheduler_tready[bypass_service] &&
                        service_available[bypass_service] &&
                        bypass_generation == service_generation[bypass_service];
@@ -643,12 +658,7 @@ module qshell_record_scheduler #(
             end else if (input_shared) begin
                 s_tready = route_has_capacity[input_route];
             end else if (!output_active[input_service]) begin
-                scheduler_tdata[input_service] = s_tdata;
-                scheduler_tkeep[input_service] = s_tkeep;
-                scheduler_tlast[input_service] = s_tlast;
                 scheduler_tvalid[input_service] = s_tvalid;
-                scheduler_route[input_service] = input_route;
-                scheduler_generation[input_service] = s_service_generation;
                 s_tready = scheduler_tready[input_service];
             end
         end

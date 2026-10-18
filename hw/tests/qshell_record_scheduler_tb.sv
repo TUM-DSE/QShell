@@ -731,6 +731,33 @@ module tb;
             receive_record(0, 32'hf602, 1, 0);
         end
 
+        // Slot 1 is record-only: a passthrough-specific flush must not clear
+        // its occupied output boundary.
+        @(negedge aclk);
+        route_queue_limit[0] = 2;
+        service_available[1] = 1'b1;
+        service_shared[1] = 1'b1;
+        service_generation[1] = 32'd5;
+        s_service_generation = 32'd5;
+        m_tready[1] = 1'b0;
+        send_record(0, 1, 32'hf700, 1);
+        for (int timeout = 0; !m_tvalid[1]; timeout++) begin
+            if (timeout > 20)
+                $fatal(1, "record-only service did not reach output queue");
+            @(negedge aclk);
+        end
+        if (m_tdata[1] !== beat_data(32'hf700, 0))
+            $fatal(1, "record-only output data mismatch before passthrough flush");
+        @(negedge aclk);
+        passthrough_flush = 1'b1;
+        @(posedge aclk);
+        #1;
+        if (!m_tvalid[1] || m_tdata[1] !== beat_data(32'hf700, 0))
+            $fatal(1, "passthrough flush affected record-only queue");
+        @(negedge aclk);
+        passthrough_flush = 1'b0;
+        receive_record(1, 32'hf700, 1, 0);
+
         $display("qshell_record_scheduler_tb: PASS");
         $finish;
     end

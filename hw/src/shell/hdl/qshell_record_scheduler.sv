@@ -10,11 +10,13 @@
 module qshell_scheduler_output_queue #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
-    parameter int ROUTE_W = 1
+    parameter int ROUTE_W = 1,
+    parameter bit PASSTHROUGH_QUEUE = 1'b0
 ) (
     input  logic              aclk,
     input  logic              aresetn,
     input  logic              flush,
+    input  logic              passthrough_flush,
     input  logic [DATA_W-1:0] s_tdata,
     input  logic [KEEP_W-1:0] s_tkeep,
     input  logic              s_tlast,
@@ -77,6 +79,12 @@ module qshell_scheduler_output_queue #(
     logic head_authorized;
     logic input_record_active;
     logic completed_record_pending;
+    logic queue_flush;
+
+    // Keep mode-specific and global invalidation composition inside this
+    // preserved queue boundary; parent-level glue can otherwise span SLRs.
+    assign queue_flush = flush ||
+                         (PASSTHROUGH_QUEUE && passthrough_flush);
 
     always_comb begin
         if (read_pointer) begin
@@ -122,7 +130,7 @@ module qshell_scheduler_output_queue #(
     // the same edge as its generation, so stale offers disappear immediately.
     // New admissions override clearing only for their newly owned free bank.
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
+        if (!aresetn || queue_flush) begin
             authorized_slot0 <= 1'b0;
             authorized_slot1 <= 1'b0;
         end else begin
@@ -144,7 +152,7 @@ module qshell_scheduler_output_queue #(
 `ifndef SYNTHESIS
     logic [31:0] reference_generation0, reference_generation1;
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
+        if (!aresetn || queue_flush) begin
             reference_generation0 <= '0;
             reference_generation1 <= '0;
         end else begin
@@ -164,7 +172,7 @@ module qshell_scheduler_output_queue #(
 
     // Retain the completed owner locally before updating shared accounting.
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
+        if (!aresetn || queue_flush) begin
             retirement_event_valid <= 1'b0;
         end else begin
             retirement_event_valid <= record_complete;
@@ -173,7 +181,7 @@ module qshell_scheduler_output_queue #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || flush) begin
+        if (!aresetn || queue_flush) begin
             read_pointer <= 1'b0;
             write_pointer <= 1'b0;
             count <= '0;
@@ -1152,11 +1160,13 @@ module qshell_record_scheduler #(
         qshell_scheduler_output_queue #(
             .DATA_W(DATA_W),
             .KEEP_W(KEEP_W),
-            .ROUTE_W(ROUTE_INDEX_W)
+            .ROUTE_W(ROUTE_INDEX_W),
+            .PASSTHROUGH_QUEUE(service == 0)
         ) inst_output_queue (
             .aclk(aclk),
             .aresetn(aresetn),
-            .flush(flush || ((service == 0) && passthrough_flush)),
+            .flush(flush),
+            .passthrough_flush(passthrough_flush),
             .s_tdata(output_queue_s_tdata[service]),
             .s_tkeep(output_queue_s_tkeep[service]),
             .s_tlast(output_queue_s_tlast[service]),

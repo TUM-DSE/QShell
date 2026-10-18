@@ -2,7 +2,7 @@
 module tb;
     logic clk = 0;
     always #5 clk = !clk;
-    logic resetn = 0, flush = 0;
+    logic resetn = 0, flush = 0, passthrough_flush = 0;
     logic [63:0] in_data = 0, out_data;
     logic [7:0] in_keep = '1, out_keep;
     logic in_last = 0, in_valid = 0, in_ready;
@@ -19,8 +19,11 @@ module tb;
     logic [63:0] in_cycle = 0, out_cycle;
     logic complete, delivered, retirement, beat, first, backpressured, idle;
     logic [1:0] retired_route;
-    qshell_scheduler_output_queue #(.DATA_W(64), .KEEP_W(8), .ROUTE_W(2)) dut (
+    qshell_scheduler_output_queue #(
+        .DATA_W(64), .KEEP_W(8), .ROUTE_W(2), .PASSTHROUGH_QUEUE(1'b1)
+    ) dut (
         .aclk(clk), .aresetn(resetn), .flush(flush),
+        .passthrough_flush(passthrough_flush),
         .s_tdata(in_data), .s_tkeep(in_keep), .s_tlast(in_last),
         .s_tvalid(in_valid), .s_passthrough(in_passthrough), .s_tready(in_ready),
         .record_ready(record_ready), .passthrough_ready(passthrough_ready),
@@ -135,6 +138,14 @@ module tb;
         out_ready = 1; #1; assert(complete && delivered);
         tick(); assert(idle && retirement && retired_route == 1);
         tick(); assert(!retirement);
+
+        // The slot-0-local flush input is composed with the global flush
+        // inside this preserved queue boundary and cancels queued ownership.
+        out_ready = 0;
+        offer(64'hcafe, 8'hff, 1, 1, 64'd24);
+        assert(out_valid && out_data == 64'hcafe);
+        passthrough_flush = 1; tick(); passthrough_flush = 0;
+        assert(!out_valid && idle && !retirement);
         $display("QSHELL_OUTPUT_QUEUE_PASS invalid-payload full-stall metadata flush generation");
         $finish;
     end

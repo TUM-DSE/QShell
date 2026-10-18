@@ -19,8 +19,15 @@ module tb;
     logic [63:0] in_cycle = 0, out_cycle;
     logic complete, delivered, retirement, beat, first, backpressured, idle;
     logic [1:0] retired_route;
+    logic [2:0] retired_routes;
+    always @(posedge clk) begin
+        if (resetn && !flush && !passthrough_flush)
+            assert(retired_routes == (retirement ? (3'b001 << retired_route) : 3'b000))
+                else $fatal(1, "retirement mask lost route identity or cycle");
+    end
     qshell_scheduler_output_queue #(
-        .DATA_W(64), .KEEP_W(8), .ROUTE_W(2), .PASSTHROUGH_QUEUE(1'b1)
+        .DATA_W(64), .KEEP_W(8), .ROUTE_W(2), .ROUTE_COUNT(3),
+        .PASSTHROUGH_QUEUE(1'b1)
     ) dut (
         .aclk(clk), .aresetn(resetn), .flush(flush),
         .passthrough_flush(passthrough_flush),
@@ -35,6 +42,7 @@ module tb;
         .m_tvalid(out_valid), .m_tready(out_ready),
         .record_complete(complete), .record_delivered(delivered),
         .retirement_event_valid(retirement), .retirement_event_route(retired_route),
+        .retirement_routes(retired_routes),
         .completed_route(out_route), .delivered_beat(beat),
         .first_delivered(first), .delivered_enqueue_cycle(out_cycle),
         .backpressured(backpressured), .idle(idle)

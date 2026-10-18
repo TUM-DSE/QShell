@@ -11,6 +11,7 @@ module qshell_scheduler_output_queue #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
     parameter int ROUTE_W = 1,
+    parameter int ROUTE_COUNT = 2 ** ROUTE_W,
     parameter bit PASSTHROUGH_QUEUE = 1'b0
 ) (
     input  logic              aclk,
@@ -42,6 +43,7 @@ module qshell_scheduler_output_queue #(
     output logic              record_delivered,
     output logic              retirement_event_valid,
     output logic [ROUTE_W-1:0] retirement_event_route,
+    output logic [ROUTE_COUNT-1:0] retirement_routes,
     output logic [ROUTE_W-1:0] completed_route,
     output logic              delivered_beat,
     output logic              first_delivered,
@@ -49,6 +51,11 @@ module qshell_scheduler_output_queue #(
     output logic              backpressured,
     output logic              idle
 );
+    initial begin
+        if (ROUTE_W < 1 || ROUTE_COUNT < 1 || $clog2(ROUTE_COUNT) > ROUTE_W)
+            $fatal(1, "output queue route count does not fit its route identifier");
+    end
+
     // Spell out both slots instead of using an indexed array. Vivado mapped
     // the original two-entry boundary into LUTRAM, recreating a route and
     // generation cone at the application boundary. These banks are explicit
@@ -174,9 +181,14 @@ module qshell_scheduler_output_queue #(
     always_ff @(posedge aclk) begin
         if (!aresetn || queue_flush) begin
             retirement_event_valid <= 1'b0;
+            retirement_routes <= '0;
         end else begin
             retirement_event_valid <= record_complete;
             if (record_complete) retirement_event_route <= completed_route;
+            // Decode locally before the accounting event crosses regions.
+            for (int route = 0; route < ROUTE_COUNT; route++)
+                retirement_routes[route] <= record_complete &&
+                    completed_route == ROUTE_W'(route);
         end
     end
 
@@ -411,6 +423,7 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_queue_record_delivered;
     logic [SERVICE_SLOTS-1:0] output_queue_retirement_valid;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_retirement_route;
+    logic [SERVICE_SLOTS-1:0][ROUTE_SLOTS-1:0] output_queue_retirement_routes;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0] buffered_enqueued_pending;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0] buffered_retired_pending;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_completed_route;
@@ -748,11 +761,10 @@ module qshell_record_scheduler #(
 
     always_comb begin : registered_retirement_decode
         buffered_retired_pending = '0;
-        for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            if (output_queue_retirement_valid[service])
-                buffered_retired_pending[output_queue_retirement_route[service]] =
-                    buffered_retired_pending[output_queue_retirement_route[service]] + 1'b1;
-        end
+        for (int route = 0; route < ROUTE_SLOTS; route++)
+            for (int service = 0; service < SERVICE_SLOTS; service++)
+                buffered_retired_pending[route] = buffered_retired_pending[route] +
+                    BUFFERED_OCCUPANCY_W'(output_queue_retirement_routes[service][route]);
     end
 
     always_comb begin : occupancy_events
@@ -1101,6 +1113,13 @@ module qshell_record_scheduler #(
     always_ff @(posedge aclk) begin
         if (aresetn && !flush) begin
             for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                assert (output_queue_retirement_routes[service] ==
+                    (output_queue_retirement_valid[service] ?
+                        (ROUTE_SLOTS'(1) << output_queue_retirement_route[service]) : '0))
+                    else $fatal(1, "decoded retirement changed route attribution or cycle");
+                if (output_queue_retirement_valid[service])
+                    assert (int'(output_queue_retirement_route[service]) < ROUTE_SLOTS)
+                        else $fatal(1, "retirement identified an unconfigured route");
                 if (output_queue_s_tvalid[service]) begin
                     if (output_queue_s_passthrough[service])
                         assert (passthrough_tready == output_queue_s_tready[service])
@@ -1201,6 +1220,7 @@ module qshell_record_scheduler #(
             .DATA_W(DATA_W),
             .KEEP_W(KEEP_W),
             .ROUTE_W(ROUTE_INDEX_W),
+            .ROUTE_COUNT(ROUTE_SLOTS),
             .PASSTHROUGH_QUEUE(service == 0)
         ) inst_output_queue (
             .aclk(aclk),
@@ -1232,6 +1252,7 @@ module qshell_record_scheduler #(
             .record_delivered(output_queue_record_delivered[service]),
             .retirement_event_valid(output_queue_retirement_valid[service]),
             .retirement_event_route(output_queue_retirement_route[service]),
+            .retirement_routes(output_queue_retirement_routes[service]),
             .completed_route(output_queue_completed_route[service]),
             .delivered_beat(output_queue_delivered_beat[service]),
             .first_delivered(output_queue_first_delivered[service]),

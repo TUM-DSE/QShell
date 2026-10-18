@@ -45,6 +45,13 @@ those integrations retain their separate topology restrictions.
 `qshell-v80-slots-locality-shell` uses the same RTL, hard geometry and clocks as
 `qshell-v80-slots-shell`, adding only `nix/slot-placement-hints.nix`. That file is
 outside the hardware source fileset and is passed only to the place-stage API.
+The resident and management logic share the northern SLR to avoid sending
+wide telemetry and control readback bundles across the static SLL cut. The
+platform reset controller retains its separate central placement area. These
+placement groups use only fabric and RAM outside the unchanged RP footprints;
+native admission checks capacity and membership, while routing must still
+establish SLL feasibility and timing.
+
 Physical implementation declares an eight-core tool budget. The source,
 static input and clock/partition constraints are unchanged by this budget;
 implementation artifacts retain the resource setting in their provenance.

@@ -22,15 +22,9 @@ let
   # The VHDL output is ascending; its Verilog wrapper reverses primitive indices.
   # Index here is the logical reset output (normal, router, then each region).
   resetCopy = index: "${resetRoot}/ACTIVE_LOW_PR_OUT_DFF[${toString (4 - index)}].FDRE_PER_N";
-  residentBrams = builtins.concatLists (
-    map (
-      x:
-      map (y: "RAMB36_X${toString x}Y${toString y}") (
-        builtins.filter (y: x != 6 || y < 132) (range 84 72)
-      )
-    ) (range 6 3)
-  );
-  residentSlices = builtins.concatLists (
+  residentBrams = rectangle "RAMB36" 6 3 156 36;
+  residentSlices = rectangle "SLICE" 132 72 620 96 ++ rectangle "SLICE" 84 64 716 52;
+  resetControlSlices = builtins.concatLists (
     map (
       x:
       map (y: "SLICE_X${toString x}Y${toString y}") (
@@ -89,7 +83,6 @@ in
       name = "resident_locality";
       cells = [
         residentRoot
-        resetRoot
         "${decoupleRoot}.prefix[1].inst_stage"
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_in/stages[2].inst_reg"
       ];
@@ -106,12 +99,6 @@ in
         1
         2
       ]
-      ++ map resetCopy [
-        1
-        2
-        3
-        4
-      ]
       ++ map outputQueue [
         0
         1
@@ -120,9 +107,20 @@ in
       sites = residentSlices ++ residentBrams;
     }
     {
+      name = "reset_control";
+      cells = [ resetRoot ];
+      excludeCells = map resetCopy [
+        1
+        2
+        3
+        4
+      ];
+      sites = resetControlSlices;
+    }
+    {
       name = "service_control";
       cells = [ "${residentRoot}/inst_control_target" ];
-      sites = rectangle "SLICE" 148 56 620 96;
+      sites = rectangle "SLICE" 148 56 716 52;
     }
     {
       name = "correction_path";

@@ -11,6 +11,7 @@ let
   outputQueue =
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
   sourceMux = "${residentRoot}/inst_record_scheduler/output_queues[0].gateway.inst_source_mux";
+  queueFlush = "${residentRoot}/inst_record_scheduler/output_queues[0].inst_output_queue_i_1";
   returnReady =
     region: "${residentRoot}/return_ready_selection[${toString region}].inst_return_ready_boundary";
   debugReady =
@@ -94,6 +95,7 @@ in
       ];
       excludeCells = [
         sourceMux
+        queueFlush
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
@@ -174,6 +176,7 @@ in
       name = "region_control_north";
       cells = gatewayCells 0 ++ [
         sourceMux
+        queueFlush
         (outputQueue 0)
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"

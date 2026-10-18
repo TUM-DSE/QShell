@@ -570,6 +570,10 @@ module qshell_record_scheduler #(
             // Pending registered events preserve the exact visible count while
             // the committed state is updated from local event registers.
             logic [TOTAL_OCCUPANCY_W:0] buffered_effective;
+            logic [BUFFERED_OCCUPANCY_W:0] buffered_pending_sum;
+            buffered_pending_sum =
+                {1'b0, BUFFERED_OCCUPANCY_W'(buffered_occupancy[route])} +
+                {1'b0, buffered_enqueued_pending[route]};
             buffered_effective =
                 {1'b0, TOTAL_OCCUPANCY_W'(buffered_occupancy[route])} +
                 {1'b0, TOTAL_OCCUPANCY_W'(buffered_enqueued_pending[route])} -
@@ -593,7 +597,11 @@ module qshell_record_scheduler #(
                 TOTAL_OCCUPANCY_W'(route_queue_limit[route]);
             route_has_capacity[route] =
                 total_occupancy[route] < admission_limit[route];
-            if (total_occupancy[route] != 0 ||
+            if (occupancy[route] != 0 ||
+                (enqueue_commit_valid &&
+                 enqueue_commit_route == ROUTE_INDEX_W'(route)) ||
+                buffered_pending_sum !=
+                    {1'b0, buffered_retired_pending[route]} ||
                 (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
                 (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
                 route_idle[route] = 1'b0;
@@ -1103,6 +1111,28 @@ module qshell_record_scheduler #(
                 end
             end
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                logic [TOTAL_OCCUPANCY_W+1:0] visible_count;
+                logic expected_idle;
+                visible_count = (TOTAL_OCCUPANCY_W+2)'(occupancy[route]) +
+                    (TOTAL_OCCUPANCY_W+2)'(buffered_occupancy[route]) +
+                    (TOTAL_OCCUPANCY_W+2)'(buffered_enqueued_pending[route]) -
+                    (TOTAL_OCCUPANCY_W+2)'(buffered_retired_pending[route]) +
+                    (TOTAL_OCCUPANCY_W+2)'(enqueue_commit_valid &&
+                        enqueue_commit_route == ROUTE_INDEX_W'(route));
+                assert (visible_count <= (TOTAL_OCCUPANCY_W+2)'(
+                            QUEUE_DEPTH + SERVICE_SLOTS) &&
+                        visible_count == (TOTAL_OCCUPANCY_W+2)'(
+                            total_occupancy[route]))
+                    else $fatal(1, "visible occupancy exceeded its physical bound or wrapped");
+                expected_idle = route_occupancy[route] == 0 &&
+                    !(capture_active && capture_route == ROUTE_INDEX_W'(route)) &&
+                    !(bypass_active && bypass_route == ROUTE_INDEX_W'(route));
+                for (int service = 0; service < SERVICE_SLOTS; service++)
+                    if (output_active[service] &&
+                        output_route[service] == ROUTE_INDEX_W'(route))
+                        expected_idle = 1'b0;
+                assert (route_idle[route] == expected_idle)
+                    else $fatal(1, "route idle disagrees with visible records and in-flight ownership");
                 assert ({1'b0, buffered_retired_pending[route]} <=
                         ({1'b0, buffered_occupancy[route]} +
                          {1'b0, buffered_enqueued_pending[route]}))

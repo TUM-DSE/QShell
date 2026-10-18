@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 
-module tb;
+module tb #(parameter int TEST_QUEUE_DEPTH = 2);
     localparam int ROUTE_SLOTS = 2;
     localparam int SERVICE_SLOTS = 2;
 
@@ -21,6 +21,7 @@ module tb;
             service_generation[service] != previous_service_generation[service];
     end
     logic [ROUTE_SLOTS-1:0][31:0] route_occupancy;
+    logic [ROUTE_SLOTS-1:0] route_idle;
     logic [ROUTE_SLOTS-1:0][31:0] route_high_water_occupancy;
     logic [ROUTE_SLOTS-1:0][63:0] route_enqueued_records;
     logic [ROUTE_SLOTS-1:0][63:0] route_dequeued_records;
@@ -71,7 +72,7 @@ module tb;
     qshell_record_scheduler #(
         .ROUTE_SLOTS(ROUTE_SLOTS),
         .SERVICE_SLOTS(SERVICE_SLOTS),
-        .QUEUE_DEPTH(2),
+        .QUEUE_DEPTH(TEST_QUEUE_DEPTH),
         .MAX_RECORD_BEATS(3)
     ) dut (
         .aclk(aclk),
@@ -84,6 +85,7 @@ module tb;
         .service_generation(service_generation),
         .service_generation_changed(service_generation_changed),
         .route_occupancy(route_occupancy),
+        .route_idle(route_idle),
         .route_high_water_occupancy(route_high_water_occupancy),
         .route_enqueued_records(route_enqueued_records),
         .route_dequeued_records(route_dequeued_records),
@@ -374,8 +376,8 @@ module tb;
         // count width. Physical capacity still includes stalled output records.
         @(negedge aclk);
         route_queue_limit[0] = 32'h8000_0000;
-        send_record(0, 0, 32'hfc, 1);
-        send_record(0, 0, 32'hfd, 1);
+        for (int record = 0; record < TEST_QUEUE_DEPTH; record++)
+            send_record(0, 0, 32'hfc + 32'(record), 1);
         repeat (12) @(posedge aclk);
         @(negedge aclk);
         s_route_slot = 0;
@@ -383,11 +385,11 @@ module tb;
         s_tvalid = 1'b1;
         s_tlast = 1'b1;
         #1;
-        if (s_tready || route_occupancy[0] != 2)
+        if (s_tready || route_occupancy[0] != 32'(TEST_QUEUE_DEPTH))
             $fatal(1, "wide installed limit bypassed physical capacity");
         s_tvalid = 1'b0;
-        receive_record(0, 32'hfc, 1, 0);
-        receive_record(0, 32'hfd, 1, 0);
+        for (int record = 0; record < TEST_QUEUE_DEPTH; record++)
+            receive_record(0, 32'hfc + 32'(record), 1, 0);
 
         // Disabled routes and zero installed limits fail closed.
         service_generation[0] = 32'd2;
@@ -748,6 +750,13 @@ module tb;
         end
         if (m_tdata[1] !== beat_data(32'hf700, 0))
             $fatal(1, "record-only output data mismatch before passthrough flush");
+        // A retained output record owns the route even after transient
+        // admission/accounting events have drained.
+        repeat (3) begin
+            @(negedge aclk);
+            if (!m_tvalid[1] || route_idle[0] || route_occupancy[0] == 0)
+                $fatal(1, "stalled output record was reported idle");
+        end
         @(negedge aclk);
         passthrough_flush = 1'b1;
         @(posedge aclk);

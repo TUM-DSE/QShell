@@ -2051,6 +2051,13 @@
                 "$src/hw/tests/qshell_record_scheduler_tb.sv"
               ./obj_scheduler/Vtb
 
+              verilator --binary --timing --assert --top-module tb -Wno-fatal \
+                -GTEST_QUEUE_DEPTH=3 --Mdir obj_scheduler_non_power \
+                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                "$scheduler" \
+                "$src/hw/tests/qshell_record_scheduler_tb.sv"
+              ./obj_scheduler_non_power/Vtb
+
               verilator --cc --exe --build --assert \
                 --top-module qshell_record_scheduler_model_top \
                 -Wno-fatal --Mdir obj_model -CFLAGS "-std=c++17 -I$src/include" \

@@ -11,7 +11,6 @@ let
   outputQueue =
     region: "${residentRoot}/inst_record_scheduler/output_queues[${toString region}].inst_output_queue";
   sourceMux = "${residentRoot}/inst_record_scheduler/output_queues[0].gateway.inst_source_mux";
-  queueFlush = "${residentRoot}/inst_record_scheduler/output_queues[0].inst_output_queue_i_1";
   returnReady =
     region: "${residentRoot}/return_ready_selection[${toString region}].inst_return_ready_boundary";
   debugReady =
@@ -23,7 +22,7 @@ let
   # Index here is the logical reset output (normal, router, then each region).
   resetCopy = index: "${resetRoot}/ACTIVE_LOW_PR_OUT_DFF[${toString (4 - index)}].FDRE_PER_N";
   residentBrams = rectangle "RAMB36" 6 3 156 36;
-  residentSlices = rectangle "SLICE" 132 72 620 96 ++ rectangle "SLICE" 84 64 716 52;
+  residentSlices = rectangle "SLICE" 148 56 620 96 ++ rectangle "SLICE" 84 64 716 52;
   resetControlSlices = builtins.concatLists (
     map (
       x:
@@ -88,7 +87,6 @@ in
       ];
       excludeCells = [
         sourceMux
-        queueFlush
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
@@ -128,7 +126,7 @@ in
         "${residentRoot}/inst_correction_validator"
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_out/stages[0].inst_reg"
       ];
-      sites = rectangle "SLICE" 164 16 524 96 ++ rectangle "RAMB36" 6 1 132 24;
+      sites = rectangle "SLICE" 132 16 620 96 ++ rectangle "RAMB36" 4 1 156 24;
     }
     {
       name = "mmu_locality";
@@ -174,7 +172,6 @@ in
       name = "region_control_north";
       cells = gatewayCells 0 ++ [
         sourceMux
-        queueFlush
         (outputQueue 0)
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"

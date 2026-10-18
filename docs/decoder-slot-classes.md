@@ -63,13 +63,15 @@ The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.
 
-The resident core uses the SLR1 corridor between RP1 and RP2:
-`SLICE_X164..203,Y332..619`, with `RAMB36_X6..8,Y84..155`. Control-interface
-strips X164..167 and X200..203 at Y428..523, and correction logic at
-X164..179/Y524..619 with RAMB36_X6/Y132..155, are removed from its site set.
-Exact subtree exclusions put the control target at X148..203/Y620..715,
-the correction validator beside its host-return register stage, and output
-queues beside their application interfaces. `requirePlacement = true` keeps
+The resident core uses free SLR2 fabric at
+`SLICE_X148..203,Y620..715` and `SLICE_X84..147,Y716..767`, with
+`RAMB36_X6..8,Y156..191`. The control target occupies
+`SLICE_X148..203,Y716..767`. Keeping their wide telemetry/readback bundles
+within one SLR reduces static SLL demand. The correction validator and its
+host-return register stage occupy `SLICE_X132..147,Y620..715`, with
+`RAMB36_X4,Y156..179`, so configuration acceptance and RP0 readiness do not
+bounce between SLRs. Exact subtree exclusions keep these groups and the
+application-facing output queues distinct. `requirePlacement = true` keeps
 selected cells inside their regions; protected-cell/site admission still applies,
 and routing containment is not enabled.
 
@@ -81,7 +83,7 @@ protected. It is not permission to relocate an implemented static image.
 
 NoC control bridges use free east fabric `SLICE_X324..371,Y332..619`.
 The debug router's ingress/demultiplexer uses `SLICE_X180..195,Y572..619`,
-a separate area removed from the resident site set. This central location
+a separate central area. This location
 balances registered requests and responses across all three RPs rather than
 optimizing only the north RP.
 DMA fabric and stream clock bridges use
@@ -89,8 +91,8 @@ DMA fabric and stream clock bridges use
 `SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a
 multi-SLR region with the resident service.
 
-The static control stages facing each RP, its debug request buffer and its
-registered output queue use adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
+The static control stages facing each RP, its debug request/response buffers
+and its registered output queue use adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
 and X200..203/Y428..523 for RP2. The profile explicitly selects three control
 pipeline stages, placing only the RP-facing stage: the last stage for requests
 and completions sent to the RP, and the first stage for requests/notifications
@@ -101,7 +103,7 @@ cycles of latency; their shared prefix remains between the interface groups.
 The per-channel host-stream decoupler gates, return-ready selection gates,
 legacy permission/fence state, debug response-ready gates, and north queue's
 record/legacy source mux are placed with the corresponding output queues, preventing combinational valid
-qualification from detouring through the central scheduler. The profile enables
+qualification from detouring through distant scheduler logic. The profile enables
 `EN_DEBUG_RESET_COPIES`: the vendor reset controller supplies independent,
 cycle-equivalent final registers for the router and three debug hubs. Its shared
 control logic stays centrally placed; each final debug reset register is grouped
@@ -109,7 +111,12 @@ with its consumer. This adds no reset cycles or timing exceptions. Native
 integrated checks must prove distinct drivers with identical clock/data/reset/
 enable/initial-state signatures before placement. Debug request buffers and
 response-ready gates use their hub's matching reset copy; the admission audit
-checks these actual connections, not just nominal primitive indices. Vivado's
+checks these actual connections, not just nominal primitive indices. Debug
+responses are captured only against endpoint-local accepted-transaction
+ownership and capacity; registered request selection removes address decoding
+from the long request-valid path. These elastic stages add debug transaction
+latency without changing address apertures, ordering, or reset semantics.
+Vivado's
 DFX shared-driver isolation LUTs are grouped with their RP reset consumers;
 the equivalence audit permits only a verified identity LUT between a reset
 register and its public sink, never an inversion or additional state.

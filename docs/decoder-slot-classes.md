@@ -63,6 +63,10 @@ The `qshell-v80-slots-locality-place`, `-route` and `-validate` outputs expose
 physical stages for inspection and retention. `coyote-compare-physical` and
 `coyote-retain-physical` are available from this flake as well.
 
+The resident control target is preceded by one existing Coyote AXI-Lite
+register slice, placed with the target. This adds elastic MMIO latency without
+changing stream latency, address apertures, or the same-edge configuration fence.
+
 The resident core uses free SLR2 fabric at
 `SLICE_X148..203,Y620..715` and `SLICE_X84..147,Y716..767`, with
 `RAMB36_X6..8,Y156..191`. The control target occupies
@@ -94,8 +98,8 @@ DMA fabric and stream clock bridges use
 multi-SLR region with the resident service.
 
 The static control stages facing each RP, its debug request/response buffers
-and its registered output queue use adjacent regions: X124..131/Y644..715 for RP0 (with the separate debug band below), X164..167/Y428..523 for RP1,
-and X200..203/Y428..523 for RP2. The existing three control pipeline stages
+and its registered output queue use adjacent regions: X124..131/Y644..715 for RP0 (with the separate debug band below), X164..171/Y428..523 for RP1,
+and X196..203/Y428..523 for RP2. The existing three control pipeline stages
 are distributed between the MMU, the central SLR1 relay at
 X180..203/Y524..571, and each RP-facing group. Requests/completions sent to
 an RP have their first stage beside the MMU and last stage beside the RP;
@@ -103,7 +107,12 @@ requests/notifications returning from an RP use the reverse arrangement.
 The active host-stream pipelines similarly use DMA-facing, central-relay,
 and resident-facing stages. This prevents several nominal pipeline stages
 from clustering at one end of a long crossing without changing their latency.
-The north interface also owns the legacy return buffer. Static
+The north interface also owns the legacy return buffer. Each RP-facing group
+also contains its grant-qualified correction return buffer. Accepted beats carry
+the service generation observed at RP capture; that tag and the current live
+generation must both match retained ownership before a correction can commit.
+The registered capture stage adds one transfer cycle before validator input;
+return-path admission budgets must include it. Legacy pass-through is unchanged. Static
 control and stream decouplers use separate final registers with the same two
 cycles of latency; their shared prefix stays in the central reset/control
 area rather than moving north with the resident service.
@@ -127,6 +136,13 @@ Vivado's
 DFX shared-driver isolation LUTs are grouped with their RP reset consumers;
 the equivalence audit permits only a verified identity LUT between a reset
 register and its public sink, never an inversion or additional state.
+
+The slot profile also enables `EN_APP_RESET_COPIES`. Independent vendor reset
+FFs feed each application's existing scalar reset pin with exactly the same
+assertion/deassertion cycles as the normal application-domain reset. Their
+actual drivers and INIT/C/CE/R/D signatures must be checked after integration;
+transparent BUFG_FABRIC distribution or identity DFX LUTs add no state. Reset
+timing is still enforced, and RP reset copies are placed with their interfaces.
 
 These constraints use the producer's named pipeline hierarchy,
 not generated source-line names. Every new netlist still requires native

@@ -24,6 +24,7 @@ let
     "-DACLK_F:STRING=250"
     "-DNR_SD:STRING=3"
     "-DEN_DEBUG_RESET_COPIES:BOOL=ON"
+    "-DEN_APP_RESET_COPIES:BOOL=ON"
     "-DEN_SHELL_PBLOCK:STRING=0"
   ];
   flags = platformFlags ++ [ "-DQSHELL_APPLICATION_FLOORPLAN:FILEPATH=${floorplan}" ];

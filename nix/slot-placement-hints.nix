@@ -13,6 +13,10 @@ let
   sourceMux = "${residentRoot}/inst_record_scheduler/output_queues[0].gateway.inst_source_mux";
   returnReady =
     region: "${residentRoot}/return_ready_selection[${toString region}].inst_return_ready_boundary";
+  returnBuffer = region: "${residentRoot}/correction_return_buffers[${toString region}].inst_buffer";
+  applicationResetCopy =
+    region:
+    "inst_shell/inst_shell_ctrl_cc/inst_design_ctrl/proc_sys_reset_a/U0/ACTIVE_LOW_PR_OUT_DFF[${toString (2 - region)}].FDRE_PER_N";
   debugReady =
     region:
     "inst_shell/inst_dynamic/inst_debug_router/buffered.demux/routed.leaf[${toString region}].response_ready";
@@ -29,7 +33,7 @@ let
       map (y: "SLICE_X${toString x}Y${toString y}") (
         builtins.filter (
           y:
-          (y < 428 || y > 523 || (x >= 168 && x <= 199))
+          (y < 428 || y > 523 || (x >= 172 && x <= 195))
           && (y < 524 || x >= 180)
           && !(x >= 180 && x <= 195 && y >= 572)
           && !(x >= 180 && y >= 524 && y <= 571)
@@ -117,6 +121,8 @@ let
       "inst_shell/inst_dynamic/inst_host_dcpl_in/channels[${toString region}].inst_gate"
       "inst_shell/inst_dynamic/inst_host_dcpl_out/channels[${toString region}].inst_gate"
       (returnReady region)
+      (returnBuffer region)
+      (applicationResetCopy region)
     ]
     ++ (if region == 0 then [ ] else debugGatewayCells region);
 in
@@ -133,11 +139,17 @@ in
       excludeCells = [
         sourceMux
         "${residentRoot}/inst_control_target"
+        "${residentRoot}/inst_control_boundary"
         "${residentRoot}/inst_correction_validator"
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
       ]
       ++ map returnReady [
+        0
+        1
+        2
+      ]
+      ++ map returnBuffer [
         0
         1
         2
@@ -165,7 +177,10 @@ in
     }
     {
       name = "service_control";
-      cells = [ "${residentRoot}/inst_control_target" ];
+      cells = [
+        "${residentRoot}/inst_control_target"
+        "${residentRoot}/inst_control_boundary"
+      ];
       sites = rectangle "SLICE" 148 56 716 52;
     }
     {
@@ -243,12 +258,12 @@ in
     {
       name = "region_control_west";
       cells = gatewayCells 1 ++ [ (outputQueue 1) ];
-      sites = rectangle "SLICE" 164 4 428 96;
+      sites = rectangle "SLICE" 164 8 428 96;
     }
     {
       name = "region_control_east";
       cells = gatewayCells 2 ++ [ (outputQueue 2) ];
-      sites = rectangle "SLICE" 200 4 428 96;
+      sites = rectangle "SLICE" 196 8 428 96;
     }
   ];
 }

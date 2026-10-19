@@ -367,6 +367,7 @@ module tb;
                                    input logic expect_accept);
         logic [511:0] record_data;
         logic [63:0] rejected_before;
+        logic [63:0] producer_accept_cycle;
         logic ready_before_valid;
         begin
             record_data = record_header(QSHELL_CLASS_CORRECTION,
@@ -384,6 +385,7 @@ module tb;
                 if (axis_host_out_user[0].tready !== ready_before_valid)
                     $fatal(1, "slot valid fed combinationally back into ready");
                 do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                producer_accept_cycle = dut.telemetry_cycle;
                 @(negedge aclk);
                 axis_host_out_user[0].tvalid = 1'b0;
             end else begin
@@ -396,6 +398,7 @@ module tb;
                 if (axis_host_out_user[1].tready !== ready_before_valid)
                     $fatal(1, "slot valid fed combinationally back into ready");
                 do @(posedge aclk); while (!axis_host_out_user[1].tready);
+                producer_accept_cycle = dut.telemetry_cycle;
                 @(negedge aclk);
                 axis_host_out_user[1].tvalid = 1'b0;
             end
@@ -417,7 +420,187 @@ module tb;
                     axis_host_out_shell[0].tvalid)
                     $fatal(1, "invalid correction producer or generation was not rejected");
             end
+            if (dut.correction_input_complete_cycle <= producer_accept_cycle)
+                $fatal(1, "correction FIFO did not add a registered capture stage");
             repeat (3) @(posedge aclk);
+        end
+    endtask
+
+    task automatic contend_correction_slots(
+        input logic [31:0] round_id
+    );
+        logic [511:0] correction_data;
+        logic [63:0] accepted_before;
+        logic [63:0] rejected_before;
+        begin
+            while (dut.correction_source_active ||
+                   !dut.correction_router_idle ||
+                   !(&dut.correction_buffer_idle))
+                @(negedge aclk);
+            correction_data = record_header(QSHELL_CLASS_CORRECTION,
+                32'hcafe, 32'h10, 32'h40, 32'h50,
+                32'h10002, round_id, 32'd7);
+            accepted_before = dut.corrections_accepted;
+            rejected_before = dut.corrections_rejected;
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = correction_data;
+            axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_out_user[0].tlast = 1'b1;
+            axis_host_out_user[0].tvalid = 1'b1;
+            axis_host_out_user[1].tdata = correction_data;
+            axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_out_user[1].tlast = 1'b1;
+            axis_host_out_user[1].tvalid = 1'b1;
+
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+            if (dut.correction_source_slot != 0 ||
+                !dut.correction_source_active ||
+                !dut.correction_buffer_idle[1] ||
+                axis_host_out_user[1].tready)
+                $fatal(1, "unselected correction producer was granted/captured");
+
+            while (dut.corrections_rejected == rejected_before) begin
+                if (dut.correction_source_active &&
+                    dut.correction_source_slot == 0 &&
+                    (!dut.correction_buffer_idle[1] ||
+                     axis_host_out_user[1].tready))
+                    $fatal(1, "non-owner correction slot entered return buffer");
+                @(posedge aclk);
+            end
+            do @(posedge aclk); while (!axis_host_out_user[1].tready);
+            @(negedge aclk);
+            axis_host_out_user[1].tvalid = 1'b0;
+            while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
+            if (axis_host_out_shell[0].tdata !== correction_data ||
+                dut.corrections_rejected != rejected_before + 1 ||
+                dut.corrections_accepted != accepted_before + 1)
+                $fatal(1, "contended correction ownership/data mismatch");
+            axis_host_out_shell[0].tready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            axis_host_out_shell[0].tready = 1'b0;
+            repeat (3) @(posedge aclk);
+        end
+    endtask
+
+    task automatic queue_correction_across_generation_change(
+        input logic [31:0] round_id
+    );
+        logic [511:0] correction_data;
+        logic [63:0] accepted_before;
+        logic [63:0] rejected_before;
+        int timeout;
+        begin
+            correction_data = record_header(QSHELL_CLASS_CORRECTION,
+                32'hcafe, 32'h10, 32'h40, 32'h50,
+                32'h10002, round_id, 32'd7);
+            accepted_before = dut.corrections_accepted;
+            rejected_before = dut.corrections_rejected;
+            force dut.inst_correction_validator.s_tready = 1'b0;
+            @(negedge aclk);
+            axis_host_out_user[1].tdata = correction_data;
+            axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_out_user[1].tlast = 1'b1;
+            axis_host_out_user[1].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[1].tready);
+            @(negedge aclk);
+            axis_host_out_user[1].tvalid = 1'b0;
+            if (dut.correction_buffer_idle[1])
+                $fatal(1, "return FIFO did not retain granted RP beat");
+
+            slot_decoupled[1] = 1'b1;
+            timeout = 0;
+            while (dut.service_generation[1] != 2 && timeout < 32) begin
+                @(posedge aclk);
+                timeout++;
+            end
+            if (dut.service_generation[1] != 2 ||
+                dut.correction_buffer_idle[1])
+                $fatal(1, "generation update did not preserve queued response");
+            release dut.inst_correction_validator.s_tready;
+
+            timeout = 0;
+            while (dut.corrections_rejected == rejected_before &&
+                   timeout < 128) begin
+                @(posedge aclk);
+                timeout++;
+            end
+            if (dut.corrections_rejected != rejected_before + 1 ||
+                dut.corrections_accepted != accepted_before ||
+                axis_host_out_shell[0].tvalid)
+                $fatal(1, "queued old-generation return was not rejected once");
+            timeout = 0;
+            while ((dut.correction_source_active ||
+                    !dut.correction_buffer_idle[1] ||
+                    !dut.correction_router_idle) && timeout < 128) begin
+                @(posedge aclk);
+                timeout++;
+            end
+            if (dut.correction_source_active ||
+                !dut.correction_buffer_idle[1] ||
+                !dut.correction_router_idle)
+                $fatal(1, "stale queued return did not drain after rejection");
+        end
+    endtask
+
+    task automatic reset_with_partial_correction();
+        logic [511:0] first;
+        logic [63:0] rejected_before;
+        int timeout;
+        begin
+            first = record_header(QSHELL_CLASS_CORRECTION,
+                32'hd00d, 32'h13, 32'h30, 32'h53,
+                32'h10002, 32'd0, 32'd8);
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
+            rejected_before = dut.corrections_rejected;
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = first;
+            axis_host_out_user[0].tkeep = '1;
+            axis_host_out_user[0].tlast = 1'b0;
+            axis_host_out_user[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+            timeout = 0;
+            while ((!dut.inst_correction_validator.s_tready ||
+                    dut.correction_router_idle ||
+                    dut.corrections_rejected != rejected_before) &&
+                   timeout < 64) begin
+                @(posedge aclk);
+                timeout++;
+            end
+            if (!dut.inst_correction_validator.s_tready ||
+                dut.correction_router_idle ||
+                dut.corrections_rejected != rejected_before)
+                $fatal(1, "validator did not expose continuation-ready for partial record");
+
+            force dut.inst_correction_validator.s_tready = 1'b0;
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = 512'h8877_6655_4433_2211;
+            axis_host_out_user[0].tkeep = 64'h0000_0000_0000_ffff;
+            axis_host_out_user[0].tlast = 1'b1;
+            axis_host_out_user[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+            if (dut.correction_buffer_idle[0] ||
+                dut.correction_router_idle ||
+                dut.corrections_rejected != rejected_before)
+                $fatal(1, "partial return fixture did not span validator/FIFO");
+
+            aresetn = 1'b0;
+            @(posedge aclk);
+            @(negedge aclk);
+            release dut.inst_correction_validator.s_tready;
+            aresetn = 1'b1;
+            repeat (3) @(posedge aclk);
+            if (!(&dut.correction_buffer_idle) ||
+                dut.correction_source_active ||
+                !dut.correction_router_idle ||
+                axis_host_out_shell[0].tvalid)
+                $fatal(1, "global reset failed to cancel partial/queued return");
         end
     endtask
 
@@ -734,10 +917,10 @@ module tb;
                         32'd0, 32'd7, 1'b1);
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd1, 1, 1'b1);
-        send_correction(0, 32'hcafe, 32'h10, 32'h40, 32'h50,
-                        32'd1, 32'd7, 1'b0);
+        contend_correction_slots(32'd1);
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b1);
+        queue_correction_across_generation_change(32'd2);
 
-        slot_decoupled[1] = 1'b1;
         @(posedge aclk);
         #1;
         if (dut.service_available[1] || dut.service_generation[1] != 2 ||
@@ -882,6 +1065,7 @@ module tb;
                 QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD] != 1)
             $fatal(1, "automatic route-change reason accounting mismatch");
 
+        reset_with_partial_correction();
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");
 

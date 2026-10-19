@@ -20,6 +20,7 @@ module qshell_correction_router #(
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
     input  logic [31:0]       service_generation,
+    input  logic [31:0]       s_service_generation,
     input  logic [63:0]       telemetry_cycle,
 
     input  logic [DATA_W-1:0] s_tdata,
@@ -197,6 +198,10 @@ module qshell_correction_router #(
     logic [31:0] lookup_correction_schema_id;
     logic [31:0] lookup_route_version;
     logic [31:0] lookup_service_generation;
+    logic [31:0] capture_service_generation;
+    logic capture_generation_mismatch;
+    logic final_generation_stale;
+    logic [31:0] final_generation_observed;
     logic [31:0] lookup_service_slot;
     logic [63:0] lookup_request_start_cycle;
     logic [31:0] lookup_expected_sequence;
@@ -389,6 +394,15 @@ module qshell_correction_router #(
             identity_error_expected = lookup_expected_sequence;
         end
 
+        final_generation_stale =
+            capture_service_generation != lookup_service_generation ||
+            service_generation != lookup_service_generation ||
+            capture_generation_mismatch;
+        final_generation_observed = capture_service_generation !=
+                                    lookup_service_generation ?
+                                    capture_service_generation :
+                                    service_generation;
+
         producer_error_code = '0;
         producer_error_observed = '0;
         producer_error_expected = '0;
@@ -404,9 +418,9 @@ module qshell_correction_router #(
             producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             producer_error_observed = first_source_endpoint_id;
             producer_error_expected = lookup_producer_endpoint_id;
-        end else if (lookup_service_generation != service_generation) begin
+        end else if (final_generation_stale) begin
             producer_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            producer_error_observed = service_generation;
+            producer_error_observed = final_generation_observed;
             producer_error_expected = lookup_service_generation;
         end
 
@@ -445,7 +459,8 @@ module qshell_correction_router #(
 
         correction_ownership.accept_valid = state == ST_ACCEPT &&
                                             final_error_code == 0 &&
-                                            !error_valid;
+                                            !error_valid &&
+                                            !final_generation_stale;
         correction_ownership.accept_route_slot = final_accept_route_slot;
         correction_ownership.accept_owner_slot = final_accept_owner_slot;
         correction_ownership.accept_end_of_round = final_accept_end_of_round;
@@ -560,6 +575,8 @@ module qshell_correction_router #(
             lookup_correction_schema_id <= '0;
             lookup_route_version <= '0;
             lookup_service_generation <= '0;
+            capture_service_generation <= '0;
+            capture_generation_mismatch <= 1'b0;
             lookup_service_slot <= '0;
             lookup_request_start_cycle <= '0;
             lookup_expected_sequence <= '0;
@@ -636,11 +653,15 @@ module qshell_correction_router #(
                     ST_IDLE: begin
                         captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
                         captured_stream_cycle <= telemetry_cycle;
+                        capture_service_generation <= s_service_generation;
+                        capture_generation_mismatch <= 1'b0;
                         state <= ST_CHECK_FIRST;
                     end
                     ST_CAPTURE: begin
                         captured_stream_beat <= {s_tlast, s_tkeep, s_tdata};
                         captured_stream_cycle <= telemetry_cycle;
+                        if (s_service_generation != capture_service_generation)
+                            capture_generation_mismatch <= 1'b1;
                         state <= ST_CHECK_BEAT;
                     end
                     ST_DISCARD: begin
@@ -769,6 +790,11 @@ module qshell_correction_router #(
                                     first_route_capability_id,
                                     final_error_observed,
                                     final_error_expected, 1'b1);
+                end else if (final_generation_stale) begin
+                    queue_rejection(QSHELL_ERROR_SERVICE_UNAVAILABLE,
+                                    first_route_capability_id,
+                                    final_generation_observed,
+                                    lookup_service_generation, 1'b1);
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);

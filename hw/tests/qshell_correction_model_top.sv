@@ -195,6 +195,7 @@ module qshell_correction_model_top (
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
+        .s_service_generation(service_generation),
         .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_s_data),
         .s_tkeep(correction_s_keep),

@@ -20,6 +20,7 @@ module tb;
     logic service_available;
     logic service_quarantined;
     logic [31:0] service_generation;
+    logic [31:0] correction_capture_generation;
     logic quiesced;
 
     logic [511:0] syndrome_s_data;
@@ -51,6 +52,7 @@ module tb;
     logic correction_s_last;
     logic correction_s_valid;
     logic correction_s_ready;
+    logic correction_flush;
     logic [511:0] correction_m_data;
     logic [63:0] correction_m_keep;
     logic correction_m_last;
@@ -201,11 +203,12 @@ module tb;
     ) inst_validator (
         .aclk(aclk),
         .aresetn(aresetn),
-        .flush(1'b0),
+        .flush(correction_flush),
         .configuration_accept(route_config.valid && route_config.ready),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
+        .s_service_generation(correction_capture_generation),
         .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_s_data),
         .s_tkeep(correction_s_keep),
@@ -410,9 +413,13 @@ module tb;
         end
     endtask
 
-    task automatic send_correction_first(input logic [511:0] value);
+    task automatic send_correction_first_tagged(
+        input logic [511:0] value,
+        input logic [31:0] capture_generation
+    );
         begin
             @(negedge aclk);
+            correction_capture_generation = capture_generation;
             correction_s_data = value;
             correction_s_keep = keep_for_bytes(52);
             correction_s_last = 1'b1;
@@ -421,6 +428,40 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             correction_s_valid = 1'b0;
+        end
+    endtask
+
+    task automatic send_correction_first(input logic [511:0] value);
+        send_correction_first_tagged(value, service_generation);
+    endtask
+
+    task automatic send_correction_with_late_generation_change(
+        input logic [511:0] value
+    );
+        logic [63:0] accepted_before;
+        begin
+            accepted_before = corrections_accepted;
+            @(negedge aclk);
+            correction_capture_generation = service_generation;
+            correction_s_data = value;
+            correction_s_keep = keep_for_bytes(52);
+            correction_s_last = 1'b1;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            while (inst_validator.state != 4'd9) @(negedge aclk);
+            force correction_ownership.accept_ready = 1'b0;
+            repeat (2) @(posedge aclk);
+            @(negedge aclk);
+            service_generation = service_generation + 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            service_generation = service_generation - 1'b1;
+            release correction_ownership.accept_ready;
+            if (corrections_accepted != accepted_before)
+                $fatal(1, "late generation change committed correction");
         end
     endtask
 
@@ -443,11 +484,41 @@ module tb;
         end
     endtask
 
+    task automatic send_correction_with_new_owner_generation(
+        input logic [511:0] value
+    );
+        begin
+            @(negedge aclk);
+            correction_capture_generation = service_generation;
+            correction_s_data = value;
+            correction_s_keep = keep_for_bytes(52);
+            correction_s_last = 1'b1;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            while (inst_validator.state != 4'd7) @(negedge aclk);
+            service_generation = 32'd2;
+            force inst_validator.lookup_service_generation = 32'd2;
+            #1;
+            if (inst_validator.capture_service_generation != 32'd1 ||
+                inst_validator.lookup_service_generation != 32'd2 ||
+                service_generation != 32'd2)
+                $fatal(1, "stale capture/new live owner fixture mismatch");
+            @(posedge aclk);
+            @(negedge aclk);
+            release inst_validator.lookup_service_generation;
+            service_generation = 32'd1;
+        end
+    endtask
+
     task automatic send_multibeat_correction(input logic [511:0] first);
         logic [511:0] continuation;
         begin
             continuation = 512'h8877_6655_4433_2211;
             @(negedge aclk);
+            correction_capture_generation = service_generation;
             correction_s_data = first;
             correction_s_keep = '1;
             correction_s_last = 1'b0;
@@ -547,6 +618,7 @@ module tb;
         correction_s_keep = '0;
         correction_s_last = 1'b0;
         correction_s_valid = 1'b0;
+        correction_flush = 1'b0;
         correction_m_ready = 1'b0;
         correction_error_ready = 1'b0;
         rejection_snapshot_capture = 1'b0;
@@ -559,6 +631,28 @@ module tb;
 
         install_route();
         send_syndrome_eor(32'd5, 32'd7);
+
+        value = correction(5, 7, 0);
+        value[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
+        @(negedge aclk);
+        correction_capture_generation = service_generation;
+        correction_s_data = value;
+        correction_s_keep = '1;
+        correction_s_last = 1'b0;
+        correction_s_valid = 1'b1;
+        while (!correction_s_ready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_s_valid = 1'b0;
+        repeat (2) @(posedge aclk);
+        @(negedge aclk);
+        correction_flush = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_flush = 1'b0;
+        repeat (2) @(posedge aclk);
+        if (correction_m_valid || !inst_validator.idle)
+            $fatal(1, "flush did not cancel partial correction capture");
 
         // Simultaneous management and first correction beat must select one
         // handshake, not turn remote valid into a management-ready path.
@@ -619,6 +713,15 @@ module tb;
         send_correction_first(value);
         expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
         service_generation = 32'd1;
+        value = correction(5, 7, 0);
+        send_correction_first_tagged(value, 32'd2);
+        expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
+        value = correction(5, 7, 0);
+        send_correction_with_new_owner_generation(value);
+        expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
+        value = correction(5, 7, 0);
+        send_correction_with_late_generation_change(value);
+        expect_correction_error(QSHELL_ERROR_SERVICE_UNAVAILABLE);
 
         malformed_first = make_first_beat(
             QSHELL_CLASS_CORRECTION, 32'h100, 32'h10,
@@ -690,7 +793,7 @@ module tb;
             correction_rejection_reasons[
                 QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH] == 0)
             $fatal(1, "correction rejection reason accounting mismatch");
-        if (corrections_accepted != 2 || corrections_rejected != 12 ||
+        if (corrections_accepted != 2 || corrections_rejected != 15 ||
             ingress_accepted != 3 || ingress_rejected != 0 ||
             route_commits != 1)
             $fatal(1, "counter mismatch");

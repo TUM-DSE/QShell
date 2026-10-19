@@ -82,17 +82,19 @@ fixed or already located cells, RP geometry, and existing Pblock ownership remai
 protected. It is not permission to relocate an implemented static image.
 
 NoC control bridges use free east fabric `SLICE_X324..371,Y332..619`.
-The debug router's ingress/demultiplexer uses `SLICE_X180..195,Y572..619`,
-a separate central area. This location
-balances registered requests and responses across all three RPs rather than
-optimizing only the north RP.
+The debug router's ingress/demultiplexer uses `SLICE_X164..171,Y596..619`,
+near the upper edge of SLR1. Its RP0 request/response buffers and matching
+reset copy use `SLICE_X124..131,Y620..643`, at the adjacent lower edge of
+SLR2. This shortens the remaining 333 MHz request-valid crossing without
+adding pipeline or reset cycles. Other RP-facing debug buffers remain with
+their respective regional interface groups.
 DMA fabric and stream clock bridges use
 `SLICE_X68..123,Y144..283`, near CPM in SLR0. The MMU has its own SLR0 region,
 `SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a
 multi-SLR region with the resident service.
 
 The static control stages facing each RP, its debug request/response buffers
-and its registered output queue use adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
+and its registered output queue use adjacent regions: X124..131/Y644..715 for RP0 (with the separate debug band below), X164..167/Y428..523 for RP1,
 and X200..203/Y428..523 for RP2. The existing three control pipeline stages
 are distributed between the MMU, the central SLR1 relay at
 X180..203/Y524..571, and each RP-facing group. Requests/completions sent to

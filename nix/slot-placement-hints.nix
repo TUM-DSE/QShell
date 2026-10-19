@@ -95,6 +95,12 @@ let
       (hostStreamStage "in" 1)
       (hostStreamStage "out" 1)
     ];
+  debugGatewayCells = region: [
+    "inst_shell/inst_dynamic/inst_debug_router/buffered.endpoint[${toString region}].boundary"
+    (resetCopy (region + 2))
+    "inst_shell/inst_dynamic/HD_PR_InsertedStaticInst_SharedDriver_inst_shell_inst_dynamic_inst_user_wrapper_${toString region}_dresetn"
+    (debugReady region)
+  ];
   gatewayCells =
     region:
     let
@@ -108,14 +114,11 @@ let
       "${prefix}.inst_write_sq/stages[0].inst_reg"
       "${prefix}.inst_read_cq/stages[2].inst_reg"
       "${prefix}.inst_write_cq/stages[2].inst_reg"
-      "inst_shell/inst_dynamic/inst_debug_router/buffered.endpoint[${toString region}].boundary"
       "inst_shell/inst_dynamic/inst_host_dcpl_in/channels[${toString region}].inst_gate"
       "inst_shell/inst_dynamic/inst_host_dcpl_out/channels[${toString region}].inst_gate"
-      (resetCopy (region + 2))
-      "inst_shell/inst_dynamic/HD_PR_InsertedStaticInst_SharedDriver_inst_shell_inst_dynamic_inst_user_wrapper_${toString region}_dresetn"
       (returnReady region)
-      (debugReady region)
-    ];
+    ]
+    ++ (if region == 0 then [ ] else debugGatewayCells region);
 in
 {
   requirePlacement = true;
@@ -220,7 +223,12 @@ in
         1
         2
       ];
-      sites = rectangle "SLICE" 180 16 572 48;
+      sites = rectangle "SLICE" 164 8 596 24;
+    }
+    {
+      name = "debug_north";
+      cells = debugGatewayCells 0;
+      sites = rectangle "SLICE" 124 8 620 24;
     }
     {
       name = "region_control_north";
@@ -230,7 +238,7 @@ in
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
       ];
-      sites = rectangle "SLICE" 124 8 620 96;
+      sites = rectangle "SLICE" 124 8 644 72;
     }
     {
       name = "region_control_west";

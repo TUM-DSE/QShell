@@ -141,6 +141,7 @@ in
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_control_boundary"
         "${residentRoot}/inst_correction_validator"
+        "${residentRoot}/inst_correction_ingress_boundary"
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
       ]
@@ -187,6 +188,7 @@ in
       name = "correction_path";
       cells = [
         "${residentRoot}/inst_correction_validator"
+        "${residentRoot}/inst_correction_ingress_boundary"
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_out/stages[0].inst_reg"
       ];
       sites = rectangle "SLICE" 132 16 620 96 ++ rectangle "RAMB36" 4 1 156 24;
@@ -198,7 +200,11 @@ in
     }
     {
       name = "mmu_locality";
-      cells = [ "inst_shell/inst_dynamic/inst_mmu_top" ] ++ mmuStages;
+      cells = [
+        "inst_shell/inst_dynamic/inst_mmu_top"
+        "inst_shell/inst_dynamic/inst_dyn_crossbar"
+      ]
+      ++ mmuStages;
       sites = rectangle "SLICE" 124 80 144 188 ++ rectangle "RAMB36" 4 5 36 48;
     }
     {

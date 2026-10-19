@@ -95,7 +95,9 @@ their respective regional interface groups.
 DMA fabric and stream clock bridges use
 `SLICE_X68..123,Y144..283`, near CPM in SLR0. The MMU has its own SLR0 region,
 `SLICE_X124..203,Y144..331` and `RAMB36_X4..8,Y36..83`, rather than sharing a
-multi-SLR region with the resident service.
+multi-SLR region with the resident service. The dynamic AXI crossbars share this
+region with their MMU consumers, avoiding internal SmartConnect logic spanning
+SLRs; their channel pipelines remain distinct registered boundaries.
 
 The static control stages facing each RP, its debug request/response buffers
 and its registered output queue use adjacent regions: X124..131/Y644..715 for RP0 (with the separate debug band below), X164..171/Y428..523 for RP1,
@@ -111,8 +113,11 @@ The north interface also owns the legacy return buffer. Each RP-facing group
 also contains its grant-qualified correction return buffer. Accepted beats carry
 the service generation observed at RP capture; that tag and the current live
 generation must both match retained ownership before a correction can commit.
-The registered capture stage adds one transfer cycle before validator input;
-return-path admission budgets must include it. Legacy pass-through is unchanged. Static
+A shared registered ingress boundary beside the validator follows the selected
+regional buffer. The two capture stages add two registered transfers before
+validator input; return-path admission budgets must include them. Validator
+ready terminates at the shared core FIFO, while regional pop readiness uses
+core capacity and locally qualified ownership. Legacy pass-through is unchanged. Static
 control and stream decouplers use separate final registers with the same two
 cycles of latency; their shared prefix stays in the central reset/control
 area rather than moving north with the resident service.

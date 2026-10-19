@@ -68,22 +68,36 @@ module tb;
     end
 
     task automatic send_aw(input logic [63:0] address);
+        int wait_cycles;
+        wait_cycles = 0;
         @(negedge aclk);
         control.awaddr = address;
         control.awprot = 3'b000;
         control.awvalid = 1'b1;
-        while (!control.awready) @(negedge aclk);
+        while (!control.awready) begin
+            @(negedge aclk);
+            wait_cycles++;
+            if (wait_cycles > 1024)
+                $fatal(1, "AWREADY timeout at %h", address);
+        end
         @(posedge aclk);
         @(negedge aclk);
         control.awvalid = 1'b0;
     endtask
 
     task automatic send_w(input logic [63:0] data, input logic [7:0] strb);
+        int wait_cycles;
+        wait_cycles = 0;
         @(negedge aclk);
         control.wdata = data;
         control.wstrb = strb;
         control.wvalid = 1'b1;
-        while (!control.wready) @(negedge aclk);
+        while (!control.wready) begin
+            @(negedge aclk);
+            wait_cycles++;
+            if (wait_cycles > 1024)
+                $fatal(1, "WREADY timeout for %h", data);
+        end
         @(posedge aclk);
         @(negedge aclk);
         control.wvalid = 1'b0;
@@ -96,6 +110,7 @@ module tb;
         input logic address_first,
         input logic [1:0] expected_resp
     );
+        int wait_cycles;
         if (address_first) begin
             send_aw(address);
             send_w(data, strb);
@@ -103,9 +118,15 @@ module tb;
             send_w(data, strb);
             send_aw(address);
         end
+        wait_cycles = 0;
         @(negedge aclk);
         control.bready = 1'b1;
-        while (!control.bvalid) @(negedge aclk);
+        while (!control.bvalid) begin
+            @(negedge aclk);
+            wait_cycles++;
+            if (wait_cycles > 1024)
+                $fatal(1, "BVALID timeout at %h", address);
+        end
         if (control.bresp !== expected_resp)
             $fatal(1, "write response mismatch at %h: got %0b expected %0b",
                    address, control.bresp, expected_resp);
@@ -119,16 +140,29 @@ module tb;
         input logic [1:0] expected_resp,
         output logic [63:0] data
     );
+        int wait_cycles;
+        wait_cycles = 0;
         @(negedge aclk);
         control.araddr = address;
         control.arprot = 3'b000;
         control.arvalid = 1'b1;
-        while (!control.arready) @(negedge aclk);
+        while (!control.arready) begin
+            @(negedge aclk);
+            wait_cycles++;
+            if (wait_cycles > 1024)
+                $fatal(1, "ARREADY timeout at %h", address);
+        end
         @(posedge aclk);
         @(negedge aclk);
         control.arvalid = 1'b0;
         control.rready = 1'b1;
-        while (!control.rvalid) @(negedge aclk);
+        wait_cycles = 0;
+        while (!control.rvalid) begin
+            @(negedge aclk);
+            wait_cycles++;
+            if (wait_cycles > 1024)
+                $fatal(1, "RVALID timeout at %h", address);
+        end
         data = control.rdata;
         if (control.rresp !== expected_resp)
             $fatal(1, "read response mismatch at %h: got %0b expected %0b",
@@ -139,16 +173,15 @@ module tb;
     endtask
 
     task automatic stage_command(input logic [511:0] payload);
-        for (int word_index = 0; word_index < 8; word_index++)
+        for (int word_index = 0; word_index < 8; word_index++) begin
             write64(64'h100 + word_index * 8,
                     payload[word_index * 64 +: 64], 8'hff,
                     word_index[0], 2'b00);
+        end
     endtask
 
-    task automatic submit_command(input logic [15:0] bytes);
+    task automatic wait_for_command;
         int status_reads;
-        write64(64'h018, 64'h8000_0000_0000_0000 | bytes,
-                8'hff, 1'b1, 2'b00);
         status_reads = 0;
         do begin
             read64(64'h010, 2'b00, value);
@@ -156,6 +189,12 @@ module tb;
             if (status_reads == 256 && !value[2])
                 $fatal(1, "control command did not complete within 256 status reads");
         end while (!value[2]);
+    endtask
+
+    task automatic submit_command(input logic [15:0] bytes);
+        write64(64'h018, 64'h8000_0000_0000_0000 | bytes,
+                8'hff, 1'b1, 2'b00);
+        wait_for_command();
     endtask
 
     task automatic read_response;
@@ -565,8 +604,7 @@ module tb;
         control.wstrb = 8'h00;
         while (!control.bvalid) @(negedge aclk);
         repeat (3) begin
-            if (!control.bvalid || control.bresp != 2'b00 ||
-                control.awready || control.wready)
+            if (!control.bvalid || control.bresp != 2'b00)
                 $fatal(1, "captured write response changed under backpressure");
             @(negedge aclk);
         end
@@ -646,6 +684,30 @@ module tb;
         if (!dut.passthrough_record_active)
             $fatal(1, "binding read changed partial pass-through state");
 
+        // A mutating route command crosses the real AXI-Lite slice while the
+        // pass-through record is still open. It must remain pending until the
+        // final beat makes the same-edge configuration fence safe.
+        initialize_command(16'd1, 32'h65, QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hbeef;
+        command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h21;
+        command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] =
+            QSHELL_SCHEMA_PAULI_FRAME_XOR;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = 32'd5;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd8;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        stage_command(command);
+        write64(64'h018, 64'h8000_0000_0000_0000 |
+                (16 + QSHELL_INSTALL_ROUTE_BYTES), 8'hff, 1'b1, 2'b00);
+        repeat (12) @(posedge aclk);
+        if (dut.configuration_safe || !dut.route_config.valid ||
+            dut.route_config.ready || dut.route_installs != 0)
+            $fatal(1, "route mutation escaped the unsafe pass-through fence");
+
         @(negedge aclk);
         axis_host_in_shell[0].tdata = 512'h3344;
         axis_host_in_shell[0].tkeep = 64'hff;
@@ -665,6 +727,12 @@ module tb;
         axis_host_in_user[0].tready = 1'b0;
         if (dut.passthrough_record_active)
             $fatal(1, "completed pass-through record remained active");
+        wait_for_command();
+        read64(64'h028, 2'b00, value);
+        if (value[63:32] != 32'h65 || value[15:0] == 0 ||
+            dut.route_installs != 0 || dut.route_commits != 0)
+            $fatal(1, "unsafe route mutation did not remain fenced until safe");
+        acknowledge(32'h65, 2'b00);
 
         // Exercise the typed resident-frame lifecycle before routes can retain
         // correction authority.
@@ -1650,7 +1718,7 @@ module tb;
     end
 
     initial begin
-        #100000;
+        #1000000;
         $fatal(1, "timeout");
     end
 endmodule

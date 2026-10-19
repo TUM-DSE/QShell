@@ -612,6 +612,46 @@
           };
         };
 
+        axilRegisterSliceSimulationSources =
+          pkgs.runCommand "qshell-axil-register-slice-simulation-sources"
+            {
+              nativeBuildInputs = [
+                tools.vivado
+                doctor.xilinxShell
+                pkgs.jq
+              ];
+              COYOTE_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+              COYOTE_NIX_XILINX_SHARE_ROOT = toString xilinxShareRoot;
+              COYOTE_NIX_XILINX_VERSION = qshellBoards.v80.simXilinxVersion;
+              QSHELL_EXPECTED_VIVADO_VERSION = qshellBoards.v80.simXilinxVersion;
+              COYOTE_NIX_NCURSES6_LIB = "${pkgs.ncurses6}/lib/libtinfo.so.6";
+              __impureHostDeps = [ (toString xilinxShareRoot) ];
+            }
+            ''
+              set -euo pipefail
+              mkdir -p "$TMPDIR/home" "$TMPDIR/ip-output" "$out"
+              export HOME="$TMPDIR/home"
+              set -o pipefail
+              vivado -mode batch -notrace \
+                -source ${./hw/tests/generate_axil_register_slice_sim.tcl} \
+                -tclargs "$TMPDIR/ip-output" 2>&1 | tee "$out/vivado.log"
+              test -s "$TMPDIR/ip-output/actual-properties.txt"
+              grep -Fx "vivado_version=${qshellBoards.v80.simXilinxVersion}" \
+                "$TMPDIR/ip-output/actual-properties.txt" >/dev/null
+              test -s "$TMPDIR/ip-output/sim/axil_register_slice.v"
+              test -s "$TMPDIR/ip-output/sim/axi_register_slice_v2_1_vl_rfs.v"
+              cp -r "$TMPDIR/ip-output/sim/." "$out/"
+              cp "$TMPDIR/ip-output/actual-properties.txt" "$out/CONFIG"
+              cp "$TMPDIR/ip-output/axil_register_slice.xci" "$out/"
+              ip_revision=$(jq -r '.ip_inst.ip_revision' "$out/axil_register_slice.xci")
+              model_module=$(sed -n 's/^module \(axi_register_slice_v2_1_[0-9][0-9]*_axi_register_slice\).*/\1/p' \
+                "$out/axi_register_slice_v2_1_vl_rfs.v" | head -n 1)
+              test -n "$ip_revision"
+              test "$model_module" = "axi_register_slice_v2_1_''${ip_revision}_axi_register_slice"
+              printf 'ip_revision=%s\ngenerated_model_module=%s\n' \
+                "$ip_revision" "$model_module" >> "$out/CONFIG"
+            '';
+
         mkQshellShellPackage =
           board:
           coyoteNix.lib.mkCoyoteShellPackage {
@@ -2498,8 +2538,13 @@
               verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
+                -I${axilRegisterSliceSimulationSources} \
                 "$src/hw/tests/qshell_slot_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                ${coyoteRoot}/hw/hdl/common/regs/axil_reg.sv \
+                ${axilRegisterSliceSimulationSources}/axi_infrastructure_v1_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axi_register_slice_v2_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axil_register_slice.v \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
@@ -2516,6 +2561,38 @@
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_slot_routing_tb.sv"
               ./obj_dir/Vtb
+              touch "$out"
+            '';
+
+        axilRegisterSliceProtocolCheck =
+          pkgs.runCommand "qshell-axil-register-slice-protocol-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/tests/qshell_control_test_pkg.sv
+                  ./hw/tests/axil_register_slice_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --assert --top-module tb -DSYNTHESIS -Wno-fatal -Wno-MULTIDRIVEN \
+                --Mdir obj_axil \
+                -I${coyoteRoot}/hw/hdl/pkg \
+                -I${axilRegisterSliceSimulationSources} \
+                "$src/hw/tests/qshell_control_test_pkg.sv" \
+                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                ${coyoteRoot}/hw/hdl/common/regs/axil_reg.sv \
+                ${axilRegisterSliceSimulationSources}/axi_infrastructure_v1_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axi_register_slice_v2_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axil_register_slice.v \
+                "$src/hw/tests/axil_register_slice_tb.sv"
+              ./obj_axil/Vtb
               touch "$out"
             '';
 
@@ -2680,8 +2757,13 @@
               verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
+                -I${axilRegisterSliceSimulationSources} \
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                ${coyoteRoot}/hw/hdl/common/regs/axil_reg.sv \
+                ${axilRegisterSliceSimulationSources}/axi_infrastructure_v1_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axi_register_slice_v2_1_vl_rfs.v \
+                ${axilRegisterSliceSimulationSources}/axil_register_slice.v \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
                 "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
@@ -3668,6 +3750,8 @@
             coyote-resident-control-host-api = coyoteSourceChecks.hostApiCompile;
             coyote-qdma-wr-wrapper = qdmaWrWrapperSystemVerilogCheck;
             coyote-qdma-rd-wrapper = coyoteSourceChecks.qdmaReadWrapperSimulation;
+            qshell-axil-register-slice-simulation-sources = axilRegisterSliceSimulationSources;
+            qshell-axil-register-slice-protocol = axilRegisterSliceProtocolCheck;
             qshell-control-systemverilog = controlSystemVerilogCheck;
             qshell-correction-validator = correctionSystemVerilogCheck;
             qshell-route-dispatcher = routeDispatcherSystemVerilogCheck;

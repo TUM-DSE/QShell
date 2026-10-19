@@ -93,13 +93,18 @@ multi-SLR region with the resident service.
 
 The static control stages facing each RP, its debug request/response buffers
 and its registered output queue use adjacent regions: X124..131/Y620..715 for RP0, X164..167/Y428..523 for RP1,
-and X200..203/Y428..523 for RP2. The profile explicitly selects three control
-pipeline stages, placing only the RP-facing stage: the last stage for requests
-and completions sent to the RP, and the first stage for requests/notifications
-received from it. Intermediate stages remain available for long-distance
-pipelining. The north interface also owns the legacy return buffer. Static
+and X200..203/Y428..523 for RP2. The existing three control pipeline stages
+are distributed between the MMU, the central SLR1 relay at
+X180..203/Y524..571, and each RP-facing group. Requests/completions sent to
+an RP have their first stage beside the MMU and last stage beside the RP;
+requests/notifications returning from an RP use the reverse arrangement.
+The active host-stream pipelines similarly use DMA-facing, central-relay,
+and resident-facing stages. This prevents several nominal pipeline stages
+from clustering at one end of a long crossing without changing their latency.
+The north interface also owns the legacy return buffer. Static
 control and stream decouplers use separate final registers with the same two
-cycles of latency; their shared prefix remains between the interface groups.
+cycles of latency; their shared prefix stays in the central reset/control
+area rather than moving north with the resident service.
 The per-channel host-stream decoupler gates, return-ready selection gates,
 legacy permission/fence state, debug response-ready gates, and north queue's
 record/legacy source mux are placed with the corresponding output queues, preventing combinational valid

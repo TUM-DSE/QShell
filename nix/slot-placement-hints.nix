@@ -32,10 +32,14 @@ let
           (y < 428 || y > 523 || (x >= 168 && x <= 199))
           && (y < 524 || x >= 180)
           && !(x >= 180 && x <= 195 && y >= 572)
+          && !(x >= 180 && y >= 524 && y <= 571)
         ) (range 332 288)
       )
     ) (range 164 40)
   );
+  hostStreamStage =
+    direction: stage:
+    "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_${direction}/stages[${toString stage}].inst_reg";
   dmaBridgeCells = builtins.concatLists (
     map
       (
@@ -52,6 +56,45 @@ let
         1
       ]
   );
+  controlStage =
+    region: channel: stage:
+    "inst_shell/inst_dynamic/region_control_pipeline[${toString region}].${channel}/stages[${toString stage}].inst_reg";
+  towardApplication = [
+    "inst_control"
+    "inst_host_sq"
+    "inst_read_cq"
+    "inst_write_cq"
+  ];
+  fromApplication = [
+    "inst_notify"
+    "inst_read_sq"
+    "inst_write_sq"
+  ];
+  mmuStages = builtins.concatLists (
+    map
+      (
+        region:
+        map (channel: controlStage region channel 0) towardApplication
+        ++ map (channel: controlStage region channel 2) fromApplication
+      )
+      [
+        0
+        1
+        2
+      ]
+  );
+  relayStages =
+    builtins.concatLists (
+      map (region: map (channel: controlStage region channel 1) (towardApplication ++ fromApplication)) [
+        0
+        1
+        2
+      ]
+    )
+    ++ [
+      (hostStreamStage "in" 1)
+      (hostStreamStage "out" 1)
+    ];
   gatewayCells =
     region:
     let
@@ -82,7 +125,6 @@ in
       name = "resident_locality";
       cells = [
         residentRoot
-        "${decoupleRoot}.prefix[1].inst_stage"
         "inst_shell/inst_dynamic/host_stream_pipeline[0].inst_host_axis_reg_arr_s1_in/stages[2].inst_reg"
       ];
       excludeCells = [
@@ -106,7 +148,10 @@ in
     }
     {
       name = "reset_control";
-      cells = [ resetRoot ];
+      cells = [
+        resetRoot
+        "${decoupleRoot}.prefix[1].inst_stage"
+      ];
       excludeCells = map resetCopy [
         1
         2
@@ -129,8 +174,13 @@ in
       sites = rectangle "SLICE" 132 16 620 96 ++ rectangle "RAMB36" 4 1 156 24;
     }
     {
+      name = "control_relay";
+      cells = relayStages;
+      sites = rectangle "SLICE" 180 24 524 48;
+    }
+    {
       name = "mmu_locality";
-      cells = [ "inst_shell/inst_dynamic/inst_mmu_top" ];
+      cells = [ "inst_shell/inst_dynamic/inst_mmu_top" ] ++ mmuStages;
       sites = rectangle "SLICE" 124 80 144 188 ++ rectangle "RAMB36" 4 5 36 48;
     }
     {
@@ -141,7 +191,11 @@ in
         "inst_shell/inst_shell_data_cc"
         "${decoupleRoot}.copies[0].inst_stage"
       ]
-      ++ dmaBridgeCells;
+      ++ dmaBridgeCells
+      ++ [
+        (hostStreamStage "in" 0)
+        (hostStreamStage "out" 2)
+      ];
       sites = rectangle "SLICE" 68 56 144 140;
     }
     {

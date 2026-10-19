@@ -8,6 +8,25 @@ module tb;
     logic [31:0] s_generation, m_generation;
     logic s_tlast, s_tvalid = 0, s_tready;
     logic m_tlast, m_tvalid, m_tready = 0, idle;
+    logic local_resetn = 0, local_flush = 0, local_enable = 0;
+    logic [511:0] local_s_data = '0, local_m_data;
+    logic [63:0] local_s_keep = '0, local_m_keep;
+    logic [31:0] local_s_generation = '0, local_m_generation;
+    logic local_s_last = 0, local_s_valid = 0, local_s_ready;
+    logic local_m_last, local_m_valid, local_m_ready = 0, local_idle;
+    qshell_stream_boundary #(
+        .LOCAL_CAPACITY_READY(1'b1),
+        .LOCAL_OCCUPANCY_VALID(1'b1)
+    ) local_occupancy_dut (
+        .aclk(aclk), .aresetn(local_resetn), .flush(local_flush),
+        .enable(local_enable), .s_tdata(local_s_data),
+        .s_tkeep(local_s_keep), .s_tlast(local_s_last),
+        .s_generation(local_s_generation), .s_tvalid(local_s_valid),
+        .s_tready(local_s_ready), .m_tdata(local_m_data),
+        .m_tkeep(local_m_keep), .m_tlast(local_m_last),
+        .m_generation(local_m_generation), .m_tvalid(local_m_valid),
+        .m_tready(local_m_ready), .idle(local_idle)
+    );
     qshell_stream_boundary dut (.*);
 
     typedef struct packed {
@@ -97,8 +116,99 @@ module tb;
     endtask
 
     initial begin
-        // Establish reset before starting the checked cycles.
+        // Check caller-qualified raw-occupancy-valid mode used between
+        // regional and shared correction FIFOs. Disabling delivery or flush
+        // may leave m_tvalid high, but caller m_tready must prevent a pop.
         repeat (2) @(posedge aclk);
+        @(negedge aclk);
+        local_resetn = 1'b1;
+        local_enable = 1'b1;
+        local_s_data = 512'h1234;
+        local_s_keep = '1;
+        local_s_last = 1'b1;
+        local_s_generation = 32'd9;
+        local_s_valid = 1'b1;
+        #1;
+        if (!local_s_ready) $fatal(1, "local occupancy input lacked capacity");
+        @(posedge aclk);
+        @(negedge aclk);
+        local_s_valid = 1'b0;
+        local_enable = 1'b0;
+        local_m_ready = 1'b0;
+        #1;
+        if (!local_m_valid || local_idle || local_m_generation != 32'd9)
+            $fatal(1, "local occupancy-valid did not expose queued metadata");
+        @(posedge aclk);
+        @(negedge aclk);
+        if (local_idle || !local_m_valid)
+            $fatal(1, "caller stall popped occupancy while delivery disabled");
+        local_enable = 1'b1;
+        local_m_ready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        local_m_ready = 1'b0;
+        if (!local_idle || local_m_valid)
+            $fatal(1, "local occupancy FIFO failed qualified pop");
+
+        local_s_data = 512'h5678;
+        local_s_generation = 32'd10;
+        local_s_valid = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        local_s_valid = 1'b0;
+        local_flush = 1'b1;
+        #1;
+        if (!local_m_valid || local_m_generation != 32'd10)
+            $fatal(1, "raw occupancy-valid was hidden by flush");
+        @(posedge aclk);
+        @(negedge aclk);
+        local_flush = 1'b0;
+        if (!local_idle || local_m_valid)
+            $fatal(1, "flush failed to cancel locally buffered beat");
+
+        local_s_data = 512'h1111;
+        local_s_generation = 32'd11;
+        local_s_valid = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        local_s_data = 512'h2222;
+        local_s_generation = 32'd12;
+        @(posedge aclk);
+        @(negedge aclk);
+        local_s_valid = 1'b0;
+        #1;
+        if (local_s_ready || !local_m_valid || local_m_generation != 32'd11)
+            $fatal(1, "local-capacity mode failed to stop at two entries");
+        local_s_data = 512'h3333;
+        local_s_generation = 32'd13;
+        local_s_valid = 1'b1;
+        local_m_ready = 1'b0;
+        #1;
+        if (local_s_ready)
+            $fatal(1, "full local FIFO accepted a third beat");
+        @(posedge aclk);
+        @(negedge aclk);
+        local_s_valid = 1'b0;
+        local_m_ready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (!local_m_valid || local_m_generation != 32'd12)
+            $fatal(1, "local FIFO metadata/order changed on refill");
+        @(posedge aclk);
+        @(negedge aclk);
+        local_m_ready = 1'b0;
+        if (!local_idle || local_m_valid)
+            $fatal(1, "local FIFO did not drain completely");
+
+        local_resetn = 1'b0;
+        local_enable = 1'b0;
+        local_s_valid = 1'b0;
+        local_m_ready = 1'b0;
+        repeat (1) @(posedge aclk);
+        @(negedge aclk);
+        local_resetn = 1'b1;
+        local_enable = 1'b1;
+
         cycle(0, 0, 1, 0, 1);
         cycle(1, 1, 1, 0, 1);
         if (!did_push || did_pop) $fatal(1, "empty queue fell through");

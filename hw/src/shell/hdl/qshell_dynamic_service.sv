@@ -71,16 +71,33 @@ module qshell_legacy_permission_boundary (
 endmodule
 
 (* keep_hierarchy = "yes" *)
-module qshell_slot_return_ready_boundary (
-    input  logic correction_owned,
-    input  logic correction_grant,
-    input  logic correction_ready,
-    input  logic legacy_usable,
-    input  logic legacy_ready,
-    output logic producer_ready
+module qshell_slot_return_ready_boundary #(
+    parameter int REGION = 0
+) (
+    input  logic        aresetn,
+    input  logic        flush,
+    input  logic        correction_owned,
+    input  logic        correction_source_active,
+    input  logic [31:0] correction_source_slot,
+    input  logic        raw_producer_valid,
+    input  logic        local_capacity_ready,
+    input  logic        core_capacity_ready,
+    input  logic        legacy_usable,
+    input  logic        legacy_ready,
+    output logic        correction_grant,
+    output logic        qualified_capture_valid,
+    output logic        regional_pop_ready,
+    output logic        producer_ready
 );
+    (* keep = "true", dont_touch = "true" *) logic regional_pop_ready_i;
+    assign correction_grant = aresetn && !flush && correction_owned &&
+                              correction_source_active &&
+                              correction_source_slot == 32'(REGION);
+    assign qualified_capture_valid = raw_producer_valid && correction_grant;
+    assign regional_pop_ready_i = correction_grant && core_capacity_ready;
+    assign regional_pop_ready = regional_pop_ready_i;
     assign producer_ready = correction_owned
-        ? (correction_grant && correction_ready)
+        ? (correction_grant && local_capacity_ready)
         : (legacy_usable && legacy_ready);
 endmodule
 
@@ -299,8 +316,23 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] correction_buffer_ready;
     logic [N_REGIONS-1:0] correction_buffer_idle;
     logic [N_REGIONS-1:0] correction_buffer_grant;
+    logic [N_REGIONS-1:0] correction_core_owner;
     logic [N_REGIONS-1:0] correction_buffer_s_ready;
     logic [N_REGIONS-1:0] correction_buffer_push_valid;
+    logic [N_REGIONS-1:0] correction_buffer_pop_valid;
+    logic [511:0] correction_ingress_input_data;
+    logic [63:0] correction_ingress_input_keep;
+    logic correction_ingress_input_last;
+    logic [31:0] correction_ingress_input_generation;
+    logic correction_ingress_input_valid;
+    logic correction_ingress_input_ready;
+    logic [511:0] correction_ingress_data;
+    logic [63:0] correction_ingress_keep;
+    logic correction_ingress_last;
+    logic [31:0] correction_ingress_generation;
+    logic correction_ingress_valid;
+    logic correction_ingress_ready;
+    logic correction_ingress_idle;
     logic [31:0] correction_input_capture_generation;
 
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : stream_array_adapter
@@ -567,8 +599,11 @@ module qshell_dynamic_service (
         .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
         .route_occupancy(scheduler_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
+        // With the source-lock invariant, no queued regional/core beat can
+        // exist without correction_source_active. Keep retirement local to
+        // this resident owner state; equivalence to the full queue-idle
+        // predicate is asserted below.
         .retirement_safe(correction_router_idle && frame_idle &&
-                         (&correction_buffer_idle) &&
                          !correction_source_active),
         .release_context_valid(frame_config.valid && frame_config.op == 3'd4),
         .release_context_id(frame_config.context_id),
@@ -810,16 +845,13 @@ module qshell_dynamic_service (
         .idle(frame_idle)
     );
 
+    // Regional output-valid is raw occupancy in CORRECTION mode. The caller
+    // masks core input valid and regional pop-ready with the registered owner,
+    // mode and epoch so global cancellation never forms a ready/valid roundtrip.
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : correction_return_buffers
-        assign correction_buffer_grant[slot] =
-            aresetn && !scheduler_flush &&
-            correction_ownership.validation_active &&
-            correction_source_active && correction_source_slot == slot;
-        assign correction_buffer_push_valid[slot] =
-            host_out_s_valid[slot] && correction_buffer_grant[slot];
-
         qshell_stream_boundary #(
-            .LOCAL_CAPACITY_READY(1'b1)
+            .LOCAL_CAPACITY_READY(1'b1),
+            .LOCAL_OCCUPANCY_VALID(1'b1)
         ) inst_buffer (
             .aclk(aclk), .aresetn(aresetn),
             .flush(scheduler_flush || !correction_ownership.validation_active),
@@ -840,17 +872,48 @@ module qshell_dynamic_service (
         );
     end
 
+    // Second capture stage between the selected regional return FIFO and the
+    // validator. Validator ready controls only this core FIFO's pop interface.
+    qshell_stream_boundary #(
+        .LOCAL_CAPACITY_READY(1'b1)
+    ) inst_correction_ingress_boundary (
+        .aclk(aclk), .aresetn(aresetn),
+        .flush(scheduler_flush || !correction_ownership.validation_active),
+        .enable(correction_ownership.validation_active),
+        .s_tdata(correction_ingress_input_data),
+        .s_tkeep(correction_ingress_input_keep),
+        .s_tlast(correction_ingress_input_last),
+        .s_generation(correction_ingress_input_generation),
+        .s_tvalid(correction_ingress_input_valid),
+        .s_tready(correction_ingress_input_ready),
+        .m_tdata(correction_ingress_data),
+        .m_tkeep(correction_ingress_keep),
+        .m_tlast(correction_ingress_last),
+        .m_generation(correction_ingress_generation),
+        .m_tvalid(correction_ingress_valid),
+        .m_tready(correction_ingress_ready),
+        .idle(correction_ingress_idle)
+    );
+
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : return_ready_selection
-        qshell_slot_return_ready_boundary inst_return_ready_boundary (
+        qshell_slot_return_ready_boundary #(.REGION(slot))
+            inst_return_ready_boundary (
+            .aresetn(aresetn),
+            .flush(scheduler_flush),
             .correction_owned(correction_ownership.validation_active),
-            .correction_grant(aresetn && !scheduler_flush &&
-                              correction_ownership.validation_active &&
-                              correction_source_active && correction_source_slot == slot),
-            .correction_ready(correction_buffer_s_ready[slot]),
+            .correction_source_active(correction_source_active),
+            .correction_source_slot(correction_source_slot),
+            .raw_producer_valid(host_out_s_valid[slot]),
+            .local_capacity_ready(correction_buffer_s_ready[slot]),
+            .core_capacity_ready(correction_ingress_input_ready),
             .legacy_usable((slot == 0) && service_zero_usable),
             .legacy_ready((slot == 0) ? legacy_return_ready : 1'b0),
+            .correction_grant(correction_buffer_grant[slot]),
+            .qualified_capture_valid(correction_buffer_push_valid[slot]),
+            .regional_pop_ready(correction_buffer_ready[slot]),
             .producer_ready(host_out_s_ready[slot])
         );
+
     end
 
     always_comb begin : correction_slot_arbitration
@@ -867,33 +930,46 @@ module qshell_dynamic_service (
             end
         end
 
-        correction_input_data = '0;
-        correction_input_keep = '0;
-        correction_input_last = 1'b0;
-        correction_input_valid = 1'b0;
+        correction_ingress_input_data = '0;
+        correction_ingress_input_keep = '0;
+        correction_ingress_input_last = 1'b0;
+        correction_ingress_input_generation = '0;
+        correction_ingress_input_valid = 1'b0;
+        correction_input_data = correction_ingress_data;
+        correction_input_keep = correction_ingress_keep;
+        correction_input_last = correction_ingress_last;
+        correction_input_valid = correction_ingress_valid;
         correction_input_endpoint = '0;
         correction_input_generation = '0;
-        correction_input_capture_generation = '0;
+        correction_input_capture_generation = correction_ingress_generation;
+        correction_ingress_ready = correction_s_ready;
         for (int slot = 0; slot < N_REGIONS; slot++) begin
-            correction_buffer_ready[slot] = 1'b0;
+            correction_core_owner[slot] =
+                aresetn && !scheduler_flush &&
+                correction_ownership.validation_active &&
+                correction_source_active && correction_source_slot == slot;
+            correction_buffer_pop_valid[slot] = 1'b0;
             host_out_m_data[slot] = '0;
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
             host_out_m_valid[slot] = 1'b0;
-            // Only a registered grant can expose a producer to the parser.
-            // Raw valid participates in next-cycle arbitration, never ready.
-            if (aresetn && !scheduler_flush &&
-                correction_ownership.validation_active &&
-                correction_source_active && correction_source_slot == slot) begin
-                correction_input_data = correction_buffer_data[slot];
-                correction_input_keep = correction_buffer_keep[slot];
-                correction_input_last = correction_buffer_last[slot];
-                correction_input_valid = correction_buffer_valid[slot];
+            // Occupancy-valid may remain high through global mode/flush. The
+            // registered owner and global gates qualify both the core push
+            // and regional pop; core ready is occupancy-only, never validator-ready.
+            if (correction_core_owner[slot]) begin
+                correction_ingress_input_data = correction_buffer_data[slot];
+                correction_ingress_input_keep = correction_buffer_keep[slot];
+                correction_ingress_input_last = correction_buffer_last[slot];
+                correction_ingress_input_generation =
+                    correction_buffer_generation[slot];
+                correction_ingress_input_valid =
+                    correction_buffer_valid[slot] && correction_core_owner[slot];
                 correction_input_endpoint = service_endpoint_id[slot];
                 correction_input_generation = service_generation[slot];
-                correction_input_capture_generation =
-                    correction_buffer_generation[slot];
-                correction_buffer_ready[slot] = correction_s_ready;
+            end
+            if (correction_buffer_grant[slot]) begin
+                correction_buffer_pop_valid[slot] =
+                    correction_buffer_valid[slot] && correction_buffer_ready[slot];
             end
         end
 
@@ -924,6 +1000,11 @@ module qshell_dynamic_service (
                             correction_source_active &&
                             correction_source_slot == slot)
                         else $fatal(1, "queued return lost its registered slot grant");
+                assert (correction_buffer_pop_valid[slot] ==
+                        (correction_ingress_input_valid &&
+                         correction_ingress_input_ready &&
+                         correction_core_owner[slot]))
+                    else $fatal(1, "regional pop diverged from shared-core push");
                 assert ((host_out_s_valid[slot] && host_out_s_ready[slot]) ==
                         (correction_buffer_push_valid[slot] &&
                          correction_buffer_s_ready[slot]))
@@ -934,6 +1015,15 @@ module qshell_dynamic_service (
                             correction_source_slot == slot)
                         else $fatal(1, "ungranted correction return captured");
             end
+            if (!correction_ingress_idle)
+                assert (correction_source_active)
+                    else $fatal(1, "shared core return data lost selected owner");
+            assert ((correction_router_idle && frame_idle &&
+                     !correction_source_active) ==
+                    (correction_router_idle && frame_idle &&
+                     (&correction_buffer_idle) && correction_ingress_idle &&
+                     !correction_source_active))
+                else $fatal(1, "local retirement state differs from complete FIFO-idle fence");
         end
     end
 `endif
@@ -949,7 +1039,8 @@ module qshell_dynamic_service (
         end else if (correction_source_active &&
                      correction_ownership.validator_idle &&
                      !host_out_s_valid[correction_source_slot] &&
-                     correction_buffer_idle[correction_source_slot]) begin
+                     correction_buffer_idle[correction_source_slot] &&
+                     correction_ingress_idle) begin
             correction_source_active <= 1'b0;
             correction_source_slot <= '0;
         end

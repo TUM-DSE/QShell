@@ -4,10 +4,13 @@
 // disabling delivery pauses both interfaces without discarding payload. With
 // LOCAL_CAPACITY_READY, s_tready reports occupancy only; the caller must
 // qualify s_tvalid with its registered grant/enable/flush/reset contract so
-// input handshakes still match actual FIFO pushes.
+// input handshakes still match actual FIFO pushes. With LOCAL_OCCUPANCY_VALID,
+// m_tvalid reports occupancy only; the caller must qualify m_tready with the
+// enable/flush/reset contract to keep canceled entries from being popped.
 (* keep_hierarchy = "yes" *)
 module qshell_stream_boundary #(
-    parameter bit LOCAL_CAPACITY_READY = 1'b0
+    parameter bit LOCAL_CAPACITY_READY = 1'b0,
+    parameter bit LOCAL_OCCUPANCY_VALID = 1'b0
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -37,7 +40,8 @@ module qshell_stream_boundary #(
 
     assign s_tready = LOCAL_CAPACITY_READY ? (count < 2) :
                       (aresetn && !flush && enable && (count < 2));
-    assign m_tvalid = aresetn && !flush && enable && (count != 0);
+    assign m_tvalid = LOCAL_OCCUPANCY_VALID ? (count != 0) :
+                      (aresetn && !flush && enable && (count != 0));
     assign idle = (count == 0);
     assign m_tdata = read_pointer ? data_bank1 : data_bank0;
     assign m_tkeep = read_pointer ? keep_bank1 : keep_bank0;
@@ -71,6 +75,9 @@ module qshell_stream_boundary #(
         if (LOCAL_CAPACITY_READY && s_tvalid)
             assert (aresetn && !flush && enable)
                 else $fatal(1, "local-capacity caller presented unqualified valid");
+        if (LOCAL_OCCUPANCY_VALID && m_tready)
+            assert (aresetn && !flush && enable)
+                else $fatal(1, "local-occupancy caller presented unqualified ready");
     end
 `endif
 

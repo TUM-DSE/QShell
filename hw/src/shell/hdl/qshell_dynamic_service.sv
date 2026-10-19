@@ -316,10 +316,19 @@ module qshell_dynamic_service (
         assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
     end
 
+    AXI4L control_target_axi_ctrl(aclk, aresetn);
+    (* keep_hierarchy = "yes" *)
+    axil_reg inst_control_boundary (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(s_axi_ctrl),
+        .m_axi(control_target_axi_ctrl)
+    );
+
     qshell_control_target #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_control_target (
-        .s_axi_ctrl(s_axi_ctrl),
+        .s_axi_ctrl(control_target_axi_ctrl),
         .route_config(route_config),
         .frame_config(frame_config),
         .slot_decoupled(s_slot_decoupled),

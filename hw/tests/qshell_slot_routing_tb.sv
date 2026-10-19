@@ -420,8 +420,9 @@ module tb;
                     axis_host_out_shell[0].tvalid)
                     $fatal(1, "invalid correction producer or generation was not rejected");
             end
-            if (dut.correction_input_complete_cycle <= producer_accept_cycle)
-                $fatal(1, "correction FIFO did not add a registered capture stage");
+            if (dut.correction_input_complete_cycle <=
+                producer_accept_cycle + 64'd1)
+                $fatal(1, "two-stage return capture latency was not observed");
             repeat (3) @(posedge aclk);
         end
     endtask
@@ -488,37 +489,57 @@ module tb;
     task automatic queue_correction_across_generation_change(
         input logic [31:0] round_id
     );
-        logic [511:0] correction_data;
+        logic [511:0] correction_first;
         logic [63:0] accepted_before;
         logic [63:0] rejected_before;
         int timeout;
         begin
-            correction_data = record_header(QSHELL_CLASS_CORRECTION,
+            correction_first = record_header(QSHELL_CLASS_CORRECTION,
                 32'hcafe, 32'h10, 32'h40, 32'h50,
                 32'h10002, round_id, 32'd7);
+            correction_first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
             accepted_before = dut.corrections_accepted;
             rejected_before = dut.corrections_rejected;
             force dut.inst_correction_validator.s_tready = 1'b0;
             @(negedge aclk);
-            axis_host_out_user[1].tdata = correction_data;
-            axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_out_user[1].tdata = correction_first;
+            axis_host_out_user[1].tkeep = '1;
+            axis_host_out_user[1].tlast = 1'b0;
+            axis_host_out_user[1].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[1].tready);
+            @(negedge aclk);
+            axis_host_out_user[1].tvalid = 1'b0;
+            timeout = 0;
+            while (dut.correction_ingress_idle && timeout < 16) begin
+                @(posedge aclk);
+                timeout++;
+            end
+            if (dut.correction_ingress_idle ||
+                !dut.correction_buffer_idle[1])
+                $fatal(1, "return beat did not reach shared core FIFO");
+
+            // This live service-state update is allowed while the shared FIFO
+            // owns a partial response. Keep the producer connected and send
+            // the last beat under the new push-time generation.
+            set_service_state(32'h40, 1'b0, 1'b0, 32'h2b);
+            if (dut.service_generation[1] != 2 || dut.service_available[1])
+                $fatal(1, "interleaved service update did not advance generation");
+            @(negedge aclk);
+            axis_host_out_user[1].tdata = 512'h8877_6655_4433_2211;
+            axis_host_out_user[1].tkeep = '1;
             axis_host_out_user[1].tlast = 1'b1;
             axis_host_out_user[1].tvalid = 1'b1;
             do @(posedge aclk); while (!axis_host_out_user[1].tready);
             @(negedge aclk);
             axis_host_out_user[1].tvalid = 1'b0;
-            if (dut.correction_buffer_idle[1])
-                $fatal(1, "return FIFO did not retain granted RP beat");
-
-            slot_decoupled[1] = 1'b1;
             timeout = 0;
-            while (dut.service_generation[1] != 2 && timeout < 32) begin
+            while (dut.correction_ingress_idle && timeout < 16) begin
                 @(posedge aclk);
                 timeout++;
             end
-            if (dut.service_generation[1] != 2 ||
+            if (dut.correction_ingress_idle ||
                 dut.correction_buffer_idle[1])
-                $fatal(1, "generation update did not preserve queued response");
+                $fatal(1, "continuation did not populate regional FIFO behind core FIFO");
             release dut.inst_correction_validator.s_tready;
 
             timeout = 0;
@@ -534,12 +555,14 @@ module tb;
             timeout = 0;
             while ((dut.correction_source_active ||
                     !dut.correction_buffer_idle[1] ||
+                    !dut.correction_ingress_idle ||
                     !dut.correction_router_idle) && timeout < 128) begin
                 @(posedge aclk);
                 timeout++;
             end
             if (dut.correction_source_active ||
                 !dut.correction_buffer_idle[1] ||
+                !dut.correction_ingress_idle ||
                 !dut.correction_router_idle)
                 $fatal(1, "stale queued return did not drain after rejection");
         end
@@ -553,7 +576,7 @@ module tb;
             first = record_header(QSHELL_CLASS_CORRECTION,
                 32'hd00d, 32'h13, 32'h30, 32'h53,
                 32'h10002, 32'd0, 32'd8);
-            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd80;
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd272;
             rejected_before = dut.corrections_rejected;
             @(negedge aclk);
             axis_host_out_user[0].tdata = first;
@@ -577,18 +600,24 @@ module tb;
                 $fatal(1, "validator did not expose continuation-ready for partial record");
 
             force dut.inst_correction_validator.s_tready = 1'b0;
-            @(negedge aclk);
-            axis_host_out_user[0].tdata = 512'h8877_6655_4433_2211;
-            axis_host_out_user[0].tkeep = 64'h0000_0000_0000_ffff;
-            axis_host_out_user[0].tlast = 1'b1;
-            axis_host_out_user[0].tvalid = 1'b1;
-            do @(posedge aclk); while (!axis_host_out_user[0].tready);
-            @(negedge aclk);
-            axis_host_out_user[0].tvalid = 1'b0;
+            for (int continuation = 0; continuation < 4; continuation++) begin
+                @(negedge aclk);
+                axis_host_out_user[0].tdata =
+                    512'(64'h8877_6655_4433_2200 + continuation);
+                axis_host_out_user[0].tkeep = '1;
+                axis_host_out_user[0].tlast = continuation == 3;
+                axis_host_out_user[0].tvalid = 1'b1;
+                do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                @(negedge aclk);
+                axis_host_out_user[0].tvalid = 1'b0;
+            end
+            #1;
             if (dut.correction_buffer_idle[0] ||
+                dut.correction_ingress_idle ||
                 dut.correction_router_idle ||
-                dut.corrections_rejected != rejected_before)
-                $fatal(1, "partial return fixture did not span validator/FIFO");
+                dut.corrections_rejected != rejected_before ||
+                axis_host_out_user[0].tready)
+                $fatal(1, "partial return did not fill both stages under stall");
 
             aresetn = 1'b0;
             @(posedge aclk);
@@ -921,9 +950,10 @@ module tb;
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b1);
         queue_correction_across_generation_change(32'd2);
 
+        slot_decoupled[1] = 1'b1;
         @(posedge aclk);
         #1;
-        if (dut.service_available[1] || dut.service_generation[1] != 2 ||
+        if (dut.service_available[1] || dut.service_generation[1] != 3 ||
             !dut.service_available[0])
             $fatal(1, "slot decouple isolation mismatch");
         send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,

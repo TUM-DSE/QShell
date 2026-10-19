@@ -5,6 +5,7 @@ module tb;
     logic aresetn = 0, flush = 0, enable = 0;
     logic [511:0] s_tdata, m_tdata;
     logic [63:0] s_tkeep, m_tkeep;
+    logic [31:0] s_generation, m_generation;
     logic s_tlast, s_tvalid = 0, s_tready;
     logic m_tlast, m_tvalid, m_tready = 0, idle;
     qshell_stream_boundary dut (.*);
@@ -13,6 +14,7 @@ module tb;
         logic [511:0] data;
         logic [63:0] keep;
         logic last;
+        logic [31:0] generation;
     } beat_t;
     beat_t expected [0:8191];
     beat_t incoming, outgoing, stalled_beat;
@@ -32,6 +34,7 @@ module tb;
                 (32'(id) << (word_index % 13));
         value.keep = {32'(id) ^ 32'hdeadbeef, 32'(id) * 32'h45d9f3b};
         value.last = (id % 5 == 0);
+        value.generation = 32'(id % 7);
         return value;
     endfunction
 
@@ -45,9 +48,9 @@ module tb;
         s_tvalid = valid_in;
         m_tready = ready_out;
         incoming = payload(serial);
-        {s_tdata, s_tkeep, s_tlast} = incoming;
+        {s_tdata, s_tkeep, s_tlast, s_generation} = incoming;
         #1;
-        outgoing = {m_tdata, m_tkeep, m_tlast};
+        outgoing = {m_tdata, m_tkeep, m_tlast, m_generation};
         if (s_tready !== (reset_n && !cancel && run && occupancy < 2))
             $fatal(1, "upstream ready is not registered-capacity-only");
         if (m_tvalid !== (reset_n && !cancel && run && occupancy != 0))

@@ -291,6 +291,17 @@ module qshell_dynamic_service (
     logic [N_REGIONS-1:0] host_out_m_last;
     logic [N_REGIONS-1:0] host_out_m_valid;
     logic [N_REGIONS-1:0] host_out_m_ready;
+    logic [N_REGIONS-1:0][511:0] correction_buffer_data;
+    logic [N_REGIONS-1:0][63:0] correction_buffer_keep;
+    logic [N_REGIONS-1:0] correction_buffer_last;
+    logic [N_REGIONS-1:0][31:0] correction_buffer_generation;
+    logic [N_REGIONS-1:0] correction_buffer_valid;
+    logic [N_REGIONS-1:0] correction_buffer_ready;
+    logic [N_REGIONS-1:0] correction_buffer_idle;
+    logic [N_REGIONS-1:0] correction_buffer_grant;
+    logic [N_REGIONS-1:0] correction_buffer_s_ready;
+    logic [N_REGIONS-1:0] correction_buffer_push_valid;
+    logic [31:0] correction_input_capture_generation;
 
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : stream_array_adapter
         assign host_in_s_data[slot] = s_axis_host_in[slot].tdata;
@@ -498,20 +509,24 @@ module qshell_dynamic_service (
         .aclk(aclk), .aresetn(aresetn), .flush(legacy_flush),
         .enable(legacy_enable),
         .s_tdata(host_in_s_data[0]), .s_tkeep(host_in_s_keep[0]),
-        .s_tlast(host_in_s_last[0]), .s_tvalid(host_in_s_valid[0]),
+        .s_tlast(host_in_s_last[0]), .s_generation(32'd0),
+        .s_tvalid(host_in_s_valid[0]),
         .s_tready(legacy_ingress_ready),
         .m_tdata(legacy_ingress_data), .m_tkeep(legacy_ingress_keep),
-        .m_tlast(legacy_ingress_last), .m_tvalid(legacy_ingress_valid),
+        .m_tlast(legacy_ingress_last), .m_generation(),
+        .m_tvalid(legacy_ingress_valid),
         .m_tready(legacy_output_ready), .idle(legacy_ingress_idle)
     );
     qshell_stream_boundary inst_legacy_return_boundary (
         .aclk(aclk), .aresetn(aresetn), .flush(legacy_flush),
         .enable(legacy_enable),
         .s_tdata(host_out_s_data[0]), .s_tkeep(host_out_s_keep[0]),
-        .s_tlast(host_out_s_last[0]), .s_tvalid(host_out_s_valid[0]),
+        .s_tlast(host_out_s_last[0]), .s_generation(legacy_service_generation),
+        .s_tvalid(host_out_s_valid[0]),
         .s_tready(legacy_return_ready),
         .m_tdata(legacy_return_data), .m_tkeep(legacy_return_keep),
-        .m_tlast(legacy_return_last), .m_tvalid(legacy_return_valid),
+        .m_tlast(legacy_return_last), .m_generation(),
+        .m_tvalid(legacy_return_valid),
         .m_tready(host_out_m_ready[0]), .idle(legacy_return_idle)
     );
 
@@ -543,7 +558,9 @@ module qshell_dynamic_service (
         .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
         .route_occupancy(scheduler_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
-        .retirement_safe(correction_router_idle && frame_idle),
+        .retirement_safe(correction_router_idle && frame_idle &&
+                         (&correction_buffer_idle) &&
+                         !correction_source_active),
         .release_context_valid(frame_config.valid && frame_config.op == 3'd4),
         .release_context_id(frame_config.context_id),
         .release_context_ready(frame_release_check_ready),
@@ -689,6 +706,10 @@ module qshell_dynamic_service (
         end
     end
 
+    // CFG_RESET advances reset_generation and produces the one-cycle
+    // scheduler_flush used to cancel validator state. Do not level-gate this
+    // flush with !validation_active: that would hold correction rejection and
+    // latency snapshot banks clear throughout LEGACY mode.
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
@@ -702,6 +723,7 @@ module qshell_dynamic_service (
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .service_generation(correction_input_generation),
+        .s_service_generation(correction_input_capture_generation),
         .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_input_data),
         .s_tkeep(correction_input_keep),
@@ -779,13 +801,43 @@ module qshell_dynamic_service (
         .idle(frame_idle)
     );
 
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : correction_return_buffers
+        assign correction_buffer_grant[slot] =
+            aresetn && !scheduler_flush &&
+            correction_ownership.validation_active &&
+            correction_source_active && correction_source_slot == slot;
+        assign correction_buffer_push_valid[slot] =
+            host_out_s_valid[slot] && correction_buffer_grant[slot];
+
+        qshell_stream_boundary #(
+            .LOCAL_CAPACITY_READY(1'b1)
+        ) inst_buffer (
+            .aclk(aclk), .aresetn(aresetn),
+            .flush(scheduler_flush || !correction_ownership.validation_active),
+            .enable(correction_ownership.validation_active),
+            .s_tdata(host_out_s_data[slot]),
+            .s_tkeep(host_out_s_keep[slot]),
+            .s_tlast(host_out_s_last[slot]),
+            .s_generation(service_generation[slot]),
+            .s_tvalid(correction_buffer_push_valid[slot]),
+            .s_tready(correction_buffer_s_ready[slot]),
+            .m_tdata(correction_buffer_data[slot]),
+            .m_tkeep(correction_buffer_keep[slot]),
+            .m_tlast(correction_buffer_last[slot]),
+            .m_generation(correction_buffer_generation[slot]),
+            .m_tvalid(correction_buffer_valid[slot]),
+            .m_tready(correction_buffer_ready[slot]),
+            .idle(correction_buffer_idle[slot])
+        );
+    end
+
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : return_ready_selection
         qshell_slot_return_ready_boundary inst_return_ready_boundary (
             .correction_owned(correction_ownership.validation_active),
             .correction_grant(aresetn && !scheduler_flush &&
                               correction_ownership.validation_active &&
                               correction_source_active && correction_source_slot == slot),
-            .correction_ready(correction_s_ready),
+            .correction_ready(correction_buffer_s_ready[slot]),
             .legacy_usable((slot == 0) && service_zero_usable),
             .legacy_ready((slot == 0) ? legacy_return_ready : 1'b0),
             .producer_ready(host_out_s_ready[slot])
@@ -812,7 +864,9 @@ module qshell_dynamic_service (
         correction_input_valid = 1'b0;
         correction_input_endpoint = '0;
         correction_input_generation = '0;
+        correction_input_capture_generation = '0;
         for (int slot = 0; slot < N_REGIONS; slot++) begin
+            correction_buffer_ready[slot] = 1'b0;
             host_out_m_data[slot] = '0;
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
@@ -822,12 +876,15 @@ module qshell_dynamic_service (
             if (aresetn && !scheduler_flush &&
                 correction_ownership.validation_active &&
                 correction_source_active && correction_source_slot == slot) begin
-                correction_input_data = host_out_s_data[slot];
-                correction_input_keep = host_out_s_keep[slot];
-                correction_input_last = host_out_s_last[slot];
-                correction_input_valid = host_out_s_valid[slot];
+                correction_input_data = correction_buffer_data[slot];
+                correction_input_keep = correction_buffer_keep[slot];
+                correction_input_last = correction_buffer_last[slot];
+                correction_input_valid = correction_buffer_valid[slot];
                 correction_input_endpoint = service_endpoint_id[slot];
                 correction_input_generation = service_generation[slot];
+                correction_input_capture_generation =
+                    correction_buffer_generation[slot];
+                correction_buffer_ready[slot] = correction_s_ready;
             end
         end
 
@@ -848,6 +905,30 @@ module qshell_dynamic_service (
         end
     end
 
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk) begin : correction_return_capture_assertions
+        if (aresetn && !scheduler_flush &&
+            correction_ownership.validation_active) begin
+            for (int slot = 0; slot < N_REGIONS; slot++) begin
+                if (!correction_buffer_idle[slot])
+                    assert (correction_buffer_grant[slot] &&
+                            correction_source_active &&
+                            correction_source_slot == slot)
+                        else $fatal(1, "queued return lost its registered slot grant");
+                assert ((host_out_s_valid[slot] && host_out_s_ready[slot]) ==
+                        (correction_buffer_push_valid[slot] &&
+                         correction_buffer_s_ready[slot]))
+                    else $fatal(1, "RP return handshake diverged from FIFO push");
+                if (correction_buffer_push_valid[slot])
+                    assert (correction_buffer_grant[slot] &&
+                            correction_source_active &&
+                            correction_source_slot == slot)
+                        else $fatal(1, "ungranted correction return captured");
+            end
+        end
+    end
+`endif
+
     always_ff @(posedge aclk) begin
         if (!aresetn || scheduler_flush ||
             !correction_ownership.validation_active) begin
@@ -858,7 +939,8 @@ module qshell_dynamic_service (
             correction_source_slot <= correction_selected_slot;
         end else if (correction_source_active &&
                      correction_ownership.validator_idle &&
-                     !correction_input_valid) begin
+                     !host_out_s_valid[correction_source_slot] &&
+                     correction_buffer_idle[correction_source_slot]) begin
             correction_source_active <= 1'b0;
             correction_source_slot <= '0;
         end

@@ -393,6 +393,9 @@ module qshell_record_scheduler #(
 
     logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0] admission_limit;
     logic [ROUTE_SLOTS-1:0] route_has_capacity;
+    // Compute local admission thresholds before selecting with remote releases.
+    (* keep = "true" *)
+    logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS:0] admission_by_release;
 
     logic capture_active;
     logic drop_active;
@@ -585,7 +588,6 @@ module qshell_record_scheduler #(
             logic [TOTAL_OCCUPANCY_W:0] buffered_effective;
             logic [BUFFERED_OCCUPANCY_W:0] buffered_pending_sum;
             logic [TOTAL_OCCUPANCY_W+1:0] charged_count;
-            logic [TOTAL_OCCUPANCY_W+1:0] release_adjusted_limit;
             buffered_pending_sum =
                 {1'b0, BUFFERED_OCCUPANCY_W'(buffered_occupancy[route])} +
                 {1'b0, buffered_enqueued_pending[route]};
@@ -610,19 +612,20 @@ module qshell_record_scheduler #(
             admission_limit[route] = route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
                 TOTAL_OCCUPANCY_W'(QUEUE_DEPTH) :
                 TOTAL_OCCUPANCY_W'(route_queue_limit[route]);
-            // Move releases to the limit side of the comparison. Remote
-            // retirement then crosses one add/compare rather than the full
-            // visible-count subtraction/addition chain. Widen both operands
-            // so the transformation never depends on modular arithmetic.
+            // Precompute every bounded release outcome from core-local state.
+            // The arriving retirement count selects a result without entering
+            // the admission arithmetic. Widen operands to avoid modular tests.
             charged_count = (TOTAL_OCCUPANCY_W+2)'(occupancy[route]) +
                 (TOTAL_OCCUPANCY_W+2)'(buffered_occupancy[route]) +
                 (TOTAL_OCCUPANCY_W+2)'(buffered_enqueued_pending[route]) +
                 (TOTAL_OCCUPANCY_W+2)'(enqueue_commit_valid &&
                     enqueue_commit_route == ROUTE_INDEX_W'(route));
-            release_adjusted_limit =
-                (TOTAL_OCCUPANCY_W+2)'(admission_limit[route]) +
-                (TOTAL_OCCUPANCY_W+2)'(buffered_retired_pending[route]);
-            route_has_capacity[route] = charged_count < release_adjusted_limit;
+            for (int releases = 0; releases <= SERVICE_SLOTS; releases++)
+                admission_by_release[route][releases] = charged_count <
+                    ((TOTAL_OCCUPANCY_W+2)'(admission_limit[route]) +
+                     (TOTAL_OCCUPANCY_W+2)'(releases));
+            route_has_capacity[route] =
+                admission_by_release[route][buffered_retired_pending[route]];
             if (occupancy[route] != 0 ||
                 (enqueue_commit_valid &&
                  enqueue_commit_route == ROUTE_INDEX_W'(route)) ||
@@ -1165,6 +1168,8 @@ module qshell_record_scheduler #(
                         expected_idle = 1'b0;
                 assert (route_idle[route] == expected_idle)
                     else $fatal(1, "route idle disagrees with visible records and in-flight ownership");
+                assert (int'(buffered_retired_pending[route]) <= SERVICE_SLOTS)
+                    else $fatal(1, "retirement count exceeded the number of producers");
                 assert (route_has_capacity[route] ==
                         (total_occupancy[route] < admission_limit[route]))
                     else $fatal(1, "route admission disagrees with visible occupancy and limit");

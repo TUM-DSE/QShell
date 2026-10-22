@@ -2126,6 +2126,10 @@ module qshell_route_dispatcher #(
             if (state == ST_CHECK_BEAT) begin : check_captured_beat
                 logic [6:0] valid_bytes;
                 logic keep_valid;
+                // Speculative metadata is consumed only after a successful
+                // final-beat check publishes dispatch_latency_pending.
+                dispatch_latency_route <= captured_route_index;
+                dispatch_latency_start_cycle <= captured_stream_cycle;
                 valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
                 keep_valid = keep_is_contiguous(
                     captured_stream_beat[575:512]);
@@ -2150,8 +2154,6 @@ module qshell_route_dispatcher #(
                         output_index <= '0;
                         remaining_payload <= '0;
                         dispatch_latency_pending <= 1'b1;
-                        dispatch_latency_route <= captured_route_index;
-                        dispatch_latency_start_cycle <= captured_stream_cycle;
                         captured_completion_cycle <= captured_stream_cycle;
                         captured_stream_final <= 1'b1;
                         state <= ST_WRITE_BEAT;
@@ -2416,12 +2418,12 @@ module qshell_route_dispatcher #(
             end
 
             if (state == ST_WRITE_FIRST) begin
+                dispatch_latency_route <= decision_route_index;
+                dispatch_latency_start_cycle <= decision_accept_cycle;
                 if (decision_record_complete) begin
                     record_beats <= 1;
                     output_index <= '0;
                     dispatch_latency_pending <= 1'b1;
-                    dispatch_latency_route <= decision_route_index;
-                    dispatch_latency_start_cycle <= decision_accept_cycle;
                     // Commit route and ownership state only after the registered
                     // first-beat write command has completed.
                     state <= ST_ACCEPT;

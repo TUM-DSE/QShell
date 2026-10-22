@@ -150,9 +150,11 @@ module qshell_route_dispatcher #(
         CONFIG_LOOKUP,
         CONFIG_OWNERSHIP_READ,
         CONFIG_OWNERSHIP_CHECK,
-        CONFIG_EXECUTE
+        CONFIG_EXECUTE,
+        CONFIG_FENCE_COMMIT
     } config_phase_t;
     config_phase_t config_phase;
+    logic [ROUTE_INDEX_W-1:0] config_fence_commit_index;
     logic [3:0] config_request_op;
     logic [31:0] config_request_capability_id;
     logic [31:0] config_request_context_id;
@@ -1194,6 +1196,7 @@ module qshell_route_dispatcher #(
             enforcement_active <= 1'b0;
             state <= ST_IDLE;
             config_phase <= CONFIG_IDLE;
+            config_fence_commit_index <= '0;
             config_request_op <= '0;
             config_request_capability_id <= '0;
             config_request_context_id <= '0;
@@ -1557,6 +1560,45 @@ module qshell_route_dispatcher #(
                 end
             end
 
+            if (config_phase == CONFIG_FENCE_COMMIT) begin : fence_commit
+                int fence_index;
+                fence_index = int'(config_fence_commit_index);
+                route_capability[fence_index] <= '0;
+                route_context[fence_index] <= '0;
+                route_source_endpoint[fence_index] <= '0;
+                route_active_endpoint[fence_index] <= '0;
+                route_correction_endpoint[fence_index] <= '0;
+                route_syndrome_schema[fence_index] <= '0;
+                route_correction_schema[fence_index] <= '0;
+                route_expected_round[fence_index] <= '0;
+                route_active_version[fence_index] <= '0;
+                route_output_window[fence_index] <= '0;
+                route_queue_limit[fence_index] <= '0;
+                route_expected_sequence[fence_index] <= '0;
+                route_service_generation[fence_index] <= '0;
+                route_round_open[fence_index] <= 1'b0;
+                route_pending_valid[fence_index] <= 1'b0;
+                route_pending_endpoint[fence_index] <= '0;
+                route_pending_service_generation[fence_index] <= '0;
+                route_pending_reason[fence_index] <= QSHELL_ROUTE_CHANGE_REASON_NONE;
+                route_fallback_valid[fence_index] <= 1'b0;
+                route_fallback_endpoint[fence_index] <= '0;
+                route_fallback_service_generation[fence_index] <= '0;
+                route_last_commit_reason[fence_index] <= QSHELL_ROUTE_CHANGE_REASON_NONE;
+                route_last_commit_route_version[fence_index] <= '0;
+                route_last_commit_endpoint[fence_index] <= '0;
+                route_automatic_trigger_seen[fence_index] <= 1'b0;
+                route_threshold_enabled[fence_index] <= 1'b0;
+                route_maximum_round_trip_cycles[fence_index] <= '0;
+                route_health_event_valid[fence_index] <= 1'b0;
+                ownership_insert_slot[fence_index] <= '0;
+                for (int owner = 0; owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
+                    ownership_valid[fence_index][owner] <= 1'b0;
+                route_config.result <= RESULT_SUCCESS;
+                route_config.response_valid <= 1'b1;
+                config_phase <= CONFIG_IDLE;
+            end
+
             if (config_phase == CONFIG_EXECUTE) begin : configure
                 int found_index;
                 int free_index;
@@ -1757,42 +1799,14 @@ module qshell_route_dispatcher #(
                                       ROUTE_INDEX_W'(found_index)))
                             route_config.result <= RESULT_CONFLICT;
                         else begin
+                            // Revoke authorization at the eligibility decision edge.
+                            // Hold configuration reservation while wide metadata is
+                            // cleared from the local commit state on the next cycle.
                             route_valid[found_index] <= 1'b0;
                             route_enabled[found_index] <= 1'b0;
-                            route_capability[found_index] <= '0;
-                            route_context[found_index] <= '0;
-                            route_source_endpoint[found_index] <= '0;
-                            route_active_endpoint[found_index] <= '0;
-                            route_correction_endpoint[found_index] <= '0;
-                            route_syndrome_schema[found_index] <= '0;
-                            route_correction_schema[found_index] <= '0;
-                            route_expected_round[found_index] <= '0;
-                            route_active_version[found_index] <= '0;
-                            route_output_window[found_index] <= '0;
-                            route_queue_limit[found_index] <= '0;
-                            route_expected_sequence[found_index] <= '0;
-                            route_service_generation[found_index] <= '0;
-                            route_round_open[found_index] <= 1'b0;
-                            route_pending_valid[found_index] <= 1'b0;
-                            route_pending_endpoint[found_index] <= '0;
-                            route_pending_service_generation[found_index] <= '0;
-                            route_pending_reason[found_index] <=
-                                QSHELL_ROUTE_CHANGE_REASON_NONE;
-                            route_fallback_valid[found_index] <= 1'b0;
-                            route_fallback_endpoint[found_index] <= '0;
-                            route_fallback_service_generation[found_index] <= '0;
-                            route_last_commit_reason[found_index] <=
-                                QSHELL_ROUTE_CHANGE_REASON_NONE;
-                            route_last_commit_route_version[found_index] <= '0;
-                            route_last_commit_endpoint[found_index] <= '0;
-                            route_automatic_trigger_seen[found_index] <= 1'b0;
-                            route_threshold_enabled[found_index] <= 1'b0;
-                            route_maximum_round_trip_cycles[found_index] <= '0;
-                            route_health_event_valid[found_index] <= 1'b0;
-                            ownership_insert_slot[found_index] <= '0;
-                            for (int owner = 0;
-                                 owner < OWNERSHIP_SLOTS_PER_ROUTE; owner++)
-                                ownership_valid[found_index][owner] <= 1'b0;
+                            config_fence_commit_index <= ROUTE_INDEX_W'(found_index);
+                            config_phase <= CONFIG_FENCE_COMMIT;
+                            route_config.response_valid <= 1'b0;
                         end
                     end
 

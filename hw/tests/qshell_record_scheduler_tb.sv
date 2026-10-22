@@ -82,6 +82,7 @@ module tb #(parameter int TEST_QUEUE_DEPTH = 2);
         .route_queue_limit(route_queue_limit),
         .service_shared(service_shared),
         .service_available(service_available),
+        .delivery_available(service_available),
         .service_generation(service_generation),
         .service_generation_changed(service_generation_changed),
         .route_occupancy(route_occupancy),
@@ -560,13 +561,19 @@ module tb #(parameter int TEST_QUEUE_DEPTH = 2);
             m_tready = '0;
             send_record(0, 0, 32'hf200, 3);
             while (!m_tvalid[0]) @(negedge aclk);
+            if (output_queue_idle[0])
+                $fatal(1, "scheduled output queue should be occupied before pause");
             passthrough_enable = 1'b1;
             passthrough_tdata = 512'hbadd;
             passthrough_tkeep = 64'h55aa;
             passthrough_tlast = 1'b1;
             passthrough_tvalid = 1'b1;
             service_available[0] = 1'b0;
+            m_tready[0] = 1'b1;
             #1;
+            if (m_tvalid[0] || output_queue_idle[0] ||
+                (m_tvalid[0] && m_tready[0]))
+                $fatal(1, "same-cycle pause transferred or discarded the occupied output record");
             if (passthrough_tready)
                 $fatal(1, "bypass source preempted an active scheduler record");
             repeat (2) begin

@@ -33,6 +33,9 @@ module tb #(
 
     logic [SERVICE_SLOTS-1:0] slot_decoupled;
     logic [SERVICE_SLOTS-1:0] service_state_valid;
+    logic [SERVICE_SLOTS-1:0] delivery_service_state_valid;
+    logic [SERVICE_SLOTS-1:0] delivery_service_healthy;
+    logic [SERVICE_SLOTS-1:0] delivery_quiesced;
     logic service_directory_nonempty;
     logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id;
     logic [SERVICE_SLOTS-1:0] service_available;
@@ -73,9 +76,25 @@ module tb #(
                     (service_generation[slot] != previous_binding_generation[slot]))
                     else $fatal(1, "generation event differs from directory transition for slot %0d", slot);
             end
-        if (aresetn)
+        if (aresetn) begin
             assert (service_directory_nonempty == (|service_state_valid))
                 else $fatal(1, "registered directory-nonempty differs from valid reduction");
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                assert (delivery_service_state_valid[slot] ===
+                        service_state_valid[slot])
+                    else $fatal(1, "delivery valid replica differs for slot %0d", slot);
+                assert (delivery_service_healthy[slot] ===
+                        dut.service_lifecycle_healthy[slot])
+                    else $fatal(1, "delivery healthy replica differs for slot %0d", slot);
+                assert (delivery_quiesced[slot] === quiesced)
+                    else $fatal(1, "delivery quiesce replica differs for slot %0d", slot);
+                assert (service_available[slot] ===
+                        (service_state_valid[slot] &&
+                         dut.service_lifecycle_healthy[slot] &&
+                         !slot_decoupled[slot]))
+                    else $fatal(1, "authoritative delivery availability differs for slot %0d", slot);
+            end
+        end
     end
     logic [31:0] previous_reset_generation;
     always_ff @(posedge aclk) begin
@@ -101,6 +120,9 @@ module tb #(
         .frame_config(frame_config),
         .slot_decoupled(slot_decoupled),
         .service_state_valid(service_state_valid),
+        .delivery_service_state_valid(delivery_service_state_valid),
+        .delivery_service_healthy(delivery_service_healthy),
+        .delivery_quiesced(delivery_quiesced),
         .service_directory_nonempty(service_directory_nonempty),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),

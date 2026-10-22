@@ -136,6 +136,7 @@ module qshell_record_scheduler_model_top (
         .route_queue_limit(route_queue_limit),
         .service_shared(service_shared),
         .service_available(service_available),
+        .delivery_available(service_available),
         .service_generation({2{32'd1}}),
         .service_generation_changed('0),
         .route_occupancy(route_occupancy),

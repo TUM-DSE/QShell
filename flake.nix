@@ -2433,7 +2433,7 @@
             }
             ''
               for slots in 2 3; do
-                verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                   --Mdir "obj_$slots" -GSERVICE_SLOTS="$slots" \
                   -I${coyoteRoot}/hw/hdl/pkg \
                   -I"$src/hw/src/abi/hdl" \

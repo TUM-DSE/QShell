@@ -14,6 +14,9 @@ module qshell_control_target #(
     qshell_frame_config.requester frame_config,
     input logic [SERVICE_SLOTS-1:0] slot_decoupled,
     output logic [SERVICE_SLOTS-1:0] service_state_valid,
+    output logic [SERVICE_SLOTS-1:0] delivery_service_state_valid,
+    output logic [SERVICE_SLOTS-1:0] delivery_service_healthy,
+    output logic [SERVICE_SLOTS-1:0] delivery_quiesced,
     output logic service_directory_nonempty,
     output logic [SERVICE_SLOTS-1:0][31:0] service_endpoint_id,
     output logic [SERVICE_SLOTS-1:0] service_available,
@@ -199,6 +202,21 @@ module qshell_control_target #(
     // immediately, without waiting for the next control clock.
     logic [SERVICE_SLOTS-1:0] service_lifecycle_healthy;
     logic [SERVICE_SLOTS-1:0] service_lifecycle_faulty;
+    (* keep = "true", dont_touch = "true" *)
+    logic [SERVICE_SLOTS-1:0] delivery_service_state_valid_ff;
+    (* keep = "true", dont_touch = "true" *)
+    logic [SERVICE_SLOTS-1:0] delivery_service_healthy_ff;
+    (* keep = "true", dont_touch = "true" *)
+    logic [SERVICE_SLOTS-1:0] delivery_quiesced_ff;
+    assign delivery_service_state_valid = delivery_service_state_valid_ff;
+    assign delivery_service_healthy = delivery_service_healthy_ff;
+    assign delivery_quiesced = delivery_quiesced_ff;
+    logic [SERVICE_SLOTS-1:0] service_state_valid_next;
+    logic [SERVICE_SLOTS-1:0] service_lifecycle_healthy_next;
+    logic quiesced_next;
+    logic route_reset_accepted;
+    logic service_state_update_accepted;
+    logic quiesce_update_accepted;
     logic [SERVICE_SLOTS-1:0] service_desired_available;
     logic [SERVICE_SLOTS-1:0] service_desired_quarantined;
     logic [SERVICE_SLOTS-1:0] slot_decoupled_d;
@@ -393,6 +411,84 @@ module qshell_control_target #(
         end
     endfunction
 
+    always_comb begin : delivery_replica_next_state
+        route_reset_accepted = state == STATE_ROUTE_RESPONSE &&
+            route_config.response_valid && route_config.result == RESULT_SUCCESS &&
+            route_operation == ROUTE_RESET;
+        service_state_update_accepted = state == STATE_SERVICE_APPLY &&
+            service_update_kind == SERVICE_UPDATE_STATE;
+        quiesce_update_accepted = state == STATE_EXECUTE &&
+            command_header_valid() &&
+            execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] == 16'd34 &&
+            execution_command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] ==
+                QSHELL_SET_QUIESCE_BYTES &&
+            execution_command[128 +: 8] <= 8'd1 &&
+            execution_command[136 +: 56] == 56'd0;
+
+        service_state_valid_next = service_state_valid;
+        if (route_reset_accepted)
+            service_state_valid_next = '0;
+        else if (service_state_update_accepted && service_update_create)
+            service_state_valid_next[service_update_slot] = 1'b1;
+
+        service_lifecycle_healthy_next = service_lifecycle_healthy;
+        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            if (service_state_valid[slot]) begin
+                if ((service_generation[slot] == 32'hffff_ffff &&
+                     service_lifecycle[slot] == SERVICE_FAULTY) ||
+                    (slot_decoupled[slot] && !slot_decoupled_d[slot]) ||
+                    (slot_decoupled[slot] &&
+                     (service_desired_quarantined[slot] ||
+                      !service_desired_available[slot] ||
+                      service_lifecycle[slot] == SERVICE_QUIESCING)) ||
+                    (!slot_decoupled[slot] &&
+                     (service_desired_quarantined[slot] ||
+                      !service_desired_available[slot] ||
+                      slot_decoupled_d[slot] ||
+                      service_lifecycle[slot] == SERVICE_LOADING ||
+                      service_lifecycle[slot] == SERVICE_QUIESCING))) begin
+                    service_lifecycle_healthy_next[slot] = 1'b0;
+                end else if (!slot_decoupled[slot] &&
+                             service_desired_available[slot] &&
+                             !service_desired_quarantined[slot] &&
+                             !slot_decoupled_d[slot] &&
+                             service_lifecycle[slot] == SERVICE_RESETTING &&
+                             service_init_count[slot] <= 1) begin
+                    service_lifecycle_healthy_next[slot] = 1'b1;
+                end
+            end
+        end
+        if (service_state_update_accepted)
+            service_lifecycle_healthy_next[service_update_slot] =
+                service_update_lifecycle == SERVICE_HEALTHY;
+        if (route_reset_accepted)
+            service_lifecycle_healthy_next = '0;
+
+        quiesced_next = quiesced;
+        if (quiesce_update_accepted)
+            quiesced_next = execution_command[128];
+        if (route_reset_accepted)
+            quiesced_next = 1'b0;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            service_state_valid <= '0;
+            delivery_service_state_valid_ff <= '0;
+            service_lifecycle_healthy <= '0;
+            delivery_service_healthy_ff <= '0;
+            quiesced <= 1'b0;
+            delivery_quiesced_ff <= '0;
+        end else begin
+            service_state_valid <= service_state_valid_next;
+            delivery_service_state_valid_ff <= service_state_valid_next;
+            service_lifecycle_healthy <= service_lifecycle_healthy_next;
+            delivery_service_healthy_ff <= service_lifecycle_healthy_next;
+            quiesced <= quiesced_next;
+            delivery_quiesced_ff <= {SERVICE_SLOTS{quiesced_next}};
+        end
+    end
+
     task automatic finish_response(
         input logic [15:0] opcode,
         input logic [31:0] request_id,
@@ -552,13 +648,11 @@ module qshell_control_target #(
                             service_binding_changed[slot] <=
                                 service_state_valid[slot] || service_generation[slot] != 32'd1;
                             service_generation_changed[slot] <= service_generation[slot] != 32'd1;
-                            service_state_valid[slot] <= 1'b0;
                             service_endpoint_id[slot] <= '0;
                             service_desired_available[slot] <= 1'b0;
                             service_desired_quarantined[slot] <= 1'b0;
                             service_generation[slot] <= 32'd1;
                             service_lifecycle[slot] <= SERVICE_EMPTY;
-                            service_lifecycle_healthy[slot] <= 1'b0;
                             service_lifecycle_faulty[slot] <= 1'b0;
                             service_scheduler_configured[slot] <= 1'b0;
                             service_scheduler_shared[slot] <= 1'b0;
@@ -568,7 +662,6 @@ module qshell_control_target #(
                             service_scheduler_interval_cycles[slot] <= 32'd1;
                             service_init_count[slot] <= '0;
                         end
-                        quiesced <= 1'b0;
                         shell_cycles <= '0;
                         quiesce_changes <= '0;
                         datapath_snapshot_generation <= '0;
@@ -1040,7 +1133,6 @@ module qshell_control_target #(
                             service_generation[slot] != service_update_next_generation;
                         service_generation_changed[slot] <=
                             service_generation[slot] != service_update_next_generation;
-                        service_state_valid[slot] <= 1'b1;
                         service_directory_nonempty <= 1'b1;
                         service_endpoint_id[slot] <= service_request_endpoint;
                         service_generation[slot] <= service_update_next_generation;
@@ -1063,8 +1155,6 @@ module qshell_control_target #(
                         service_request_quarantined[0];
                     service_init_count[slot] <= '0;
                     service_lifecycle[slot] <= service_update_lifecycle;
-                    service_lifecycle_healthy[slot] <=
-                        service_update_lifecycle == SERVICE_HEALTHY;
                     service_lifecycle_faulty[slot] <=
                         service_update_lifecycle == SERVICE_FAULTY;
                     if (service_update_lifecycle == SERVICE_RESETTING)
@@ -1265,7 +1355,6 @@ module qshell_control_target #(
                             if (quiesced != execution_command[128])
                                 quiesce_changes <=
                                     saturating_increment(quiesce_changes);
-                            quiesced <= execution_command[128];
                             response_body[0 +: 64] = execution_command[128 +: 64];
                             finish_response(opcode, request_id, RESULT_SUCCESS,
                                             QSHELL_SET_QUIESCE_BYTES,
@@ -2052,14 +2141,12 @@ module qshell_control_target #(
             service_update_lifecycle <= SERVICE_EMPTY;
             service_binding_changed <= '0;
             service_generation_changed <= '0;
-            service_state_valid <= '0;
             service_directory_nonempty <= 1'b0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
             service_desired_quarantined <= '0;
             service_generation <= '0;
             service_lifecycle <= '0;
-            service_lifecycle_healthy <= '0;
             service_lifecycle_faulty <= '0;
             service_scheduler_configured <= '0;
             service_scheduler_shared <= '0;
@@ -2069,7 +2156,6 @@ module qshell_control_target #(
             service_scheduler_interval_cycles <= '0;
             slot_decoupled_d <= '0;
             service_init_count <= '0;
-            quiesced <= 1'b0;
             reset_generation <= '0;
             epoch_reset_pulse <= 1'b0;
             snapshot_generation <= '0;
@@ -2110,6 +2196,13 @@ module qshell_control_target #(
 
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
                 slot_decoupled_d[slot] <= slot_decoupled[slot];
+`ifndef SYNTHESIS
+                assert (delivery_service_state_valid[slot] ===
+                        service_state_valid[slot]);
+                assert (delivery_service_healthy[slot] ===
+                        service_lifecycle_healthy[slot]);
+                assert (delivery_quiesced[slot] === quiesced);
+`endif
                 if (service_lifecycle_change_pending[slot]) begin
                     observed_service_lifecycle[slot] <= service_lifecycle[slot];
                     service_lifecycle_changes[slot] <=
@@ -2128,12 +2221,10 @@ module qshell_control_target #(
                     if (service_generation[slot] == 32'hffff_ffff &&
                         service_lifecycle[slot] == SERVICE_FAULTY) begin
                         service_lifecycle[slot] <= SERVICE_FAULTY;
-                        service_lifecycle_healthy[slot] <= 1'b0;
                         service_lifecycle_faulty[slot] <= 1'b1;
                     end else if (slot_decoupled[slot] && !slot_decoupled_d[slot]) begin
                         if (service_generation[slot] == 32'hffff_ffff) begin
                             service_lifecycle[slot] <= SERVICE_FAULTY;
-                            service_lifecycle_healthy[slot] <= 1'b0;
                             service_lifecycle_faulty[slot] <= 1'b1;
                         end else begin
                             service_binding_changed[slot] <= 1'b1;
@@ -2141,39 +2232,32 @@ module qshell_control_target #(
                             service_generation[slot] <=
                                 service_generation[slot] + 1'b1;
                             service_lifecycle[slot] <= SERVICE_QUIESCING;
-                            service_lifecycle_healthy[slot] <= 1'b0;
                             service_lifecycle_faulty[slot] <= 1'b0;
                         end
                         service_init_count[slot] <= '0;
                     end else if (slot_decoupled[slot]) begin
                         if (service_desired_quarantined[slot]) begin
                             service_lifecycle[slot] <= SERVICE_FAULTY;
-                            service_lifecycle_healthy[slot] <= 1'b0;
                             service_lifecycle_faulty[slot] <= 1'b1;
                         end else if (service_desired_available[slot]) begin
                             if (service_lifecycle[slot] == SERVICE_QUIESCING) begin
                                 service_lifecycle[slot] <= SERVICE_LOADING;
-                                service_lifecycle_healthy[slot] <= 1'b0;
                                 service_lifecycle_faulty[slot] <= 1'b0;
                             end
                         end else begin
                             service_lifecycle[slot] <= SERVICE_EMPTY;
-                            service_lifecycle_healthy[slot] <= 1'b0;
                             service_lifecycle_faulty[slot] <= 1'b0;
                         end
                     end else if (service_desired_quarantined[slot]) begin
                         service_lifecycle[slot] <= SERVICE_FAULTY;
-                        service_lifecycle_healthy[slot] <= 1'b0;
                         service_lifecycle_faulty[slot] <= 1'b1;
                     end else if (!service_desired_available[slot]) begin
                         service_lifecycle[slot] <= SERVICE_EMPTY;
-                        service_lifecycle_healthy[slot] <= 1'b0;
                         service_lifecycle_faulty[slot] <= 1'b0;
                     end else if (slot_decoupled_d[slot] ||
                                  service_lifecycle[slot] == SERVICE_LOADING ||
                                  service_lifecycle[slot] == SERVICE_QUIESCING) begin
                         service_lifecycle[slot] <= SERVICE_RESETTING;
-                        service_lifecycle_healthy[slot] <= 1'b0;
                         service_lifecycle_faulty[slot] <= 1'b0;
                         service_init_count[slot] <= SERVICE_INIT_CYCLES;
                     end else if (service_lifecycle[slot] == SERVICE_RESETTING) begin
@@ -2183,7 +2267,6 @@ module qshell_control_target #(
                         end else begin
                             service_init_count[slot] <= '0;
                             service_lifecycle[slot] <= SERVICE_HEALTHY;
-                            service_lifecycle_healthy[slot] <= 1'b1;
                             service_lifecycle_faulty[slot] <= 1'b0;
                         end
                     end

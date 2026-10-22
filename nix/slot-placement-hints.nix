@@ -14,6 +14,12 @@ let
   returnReady =
     region: "${residentRoot}/return_ready_selection[${toString region}].inst_return_ready_boundary";
   returnBuffer = region: "${residentRoot}/correction_return_buffers[${toString region}].inst_buffer";
+  deliveryPermissionCells = region: [
+    "${residentRoot}/delivery_permission[${toString region}].inst_permission"
+    "${residentRoot}/inst_control_target/delivery_service_state_valid_ff_reg[${toString region}]"
+    "${residentRoot}/inst_control_target/delivery_service_healthy_ff_reg[${toString region}]"
+    "${residentRoot}/inst_control_target/delivery_quiesced_ff_reg[${toString region}]"
+  ];
   applicationResetCopy =
     region:
     "inst_shell/inst_shell_ctrl_cc/inst_design_ctrl/proc_sys_reset_a/U0/ACTIVE_LOW_PR_OUT_DFF[${toString (2 - region)}].FDRE_PER_N";
@@ -146,6 +152,7 @@ let
       (returnBuffer region)
       (applicationResetCopy region)
     ]
+    ++ deliveryPermissionCells region
     ++ (if region == 0 then [ ] else debugGatewayCells region);
 in
 {
@@ -167,6 +174,13 @@ in
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
       ]
+      ++ builtins.concatLists (
+        map deliveryPermissionCells [
+          0
+          1
+          2
+        ]
+      )
       ++ map returnReady [
         0
         1
@@ -204,6 +218,13 @@ in
         "${residentRoot}/inst_control_target"
         "${residentRoot}/inst_control_boundary"
       ];
+      excludeCells = builtins.concatLists (
+        map deliveryPermissionCells [
+          0
+          1
+          2
+        ]
+      );
       sites = rectangle "SLICE" 148 56 716 52;
     }
     {

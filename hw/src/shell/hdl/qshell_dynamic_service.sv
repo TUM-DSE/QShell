@@ -20,6 +20,18 @@ module qshell_snapshot_bank #(
 endmodule
 
 (* keep_hierarchy = "yes" *)
+module qshell_delivery_permission (
+    input  logic service_valid,
+    input  logic service_healthy,
+    input  logic quiesced,
+    input  logic slot_decoupled,
+    output logic delivery_available
+);
+    assign delivery_available = service_valid && service_healthy &&
+                                !quiesced && !slot_decoupled;
+endmodule
+
+(* keep_hierarchy = "yes" *)
 module qshell_legacy_permission_boundary (
     input  logic aclk,
     input  logic aresetn,
@@ -100,6 +112,10 @@ module qshell_dynamic_service (
     qshell_correction_ownership correction_ownership();
 
     logic [N_REGIONS-1:0] service_state_valid;
+    logic [N_REGIONS-1:0] delivery_service_state_valid;
+    logic [N_REGIONS-1:0] delivery_service_healthy;
+    logic [N_REGIONS-1:0] delivery_quiesced;
+    logic [N_REGIONS-1:0] delivery_available;
     logic [N_REGIONS-1:0][31:0] service_endpoint_id;
     logic [N_REGIONS-1:0] service_available;
     logic [N_REGIONS-1:0] service_quarantined;
@@ -346,6 +362,9 @@ module qshell_dynamic_service (
         .service_binding_changed(service_binding_changed),
         .service_generation_changed(service_generation_changed),
         .service_state_valid(service_state_valid),
+        .delivery_service_state_valid(delivery_service_state_valid),
+        .delivery_service_healthy(delivery_service_healthy),
+        .delivery_quiesced(delivery_quiesced),
         .service_directory_nonempty(service_directory_nonempty),
         .service_endpoint_id(service_endpoint_id),
         .service_available(service_available),
@@ -637,6 +656,24 @@ module qshell_dynamic_service (
     // The control target publishes the epoch-reset event with its generation
     // update. Avoid reconstructing this pulse with a wide counter comparison.
 
+    for (genvar permission_slot = 0; permission_slot < N_REGIONS;
+         permission_slot++) begin : delivery_permission
+        qshell_delivery_permission inst_permission (
+            .service_valid(delivery_service_state_valid[permission_slot]),
+            .service_healthy(delivery_service_healthy[permission_slot]),
+            .quiesced(delivery_quiesced[permission_slot]),
+            .slot_decoupled(s_slot_decoupled[permission_slot]),
+            .delivery_available(delivery_available[permission_slot])
+        );
+`ifndef SYNTHESIS
+        always_ff @(posedge aclk) begin
+            if (aresetn)
+                assert (delivery_available[permission_slot] ===
+                    (service_available[permission_slot] && !quiesced));
+        end
+`endif
+    end
+
     qshell_record_scheduler #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
@@ -652,6 +689,7 @@ module qshell_dynamic_service (
         .route_queue_limit(scheduler_route_queue_limit),
         .service_shared(service_scheduler_configured & service_scheduler_shared),
         .service_available(service_available & {N_REGIONS{!quiesced}}),
+        .delivery_available(delivery_available),
         .service_generation(service_generation),
         .service_generation_changed(service_generation_changed),
         .route_occupancy(scheduler_route_occupancy),

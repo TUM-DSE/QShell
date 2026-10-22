@@ -40,6 +40,14 @@ The profile uses PCIe Gen4, a 333 MHz static clock and 250 MHz application clock
 matching its historical PL-only reference. It does not enable R5 or peer support;
 those integrations retain their separate topology restrictions.
 
+## Regional delivery state
+
+Delivery permission copies use the same next-state expressions and clock edge as
+the authoritative control state. Each regional helper retains its own reset
+polarity conversion beside its three state registers, avoiding a shared remote
+inverter in their reset paths. This adds no reset or permission cycle. The helper
+and its delivery qualifier are placed with the corresponding output queue.
+
 ## Placement-only locality experiment
 
 `qshell-v80-slots-locality-shell` uses the same RTL, hard geometry and clocks as

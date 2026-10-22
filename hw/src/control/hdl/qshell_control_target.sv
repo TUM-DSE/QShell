@@ -2,6 +2,32 @@
 
 import lynxTypes::*;
 
+// Preserve the state and reset-polarity conversion at each delivery endpoint.
+(* keep_hierarchy = "yes" *)
+module qshell_delivery_state (
+    input logic aclk, aresetn,
+    input logic valid_next, healthy_next, quiesced_next,
+    output logic valid_state, healthy_state, quiesced_state
+);
+    (* keep = "true", dont_touch = "true" *) logic reset_active;
+    assign reset_active = !aresetn;
+    (* keep = "true", dont_touch = "true" *) logic valid_ff, healthy_ff, quiesced_ff;
+    assign valid_state = valid_ff;
+    assign healthy_state = healthy_ff;
+    assign quiesced_state = quiesced_ff;
+    always_ff @(posedge aclk) begin
+        if (reset_active) begin
+            valid_ff <= 1'b0;
+            healthy_ff <= 1'b0;
+            quiesced_ff <= 1'b0;
+        end else begin
+            valid_ff <= valid_next;
+            healthy_ff <= healthy_next;
+            quiesced_ff <= quiesced_next;
+        end
+    end
+endmodule
+
 // Keep snapshot/control logic inside its independently placed boundary.
 (* keep_hierarchy = "yes" *)
 module qshell_control_target #(
@@ -202,15 +228,6 @@ module qshell_control_target #(
     // immediately, without waiting for the next control clock.
     logic [SERVICE_SLOTS-1:0] service_lifecycle_healthy;
     logic [SERVICE_SLOTS-1:0] service_lifecycle_faulty;
-    (* keep = "true", dont_touch = "true" *)
-    logic [SERVICE_SLOTS-1:0] delivery_service_state_valid_ff;
-    (* keep = "true", dont_touch = "true" *)
-    logic [SERVICE_SLOTS-1:0] delivery_service_healthy_ff;
-    (* keep = "true", dont_touch = "true" *)
-    logic [SERVICE_SLOTS-1:0] delivery_quiesced_ff;
-    assign delivery_service_state_valid = delivery_service_state_valid_ff;
-    assign delivery_service_healthy = delivery_service_healthy_ff;
-    assign delivery_quiesced = delivery_quiesced_ff;
     logic [SERVICE_SLOTS-1:0] service_state_valid_next;
     logic [SERVICE_SLOTS-1:0] service_lifecycle_healthy_next;
     logic quiesced_next;
@@ -471,21 +488,26 @@ module qshell_control_target #(
             quiesced_next = 1'b0;
     end
 
+    for (genvar slot = 0; slot < SERVICE_SLOTS; slot++) begin : delivery_state
+        qshell_delivery_state inst_state (
+            .aclk(aclk), .aresetn(aresetn),
+            .valid_next(service_state_valid_next[slot]),
+            .healthy_next(service_lifecycle_healthy_next[slot]),
+            .quiesced_next(quiesced_next),
+            .valid_state(delivery_service_state_valid[slot]),
+            .healthy_state(delivery_service_healthy[slot]),
+            .quiesced_state(delivery_quiesced[slot])
+        );
+    end
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             service_state_valid <= '0;
-            delivery_service_state_valid_ff <= '0;
             service_lifecycle_healthy <= '0;
-            delivery_service_healthy_ff <= '0;
             quiesced <= 1'b0;
-            delivery_quiesced_ff <= '0;
         end else begin
             service_state_valid <= service_state_valid_next;
-            delivery_service_state_valid_ff <= service_state_valid_next;
             service_lifecycle_healthy <= service_lifecycle_healthy_next;
-            delivery_service_healthy_ff <= service_lifecycle_healthy_next;
             quiesced <= quiesced_next;
-            delivery_quiesced_ff <= {SERVICE_SLOTS{quiesced_next}};
         end
     end
 

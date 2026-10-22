@@ -16,9 +16,7 @@ let
   returnBuffer = region: "${residentRoot}/correction_return_buffers[${toString region}].inst_buffer";
   deliveryPermissionCells = region: [
     "${residentRoot}/delivery_permission[${toString region}].inst_permission"
-    "${residentRoot}/inst_control_target/delivery_service_state_valid_ff_reg[${toString region}]"
-    "${residentRoot}/inst_control_target/delivery_service_healthy_ff_reg[${toString region}]"
-    "${residentRoot}/inst_control_target/delivery_quiesced_ff_reg[${toString region}]"
+    "${residentRoot}/inst_control_target/delivery_state[${toString region}].inst_state"
   ];
   applicationResetCopy =
     region:

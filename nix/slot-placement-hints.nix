@@ -105,6 +105,28 @@ let
     "inst_shell/inst_dynamic/HD_PR_InsertedStaticInst_SharedDriver_inst_shell_inst_dynamic_inst_user_wrapper_${toString region}_dresetn"
     (debugReady region)
   ];
+  controlIngressStages =
+    stage:
+    builtins.concatLists (
+      map
+        (
+          region:
+          map
+            (
+              kind:
+              "inst_shell/inst_dynamic/${kind}[${toString region}].inst_control/stages[${toString stage}].inst_reg"
+            )
+            [
+              "control_ingress_pipeline"
+              "avx_control_ingress_pipeline"
+            ]
+        )
+        [
+          0
+          1
+          2
+        ]
+    );
   gatewayCells =
     region:
     let
@@ -199,13 +221,31 @@ in
       sites = rectangle "SLICE" 180 24 524 48;
     }
     {
+      name = "control_ingress_source";
+      cells = controlIngressStages 0;
+      sites = rectangle "SLICE" 340 16 332 48;
+    }
+    {
+      name = "control_ingress_transit";
+      cells = controlIngressStages 1;
+      sites = rectangle "SLICE" 340 16 144 48;
+    }
+    {
+      name = "control_ingress_target";
+      cells = controlIngressStages 2;
+      sites = rectangle "SLICE" 188 16 144 48;
+    }
+    {
       name = "mmu_locality";
       cells = [
         "inst_shell/inst_dynamic/inst_mmu_top"
         "inst_shell/inst_dynamic/inst_dyn_crossbar"
       ]
       ++ mmuStages;
-      sites = rectangle "SLICE" 124 80 144 188 ++ rectangle "RAMB36" 4 5 36 48;
+      sites =
+        rectangle "SLICE" 124 64 144 188
+        ++ rectangle "SLICE" 188 16 192 140
+        ++ rectangle "RAMB36" 4 5 36 48;
     }
     {
       name = "qdma_fabric";
@@ -230,12 +270,18 @@ in
         "inst_shell/inst_shell_ctrl_cc/inst_design_ctrl/axi_interconnect_0"
         "${decoupleRoot}.copies[1].inst_stage"
       ];
-      sites = rectangle "SLICE" 324 48 332 288;
+      sites =
+        rectangle "SLICE" 324 16 332 288
+        ++ rectangle "SLICE" 340 16 380 240
+        ++ rectangle "SLICE" 356 16 332 288;
     }
     {
       name = "debug_control";
       cells = [
         "inst_shell/inst_dynamic/inst_debug_router/buffered.ingress"
+        "inst_shell/inst_dynamic/inst_debug_router/buffered.request_relay[0].boundary"
+        "inst_shell/inst_dynamic/inst_debug_router/buffered.request_relay[1].boundary"
+        "inst_shell/inst_dynamic/inst_debug_router/buffered.request_relay[2].boundary"
         "inst_shell/inst_dynamic/inst_debug_router/buffered.demux"
         (resetCopy 1)
       ];

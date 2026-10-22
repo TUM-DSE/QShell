@@ -1,5 +1,7 @@
 # Architecture
 
+Route-fence management has variable MMIO response latency: a successful fence adds one registered commit cycle after the eligibility decision. This does not change data-plane throughput or queue admission outside the configuration reservation.
+
 ![QShell system overview](qshell-overview.svg)
 
 The figure keeps the geometry and paths of the paper's QShell overview. Individual component boxes carry implementation status, while containers such as QShell OS and QShell FPGA shell keep the paper styling.

@@ -171,13 +171,22 @@ module tb;
     assign cfg_read_threshold_enabled = route_config.read_threshold_enabled;
     assign cfg_read_maximum_round_trip_cycles =
         route_config.read_maximum_round_trip_cycles;
-    assign correction_ownership.query_valid = 1'b0;
-    assign correction_ownership.query_capability_id = '0;
-    assign correction_ownership.query_round_id = '0;
-    assign correction_ownership.accept_valid = 1'b0;
-    assign correction_ownership.accept_route_slot = '0;
-    assign correction_ownership.accept_owner_slot = '0;
-    assign correction_ownership.accept_end_of_round = 1'b0;
+    logic correction_query_valid;
+    logic [31:0] correction_query_capability_id;
+    logic [31:0] correction_query_round_id;
+    logic correction_accept_valid;
+    logic [31:0] correction_accept_route_slot;
+    logic [31:0] correction_accept_owner_slot;
+    logic correction_accept_end_of_round;
+    assign correction_ownership.query_valid = correction_query_valid;
+    assign correction_ownership.query_capability_id =
+        correction_query_capability_id;
+    assign correction_ownership.query_round_id = correction_query_round_id;
+    assign correction_ownership.accept_valid = correction_accept_valid;
+    assign correction_ownership.accept_route_slot = correction_accept_route_slot;
+    assign correction_ownership.accept_owner_slot = correction_accept_owner_slot;
+    assign correction_ownership.accept_end_of_round =
+        correction_accept_end_of_round;
     assign correction_ownership.validator_idle = 1'b1;
 
     qshell_route_dispatcher #(
@@ -273,6 +282,118 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             cfg_response_ready = 1'b0;
+        end
+    endtask
+
+    task automatic fence_empty_route_with_backpressure(
+        input logic [31:0] capability
+    );
+        int route_slot;
+        int health_route_slot;
+        begin
+            install_route(capability, 32'h44, 32'h55, 32'h30,
+                          32'd0, 32'd1);
+            clear_config_fields();
+            cfg_capability_id = capability;
+            cfg_threshold_enabled = 1'b1;
+            cfg_maximum_round_trip_cycles = 64'd10;
+            transact_config(CFG_CONFIGURE_THRESHOLD, 16'd0);
+            route_slot = -1;
+            for (int slot = 0; slot < 4; slot++)
+                if (telemetry_route_capability_id[slot] == capability)
+                    route_slot = slot;
+            if (route_slot < 0)
+                $fatal(1, "new fence test route was not visible");
+            send_round_trip_event(32'(route_slot), 32'd1, 32'd1, 64'd11);
+            if (!route_health_event_valid[route_slot])
+                $fatal(1, "test route health event was not latched");
+
+            install_route(32'h700, 32'h47, 32'h57, 32'h30,
+                          32'd0, 32'd1);
+            clear_config_fields();
+            cfg_capability_id = 32'h700;
+            cfg_threshold_enabled = 1'b1;
+            cfg_maximum_round_trip_cycles = 64'd10;
+            transact_config(CFG_CONFIGURE_THRESHOLD, 16'd0);
+            health_route_slot = -1;
+            for (int slot = 0; slot < 4; slot++)
+                if (telemetry_route_capability_id[slot] == 32'h700)
+                    health_route_slot = slot;
+            if (health_route_slot < 0)
+                $fatal(1, "concurrent health-event route was not visible");
+
+            clear_config_fields();
+            cfg_capability_id = capability;
+            transact_config(CFG_REMOVE, 16'd0);
+            route_slot = -1;
+            for (int slot = 0; slot < 4; slot++)
+                if (telemetry_route_capability_id[slot] == capability)
+                    route_slot = slot;
+            if (route_slot < 0)
+                $fatal(1, "new fence test route was not visible");
+
+            scheduler_route_idle[route_slot] = 1'b0;
+            @(negedge aclk);
+            cfg_op = CFG_FENCE;
+            cfg_valid = 1'b1;
+            while (!cfg_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_valid = 1'b0;
+            // The final registered ownership-scan/retirement boundary occurs
+            // while config is reserved; expose idle for the eligibility edge.
+            repeat (33) @(negedge aclk);
+            scheduler_route_idle[route_slot] = 1'b1;
+            // Wait through configuration lookup; the public route-status
+            // capability disappears at the eligibility decision edge.
+            repeat (50) begin
+                if (telemetry_route_capability_id[route_slot] == 0) break;
+                @(negedge aclk);
+            end
+            if (telemetry_route_capability_id[route_slot] != 0 ||
+                cfg_response_valid || cfg_ready || s_tready ||
+                !route_health_event_valid[route_slot])
+                $fatal(1, "fence decision mismatch slot=%0d public_cap=%h resp=%b cfg_ready=%b stream_ready=%b result=%0d route_enabled=%b idle=%b retire=%b found=%0d open=%0d phase=%0d",
+                       route_slot, telemetry_route_capability_id[route_slot],
+                       cfg_response_valid, cfg_ready, s_tready, cfg_result,
+                       scheduler_route_enabled[route_slot],
+                       scheduler_route_idle[route_slot], retirement_safe,
+                       dut.config_found_index, dut.config_open_corrections,
+                       dut.config_phase);
+            correction_query_capability_id = capability;
+            correction_query_round_id = 0;
+            correction_query_valid = 1'b1;
+            round_trip_event_route_slot = 32'(health_route_slot);
+            round_trip_event_route_version = 32'd1;
+            round_trip_event_service_generation = 32'd1;
+            round_trip_event_latency = 64'd11;
+            round_trip_event_valid = 1'b1;
+            if (correction_ownership.response_valid)
+                $fatal(1, "ownership query completed during fence commit reservation");
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_query_valid = 1'b0;
+            round_trip_event_valid = 1'b0;
+            if (!route_health_event_valid[health_route_slot])
+                $fatal(1, "concurrent health event was lost during fence commit");
+            if (!cfg_response_valid || cfg_result != 16'd0 || cfg_ready ||
+                route_health_event_valid[route_slot])
+                $fatal(1, "fence commit response or command reservation mismatch");
+            repeat (2) begin
+                @(posedge aclk);
+                @(negedge aclk);
+                if (!cfg_response_valid || cfg_ready)
+                    $fatal(1, "fence response/reservation failed under backpressure");
+            end
+            cfg_response_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_response_ready = 1'b0;
+            if (cfg_response_valid)
+                $fatal(1, "fence response was not consumed exactly once");
+            clear_config_fields();
+            cfg_capability_id = capability;
+            transact_config(CFG_READ, 16'd5);
         end
     endtask
 
@@ -448,6 +569,13 @@ module tb;
 
         cfg_valid = 1'b0;
         cfg_response_ready = 1'b0;
+        correction_query_valid = 1'b0;
+        correction_query_capability_id = '0;
+        correction_query_round_id = '0;
+        correction_accept_valid = 1'b0;
+        correction_accept_route_slot = '0;
+        correction_accept_owner_slot = '0;
+        correction_accept_end_of_round = 1'b0;
         clear_config_fields();
         service_state_valid = 1'b1;
         service_endpoint_id = 32'h30;
@@ -661,6 +789,8 @@ module tb;
         send_single_record(32'h200, 32'h11, 32'h21, 0, 1, 0, 0, 0, first);
         expect_error(QSHELL_ERROR_UNKNOWN_CAPABILITY, 32'h200);
 
+        fence_empty_route_with_backpressure(32'h400);
+
         quiesced = 1'b1;
         send_single_record(32'h100, 32'h10, 32'h20, 0, 6, 0, 1, 0, first);
         expect_error(QSHELL_ERROR_ROUTE_DISABLED, 32'h100);
@@ -802,6 +932,33 @@ module tb;
         if (route_installs != 1 || route_commits != 0 || route_removals != 0 ||
             threshold_crossings != 2)
             $fatal(1, "route/control event counter mismatch");
+
+        // Reset between public invalidation and the next registered cleanup
+        // edge must cancel the pending response and deferred commit.
+        clear_config_fields();
+        transact_config(CFG_RESET, 16'd0);
+        install_route(32'h600, 32'h16, 32'h26, 32'h30, 32'd0, 32'd1);
+        clear_config_fields();
+        cfg_capability_id = 32'h600;
+        transact_config(CFG_REMOVE, 16'd0);
+        @(negedge aclk);
+        cfg_op = CFG_FENCE;
+        cfg_valid = 1'b1;
+        while (!cfg_ready) @(negedge aclk);
+        @(posedge aclk);
+        @(negedge aclk);
+        cfg_valid = 1'b0;
+        repeat (60) begin
+            if (telemetry_route_capability_id == '0) break;
+            @(negedge aclk);
+        end
+        if (telemetry_route_capability_id != '0 || cfg_response_valid)
+            $fatal(1, "reset-cancel probe did not reach decision before cleanup");
+        aresetn = 1'b0;
+        @(posedge aclk);
+        @(negedge aclk);
+        if (cfg_response_valid || telemetry_route_capability_id != '0)
+            $fatal(1, "reset failed to cancel pending fence cleanup/response");
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

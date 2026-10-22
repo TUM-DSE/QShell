@@ -174,13 +174,11 @@ in
         "${residentRoot}/inst_legacy_return_boundary"
         "${residentRoot}/inst_legacy_permission_boundary"
       ]
-      ++ builtins.concatLists (
-        map deliveryPermissionCells [
-          0
-          1
-          2
-        ]
-      )
+      ++ map (region: "${residentRoot}/delivery_permission[${toString region}].inst_permission") [
+        0
+        1
+        2
+      ]
       ++ map returnReady [
         0
         1
@@ -219,7 +217,7 @@ in
         "${residentRoot}/inst_control_boundary"
       ];
       excludeCells = builtins.concatLists (
-        map deliveryPermissionCells [
+        map (region: builtins.tail (deliveryPermissionCells region)) [
           0
           1
           2

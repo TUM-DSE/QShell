@@ -40,16 +40,14 @@
     let
       coyoteNix = inputs."coyote-nix";
       doctorClusterXilinx = inputs."doctor-cluster-xilinx";
-      linuxSystems = builtins.filter (
-        system: builtins.match ".*-linux" system != null
-      ) flake-utils.lib.defaultSystems;
+      # Coyote and the Xilinx tools only exist on x86_64-linux.
+      systems = [ "x86_64-linux" ];
     in
-    flake-utils.lib.eachDefaultSystem (
+    flake-utils.lib.eachSystem systems (
       system:
       let
         lib = nixpkgs.lib;
         pkgs = nixpkgs.legacyPackages.${system};
-        isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
 
         coyoteRoot = coyote;
         inputRevision =
@@ -69,7 +67,7 @@
         xilinxShareRoot = doctor.xilinxShareRoot;
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
-          platforms = linuxSystems;
+          platforms = systems;
         };
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
           inherit pkgs coyoteRoot;
@@ -1532,12 +1530,10 @@
           package = xdb.packages.${system}.xdb-versal;
         };
 
-        coyoteDriverPackages = lib.optionalAttrs isX86_64 (
-          coyoteNix.lib.mkCoyoteDriverPackages {
-            inherit pkgs coyoteRoot;
-            inherit (doctor) driverKernels targetPlatforms;
-          }
-        );
+        coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
+          inherit pkgs coyoteRoot;
+          inherit (doctor) driverKernels targetPlatforms;
+        };
 
         qshellShellHook = ''
           export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
@@ -3293,8 +3289,6 @@
             vivado = tools.vivado;
             hw_server = tools.hw_server;
             vitis_hls = tools.vitis_hls;
-          }
-          // lib.optionalAttrs isX86_64 {
             qshell-u280-correction-router-synthesis-analysis =
               qshellU280ModuleTimingPackages.correction-router.analysis;
             qshell-u280-correction-router-placement-analysis =
@@ -3437,8 +3431,6 @@
             vivado = mkApp tools.vivado "vivado";
             hw_server = mkApp tools.hw_server "hw_server";
             vitis_hls = mkApp tools.vitis_hls "vitis_hls";
-          }
-          // lib.optionalAttrs isX86_64 {
             quick-timecheck-u280 = mkApp quickTimecheckScripts.u280 "quick-timecheck-u280";
             quick-timecheck-v80 = mkApp quickTimecheckScripts.v80 "quick-timecheck-v80";
             quick-timecheck-v80-r5 = mkApp quickTimecheckScripts.v80-r5 "quick-timecheck-v80-r5";
@@ -3479,8 +3471,6 @@
               ];
               shellHook = qshellShellHook;
             };
-          }
-          // lib.optionalAttrs isX86_64 {
             ultrascale = mkXilinxDevShell doctor.boards.u280;
             versal = mkXilinxDevShell doctor.boards.v80;
             xilinx = mkXilinxDevShell doctor.boards.u280;
@@ -3516,8 +3506,6 @@
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             architecture-diagram = architectureDiagram;
-          }
-          // lib.optionalAttrs isX86_64 {
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
             coyote-r5-storage-structure =

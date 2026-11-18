@@ -21,15 +21,15 @@
       "locked": {
         "lastModified": 1791549004,
         "narHash": "sha256-6Vnpq5OaQYhQTnKa67Ld+ycH5MylgkUyyiZQAEfVb9s=",
-        "owner": "taugoust",
-        "repo": "Coyote",
+        "owner": "TUM-DSE",
+        "repo": "coyote",
         "rev": "40746365cc19ad0e16be36df97443c0aaa24494a",
         "type": "github"
       },
       "original": {
-        "owner": "taugoust",
+        "owner": "TUM-DSE",
         "ref": "develop",
-        "repo": "Coyote",
+        "repo": "coyote",
         "type": "github"
       }
     },

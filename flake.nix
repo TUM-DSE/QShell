@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:taugoust/Coyote/develop";
+      url = "github:TUM-DSE/coyote/develop";
       flake = false;
     };
     coyote-nix = {

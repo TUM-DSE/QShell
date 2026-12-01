@@ -15,10 +15,22 @@ public:
 
   std::vector<std::uint8_t> roundtrip(const std::vector<std::uint8_t> &tx_bytes,
                                       std::size_t rx_window_bytes,
-                                      std::chrono::milliseconds timeout);
+                                      std::chrono::milliseconds timeout,
+                                      std::chrono::microseconds poll_interval =
+                                          std::chrono::microseconds(50));
+
+  // Issue one transfer per record back to back, then wait for all of them.
+  // Each record keeps its own framing (Coyote marks only a transfer's end).
+  std::vector<std::vector<std::uint8_t>>
+  roundtrip_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
+                 std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
+                 std::chrono::microseconds poll_interval);
 
 private:
   coyote::cThread thread_;
+  std::vector<std::uint8_t *> batch_src_;
+  std::vector<std::uint8_t *> batch_dst_;
+  std::size_t batch_capacity_ = 0;
   std::uint8_t *src_mem_;
   std::uint8_t *dst_mem_;
   std::size_t capacity_;

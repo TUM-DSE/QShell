@@ -103,7 +103,7 @@ target_link_libraries(qshell_evaluation PUBLIC qshell_host PRIVATE nlohmann_json
 set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
-  add_executable(qshell src/main.cpp)
+  add_executable(qshell src/main.cpp src/replay.cpp)
   target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
   add_executable(qshell-evaluate src/evaluate.cpp)
   target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)

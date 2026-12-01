@@ -418,6 +418,70 @@ module tb;
         end
     endtask
 
+    task automatic expect_error_pulse(
+        input logic [15:0] expected_code,
+        input logic [31:0] expected_capability
+    );
+        int timeout;
+        begin
+            timeout = 0;
+            while (!error_valid && timeout < 128) begin
+                @(negedge aclk);
+                timeout++;
+            end
+            if (!error_valid || error_code !== expected_code ||
+                error_capability_id !== expected_capability)
+                $fatal(1, "rejection diagnostic mismatch: code=%0d capability=%h",
+                       error_code, error_capability_id);
+            @(posedge aclk);
+            @(negedge aclk);
+            if (error_valid)
+                $fatal(1, "ready rejection diagnostic was not drained");
+        end
+    endtask
+
+    task automatic transact_reset_bounded(input int maximum_cycles);
+        int timeout;
+        begin
+            if (cfg_response_valid) begin
+                @(negedge aclk);
+                cfg_response_ready = 1'b1;
+                @(posedge aclk);
+                @(negedge aclk);
+                cfg_response_ready = 1'b0;
+            end
+            clear_config_fields();
+            @(negedge aclk);
+            cfg_op = CFG_RESET;
+            cfg_valid = 1'b1;
+            #1;
+            timeout = 0;
+            while (!cfg_ready && timeout < maximum_cycles) begin
+                @(negedge aclk);
+                timeout++;
+            end
+            if (!cfg_ready)
+                $fatal(1, "CFG_RESET blocked after %0d cycles: state=%0d phase=%0d op=%0d valid=%0d ready=%0d response=%0d error=%0d packet_open=%0d",
+                       maximum_cycles, dut.state, dut.config_phase, cfg_op,
+                       cfg_valid, cfg_ready, route_config.response_valid,
+                       error_valid, dut.ingress_packet_open);
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_valid = 1'b0;
+            timeout = 0;
+            while (!cfg_response_valid && timeout < maximum_cycles) begin
+                @(negedge aclk);
+                timeout++;
+            end
+            if (!cfg_response_valid || cfg_result != 0)
+                $fatal(1, "CFG_RESET did not complete successfully");
+            cfg_response_ready = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            cfg_response_ready = 1'b0;
+        end
+    endtask
+
     task automatic send_single_record(
         input logic [31:0] capability,
         input logic [31:0] context_value,
@@ -781,6 +845,83 @@ module tb;
         if (route_installs != 1 || route_commits != 0 || route_removals != 0 ||
             threshold_crossings != 2)
             $fatal(1, "route/control event counter mismatch");
+
+        // The resident service drains rejection diagnostics internally. Both
+        // rejected ingress forms must leave the following valid record usable.
+        error_ready = 1'b1;
+        $display("repro: nonzero route-version rejection, then valid round 1");
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 1, 9, 0, 0, first);
+        expect_error_pulse(QSHELL_ERROR_INGRESS_ROUTE_VERSION_NONZERO,
+                           32'h400);
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 1, 0, 0,
+                           QSHELL_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd1;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+
+        // The declared 80-byte payload consumes the next packed record as its
+        // continuation, yielding INVALID_LENGTH; it must not poison round 2.
+        $display("repro: packed-record INVALID_LENGTH rejection, then valid round 2");
+        first = make_first_beat(32'h400, 32'h14, 32'h24, 0,
+                                32'h7f010001, 2, 0, 0, 0, 80);
+        send_beat(first, '1, 1'b0);
+        continuation = make_first_beat(32'h400, 32'h14, 32'h24, 0,
+                                       32'h7f010001, 2, 0, 0,
+                                       QSHELL_FLAG_END_OF_ROUND, 4);
+        continuation[48 * 8 +: 32] = 32'h4433_2211;
+        send_beat(continuation, keep_for_bytes(52), 1'b1);
+        expect_error_pulse(QSHELL_ERROR_INVALID_LENGTH, 32'h400);
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 2, 0, 0,
+                           QSHELL_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd1;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+
+        // An invalid non-final continuation leaves the packet parser in DISCARD.
+        // Epoch reset must preempt that partial receive; its eventual tail is
+        // discarded, not reinterpreted as a new record.
+        first = make_first_beat(32'h400, 32'h14, 32'h24, 0,
+                                32'h7f010001, 3, 0, 0, 0, 80);
+        send_beat(first, '1, 1'b0);
+        send_beat(continuation, 64'hffff_ffff_ffff_fffd, 1'b0);
+        expect_error_pulse(QSHELL_ERROR_INVALID_KEEP, 32'h400);
+        transact_reset_bounded(32);
+        send_beat(continuation, '1, 1'b1);
+        if (m_tvalid)
+            $fatal(1, "reset discard tail escaped to the decoder");
+
+        // A genuine dispatcher output stalled by its downstream ready must be
+        // cancellable by epoch reset, independently of downstream readiness.
+        install_route(32'h400, 32'h14, 32'h24, 32'h30, 0, 1);
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 0, 0, 0,
+                           QSHELL_FLAG_END_OF_ROUND, first);
+        begin
+            int timeout;
+            timeout = 0;
+            while (!m_tvalid && timeout < 128) begin
+                @(negedge aclk);
+                timeout++;
+            end
+            if (!m_tvalid)
+                $fatal(1, "accepted record never reached stalled output");
+        end
+        repeat (3) begin
+            @(posedge aclk);
+            if (!m_tvalid || m_tready)
+                $fatal(1, "stalled output did not retain its real beat");
+        end
+        transact_reset_bounded(32);
+        if (m_tvalid)
+            $fatal(1, "epoch reset did not cancel stalled output");
+        install_route(32'h400, 32'h14, 32'h24, 32'h30, 0, 1);
+        send_single_record(32'h400, 32'h14, 32'h24, 0, 0, 0, 0,
+                           QSHELL_FLAG_END_OF_ROUND, first);
+        expected_first = first;
+        expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd1;
+        receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
 
         $display("qshell_route_dispatcher_tb: PASS");
         $finish;

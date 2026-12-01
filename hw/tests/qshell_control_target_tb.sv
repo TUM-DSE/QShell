@@ -337,6 +337,90 @@ module tb;
         end
     endtask
 
+    task automatic send_rejected_routed_version(input logic [31:0] version);
+        logic [511:0] record_data;
+        int rejected_before;
+        begin
+            record_data = '0;
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = 32'd6;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_ROUTE_VERSION_LSB +: 32] = version;
+            rejected_before = dut.ingress_rejected;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = record_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            for (int timeout = 0; dut.ingress_rejected == rejected_before; timeout++) begin
+                if (timeout > 64)
+                    $fatal(1, "nonzero ingress route-version rejection timed out");
+                @(negedge aclk);
+            end
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "rejected nonzero-version record reached service");
+        end
+    endtask
+
+    task automatic send_packed_invalid_length(input logic [31:0] round_id);
+        logic [511:0] oversized_first;
+        logic [511:0] packed_record;
+        int rejected_before;
+        begin
+            oversized_first = '0;
+            oversized_first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            oversized_first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            oversized_first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            oversized_first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            oversized_first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 80;
+            oversized_first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            oversized_first[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            oversized_first[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            oversized_first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            oversized_first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            packed_record = '0;
+            packed_record[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            packed_record[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            packed_record[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            packed_record[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            packed_record[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            packed_record[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            packed_record[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            packed_record[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            packed_record[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            rejected_before = dut.ingress_rejected;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = oversized_first;
+            axis_host_in_shell[0].tkeep = '1;
+            axis_host_in_shell[0].tlast = 1'b0;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = packed_record;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            for (int timeout = 0; dut.ingress_rejected == rejected_before; timeout++) begin
+                if (timeout > 64)
+                    $fatal(1, "packed-record INVALID_LENGTH rejection timed out");
+                @(negedge aclk);
+            end
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "packed invalid-length input reached service");
+        end
+    endtask
+
     task automatic send_valid_correction(
         input logic [31:0] round_id,
         input logic [31:0] route_version
@@ -1477,6 +1561,17 @@ module tb;
         if (value[15:0] != 16'd6 || !dut.service_scheduler_shared[0])
             $fatal(1, "live scheduler policy change did not fail closed");
         acknowledge(32'h23, 2'b00);
+
+        // Both actual resident ingress rejection triggers must leave the
+        // correction path usable. Rejection diagnostics are internal (the
+        // resident ties their ready inputs high); they are not host-out records.
+        $display("repro: nonzero route-version ingress rejection");
+        send_rejected_routed_version(32'd8);
+        $display("repro: packed-record INVALID_LENGTH ingress rejection");
+        send_packed_invalid_length(32'd6);
+        send_routed_record(32'd6, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                           32'h30, 32'd8);
+        send_valid_correction(32'd6, 32'd8);
 
         // A read-only binding query completes while a routed record is held
         // incomplete, without admitting any prefix. The finished record then

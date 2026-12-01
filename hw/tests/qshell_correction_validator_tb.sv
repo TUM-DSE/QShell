@@ -107,7 +107,7 @@ module tb;
             telemetry_cycle <= telemetry_cycle + 1'b1;
             if (round_trip_event_valid) begin
                 round_trip_event_count <= round_trip_event_count + 1'b1;
-                if (round_trip_event_route_slot != 0 ||
+                if (round_trip_event_route_slot > 1 ||
                     round_trip_event_service_generation != 1 ||
                     round_trip_event_latency == 0)
                     $fatal(1, "round-trip threshold event metadata mismatch");
@@ -323,7 +323,7 @@ module tb;
             route_config.valid = 1'b0;
             while (!route_config.response_valid) @(negedge aclk);
             if (route_config.result !== expected_result)
-                $fatal(1, "configuration result mismatch");
+                $fatal(1, "configuration result mismatch: %0d != %0d", route_config.result, expected_result);
             route_config.response_ready = 1'b1;
             @(posedge aclk);
             @(negedge aclk);
@@ -359,11 +359,20 @@ module tb;
         input logic [31:0] round_id,
         input logic [31:0] expected_version
     );
+        send_route_syndrome_eor(32'h100, 32'h10, round_id, expected_version);
+    endtask
+
+    task automatic send_route_syndrome_eor(
+        input logic [31:0] capability_id,
+        input logic [31:0] context_id,
+        input logic [31:0] round_id,
+        input logic [31:0] expected_version
+    );
         logic [511:0] value;
         logic [511:0] expected;
         begin
-            value = make_first_beat(QSHELL_CLASS_SYNDROME, 32'h100,
-                                    32'h10, 32'h20, 0, 32'h10001,
+            value = make_first_beat(QSHELL_CLASS_SYNDROME, capability_id,
+                                    context_id, 32'h20, 0, 32'h10001,
                                     round_id, 0, 0,
                                     QSHELL_FLAG_END_OF_ROUND, 4);
             value[384 +: 32] = 32'h4433_2211;
@@ -683,12 +692,53 @@ module tb;
                 service_round_trip_latency_maximum[0])
             $fatal(1, "service round-trip latency summary mismatch");
 
+        // Return latency must not depend on where a round sits in the
+        // retained-ownership ring: answer 20 consecutive rounds immediately,
+        // wrapping the ring several times, and require identical samples.
+        begin
+            logic [63:0] before_total;
+            logic [63:0] sample;
+            logic [63:0] first_sample;
+            clear_config();
+            route_config.capability_id = 32'h200;
+            route_config.context_id = 32'h11;
+            route_config.source_endpoint_id = 32'h20;
+            route_config.decoder_endpoint_id = 32'h30;
+            route_config.correction_endpoint_id = 32'h50;
+            route_config.syndrome_schema_id = 32'h10001;
+            route_config.correction_schema_id = 32'h10002;
+            route_config.initial_round_id = 32'd100;
+            route_config.initial_route_version = 32'd3;
+            route_config.output_window_rounds = 32'd3;
+            route_config.queue_limit_records = 32'd8;
+            transact_config(CFG_INSTALL, 16'd0);
+            for (int i = 0; i < 20; i++) begin
+                before_total = route_return_latency_total[0] +
+                               route_return_latency_total[1];
+                send_route_syndrome_eor(32'h200, 32'h11, 32'd100 + 32'(i), 32'd3);
+                value = make_first_beat(
+                    QSHELL_CLASS_CORRECTION, 32'h200, 32'h11, 32'h30, 32'h50,
+                    32'h10002, 32'd100 + 32'(i), 32'd3, 0,
+                    QSHELL_FLAG_END_OF_ROUND, 4);
+                send_correction_first(value);
+                expect_correction_output(value);
+                repeat (2) @(negedge aclk);
+                sample = route_return_latency_total[0] +
+                         route_return_latency_total[1] - before_total;
+                if (i == 0)
+                    first_sample = sample;
+                else if (sample != first_sample)
+                    $fatal(1, "return latency depends on round: round %0d took %0d cycles, round 0 took %0d",
+                           i, sample, first_sample);
+            end
+        end
+
         $display("qshell_correction_validator_tb: PASS");
         $finish;
     end
 
     initial begin
-        #100000;
+        #400000;
         $fatal(1, "timeout");
     end
 endmodule

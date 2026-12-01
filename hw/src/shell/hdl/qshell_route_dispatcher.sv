@@ -63,6 +63,7 @@ module qshell_route_dispatcher #(
     input  logic         s_tlast,
     input  logic         s_tvalid,
     output logic         s_tready,
+    output logic         ingress_drain_active,
 
     output logic [511:0] m_tdata,
     output logic [63:0]  m_tkeep,
@@ -370,6 +371,7 @@ module qshell_route_dispatcher #(
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
     logic [31:0] remaining_payload;
+    logic ingress_packet_open;
     logic [ROUTE_INDEX_W-1:0] captured_route_index;
     logic [31:0] captured_service_slot;
     logic [31:0] captured_service_generation;
@@ -1092,15 +1094,23 @@ module qshell_route_dispatcher #(
                                             !error_valid;
         // Diagnostic reads may cross a stalled partial record; mutations
         // retain both the idle-state and complete-record fences.
-        route_config.ready = ((state == ST_IDLE && configuration_safe) ||
-                              (route_config.valid &&
-                               route_config.op == CFG_READ_BINDING)) &&
-                             config_phase == CONFIG_IDLE &&
-                             ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
-                             release_lookup_state == RELEASE_LOOKUP_IDLE &&
-                             correction_ownership.validator_idle &&
-                             !correction_ownership.accept_valid &&
-                             !route_config.response_valid && !error_valid;
+        if (route_config.valid && route_config.op == CFG_RESET) begin
+            // Epoch reset is the destructive escape hatch for partial ingress,
+            // stalled output, and pending diagnostics; it must not wait for
+            // datapath quiescence or downstream stream readiness.
+            route_config.ready = config_phase == CONFIG_IDLE &&
+                                 !route_config.response_valid;
+        end else begin
+            route_config.ready = ((state == ST_IDLE && configuration_safe) ||
+                                  (route_config.valid &&
+                                   route_config.op == CFG_READ_BINDING)) &&
+                                 config_phase == CONFIG_IDLE &&
+                                 ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                                 release_lookup_state == RELEASE_LOOKUP_IDLE &&
+                                 correction_ownership.validator_idle &&
+                                 !correction_ownership.accept_valid &&
+                                 !route_config.response_valid && !error_valid;
+        end
         s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
                     state == ST_DISCARD) &&
                    config_phase == CONFIG_IDLE &&
@@ -1110,6 +1120,7 @@ module qshell_route_dispatcher #(
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
+        ingress_drain_active = !enforcement_active && ingress_packet_open;
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];
@@ -1181,6 +1192,7 @@ module qshell_route_dispatcher #(
             record_beats <= '0;
             output_index <= '0;
             remaining_payload <= '0;
+            ingress_packet_open <= 1'b0;
 
             // Captured beat payloads are inaccessible outside their valid
             // states; reset only state and compact control metadata.
@@ -1994,6 +2006,12 @@ module qshell_route_dispatcher #(
 
                     CFG_RESET: begin
                         enforcement_active <= 1'b0;
+                        error_valid <= 1'b0;
+                        pending_rejection_code <= '0;
+                        capture_index <= '0;
+                        output_index <= '0;
+                        record_beats <= '0;
+                        remaining_payload <= '0;
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
                         route_installs <= '0;
@@ -2049,6 +2067,7 @@ module qshell_route_dispatcher #(
             end
 
             if (s_tvalid && s_tready) begin : consume_stream
+                ingress_packet_open <= !s_tlast;
                 case (state)
                     ST_IDLE: begin
                         captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
@@ -2430,6 +2449,12 @@ module qshell_route_dispatcher #(
                     output_index <= output_index + 1'b1;
                 end
             end
+
+            // Run last so a simultaneous transfer cannot override reset.
+            // Keep consuming only the tail of any already accepted packet.
+            if (config_phase == CONFIG_EXECUTE &&
+                config_request_op == CFG_RESET)
+                state <= ingress_packet_open ? ST_DISCARD : ST_IDLE;
         end
     end
 

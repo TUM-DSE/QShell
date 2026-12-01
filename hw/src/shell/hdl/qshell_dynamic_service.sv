@@ -55,6 +55,7 @@ module qshell_dynamic_service (
     logic passthrough_correction_active;
     logic configuration_safe;
     logic dispatcher_s_ready;
+    logic dispatcher_ingress_drain_active;
     logic [511:0] dispatcher_m_data;
     logic [63:0] dispatcher_m_keep;
     logic dispatcher_m_last;
@@ -151,6 +152,7 @@ module qshell_dynamic_service (
     logic [6:0][63:0] route_change_reason_commits;
     logic correction_error_valid;
     logic correction_router_idle;
+    logic correction_return_drain_active;
     logic [15:0] correction_error_code;
     logic [31:0] correction_error_capability;
     logic [63:0] correction_error_observed;
@@ -438,8 +440,10 @@ module qshell_dynamic_service (
         .s_tkeep(s_axis_host_in[0].tkeep),
         .s_tlast(s_axis_host_in[0].tlast),
         .s_tvalid(s_axis_host_in[0].tvalid &&
-                  correction_ownership.validation_active),
+                  (correction_ownership.validation_active ||
+                   dispatcher_ingress_drain_active)),
         .s_tready(dispatcher_s_ready),
+        .ingress_drain_active(dispatcher_ingress_drain_active),
         .m_tdata(dispatcher_m_data),
         .m_tkeep(dispatcher_m_keep),
         .m_tlast(dispatcher_m_last),
@@ -533,7 +537,8 @@ module qshell_dynamic_service (
             host_in_m_valid[slot] = 1'b0;
         end
 
-        if (correction_ownership.validation_active) begin
+        if (correction_ownership.validation_active ||
+            dispatcher_ingress_drain_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
                 host_in_m_data[slot] = scheduler_m_data[slot];
@@ -596,6 +601,7 @@ module qshell_dynamic_service (
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
         .idle(correction_router_idle),
+        .return_drain_active(correction_return_drain_active),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
         .rejection_snapshot_capture(telemetry_snapshot_capture),
@@ -676,7 +682,8 @@ module qshell_dynamic_service (
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
             host_out_m_valid[slot] = 1'b0;
-            if (correction_ownership.validation_active &&
+            if ((correction_ownership.validation_active ||
+                 correction_return_drain_active) &&
                 correction_selected_valid && correction_selected_slot == slot) begin
                 correction_input_data = host_out_s_data[slot];
                 correction_input_keep = host_out_s_keep[slot];
@@ -693,7 +700,7 @@ module qshell_dynamic_service (
             host_out_m_keep[0] = frame_m_keep;
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
-        end else if (service_zero_usable) begin
+        end else if (!correction_return_drain_active && service_zero_usable) begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = host_out_s_data[0];
             host_out_m_keep[0] = host_out_s_keep[0];
@@ -703,7 +710,17 @@ module qshell_dynamic_service (
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || !correction_ownership.validation_active) begin
+        if (!aresetn) begin
+            correction_source_active <= 1'b0;
+            correction_source_slot <= '0;
+        end else if (correction_source_active &&
+                     correction_return_drain_active) begin
+            if (correction_input_valid && correction_s_ready &&
+                correction_input_last) begin
+                correction_source_active <= 1'b0;
+                correction_source_slot <= '0;
+            end
+        end else if (!correction_ownership.validation_active) begin
             correction_source_active <= 1'b0;
             correction_source_slot <= '0;
         end else if (!correction_source_active && correction_input_valid &&

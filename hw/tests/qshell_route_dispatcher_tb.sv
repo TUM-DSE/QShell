@@ -96,6 +96,7 @@ module tb;
     logic s_tlast;
     logic s_tvalid;
     logic s_tready;
+    logic ingress_drain_active;
     logic [511:0] m_tdata;
     logic [63:0] m_tkeep;
     logic m_tlast;
@@ -461,10 +462,8 @@ module tb;
                 timeout++;
             end
             if (!cfg_ready)
-                $fatal(1, "CFG_RESET blocked after %0d cycles: state=%0d phase=%0d op=%0d valid=%0d ready=%0d response=%0d error=%0d packet_open=%0d",
-                       maximum_cycles, dut.state, dut.config_phase, cfg_op,
-                       cfg_valid, cfg_ready, route_config.response_valid,
-                       error_valid, dut.ingress_packet_open);
+                $fatal(1, "CFG_RESET remained blocked after %0d cycles",
+                       maximum_cycles);
             @(posedge aclk);
             @(negedge aclk);
             cfg_valid = 1'b0;

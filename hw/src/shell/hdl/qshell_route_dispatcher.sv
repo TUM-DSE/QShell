@@ -63,6 +63,7 @@ module qshell_route_dispatcher #(
     input  logic         s_tlast,
     input  logic         s_tvalid,
     output logic         s_tready,
+    output logic         ingress_drain_active,
 
     output logic [511:0] m_tdata,
     output logic [63:0]  m_tkeep,
@@ -1119,6 +1120,7 @@ module qshell_route_dispatcher #(
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
+        ingress_drain_active = !enforcement_active && ingress_packet_open;
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];

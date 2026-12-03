@@ -380,11 +380,23 @@ module qshell_dynamic_service (
                                  (service_state_valid[0] &&
                                   service_available[0] &&
                                   !service_quarantined[0] && !quiesced);
+    // The application's output valid is registered before it gates route
+    // mutation, so it does not reach the route tables through a
+    // combinational path across the reconfigurable boundary. Pass-through
+    // corrections do not consult the route tables, so observing a new
+    // correction one cycle late does not let a mutation affect it.
+    logic slot_output_idle;
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            slot_output_idle <= 1'b0;
+        else
+            slot_output_idle <= !s_axis_host_out[0].tvalid;
+    end
     assign configuration_safe = correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
                                  !s_axis_host_in[0].tvalid &&
                                  !passthrough_correction_active &&
-                                 !s_axis_host_out[0].tvalid);
+                                 slot_output_idle);
 
     qshell_route_dispatcher #(
         .SERVICE_SLOTS(N_REGIONS)

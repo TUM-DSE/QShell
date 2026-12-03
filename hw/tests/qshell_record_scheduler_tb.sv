@@ -259,8 +259,8 @@ module tb;
             @(posedge aclk);
         end
 
-        // Exclusive service traffic also crosses complete-record storage so
-        // no combinational payload path reaches the application boundary.
+        // Exclusive service traffic passes straight to the registered output
+        // queue and releases its capacity once delivered.
         service_shared[1] = 1'b0;
         fork
             send_record(1, 1, 32'he0, 2);

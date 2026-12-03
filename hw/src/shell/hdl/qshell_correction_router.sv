@@ -79,14 +79,27 @@ module qshell_correction_router #(
         ST_CHECK_BEAT,
         ST_REJECT,
         ST_DISCARD,
-        ST_LOOKUP,
-        ST_VALIDATE,
-        ST_DECIDE,
         ST_ACCEPT,
-        ST_PREFETCH,
         ST_OUTPUT
     } state_t;
     state_t state;
+
+    // Header validation runs beside payload capture. It starts when the first
+    // beat passes its checks and depends only on that beat and the retained
+    // ownership. A record is accepted once its last beat is stored and its
+    // header decision is complete. A lookup abandoned by a rejected record
+    // drains before the next one starts, so a late response is never
+    // attributed to a different record.
+    typedef enum logic [2:0] {
+        HDR_IDLE,
+        HDR_QUERY,
+        HDR_VALIDATE,
+        HDR_DECIDE,
+        HDR_DONE,
+        HDR_DRAIN
+    } header_phase_t;
+    header_phase_t header_phase;
+    logic header_start_pending;
     assign idle = state == ST_IDLE;
 
     localparam int STORED_BEAT_W = 1 + 64 + 512;
@@ -353,7 +366,8 @@ module qshell_correction_router #(
     endtask
 
     always_comb begin
-        correction_ownership.query_valid = state == ST_LOOKUP;
+        correction_ownership.query_valid = header_phase == HDR_QUERY ||
+                                           header_phase == HDR_DRAIN;
         correction_ownership.query_capability_id = first_route_capability_id;
         correction_ownership.query_round_id = first_round_id;
         correction_ownership.validator_idle = state == ST_IDLE &&
@@ -438,6 +452,7 @@ module qshell_correction_router #(
                                   checked_delivery_error_expected;
 
         correction_ownership.accept_valid = state == ST_ACCEPT &&
+                                            header_phase == HDR_DONE &&
                                             final_error_code == 0 &&
                                             !error_valid;
         correction_ownership.accept_route_slot = final_accept_route_slot;
@@ -511,7 +526,9 @@ module qshell_correction_router #(
         memory_read_enable = 1'b0;
         memory_read_address = '0;
 
-        if (aresetn && !flush && state == ST_PREFETCH) begin
+        if (aresetn && !flush && state == ST_ACCEPT) begin
+            // Every stored beat precedes acceptance; read the first beat
+            // while the header decision completes.
             memory_read_enable = 1'b1;
             memory_read_address = output_index;
         end else if (aresetn && !flush && m_tvalid && m_tready &&
@@ -522,8 +539,15 @@ module qshell_correction_router #(
     end
 
     always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            header_phase <= HDR_IDLE;
+        end else if (flush) begin
+            header_phase <= header_phase == HDR_QUERY ||
+                            header_phase == HDR_DRAIN ? HDR_DRAIN : HDR_IDLE;
+        end
         if (!aresetn || flush) begin
             state <= ST_IDLE;
+            header_start_pending <= 1'b0;
             capture_index <= '0;
             record_beats <= '0;
             output_index <= '0;
@@ -596,7 +620,14 @@ module qshell_correction_router #(
                     telemetry_cycle - return_presented_input_cycle;
             end
 
-            if (state == ST_LOOKUP && correction_ownership.response_valid) begin
+            if (header_phase == HDR_DRAIN &&
+                correction_ownership.response_valid) begin
+                header_phase <= header_start_pending ? HDR_QUERY : HDR_IDLE;
+                header_start_pending <= 1'b0;
+            end
+
+            if (header_phase == HDR_QUERY &&
+                correction_ownership.response_valid) begin
                 lookup_route_found <= correction_ownership.route_found;
                 lookup_owner_found <= correction_ownership.owner_found;
                 lookup_route_slot <= correction_ownership.route_slot;
@@ -618,7 +649,7 @@ module qshell_correction_router #(
                     correction_ownership.expected_sequence;
                 lookup_correction_closed <=
                     correction_ownership.correction_closed;
-                state <= ST_VALIDATE;
+                header_phase <= HDR_VALIDATE;
             end
 
             if (error_valid && error_ready)
@@ -657,10 +688,14 @@ module qshell_correction_router #(
                                     captured_first_beat[576]);
                 end else begin
                     capture_index <= 1;
+                    if (header_phase == HDR_IDLE)
+                        header_phase <= HDR_QUERY;
+                    else
+                        header_start_pending <= 1'b1;
                     if (first_record_complete) begin
                         record_beats <= 1;
                         correction_input_complete_cycle <= captured_stream_cycle;
-                        state <= ST_LOOKUP;
+                        state <= ST_ACCEPT;
                     end else begin
                         remaining_payload <= first_remaining_payload;
                         state <= ST_CAPTURE;
@@ -697,7 +732,7 @@ module qshell_correction_router #(
                         record_beats <= BEAT_COUNT_W'(capture_index) + 1'b1;
                         remaining_payload <= '0;
                         correction_input_complete_cycle <= captured_stream_cycle;
-                        state <= ST_LOOKUP;
+                        state <= ST_ACCEPT;
                     end
                 end else if (valid_bytes != 7'd64) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
@@ -732,7 +767,7 @@ module qshell_correction_router #(
                 state <= pending_rejection_ended ? ST_IDLE : ST_DISCARD;
             end
 
-            if (state == ST_VALIDATE) begin
+            if (header_phase == HDR_VALIDATE) begin
                 checked_identity_error_code <= identity_error_code;
                 checked_identity_error_observed <= identity_error_observed;
                 checked_identity_error_expected <= identity_error_expected;
@@ -742,10 +777,10 @@ module qshell_correction_router #(
                 checked_delivery_error_code <= delivery_error_code;
                 checked_delivery_error_observed <= delivery_error_observed;
                 checked_delivery_error_expected <= delivery_error_expected;
-                state <= ST_DECIDE;
+                header_phase <= HDR_DECIDE;
             end
 
-            if (state == ST_DECIDE) begin
+            if (header_phase == HDR_DECIDE) begin
                 final_error_code <= decision_error_code;
                 final_error_observed <= decision_error_observed;
                 final_error_expected <= decision_error_expected;
@@ -753,10 +788,10 @@ module qshell_correction_router #(
                 final_accept_owner_slot <= lookup_owner_slot;
                 final_accept_end_of_round <=
                     (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
-                state <= ST_ACCEPT;
+                header_phase <= HDR_DONE;
             end
 
-            if (state == ST_ACCEPT) begin
+            if (state == ST_ACCEPT && header_phase == HDR_DONE) begin
                 if (final_error_code != 0) begin
                     queue_rejection(final_error_code,
                                     first_route_capability_id,
@@ -785,12 +820,9 @@ module qshell_correction_router #(
                             telemetry_cycle - lookup_request_start_cycle;
                     end
                     output_index <= '0;
-                    state <= ST_PREFETCH;
+                    header_phase <= HDR_IDLE;
+                    state <= ST_OUTPUT;
                 end
-            end
-
-            if (state == ST_PREFETCH) begin
-                state <= ST_OUTPUT;
             end
 
             if (m_tvalid && m_tready) begin
@@ -803,6 +835,17 @@ module qshell_correction_router #(
                 end else begin
                     output_index <= output_index + 1'b1;
                 end
+            end
+
+            // A rejected record abandons its header decision. An outstanding
+            // lookup keeps its request asserted until the response retires.
+            if (state == ST_REJECT) begin
+                header_start_pending <= 1'b0;
+                if ((header_phase == HDR_QUERY || header_phase == HDR_DRAIN) &&
+                    !correction_ownership.response_valid)
+                    header_phase <= HDR_DRAIN;
+                else
+                    header_phase <= HDR_IDLE;
             end
         end
     end

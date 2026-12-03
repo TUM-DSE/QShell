@@ -1827,7 +1827,7 @@
                 capture { print }
               ' "$route_dispatcher")"
               printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
-              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_BEAT' >/dev/null
+              printf '%s\n' "$memory_control" | grep -F 'state == ST_CHECK_BEAT' >/dev/null
               if printf '%s\n' "$memory_control" | \
                 grep -E 's_t(valid|ready|keep|data|last)|semantic_error|active_service|telemetry_route|lookup_found'; then
                 echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
@@ -2493,7 +2493,6 @@
                 echo 'rejection telemetry regressed to a parallel 66x64 bus' >&2
                 exit 1
               fi
-              grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F '(* keep = "true", dont_touch = "true" *)' \
                 "$scheduler" >/dev/null

@@ -551,6 +551,13 @@ inline constexpr std::size_t z_value = 20;
 inline constexpr std::size_t reserved = 28;
 } // namespace frame_word_offset
 
+inline constexpr std::size_t slot_trace_record_request_bytes = 12;
+namespace slot_trace_record_request_offset {
+inline constexpr std::size_t expected_epoch = 0;
+inline constexpr std::size_t index = 4;
+inline constexpr std::size_t part = 8;
+} // namespace slot_trace_record_request_offset
+
 inline constexpr std::size_t slot_trace_record_bytes = 48;
 namespace slot_trace_record_offset {
 inline constexpr std::size_t slot = 0;
@@ -564,6 +571,11 @@ inline constexpr std::size_t owner_generation = 28;
 inline constexpr std::size_t start_cycle = 32;
 inline constexpr std::size_t end_cycle = 40;
 } // namespace slot_trace_record_offset
+
+inline constexpr std::size_t slot_trace_record_sequence_bytes = 4;
+namespace slot_trace_record_sequence_offset {
+inline constexpr std::size_t record_sequence = 0;
+} // namespace slot_trace_record_sequence_offset
 
 inline constexpr std::size_t slot_trace_status_bytes = 24;
 namespace slot_trace_status_offset {

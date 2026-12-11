@@ -43,7 +43,7 @@ module qshell_control_target #(
     input logic slot_trace_overflow,
     input logic slot_trace_invalid,
     input logic slot_trace_read_valid,
-    input logic [383:0] slot_trace_read_record,
+    input logic [415:0] slot_trace_read_record,
     input logic [63:0] datapath_ingress_accepted,
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
@@ -199,6 +199,9 @@ module qshell_control_target #(
     logic [15:0] response_bytes;
     logic [15:0] response_result;
     logic [31:0] response_request_id;
+    logic [31:0] slot_trace_expected_epoch;
+    logic [4:0] slot_trace_expected_count;
+    logic slot_trace_read_part;
 
     logic [3:0] route_operation;
     logic [2:0] frame_operation;
@@ -1891,13 +1894,19 @@ module qshell_control_target #(
                         end
                     end
                     16'd64: begin // read_slot_trace_record
-                        if (body_bytes != 16'd4 ||
-                            execution_command[128 +: 32] >= slot_trace_count ||
-                            !slot_trace_frozen) begin
+                        if (body_bytes != QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES ||
+                            execution_command[128 +: 32] != slot_trace_epoch ||
+                            execution_command[160 +: 32] >= slot_trace_count ||
+                            execution_command[192 +: 32] > 1 ||
+                            !slot_trace_frozen || slot_trace_overflow ||
+                            slot_trace_invalid) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
-                            slot_trace_read_index <= execution_command[128 +: 5];
+                            slot_trace_read_index <= execution_command[160 +: 5];
+                            slot_trace_expected_epoch <= execution_command[128 +: 32];
+                            slot_trace_expected_count <= slot_trace_count;
+                            slot_trace_read_part <= execution_command[192];
                             slot_trace_read_request <= 1'b1;
                             state <= STATE_SLOT_TRACE_READ;
                         end
@@ -2287,15 +2296,52 @@ module qshell_control_target #(
                     QSHELL_DATAPATH_REJECTION_REASON_BYTES,
                     rejection_body,
                     1'b1);
-            end else if (state == STATE_SLOT_TRACE_READ && slot_trace_read_valid) begin
-                finish_response(
-                    16'd64,
-                    execution_command[
-                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
-                    RESULT_SUCCESS,
-                    QSHELL_SLOT_TRACE_RECORD_BYTES,
-                    slot_trace_read_record,
-                    1'b1);
+            end else if (state == STATE_SLOT_TRACE_READ &&
+                         (slot_trace_read_valid ||
+                          slot_trace_epoch != slot_trace_expected_epoch ||
+                          slot_trace_count != slot_trace_expected_count ||
+                          !slot_trace_frozen || slot_trace_overflow ||
+                          slot_trace_invalid)) begin
+                if (!slot_trace_read_valid ||
+                    slot_trace_epoch != slot_trace_expected_epoch ||
+                    slot_trace_count != slot_trace_expected_count ||
+                    !slot_trace_frozen || slot_trace_overflow ||
+                    slot_trace_invalid) begin
+                    finish_response(
+                        16'd64,
+                        execution_command[
+                            QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                        RESULT_CONFLICT, 16'd0, '0, 1'b0);
+                end else begin
+                    if (slot_trace_read_part) begin
+                        finish_response(
+                            16'd64,
+                            execution_command[
+                                QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                            RESULT_SUCCESS,
+                            QSHELL_SLOT_TRACE_RECORD_SEQUENCE_BYTES,
+                            {352'd0, slot_trace_read_record[256 +: 32]},
+                            1'b1);
+                    end else begin
+                        finish_response(
+                            16'd64,
+                            execution_command[
+                                QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                            RESULT_SUCCESS,
+                            QSHELL_SLOT_TRACE_RECORD_BYTES,
+                            {slot_trace_read_record[352 +: 64],
+                             slot_trace_read_record[288 +: 64],
+                             slot_trace_read_record[224 +: 32],
+                             slot_trace_read_record[192 +: 32],
+                             slot_trace_read_record[160 +: 32],
+                             slot_trace_read_record[128 +: 32],
+                             slot_trace_read_record[96 +: 32],
+                             slot_trace_read_record[64 +: 32],
+                             slot_trace_read_record[32 +: 32],
+                             slot_trace_read_record[0 +: 32]},
+                            1'b1);
+                    end
+                end
             end
             if (state == STATE_ROUTE_REQUEST && route_config.ready)
                 state <= STATE_ROUTE_RESPONSE;

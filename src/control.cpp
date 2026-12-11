@@ -885,9 +885,13 @@ slot_trace_status control_client::read_slot_trace_status() {
   return result;
 }
 
-slot_trace_record control_client::read_slot_trace_record(std::uint32_t index) {
+slot_trace_record
+control_client::read_slot_trace_record(std::uint32_t expected_epoch,
+                                       std::uint32_t index) {
   std::vector<std::uint8_t> request;
+  append_u32(request, expected_epoch);
   append_u32(request, index);
+  append_u32(request, 0);
   const auto body =
       execute(abi::control_opcode::read_slot_trace_record, request);
   if (body.size() != abi::slot_trace_record_bytes)
@@ -904,11 +908,44 @@ slot_trace_record control_client::read_slot_trace_record(std::uint32_t index) {
                              abi::slot_trace_record_offset::route_version),
       read_le<std::uint32_t>(body,
                              abi::slot_trace_record_offset::owner_generation),
+      0,
       read_le<std::uint64_t>(body, abi::slot_trace_record_offset::start_cycle),
       read_le<std::uint64_t>(body, abi::slot_trace_record_offset::end_cycle)};
   if (record.endpoint_id == 0 || record.start_cycle > record.end_cycle)
     throw abi::codec_error("QShell slot-trace record values are invalid");
+
+  request.clear();
+  append_u32(request, expected_epoch);
+  append_u32(request, index);
+  append_u32(request, 1);
+  const auto sequence_body =
+      execute(abi::control_opcode::read_slot_trace_record, request);
+  if (sequence_body.size() != abi::slot_trace_record_sequence_bytes)
+    throw abi::codec_error("QShell slot-trace sequence response is malformed");
+  record.record_sequence = read_le<std::uint32_t>(
+      sequence_body, abi::slot_trace_record_sequence_offset::record_sequence);
   return record;
+}
+
+std::vector<slot_trace_record>
+control_client::read_slot_trace_snapshot(std::uint32_t expected_epoch) {
+  const auto initial = read_slot_trace_status();
+  if (initial.epoch != expected_epoch || !initial.frozen || initial.enabled ||
+      initial.invalid || initial.overflow)
+    throw abi::codec_error("QShell slot-trace snapshot is not coherent");
+
+  std::vector<slot_trace_record> records;
+  records.reserve(initial.count);
+  for (std::uint32_t index = 0; index < initial.count; ++index)
+    records.push_back(read_slot_trace_record(expected_epoch, index));
+
+  const auto final = read_slot_trace_status();
+  if (final.epoch != initial.epoch || final.capacity != initial.capacity ||
+      final.count != initial.count || final.enabled != initial.enabled ||
+      final.frozen != initial.frozen || final.overflow != initial.overflow ||
+      final.invalid != initial.invalid)
+    throw abi::codec_error("QShell slot-trace snapshot changed while reading");
+  return records;
 }
 
 datapath_route_change_reason_snapshot

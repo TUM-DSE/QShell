@@ -22,7 +22,7 @@ module tb;
     logic enabled, frozen, overflow, invalid, read_valid;
     logic [31:0] epoch;
     logic [4:0] count;
-    logic [383:0] read_record;
+    logic [415:0] read_record;
     logic [63:0] expected_slot1_start;
     logic [63:0] expected_multibeat_end;
     logic [63:0] expected_slot1_end;
@@ -118,6 +118,10 @@ module tb;
                                    input int round_id, input int sequence_id,
                                    input bit multi);
         put_header(slot, 1, context_id, round_id, sequence_id);
+        if (multi) begin
+            correction_data[slot][127:96] = 17;
+            correction_keep[slot] = '1;
+        end
         correction_accept[slot] = 1;
         correction_last_accept[slot] = !multi;
         if (!multi) expected_multibeat_end = telemetry_cycle;
@@ -126,7 +130,7 @@ module tb;
             correction_accept[slot] = 0;
             correction_last_accept[slot] = 0;
             correction_data[slot] = '0;
-            correction_keep[slot] = '0;
+            correction_keep[slot] = 64'd1;
             tick(); // arbitrary backpressure gap; no trace event
             correction_accept[slot] = 1;
             correction_last_accept[slot] = 1;
@@ -173,8 +177,9 @@ module tb;
         read_record_at(0);
         if (!read_valid || read_record[0 +: 32] != 1 ||
             read_record[64 +: 32] != 11 ||
-            read_record[256 +: 64] != expected_slot1_start ||
-            read_record[320 +: 64] != expected_slot1_end)
+            read_record[256 +: 32] != 2 ||
+            read_record[288 +: 64] != expected_slot1_start ||
+            read_record[352 +: 64] != expected_slot1_end)
             $fatal(1, "first staggered correction record mismatch");
         read_record_at(1);
         if (!read_valid || read_record[0 +: 32] != 0 ||
@@ -191,10 +196,69 @@ module tb;
 
         pulse_clear();
         pulse_arm();
+        send_request(0, 70, 80, 5, 0);
+        send_request(0, 70, 80, 6, 0);
+        send_correction(0, 70, 80, 6, 0);
+        send_correction(0, 70, 80, 5, 0);
+        if (count != 2 || invalid)
+            $fatal(1, "same-context sequence identities did not pair out of order");
+        freeze = 1; tick(); freeze = 0; tick();
+        read_record_at(0);
+        if (read_record[256 +: 32] != 6)
+            $fatal(1, "out-of-order record sequence was not preserved");
+        read_record_at(1);
+        if (read_record[256 +: 32] != 5)
+            $fatal(1, "second record sequence was not preserved");
+
+        pulse_clear();
+        pulse_arm();
         send_request(1, 50, 60, 7, 0);
         send_correction(1, 50, 60, 8, 0);
         if (!invalid || count != 0)
             $fatal(1, "identity-mismatched correction fabricated a trace");
+
+        pulse_clear();
+        pulse_arm();
+        send_request(1, 51, 61, 9, 0);
+        put_header(1, 1, 51, 61, 9);
+        correction_data[1][127:96] = 17;
+        correction_keep[1] = '1;
+        correction_accept[1] = 1;
+        correction_last_accept[1] = 1;
+        tick();
+        correction_accept[1] = 0;
+        correction_last_accept[1] = 0;
+        if (!invalid || count != 0)
+            $fatal(1, "early TLAST fabricated a correction trace");
+
+        pulse_clear();
+        pulse_arm();
+        send_request(1, 52, 62, 10, 0);
+        put_header(1, 1, 52, 62, 10);
+        correction_data[1][127:96] = 17;
+        correction_accept[1] = 1;
+        correction_last_accept[1] = 0;
+        tick();
+        correction_accept[1] = 0;
+        if (!invalid || count != 0)
+            $fatal(1, "short declared correction payload keep was accepted");
+
+        pulse_clear();
+        pulse_arm();
+        send_request(1, 53, 63, 11, 0);
+        put_header(1, 1, 53, 63, 11);
+        correction_data[1][127:96] = 731;
+        correction_keep[1] = '1;
+        correction_accept[1] = 1;
+        correction_last_accept[1] = 0;
+        tick();
+        correction_data[1] = '0;
+        correction_keep[1] = 64'h7fff_ffff_ffff_ffff;
+        correction_last_accept[1] = 0;
+        tick();
+        correction_accept[1] = 0;
+        if (!invalid || count != 0)
+            $fatal(1, "short continuation keep for a 731-byte correction was accepted");
 
         resetn = 0; tick(); resetn = 1; tick();
         pulse_clear();

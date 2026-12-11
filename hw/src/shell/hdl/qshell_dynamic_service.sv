@@ -178,7 +178,7 @@ module qshell_dynamic_service (
     logic slot_trace_overflow;
     logic slot_trace_invalid;
     logic slot_trace_read_valid;
-    logic [383:0] slot_trace_read_record;
+    logic [415:0] slot_trace_read_record;
     logic [N_REGIONS-1:0] slot_trace_request_accept;
     logic [N_REGIONS-1:0] slot_trace_request_last;
     logic [N_REGIONS-1:0] slot_trace_correction_accept;

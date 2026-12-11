@@ -33,7 +33,7 @@ module qshell_slot_boundary_trace #(
     output logic overflow,
     output logic invalid,
     output logic read_valid,
-    output logic [383:0] read_record
+    output logic [415:0] read_record
 );
     localparam int PENDING = CAPACITY;
     logic pending_valid [PENDING];
@@ -43,13 +43,11 @@ module qshell_slot_boundary_trace #(
     logic [31:0] pending_context [PENDING];
     logic [31:0] pending_round [PENDING];
     logic [31:0] pending_schema [PENDING];
-    logic [31:0] pending_source [PENDING];
-    logic [31:0] pending_destination [PENDING];
     logic [31:0] pending_capability [PENDING];
     logic [31:0] pending_version [PENDING];
     logic [31:0] pending_sequence [PENDING];
     logic [63:0] pending_start [PENDING];
-    logic [383:0] records [CAPACITY];
+    logic [415:0] records [CAPACITY];
     integer free_index;
     integer match_index;
     integer match_count;
@@ -58,21 +56,59 @@ module qshell_slot_boundary_trace #(
     logic [SLOT_COUNT-1:0] correction_active;
     logic [SLOT_COUNT-1:0][31:0] correction_context;
     logic [SLOT_COUNT-1:0][31:0] correction_round;
-    logic [SLOT_COUNT-1:0][31:0] correction_source;
-    logic [SLOT_COUNT-1:0][31:0] correction_destination;
     logic [SLOT_COUNT-1:0][31:0] correction_capability;
     logic [SLOT_COUNT-1:0][31:0] correction_version;
     logic [SLOT_COUNT-1:0][31:0] correction_sequence;
     logic [SLOT_COUNT-1:0][31:0] correction_endpoint;
     logic [SLOT_COUNT-1:0][31:0] correction_generation;
     logic [SLOT_COUNT-1:0] correction_header_valid;
+    logic [SLOT_COUNT-1:0][31:0] correction_remaining;
+
+    function automatic logic [63:0] payload_keep(input logic [6:0] bytes);
+        logic [63:0] result;
+        begin
+            result = '0;
+            for (int i = 0; i < 64; i++)
+                if (i < bytes) result[i] = 1'b1;
+            return result;
+        end
+    endfunction
+
+    function automatic logic correction_first_frame_valid(
+        input logic [511:0] data,
+        input logic [63:0] keep,
+        input logic last
+    );
+        logic [31:0] bytes;
+        begin
+            bytes = data[127:96];
+            correction_first_frame_valid =
+                data[31:0] == 32'h3248_5351 && data[39:32] == 8'd2 &&
+                data[79:64] == 16'd48 && data[95:80] == 16'd0 &&
+                !(| (data[63:48] & 16'hfffc)) && data[47:40] == 8'd2 &&
+                keep[47:0] == 48'hffff_ffff_ffff &&
+                ((bytes <= 16 && keep == payload_keep(7'(48 + bytes)) && last) ||
+                 (bytes > 16 && keep == 64'hffff_ffff_ffff_ffff && !last));
+        end
+    endfunction
+
+    function automatic logic correction_continuation_valid(
+        input logic [31:0] remaining,
+        input logic [63:0] keep,
+        input logic last
+    );
+        logic [6:0] beat_bytes;
+        begin
+            beat_bytes = remaining > 64 ? 7'd64 : 7'(remaining);
+            correction_continuation_valid = remaining != 0 &&
+                keep == payload_keep(beat_bytes) && (last == (remaining <= 64));
+        end
+    endfunction
 
     always_ff @(posedge aclk) begin : trace_state
         logic [31:0] context_id;
         logic [31:0] round_id;
         logic [31:0] schema_id;
-        logic [31:0] source_id;
-        logic [31:0] destination_id;
         logic [31:0] capability_id;
         logic [31:0] route_version;
         logic [31:0] sequence_id;
@@ -90,6 +126,7 @@ module qshell_slot_boundary_trace #(
             request_active <= '0;
             correction_active <= '0;
             correction_header_valid <= '0;
+            correction_remaining <= '0;
             for (int i = 0; i < PENDING; i++) pending_valid[i] <= 1'b0;
             for (int i = 0; i < CAPACITY; i++) records[i] <= '0;
         end else begin
@@ -110,6 +147,7 @@ module qshell_slot_boundary_trace #(
                 request_active <= '0;
                 correction_active <= '0;
                 correction_header_valid <= '0;
+                correction_remaining <= '0;
             end else if (arm && !frozen) begin
                 enabled <= 1'b1;
             end else if (freeze) begin
@@ -136,15 +174,12 @@ module qshell_slot_boundary_trace #(
                             request_data[slot][79:64] != 16'd48 ||
                             request_data[slot][95:80] != 16'd0 ||
                             (| (request_data[slot][63:48] & 16'hfffc)) ||
-                            request_data[slot][47:40] != 8'd1 ||
-                            request_data[slot][32*8 +: 32] != endpoint_id[slot]) begin
+                            request_data[slot][47:40] != 8'd1) begin
                             invalid <= 1'b1;
                         end else begin
                             context_id = request_data[slot][16*8 +: 32];
                             round_id = request_data[slot][20*8 +: 32];
                             schema_id = request_data[slot][24*8 +: 32];
-                            source_id = request_data[slot][28*8 +: 32];
-                            destination_id = request_data[slot][32*8 +: 32];
                             capability_id = request_data[slot][36*8 +: 32];
                             route_version = request_data[slot][40*8 +: 32];
                             sequence_id = request_data[slot][44*8 +: 32];
@@ -172,8 +207,6 @@ module qshell_slot_boundary_trace #(
                                 pending_context[free_index] <= context_id;
                                 pending_round[free_index] <= round_id;
                                 pending_schema[free_index] <= schema_id;
-                                pending_source[free_index] <= source_id;
-                                pending_destination[free_index] <= destination_id;
                                 pending_capability[free_index] <= capability_id;
                                 pending_version[free_index] <= route_version;
                                 pending_sequence[free_index] <= sequence_id;
@@ -183,53 +216,58 @@ module qshell_slot_boundary_trace #(
                     end
                     if (correction_accept[slot] && !correction_active[slot]) begin
                         correction_active[slot] <= !correction_last_accept[slot];
-                        correction_header_valid[slot] <=
-                            correction_keep[slot][47:0] == 48'hffff_ffff_ffff &&
-                            correction_data[slot][31:0] == 32'h3248_5351 &&
-                            correction_data[slot][39:32] == 8'd2 &&
-                            correction_data[slot][79:64] == 16'd48 &&
-                            correction_data[slot][95:80] == 16'd0 &&
-                            !(| (correction_data[slot][63:48] & 16'hfffc)) &&
-                            correction_data[slot][47:40] == 8'd2;
+                        correction_header_valid[slot] <= correction_first_frame_valid(
+                            correction_data[slot], correction_keep[slot],
+                            correction_last_accept[slot]);
+                        correction_remaining[slot] <=
+                            correction_data[slot][127:96] > 16 ?
+                            correction_data[slot][127:96] - 16 : 0;
+                        if (!correction_first_frame_valid(correction_data[slot],
+                                correction_keep[slot], correction_last_accept[slot]))
+                            invalid <= 1'b1;
                         correction_context[slot] <= correction_data[slot][16*8 +: 32];
                         correction_round[slot] <= correction_data[slot][20*8 +: 32];
-                        correction_source[slot] <= correction_data[slot][28*8 +: 32];
-                        correction_destination[slot] <= correction_data[slot][32*8 +: 32];
                         correction_capability[slot] <= correction_data[slot][36*8 +: 32];
                         correction_version[slot] <= correction_data[slot][40*8 +: 32];
                         correction_sequence[slot] <= correction_data[slot][44*8 +: 32];
                         correction_endpoint[slot] <= endpoint_id[slot];
                         correction_generation[slot] <= owner_generation[slot];
+                    end else if (correction_accept[slot] && correction_active[slot]) begin
+                        correction_header_valid[slot] <= correction_header_valid[slot] &&
+                            correction_continuation_valid(correction_remaining[slot],
+                                correction_keep[slot], correction_last_accept[slot]);
+                        if (!correction_continuation_valid(correction_remaining[slot],
+                                correction_keep[slot], correction_last_accept[slot]))
+                            invalid <= 1'b1;
+                        correction_remaining[slot] <= correction_remaining[slot] > 64 ?
+                            correction_remaining[slot] - 64 : 0;
                     end
                     if (correction_last_accept[slot]) begin
                         correction_active[slot] <= 1'b0;
                         if ((!correction_active[slot] &&
-                             (correction_keep[slot][47:0] != 48'hffff_ffff_ffff ||
-                              correction_data[slot][31:0] != 32'h3248_5351 ||
-                              correction_data[slot][39:32] != 8'd2 ||
-                              correction_data[slot][79:64] != 16'd48 ||
-                              correction_data[slot][95:80] != 16'd0 ||
-                              (| (correction_data[slot][63:48] & 16'hfffc)) ||
-                              correction_data[slot][47:40] != 8'd2)) ||
+                             !correction_first_frame_valid(correction_data[slot],
+                                 correction_keep[slot], correction_last_accept[slot])) ||
                             (correction_active[slot] &&
-                             !correction_header_valid[slot])) begin
+                             (!correction_header_valid[slot] ||
+                              !correction_continuation_valid(
+                                  correction_remaining[slot], correction_keep[slot],
+                                  correction_last_accept[slot])))) begin
                             invalid <= 1'b1;
                         end else begin
                             context_id = correction_active[slot] ? correction_context[slot] : correction_data[slot][16*8 +: 32];
                             round_id = correction_active[slot] ? correction_round[slot] : correction_data[slot][20*8 +: 32];
-                            source_id = correction_active[slot] ? correction_source[slot] : correction_data[slot][28*8 +: 32];
-                            destination_id = correction_active[slot] ? correction_destination[slot] : correction_data[slot][32*8 +: 32];
                             capability_id = correction_active[slot] ? correction_capability[slot] : correction_data[slot][36*8 +: 32];
                             route_version = correction_active[slot] ? correction_version[slot] : correction_data[slot][40*8 +: 32];
                             sequence_id = correction_active[slot] ? correction_sequence[slot] : correction_data[slot][44*8 +: 32];
                             match_index = -1;
                             match_count = 0;
                             for (int i = 0; i < PENDING; i++) begin
+                                // QSH2 request and correction endpoint fields
+                                // describe different directions; qualify the
+                                // pair by route identity and physical owner.
                                 if (pending_valid[i] && pending_slot[i] == SLOT_BITS'(slot) &&
                                     pending_context[i] == context_id &&
                                     pending_round[i] == round_id &&
-                                    pending_source[i] == destination_id &&
-                                    pending_destination[i] == source_id &&
                                     pending_endpoint[i] == (correction_active[slot] ? correction_endpoint[slot] : endpoint_id[slot]) &&
                                     pending_generation[i] == (correction_active[slot] ? correction_generation[slot] : owner_generation[slot]) &&
                                     pending_capability[i] == capability_id &&
@@ -249,6 +287,7 @@ module qshell_slot_boundary_trace #(
                                 records[int'(count) + completed_this_cycle] <= {
                                     telemetry_cycle,
                                     pending_start[match_index],
+                                    pending_sequence[match_index],
                                     pending_generation[match_index],
                                     pending_version[match_index],
                                     pending_capability[match_index],

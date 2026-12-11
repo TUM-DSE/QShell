@@ -19,6 +19,32 @@ module tb;
     logic [63:0] value;
     logic first_install_done;
     logic [511:0] ingress_first_beat;
+    logic trace_sequence_override = 1'b0;
+    logic [31:0] trace_sequence_value = '0;
+    logic [31:0] trace_epoch;
+    logic [31:0] trace_count;
+    logic [31:0] trace_flags;
+    logic [31:0] trace_slot;
+    logic [31:0] trace_endpoint;
+    logic [31:0] trace_context;
+    logic [31:0] trace_round;
+    logic [31:0] trace_schema;
+    logic [31:0] trace_capability;
+    logic [31:0] trace_route_version;
+    logic [31:0] trace_generation;
+    logic [31:0] trace_sequence;
+    integer babe_route_index = 0;
+    integer d00d_route_index = 0;
+    logic [511:0] last_syndrome_output_data;
+    logic [63:0] last_syndrome_handshake_cycles;
+    logic [511:0] disabled_syndrome_output_data;
+    logic [63:0] disabled_syndrome_handshake_cycles;
+    logic [511:0] output_compare_mask;
+    logic [63:0] trace_start_cycle;
+    logic [63:0] trace_end_cycle;
+    logic trace_observe = 1'b0;
+    logic [63:0] observed_start_cycle [N_REGIONS];
+    logic [63:0] observed_end_cycle [N_REGIONS];
     qshell_dynamic_service dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
@@ -153,6 +179,106 @@ module tb;
                request_id, 16'd0);
     endtask
 
+    task automatic slot_trace_command(input logic [15:0] opcode,
+                                      input logic [31:0] request_id);
+        initialize_command(opcode, request_id, 16'd0);
+        submit(16'd16, request_id, 16'd0);
+    endtask
+
+    task automatic read_slot_trace_status(output logic [31:0] epoch_out,
+                                          output logic [31:0] count_out,
+                                          output logic [31:0] flags_out);
+        initialize_command(16'd63, 32'h700, 16'd0);
+        submit(16'd16, 32'h700, 16'd0);
+        read64(64'h190, value);
+        epoch_out = value[31:0];
+        read64(64'h198, value);
+        count_out = value[31:0];
+        flags_out = value[63:32];
+    endtask
+
+    always @(posedge aclk) begin
+        if (trace_observe) begin
+            for (int slot = 0; slot < N_REGIONS; slot++) begin
+                if (dut.slot_trace_request_accept[slot])
+                    observed_start_cycle[slot] <= dut.telemetry_cycle;
+                if (dut.slot_trace_correction_last_accept[slot])
+                    observed_end_cycle[slot] <= dut.telemetry_cycle;
+            end
+        end
+    end
+
+    task automatic read_slot_trace_record(input logic [31:0] epoch_in,
+                                          input logic [31:0] index,
+                                          output logic [31:0] slot_out,
+                                          output logic [31:0] endpoint_out,
+                                          output logic [31:0] context_out,
+                                          output logic [31:0] round_out,
+                                          output logic [31:0] schema_out,
+                                          output logic [31:0] capability_out,
+                                          output logic [31:0] route_version_out,
+                                          output logic [31:0] generation_out,
+                                          output logic [31:0] sequence_out,
+                                          output logic [63:0] start_cycle_out,
+                                          output logic [63:0] end_cycle_out);
+        initialize_command(16'd64, 32'h701 + index,
+                           QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES);
+        command[128 +: 32] = epoch_in;
+        command[160 +: 32] = index;
+        command[192 +: 32] = 0;
+        submit(16 + QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES,
+               32'h701 + index, 16'd0);
+        read64(64'h190, value);
+        slot_out = value[31:0];
+        endpoint_out = value[63:32];
+        read64(64'h198, value);
+        context_out = value[31:0];
+        round_out = value[63:32];
+        read64(64'h1a0, value);
+        schema_out = value[31:0];
+        capability_out = value[63:32];
+        read64(64'h1a8, value);
+        route_version_out = value[31:0];
+        generation_out = value[63:32];
+        read64(64'h1b0, value);
+        start_cycle_out = value;
+        read64(64'h1b8, value);
+        end_cycle_out = value;
+        initialize_command(16'd64, 32'h711 + index,
+                           QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES);
+        command[128 +: 32] = epoch_in;
+        command[160 +: 32] = index;
+        command[192 +: 32] = 1;
+        submit(16 + QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES,
+               32'h711 + index, 16'd0);
+        read64(64'h190, value);
+        sequence_out = value[31:0];
+    endtask
+
+    task automatic read_slot_trace_with_concurrent_clear(
+        input logic [31:0] expected_epoch
+    );
+        begin
+            initialize_command(16'd64, 32'h720,
+                               QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES);
+            command[128 +: 32] = expected_epoch;
+            command[160 +: 32] = 0;
+            command[192 +: 32] = 0;
+            fork
+                begin
+                    wait (dut.slot_trace_read_request);
+                    @(negedge aclk);
+                    force dut.slot_trace_clear_effective = 1'b1;
+                    @(posedge aclk);
+                    @(negedge aclk);
+                    release dut.slot_trace_clear_effective;
+                end
+                submit(16 + QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES,
+                       32'h720, 16'd6);
+            join
+        end
+    endtask
+
     task automatic install_fallback(input logic [31:0] capability,
                                     input logic [31:0] endpoint,
                                     input logic [31:0] request_id);
@@ -283,6 +409,13 @@ module tb;
                request_id, 16'd0);
     endtask
 
+    task automatic fence_route(input logic [31:0] capability,
+                               input logic [31:0] request_id);
+        initialize_command(16'd59, request_id, 16'd4);
+        command[128 +: 32] = capability;
+        submit(16'd20, request_id, 16'd0);
+    endtask
+
     task automatic stage_route(input logic [31:0] capability,
                                input logic [31:0] endpoint,
                                input logic [31:0] request_id);
@@ -339,7 +472,9 @@ module tb;
     );
         logic [511:0] record_data;
         logic [63:0] rejected_before;
+        logic [63:0] request_start_cycle;
         begin
+            request_start_cycle = dut.telemetry_cycle;
             record_data = record_header(QSHELL_CLASS_SYNDROME,
                 capability, context_id, source_endpoint, 0,
                 32'h10001, round_id, 0);
@@ -434,6 +569,21 @@ module tb;
                                     expected_slot);
                 endcase
                 @(posedge aclk);
+                case (expected_slot)
+                    0: last_syndrome_output_data = axis_host_in_user[0].tdata;
+                    1: last_syndrome_output_data = axis_host_in_user[1].tdata;
+`ifdef TEST_REGIONS_3
+                    2: last_syndrome_output_data = axis_host_in_user[2].tdata;
+`endif
+`ifdef TEST_REGIONS_5
+                    2: last_syndrome_output_data = axis_host_in_user[2].tdata;
+                    3: last_syndrome_output_data = axis_host_in_user[3].tdata;
+                    4: last_syndrome_output_data = axis_host_in_user[4].tdata;
+`endif
+                    default: $fatal(1, "unexpected measured service slot");
+                endcase
+                last_syndrome_handshake_cycles =
+                    dut.telemetry_cycle - request_start_cycle;
                 @(negedge aclk);
                 case (expected_slot)
                     0: axis_host_in_user[0].tready = 1'b0;
@@ -558,6 +708,9 @@ module tb;
             record_data = record_header(QSHELL_CLASS_CORRECTION,
                 capability, context_id, producer_endpoint,
                 destination_endpoint, 32'h10002, round_id, route_version);
+            if (trace_sequence_override)
+                record_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] =
+                    trace_sequence_value;
             record_keep = 64'h0000_ffff_ffff_ffff;
             if (physical_slot >= 2) begin
                 record_data[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd8;
@@ -831,10 +984,132 @@ module tb;
         read_route_binding_with_held_correction_start();
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
+        disabled_syndrome_output_data = last_syndrome_output_data;
+        disabled_syndrome_handshake_cycles = last_syndrome_handshake_cycles;
         send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,
                         32'd0, 32'd7, 1'b1);
 
-        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd1, 1, 1'b1);
+        // The dynamic-service path is armed while several physical-slot
+        // windows overlap, then the returns complete out of order.
+        install_route(32'hbeef, 32'h11, 32'h21, 32'h30,
+                      32'h51, 32'd0, 32'h130);
+        if (N_REGIONS > 2)
+            install_route(32'hdead, 32'h12, 32'h22, 32'h60,
+                          32'h61, 32'd0, 32'h131);
+        slot_trace_command(16'd60, 32'h132);
+        slot_trace_command(16'd61, 32'h133);
+        for (int i = 0; i < N_REGIONS; i++) begin
+            observed_start_cycle[i] = '0;
+            observed_end_cycle[i] = '0;
+        end
+        trace_observe = 1'b1;
+        send_syndrome_record(32'hcafe, 32'h10, 32'h20, 32'd1,
+                             32'd0, 1'b1, 1, 1'b1);
+        output_compare_mask = '1;
+        output_compare_mask[QSHELL_ROUND_ID_LSB +: 32] = '0;
+        if (((disabled_syndrome_output_data ^ last_syndrome_output_data) &
+             output_compare_mask) != '0 ||
+            disabled_syndrome_handshake_cycles !=
+                last_syndrome_handshake_cycles)
+            $fatal(1, "trace capture changed routed payload or handshake cycles");
+        send_syndrome_record(32'hbeef, 32'h11, 32'h21, 32'd0,
+                             32'd0, 1'b1, 0, 1'b1);
+        if (N_REGIONS > 2) begin
+            send_syndrome_record(32'hdead, 32'h12, 32'h22, 32'd0,
+                                 32'd0, 1'b1, 2, 1'b1);
+            trace_sequence_override = 1'b1;
+            trace_sequence_value = 32'd0;
+            send_correction(2, 32'hdead, 32'h12, 32'h60, 32'h61,
+                            32'd0, 32'd7, 1'b1);
+        end
+        trace_sequence_override = 1'b1;
+        trace_sequence_value = 32'd0;
+        send_correction(0, 32'hbeef, 32'h11, 32'h30, 32'h51,
+                        32'd0, 32'd7, 1'b1);
+        trace_sequence_value = 32'd0;
+        send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,
+                        32'd1, 32'd7, 1'b1);
+        trace_sequence_override = 1'b0;
+        slot_trace_command(16'd62, 32'h134);
+        read_slot_trace_status(trace_epoch, trace_count, trace_flags);
+        if (trace_epoch != 1 || trace_count != (N_REGIONS > 2 ? 3 : 2) ||
+            trace_flags != 2)
+            $fatal(1, "dynamic-service trace did not freeze a coherent snapshot");
+        read_slot_trace_record(trace_epoch, 0, trace_slot, trace_endpoint,
+                               trace_context, trace_round, trace_schema,
+                               trace_capability, trace_route_version,
+                               trace_generation, trace_sequence, trace_start_cycle,
+                               trace_end_cycle);
+        if (trace_slot != (N_REGIONS > 2 ? 2 : 0) ||
+            trace_endpoint != (N_REGIONS > 2 ? 32'h60 : 32'h30) ||
+            trace_context != (N_REGIONS > 2 ? 32'h12 : 32'h11) ||
+            trace_round != 0 || trace_schema != 32'h10001 ||
+            trace_capability != (N_REGIONS > 2 ? 32'hdead : 32'hbeef) ||
+            trace_route_version != 7 ||
+            trace_generation != dut.service_generation[N_REGIONS > 2 ? 2 : 0] ||
+            trace_sequence != 0 ||
+            trace_start_cycle != observed_start_cycle[N_REGIONS > 2 ? 2 : 0] ||
+            trace_end_cycle != observed_end_cycle[N_REGIONS > 2 ? 2 : 0])
+            $fatal(1, "dynamic-service first trace identity/timestamp mismatch");
+        read_slot_trace_record(trace_epoch, 1, trace_slot, trace_endpoint,
+                               trace_context, trace_round, trace_schema,
+                               trace_capability, trace_route_version,
+                               trace_generation, trace_sequence, trace_start_cycle,
+                               trace_end_cycle);
+        if (trace_slot != (N_REGIONS > 2 ? 0 : 1) ||
+            trace_endpoint != (N_REGIONS > 2 ? 32'h30 : 32'h40) ||
+            trace_context != (N_REGIONS > 2 ? 32'h11 : 32'h10) ||
+            trace_round != (N_REGIONS > 2 ? 0 : 1) ||
+            trace_schema != 32'h10001 ||
+            trace_capability != (N_REGIONS > 2 ? 32'hbeef : 32'hcafe) ||
+            trace_route_version != 7 ||
+            trace_generation != dut.service_generation[N_REGIONS > 2 ? 0 : 1] ||
+            trace_sequence != 0 ||
+            trace_start_cycle != observed_start_cycle[N_REGIONS > 2 ? 0 : 1] ||
+            trace_end_cycle != observed_end_cycle[N_REGIONS > 2 ? 0 : 1])
+            $fatal(1, "dynamic-service reordered slot identity/timestamp mismatch");
+        if (N_REGIONS > 2) begin
+            read_slot_trace_record(trace_epoch, 2, trace_slot, trace_endpoint,
+                                   trace_context, trace_round, trace_schema,
+                                   trace_capability, trace_route_version,
+                                   trace_generation, trace_sequence,
+                                   trace_start_cycle, trace_end_cycle);
+            if (trace_slot != 1 || trace_endpoint != 32'h40 ||
+                trace_context != 32'h10 || trace_round != 1 ||
+                trace_schema != 32'h10001 || trace_capability != 32'hcafe ||
+                trace_route_version != 7 ||
+                trace_generation != dut.service_generation[1] ||
+                trace_sequence != 0 ||
+                trace_start_cycle != observed_start_cycle[1] ||
+                trace_end_cycle != observed_end_cycle[1])
+                $fatal(1, "dynamic-service third slot identity/timestamp mismatch");
+        end else begin
+            read_slot_trace_record(trace_epoch, 1, trace_slot, trace_endpoint,
+                                   trace_context, trace_round, trace_schema,
+                                   trace_capability, trace_route_version,
+                                   trace_generation, trace_sequence,
+                                   trace_start_cycle, trace_end_cycle);
+            if (trace_slot != 1 || trace_endpoint != 32'h40 ||
+                trace_context != 32'h10 || trace_round != 1 ||
+                trace_schema != 32'h10001 || trace_capability != 32'hcafe ||
+                trace_route_version != 7 ||
+                trace_generation != dut.service_generation[1] ||
+                trace_sequence != 0 ||
+                trace_start_cycle != observed_start_cycle[1] ||
+                trace_end_cycle != observed_end_cycle[1])
+                $fatal(1, "dynamic-service second record identity/timestamp mismatch");
+        end
+        trace_observe = 1'b0;
+        read_slot_trace_with_concurrent_clear(trace_epoch);
+        read_slot_trace_status(trace_epoch, trace_count, trace_flags);
+        if (trace_epoch != 2 || trace_count != 0 || trace_flags != 0)
+            $fatal(1, "concurrent clear did not invalidate in-flight trace read");
+        slot_trace_command(16'd60, 32'h135);
+        if (N_REGIONS > 2) begin
+            remove_route(32'hdead, 32'h13c);
+            fence_route(32'hdead, 32'h13e);
+        end
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b1);
         send_correction(0, 32'hcafe, 32'h10, 32'h40, 32'h50,
                         32'd1, 32'd7, 1'b0);
 
@@ -861,7 +1136,7 @@ module tb;
         #1;
         if (dut.service_lifecycle[1] != 3'd2 || dut.service_available[1])
             $fatal(1, "recoupled slot did not enter resetting");
-        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd2, 1, 1'b0);
+        send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd3, 1, 1'b0);
         while (!dut.service_available[1]) @(posedge aclk);
         remove_route(32'hcafe, 32'h15);
         install_route(32'hcafe, 32'h10, 32'h20,
@@ -878,10 +1153,15 @@ module tb;
 
         remove_route(32'hcafe, 32'h18);
         set_service_state(32'h40, 1'b1, 1'b0, 32'h19);
-        while (!dut.service_available[1]) @(posedge aclk);
-        install_route(32'hbeef, 32'h11, 32'h21,
-                      32'h30, 32'h51, 32'd0, 32'h1a);
-        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd0, 0, 1'b1);
+        for (int wait_cycle = 0; wait_cycle < 64; wait_cycle++) begin
+            if (dut.service_available[1]) break;
+            @(posedge aclk);
+        end
+        if (!dut.service_available[1])
+            $fatal(1, "slot 1 did not recover: lifecycle=%0d generation=%0d decoupled=%b",
+                   dut.service_lifecycle[1], dut.service_generation[1],
+                   slot_decoupled[1]);
+        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd1, 0, 1'b1);
         install_fallback(32'hbeef, 32'h40, 32'h1b);
         if (!dut.inst_route_dispatcher.route_fallback_valid[1] ||
             dut.inst_route_dispatcher.route_active_endpoint[1] != 32'h30)
@@ -910,14 +1190,25 @@ module tb;
                 QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK)
             $fatal(1, "idle fallback did not commit atomically");
         send_correction(0, 32'hbeef, 32'h11, 32'h30, 32'h51,
-                        32'd0, 32'd7, 1'b1);
-        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd1, 1, 1'b1);
+                        32'd1, 32'd7, 1'b1);
+        send_syndrome(32'hbeef, 32'h11, 32'h21, 32'd2, 1, 1'b1);
+        send_correction(1, 32'hbeef, 32'h11, 32'h40, 32'h51,
+                        32'd2, 32'd8, 1'b1);
 
         // An idle active-service fault uses the same commit operation without
         // software participation.
         remove_route(32'hbeef, 32'h1d);
+        while (!(dut.correction_router_idle && dut.frame_idle &&
+                 dut.scheduler_route_idle[1] &&
+                 dut.inst_route_dispatcher.state == 0))
+            @(posedge aclk);
+        fence_route(32'hbeef, 32'h1d1);
         install_route(32'hbabe, 32'h12, 32'h22,
                       32'h30, 32'h52, 32'd0, 32'h1e);
+        for (int route_slot = 0; route_slot < 4; route_slot++)
+            if (dut.inst_route_dispatcher.route_capability[route_slot] ==
+                32'hbabe)
+                babe_route_index = route_slot;
         install_fallback(32'hbabe, 32'h40, 32'h1f);
         // A live global quiesce must suppress automatic ownership changes,
         // even if the primary becomes unavailable while fallback is qualified.
@@ -926,16 +1217,16 @@ module tb;
         submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h30, 16'd0);
         set_service_state(32'h30, 1'b0, 1'b0, 32'h20);
         repeat (16) @(posedge aclk);
-        if (dut.inst_route_dispatcher.route_active_endpoint[2] != 32'h30 ||
-            dut.inst_route_dispatcher.route_pending_valid[2] ||
-            !dut.inst_route_dispatcher.route_fallback_valid[2])
+        if (dut.inst_route_dispatcher.route_active_endpoint[babe_route_index] != 32'h30 ||
+            dut.inst_route_dispatcher.route_pending_valid[babe_route_index] ||
+            !dut.inst_route_dispatcher.route_fallback_valid[babe_route_index])
             $fatal(1, "quiesce permitted an automatic fallback");
         initialize_command(16'd34, 32'h31, QSHELL_SET_QUIESCE_BYTES);
         submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h31, 16'd0);
-        while (dut.inst_route_dispatcher.route_active_endpoint[2] != 32'h40)
+        while (dut.inst_route_dispatcher.route_active_endpoint[babe_route_index] != 32'h40)
             @(posedge aclk);
-        if (dut.inst_route_dispatcher.route_active_version[2] != 32'd8 ||
-            dut.inst_route_dispatcher.route_last_commit_reason[2] !=
+        if (dut.inst_route_dispatcher.route_active_version[babe_route_index] != 32'd8 ||
+            dut.inst_route_dispatcher.route_last_commit_reason[babe_route_index] !=
                 QSHELL_ROUTE_CHANGE_REASON_SERVICE_UNAVAILABLE)
             $fatal(1, "service fault did not trigger fallback");
 
@@ -944,38 +1235,50 @@ module tb;
         set_service_state(32'h30, 1'b1, 1'b0, 32'h21);
         while (!dut.service_available[0]) @(posedge aclk);
         remove_route(32'hbabe, 32'h22);
+        while (!(dut.correction_router_idle && dut.frame_idle &&
+                 dut.scheduler_route_idle[babe_route_index]))
+            @(posedge aclk);
+        fence_route(32'hbabe, 32'h221);
+        while (!(dut.correction_router_idle && dut.frame_idle &&
+                 dut.scheduler_route_idle[0]))
+            @(posedge aclk);
+        fence_route(32'hcafe, 32'h181);
         install_route(32'hd00d, 32'h13, 32'h23,
                       32'h30, 32'h53, 32'd0, 32'h23);
+        for (int route_slot = 0; route_slot < 4; route_slot++)
+            if (dut.inst_route_dispatcher.route_capability[route_slot] ==
+                32'hd00d)
+                d00d_route_index = route_slot;
         install_fallback(32'hd00d, 32'h40, 32'h24);
         send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
                              32'd0, 1'b0, 0, 1'b1);
-        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b1;
-        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
+        force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b1;
+        force dut.inst_route_dispatcher.route_health_event_route_version[d00d_route_index] =
             32'd7;
-        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
+        force dut.inst_route_dispatcher.route_health_event_service_generation[d00d_route_index] =
             dut.service_generation[0];
-        while (!dut.inst_route_dispatcher.route_pending_valid[3])
+        while (!dut.inst_route_dispatcher.route_pending_valid[d00d_route_index])
             @(posedge aclk);
-        if (dut.inst_route_dispatcher.route_active_endpoint[3] != 32'h30 ||
-            dut.inst_route_dispatcher.route_pending_reason[3] !=
+        if (dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index] != 32'h30 ||
+            dut.inst_route_dispatcher.route_pending_reason[d00d_route_index] !=
                 QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD)
             $fatal(1, "open-round latency trigger changed ownership early");
         cancel_route_change(32'hd00d, 32'h2a);
-        if (dut.inst_route_dispatcher.route_pending_valid[3] ||
-            dut.inst_route_dispatcher.route_active_endpoint[3] != 32'h30)
+        if (dut.inst_route_dispatcher.route_pending_valid[d00d_route_index] ||
+            dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index] != 32'h30)
             $fatal(1, "route-change cancellation changed active ownership");
-        force dut.inst_route_dispatcher.route_health_event_valid[3] = 1'b0;
-        force dut.inst_route_dispatcher.route_health_event_route_version[3] =
+        force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b0;
+        force dut.inst_route_dispatcher.route_health_event_route_version[d00d_route_index] =
             32'd0;
-        force dut.inst_route_dispatcher.route_health_event_service_generation[3] =
+        force dut.inst_route_dispatcher.route_health_event_service_generation[d00d_route_index] =
             32'd0;
         repeat (2) begin
             @(posedge aclk);
             #1;
         end
-        send_multibeat_eor_with_latency_trigger(3);
-        if (dut.inst_route_dispatcher.route_active_version[3] != 32'd8 ||
-            dut.inst_route_dispatcher.route_last_commit_reason[3] !=
+        send_multibeat_eor_with_latency_trigger(d00d_route_index);
+        if (dut.inst_route_dispatcher.route_active_version[d00d_route_index] != 32'd8 ||
+            dut.inst_route_dispatcher.route_last_commit_reason[d00d_route_index] !=
                 QSHELL_ROUTE_CHANGE_REASON_LATENCY_THRESHOLD ||
             dut.route_change_reason_commits[
                 QSHELL_ROUTE_CHANGE_REASON_SERVICE_UNAVAILABLE] != 1 ||

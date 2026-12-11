@@ -581,6 +581,14 @@
         {"name": "reserved", "offset": 28, "bytes": 4, "kind": "reserved"}
       ]
     },
+    "slot_trace_record_request": {
+      "bytes": 12,
+      "fields": [
+        {"name": "expected_epoch", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "index", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "part", "offset": 8, "bytes": 4, "kind": "u32"}
+      ]
+    },
     "slot_trace_record": {
       "bytes": 48,
       "fields": [
@@ -594,6 +602,12 @@
         {"name": "owner_generation", "offset": 28, "bytes": 4, "kind": "u32"},
         {"name": "start_cycle", "offset": 32, "bytes": 8, "kind": "u64"},
         {"name": "end_cycle", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "slot_trace_record_sequence": {
+      "bytes": 4,
+      "fields": [
+        {"name": "record_sequence", "offset": 0, "bytes": 4, "kind": "u32"}
       ]
     },
     "slot_trace_status": {

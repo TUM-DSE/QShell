@@ -2347,8 +2347,9 @@
               touch "$out"
             '';
 
-        slotRoutingSystemVerilogCheck =
-          pkgs.runCommand "qshell-slot-routing-systemverilog-check"
+        mkResidentStreamCheck =
+          { name, testbench }:
+          pkgs.runCommand name
             {
               nativeBuildInputs = [
                 pkgs.python3
@@ -2372,8 +2373,9 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/app/service/hdl/qshell_loopback_service.sv
                   ./hw/tests/qshell_slot_test_pkg.sv
-                  ./hw/tests/qshell_slot_routing_tb.sv
+                  testbench
                 ];
               };
             }
@@ -2396,10 +2398,20 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
-                "$src/hw/tests/qshell_slot_routing_tb.sv"
+                "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
+                "$src/hw/tests/${builtins.baseNameOf testbench}"
               ./obj_dir/Vtb
               touch "$out"
             '';
+
+        slotRoutingSystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-slot-routing-systemverilog-check";
+          testbench = ./hw/tests/qshell_slot_routing_tb.sv;
+        };
+        recordLatencySystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-record-latency-systemverilog-check";
+          testbench = ./hw/tests/qshell_record_latency_tb.sv;
+        };
 
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
@@ -3506,6 +3518,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-record-latency = recordLatencySystemVerilogCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;

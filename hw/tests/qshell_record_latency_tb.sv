@@ -1,0 +1,313 @@
+`timescale 1ns / 1ps
+
+import lynxTypes::*;
+
+module tb;
+    `include "qshell_abi_generated.svh"
+    logic aclk = 0;
+    logic aresetn = 0;
+    always #5 aclk = ~aclk;
+    AXI4L control(aclk, aresetn);
+    AXI4S ingress[N_REGIONS](aclk, aresetn);
+    AXI4S to_slot[N_REGIONS](aclk, aresetn);
+    AXI4S from_slot[N_REGIONS](aclk, aresetn);
+    AXI4S egress[N_REGIONS](aclk, aresetn);
+    logic [N_REGIONS-1:0] decoupled = '0;
+    logic [511:0] command;
+    logic [63:0] value;
+    int cycle = 0;
+    int payload_bytes, round_id, output_index;
+    int ingress_first, ingress_last, slot_first, slot_last;
+    int return_first, return_last, egress_first, egress_last;
+    int previous_ingress, previous_return;
+    longint unsigned event_latency, minimum_latency = 64'hffff_ffff_ffff_ffff;
+    longint unsigned maximum_latency = 0;
+    longint unsigned two_beat_latency, five_beat_latency, thirteen_beat_latency;
+    bit record_active = 0, output_done = 0, event_seen = 0;
+    bit ingress_complete = 0, return_complete = 0;
+    bit random_backpressure = 0;
+    logic [31:0] random_state = 32'h7a19c5e3;
+    bit output_stalled = 0;
+    logic [576:0] stalled_output;
+
+    qshell_dynamic_service dut (
+        .s_axi_ctrl(control), .s_axis_host_in(ingress),
+        .m_axis_host_in(to_slot), .s_axis_host_out(from_slot),
+        .m_axis_host_out(egress), .s_slot_decoupled(decoupled),
+        .aclk(aclk), .aresetn(aresetn)
+    );
+    qshell_loopback_service loopback (
+        .aclk(aclk), .aresetn(aresetn),
+        .s_tdata(to_slot[0].tdata), .s_tkeep(to_slot[0].tkeep),
+        .s_tlast(to_slot[0].tlast), .s_tvalid(to_slot[0].tvalid),
+        .s_tready(to_slot[0].tready),
+        .m_tdata(from_slot[0].tdata), .m_tkeep(from_slot[0].tkeep),
+        .m_tlast(from_slot[0].tlast), .m_tvalid(from_slot[0].tvalid),
+        .m_tready(from_slot[0].tready)
+    );
+
+    task automatic write64(input logic [63:0] address, data);
+        bit aw_done, w_done;
+        aw_done = 0;
+        w_done = 0;
+        @(negedge aclk);
+        control.awaddr = address;
+        control.awvalid = 1;
+        control.wdata = data;
+        control.wvalid = 1;
+        control.bready = 1;
+        while (!aw_done || !w_done) begin
+            @(posedge aclk);
+            aw_done |= control.awvalid && control.awready;
+            w_done |= control.wvalid && control.wready;
+            @(negedge aclk);
+            control.awvalid = !aw_done;
+            control.wvalid = !w_done;
+        end
+        while (!control.bvalid) @(negedge aclk);
+        if (control.bresp != 0) $fatal(1, "MMIO write failed");
+        @(posedge aclk);
+        @(negedge aclk);
+        control.bready = 0;
+    endtask
+
+    task automatic read64(input logic [63:0] address, output logic [63:0] data);
+        @(negedge aclk);
+        control.araddr = address;
+        control.arvalid = 1;
+        do @(posedge aclk); while (!control.arready);
+        @(negedge aclk);
+        control.arvalid = 0;
+        control.rready = 1;
+        while (!control.rvalid) @(negedge aclk);
+        if (control.rresp != 0) $fatal(1, "MMIO read failed");
+        data = control.rdata;
+        @(posedge aclk);
+        @(negedge aclk);
+        control.rready = 0;
+    endtask
+
+    task automatic initialize_command(input int opcode, request_id, body_bytes);
+        command = '0;
+        command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] = 16'(opcode);
+        command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] = 32'(request_id);
+        command[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] = 16'd1;
+        command[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] = 16'(body_bytes);
+    endtask
+
+    task automatic submit(input int bytes, request_id);
+        for (int word_index = 0; word_index < 8; word_index++)
+            write64(64'h100 + word_index * 8, command[word_index*64 +: 64]);
+        write64(64'h018, 64'h8000_0000_0000_0000 | 64'(bytes));
+        do read64(64'h010, value); while (!value[2]);
+        read64(64'h028, value);
+        if (value[15:0] != 0 || value[63:32] != 32'(request_id))
+            $fatal(1, "command %0d failed: %h", request_id, value);
+        write64(64'h020, 64'h8000_0000_0000_0000 | 64'(request_id));
+    endtask
+
+    function automatic logic [511:0] beat(input int index, input bit correction);
+        logic [511:0] data;
+        for (int lane = 0; lane < 64; lane++)
+            data[lane*8 +: 8] = 8'(index * 17 + lane * 37 + round_id * 13);
+        if (index == 0) begin
+            data[383:0] = '0;
+            data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            data[QSHELL_ABI_VERSION_LSB +: 8] = 8'(QSHELL_ABI_VERSION);
+            data[QSHELL_RECORD_CLASS_LSB +: 8] = correction ?
+                QSHELL_CLASS_CORRECTION : QSHELL_CLASS_SYNDROME;
+            data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            data[QSHELL_HEADER_BYTES_LSB +: 16] = 16'(QSHELL_HEADER_BYTES);
+            data[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'(payload_bytes);
+            data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            data[QSHELL_ROUND_ID_LSB +: 32] = 32'(round_id);
+            data[QSHELL_SCHEMA_ID_LSB +: 32] = correction ?
+                QSHELL_SCHEMA_OPAQUE_LOOPBACK : 32'h10001;
+            data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = correction ? 32'h30 : 32'h20;
+            data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = correction ? 32'h20 : 32'd0;
+            data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            data[QSHELL_ROUTE_VERSION_LSB +: 32] = correction ? 32'd7 : 32'd0;
+        end
+        return data;
+    endfunction
+
+    function automatic logic [63:0] keep(input int index);
+        int bytes_left;
+        bytes_left = QSHELL_HEADER_BYTES + payload_bytes - index * 64;
+        return bytes_left >= 64 ? '1 : (64'h1 << bytes_left) - 1;
+    endfunction
+
+    always @(negedge aclk) begin
+        if (aresetn) begin
+            random_state = {random_state[30:0], random_state[31] ^
+                            random_state[21] ^ random_state[1] ^ random_state[0]};
+            egress[0].tready = !random_backpressure || random_state[2:0] == 0;
+        end
+    end
+
+    always @(posedge aclk) begin
+        cycle = cycle + 1;
+        if (aresetn && !record_active && egress[0].tvalid)
+            $fatal(1, "unexpected output outside a record");
+        if (aresetn && record_active) begin
+            if (!random_backpressure && payload_bytes == 731) begin
+                if (ingress[0].tvalid)
+                    $display("BEAT ingress cycle=%0d valid=1 ready=%0b last=%0b",
+                             cycle, ingress[0].tready, ingress[0].tlast);
+                if (from_slot[0].tvalid)
+                    $display("BEAT correction cycle=%0d valid=1 ready=%0b last=%0b",
+                             cycle, from_slot[0].tready, from_slot[0].tlast);
+            end
+            if (ingress[0].tvalid && ingress[0].tready) begin
+                if (ingress_first < 0) ingress_first = cycle;
+                if (!random_backpressure && previous_ingress >= 0 &&
+                    cycle != previous_ingress + 1)
+                    $fatal(1, "dispatcher input bubble: payload=%0d previous=%0d now=%0d",
+                           payload_bytes, previous_ingress, cycle);
+                previous_ingress = cycle;
+                ingress_last = cycle;
+                if (ingress[0].tlast) ingress_complete = 1;
+            end
+            if (to_slot[0].tvalid && !ingress_complete)
+                $fatal(1, "dispatcher exposed an incomplete record");
+            if (to_slot[0].tvalid && to_slot[0].tready) begin
+                if (slot_first < 0) slot_first = cycle;
+                slot_last = cycle;
+            end
+            if (from_slot[0].tvalid && from_slot[0].tready) begin
+                if (return_first < 0) return_first = cycle;
+                if (!random_backpressure && previous_return >= 0 &&
+                    cycle != previous_return + 1)
+                    $fatal(1, "correction input bubble: payload=%0d previous=%0d now=%0d",
+                           payload_bytes, previous_return, cycle);
+                previous_return = cycle;
+                return_last = cycle;
+                if (from_slot[0].tlast) return_complete = 1;
+            end
+            if (dut.round_trip_event_valid) begin
+                if (event_seen) $fatal(1, "duplicate latency event");
+                event_seen = 1;
+                event_latency = dut.round_trip_event_latency;
+            end
+            if (output_stalled && (!egress[0].tvalid ||
+                {egress[0].tlast, egress[0].tkeep, egress[0].tdata} !== stalled_output))
+                $fatal(1, "output changed under backpressure");
+            output_stalled = egress[0].tvalid && !egress[0].tready;
+            stalled_output = {egress[0].tlast, egress[0].tkeep, egress[0].tdata};
+            if (egress[0].tvalid && !return_complete)
+                $fatal(1, "correction exposed before complete record capture");
+            if (egress[0].tvalid && egress[0].tready) begin
+                if (output_done) $fatal(1, "extra output beat");
+                if (egress_first < 0) egress_first = cycle;
+                if (egress[0].tkeep !== keep(output_index) ||
+                    egress[0].tlast !== (output_index == (48 + payload_bytes - 1) / 64))
+                    $fatal(1, "output framing mismatch payload=%0d beat=%0d", payload_bytes, output_index);
+                for (int lane = 0; lane < 64; lane++) begin
+                    logic [511:0] expected;
+                    expected = beat(output_index, 1);
+                    if (egress[0].tkeep[lane] &&
+                        egress[0].tdata[lane*8 +: 8] !== expected[lane*8 +: 8])
+                        $fatal(1, "output byte mismatch payload=%0d beat=%0d lane=%0d",
+                               payload_bytes, output_index, lane);
+                end
+                output_index++;
+                egress_last = cycle;
+                output_done = egress[0].tlast;
+            end
+        end
+    end
+
+    task automatic run_record(input int bytes, input bit stall);
+        @(negedge aclk);
+        payload_bytes = bytes;
+        random_backpressure = stall;
+        ingress_first = -1; ingress_last = -1;
+        slot_first = -1; slot_last = -1;
+        return_first = -1; return_last = -1;
+        egress_first = -1; egress_last = -1;
+        previous_ingress = -1; previous_return = -1;
+        output_index = 0; output_done = 0; event_seen = 0;
+        ingress_complete = 0; return_complete = 0;
+        record_active = 1;
+        for (int index = 0; index < (48 + bytes + 63) / 64; index++) begin
+            ingress[0].tdata = beat(index, 0);
+            ingress[0].tkeep = keep(index);
+            ingress[0].tlast = index == (48 + bytes - 1) / 64;
+            ingress[0].tvalid = 1;
+            do @(posedge aclk); while (!ingress[0].tready);
+            @(negedge aclk);
+        end
+        ingress[0].tvalid = 0;
+        while (!output_done || !event_seen) @(negedge aclk);
+        if (!stall) begin
+            // Request-start to correction-acceptance telemetry is distinct
+            // from raw ingress-first to egress-last elapsed time.
+            if (event_latency > 18)
+                $fatal(1, "shell event latency grew beyond the fast-path budget: payload=%0d cycles=%0d",
+                       bytes, event_latency);
+            if (event_latency < minimum_latency) minimum_latency = event_latency;
+            if (event_latency > maximum_latency) maximum_latency = event_latency;
+            if (bytes == 47) two_beat_latency = event_latency;
+            if (bytes == 228) five_beat_latency = event_latency;
+            if (bytes == 731) thirteen_beat_latency = event_latency;
+            if (bytes == 47 || bytes == 228 || bytes == 731)
+                $display("LATENCY payload=%0d beats=%0d event=%0d raw=%0d ingress=%0d..%0d slot=%0d..%0d return=%0d..%0d egress=%0d..%0d",
+                         bytes, output_index, event_latency, egress_last - ingress_first,
+                         ingress_first, ingress_last, slot_first, slot_last,
+                         return_first, return_last, egress_first, egress_last);
+        end
+        record_active = 0;
+        round_id++;
+        repeat (8) @(negedge aclk);
+    endtask
+
+    initial begin
+        control.araddr = '0; control.arprot = '0; control.arqos = '0; control.arregion = '0;
+        control.arvalid = 0; control.awaddr = '0; control.awprot = '0; control.awqos = '0;
+        control.awregion = '0; control.awvalid = 0; control.bready = 0; control.rready = 0;
+        control.wdata = '0; control.wstrb = '1; control.wvalid = 0;
+        ingress[0].tvalid = 0; ingress[1].tvalid = 0;
+        to_slot[1].tready = 0; from_slot[1].tvalid = 0;
+        egress[0].tready = 1; egress[1].tready = 1;
+        command = '0; round_id = 0;
+        repeat (3) @(negedge aclk);
+        aresetn = 1;
+        initialize_command(16, 1, QSHELL_SET_SERVICE_STATE_BYTES);
+        command[128 +: 32] = 32'h30;
+        command[160 +: 8] = 8'd1;
+        submit(16 + QSHELL_SET_SERVICE_STATE_BYTES, 1);
+        initialize_command(1, 2, QSHELL_INSTALL_ROUTE_BYTES);
+        command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = 32'h10;
+        command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] = QSHELL_SCHEMA_OPAQUE_LOOPBACK;
+        command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] = 32'd7;
+        command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 32'd2;
+        command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 32'd4;
+        submit(16 + QSHELL_INSTALL_ROUTE_BYTES, 2);
+        repeat (20) @(negedge aclk);
+        run_record(47, 0);
+        run_record(228, 0);
+        run_record(731, 0);
+        if (two_beat_latency != five_beat_latency ||
+            five_beat_latency != thirteen_beat_latency)
+            $fatal(1, "shell event latency is not size-independent: %0d/%0d/%0d",
+                   two_beat_latency, five_beat_latency, thirteen_beat_latency);
+        for (int bytes = 0; bytes <= 731; bytes++) run_record(bytes, 0);
+        if (maximum_latency - minimum_latency > 2)
+            $fatal(1, "shell event latency varies across payloads: %0d..%0d",
+                   minimum_latency, maximum_latency);
+        for (int sample_index = 0; sample_index < 128; sample_index++)
+            run_record(int'(random_state % 732), 1);
+        $display("qshell_record_latency_tb PASS: all payload lengths0..731; event range=%0d..%0d; randomized backpressure128 records",
+                 minimum_latency, maximum_latency);
+        $finish;
+    end
+    initial begin
+        #20000000;
+        $fatal(1, "qshell_record_latency_tb timeout");
+    end
+endmodule

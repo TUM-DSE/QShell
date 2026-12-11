@@ -19,6 +19,119 @@ module qshell_snapshot_bank #(
     end
 endmodule
 
+module qshell_route_config_pipeline (
+    input logic aclk,
+    input logic aresetn,
+    qshell_route_config.responder upstream,
+    qshell_route_config.requester downstream,
+    output logic configuration_fence
+);
+    logic pending;
+
+    logic [3:0] op_reg;
+    logic [31:0] capability_id_reg, context_id_reg, source_endpoint_id_reg;
+    logic [31:0] decoder_endpoint_id_reg, correction_endpoint_id_reg;
+    logic [31:0] syndrome_schema_id_reg, correction_schema_id_reg;
+    logic [31:0] initial_round_id_reg, initial_route_version_reg;
+    logic [31:0] output_window_rounds_reg, queue_limit_records_reg;
+    logic threshold_enabled_reg;
+    logic [63:0] maximum_round_trip_cycles_reg;
+
+    always_comb begin
+        upstream.ready = !pending;
+        downstream.valid = pending;
+        downstream.op = op_reg;
+        downstream.capability_id = capability_id_reg;
+        downstream.context_id = context_id_reg;
+        downstream.source_endpoint_id = source_endpoint_id_reg;
+        downstream.decoder_endpoint_id = decoder_endpoint_id_reg;
+        downstream.correction_endpoint_id = correction_endpoint_id_reg;
+        downstream.syndrome_schema_id = syndrome_schema_id_reg;
+        downstream.correction_schema_id = correction_schema_id_reg;
+        downstream.initial_round_id = initial_round_id_reg;
+        downstream.initial_route_version = initial_route_version_reg;
+        downstream.output_window_rounds = output_window_rounds_reg;
+        downstream.queue_limit_records = queue_limit_records_reg;
+        downstream.threshold_enabled = threshold_enabled_reg;
+        downstream.maximum_round_trip_cycles = maximum_round_trip_cycles_reg;
+
+        upstream.response_valid = downstream.response_valid;
+        downstream.response_ready = upstream.response_ready;
+        upstream.result = downstream.result;
+        upstream.read_context_id = downstream.read_context_id;
+        upstream.read_source_endpoint_id = downstream.read_source_endpoint_id;
+        upstream.read_decoder_endpoint_id = downstream.read_decoder_endpoint_id;
+        upstream.read_correction_endpoint_id = downstream.read_correction_endpoint_id;
+        upstream.read_syndrome_schema_id = downstream.read_syndrome_schema_id;
+        upstream.read_correction_schema_id = downstream.read_correction_schema_id;
+        upstream.read_expected_round_id = downstream.read_expected_round_id;
+        upstream.read_active_route_version = downstream.read_active_route_version;
+        upstream.read_output_window_rounds = downstream.read_output_window_rounds;
+        upstream.read_queue_limit_records = downstream.read_queue_limit_records;
+        upstream.read_pending_valid = downstream.read_pending_valid;
+        upstream.read_pending_endpoint_id = downstream.read_pending_endpoint_id;
+        upstream.read_pending_service_generation = downstream.read_pending_service_generation;
+        upstream.read_pending_reason = downstream.read_pending_reason;
+        upstream.read_fallback_valid = downstream.read_fallback_valid;
+        upstream.read_fallback_endpoint_id = downstream.read_fallback_endpoint_id;
+        upstream.read_fallback_service_generation = downstream.read_fallback_service_generation;
+        upstream.read_last_commit_reason = downstream.read_last_commit_reason;
+        upstream.read_last_commit_route_version = downstream.read_last_commit_route_version;
+        upstream.read_last_commit_endpoint_id = downstream.read_last_commit_endpoint_id;
+        upstream.read_active_service_generation = downstream.read_active_service_generation;
+        upstream.read_threshold_enabled = downstream.read_threshold_enabled;
+        upstream.read_maximum_round_trip_cycles = downstream.read_maximum_round_trip_cycles;
+        upstream.table_nonempty = downstream.table_nonempty;
+        upstream.summary_capability_id = downstream.summary_capability_id;
+        upstream.summary_route_version = downstream.summary_route_version;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            pending <= 1'b0;
+            configuration_fence <= 1'b0;
+            op_reg <= '0;
+            capability_id_reg <= '0;
+            context_id_reg <= '0;
+            source_endpoint_id_reg <= '0;
+            decoder_endpoint_id_reg <= '0;
+            correction_endpoint_id_reg <= '0;
+            syndrome_schema_id_reg <= '0;
+            correction_schema_id_reg <= '0;
+            initial_round_id_reg <= '0;
+            initial_route_version_reg <= '0;
+            output_window_rounds_reg <= '0;
+            queue_limit_records_reg <= '0;
+            threshold_enabled_reg <= 1'b0;
+            maximum_round_trip_cycles_reg <= '0;
+        end else begin
+            if (downstream.response_valid && upstream.response_ready)
+                configuration_fence <= 1'b0;
+            if (pending && downstream.ready)
+                pending <= 1'b0;
+            if (upstream.valid && upstream.ready) begin
+                if (upstream.op != 4'd4 && upstream.op != 4'd12)
+                    configuration_fence <= 1'b1;
+                pending <= 1'b1;
+                op_reg <= upstream.op;
+                capability_id_reg <= upstream.capability_id;
+                context_id_reg <= upstream.context_id;
+                source_endpoint_id_reg <= upstream.source_endpoint_id;
+                decoder_endpoint_id_reg <= upstream.decoder_endpoint_id;
+                correction_endpoint_id_reg <= upstream.correction_endpoint_id;
+                syndrome_schema_id_reg <= upstream.syndrome_schema_id;
+                correction_schema_id_reg <= upstream.correction_schema_id;
+                initial_round_id_reg <= upstream.initial_round_id;
+                initial_route_version_reg <= upstream.initial_route_version;
+                output_window_rounds_reg <= upstream.output_window_rounds;
+                queue_limit_records_reg <= upstream.queue_limit_records;
+                threshold_enabled_reg <= upstream.threshold_enabled;
+                maximum_round_trip_cycles_reg <= upstream.maximum_round_trip_cycles;
+            end
+        end
+    end
+endmodule
+
 module qshell_dynamic_service (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
@@ -29,7 +142,8 @@ module qshell_dynamic_service (
     input logic aclk,
     input logic aresetn
 );
-    qshell_route_config route_config();
+    qshell_route_config control_route_config();
+    qshell_route_config dispatcher_route_config();
     qshell_frame_config frame_config();
     qshell_correction_ownership correction_ownership();
 
@@ -54,7 +168,13 @@ module qshell_dynamic_service (
     logic passthrough_record_active;
     logic passthrough_correction_active;
     logic configuration_safe;
+    logic configuration_request_fence;
+    logic correction_start_fence;
+    logic dispatcher_configuration_reserved;
+    logic registered_configuration_fence;
     logic dispatcher_s_ready;
+    logic dispatcher_ingress_drain_active;
+    logic dispatcher_ingress_packet_active;
     logic [511:0] dispatcher_m_data;
     logic [63:0] dispatcher_m_keep;
     logic dispatcher_m_last;
@@ -151,6 +271,7 @@ module qshell_dynamic_service (
     logic [6:0][63:0] route_change_reason_commits;
     logic correction_error_valid;
     logic correction_router_idle;
+    logic correction_return_drain_active;
     logic [15:0] correction_error_code;
     logic [31:0] correction_error_capability;
     logic [63:0] correction_error_observed;
@@ -236,11 +357,19 @@ module qshell_dynamic_service (
         assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
     end
 
+    qshell_route_config_pipeline inst_route_config_pipeline (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .upstream(control_route_config),
+        .downstream(dispatcher_route_config),
+        .configuration_fence(registered_configuration_fence)
+    );
+
     qshell_control_target #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
-        .route_config(route_config),
+        .route_config(control_route_config),
         .frame_config(frame_config),
         .slot_decoupled(s_slot_decoupled),
         .service_state_valid(service_state_valid),
@@ -380,18 +509,28 @@ module qshell_dynamic_service (
                                  (service_state_valid[0] &&
                                   service_available[0] &&
                                   !service_quarantined[0] && !quiesced);
+    assign configuration_request_fence = registered_configuration_fence ||
+        ((control_route_config.valid || dispatcher_route_config.valid) &&
+         control_route_config.op != 4'd4 &&
+         control_route_config.op != 4'd12);
+    assign correction_start_fence = configuration_request_fence ||
+        dispatcher_configuration_reserved ||
+        ((control_route_config.valid || dispatcher_route_config.valid) &&
+         control_route_config.op != 4'd4);
     assign configuration_safe = correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
-                                 !s_axis_host_in[0].tvalid &&
+                                 (configuration_request_fence ||
+                                  !s_axis_host_in[0].tvalid) &&
                                  !passthrough_correction_active &&
-                                 !s_axis_host_out[0].tvalid);
+                                 (configuration_request_fence ||
+                                  !s_axis_host_out[0].tvalid));
 
     qshell_route_dispatcher #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_route_dispatcher (
         .aclk(aclk),
         .aresetn(aresetn),
-        .route_config(route_config),
+        .route_config(dispatcher_route_config),
         .correction_ownership(correction_ownership),
         .service_state_valid(service_state_valid),
         .service_endpoint_id(service_endpoint_id),
@@ -438,8 +577,14 @@ module qshell_dynamic_service (
         .s_tkeep(s_axis_host_in[0].tkeep),
         .s_tlast(s_axis_host_in[0].tlast),
         .s_tvalid(s_axis_host_in[0].tvalid &&
-                  correction_ownership.validation_active),
+                  (correction_ownership.validation_active ||
+                   dispatcher_ingress_drain_active) &&
+                  (!configuration_request_fence ||
+                   dispatcher_ingress_packet_active)),
         .s_tready(dispatcher_s_ready),
+        .ingress_drain_active(dispatcher_ingress_drain_active),
+        .ingress_packet_active(dispatcher_ingress_packet_active),
+        .configuration_reserved(dispatcher_configuration_reserved),
         .m_tdata(dispatcher_m_data),
         .m_tkeep(dispatcher_m_keep),
         .m_tlast(dispatcher_m_last),
@@ -533,7 +678,8 @@ module qshell_dynamic_service (
             host_in_m_valid[slot] = 1'b0;
         end
 
-        if (correction_ownership.validation_active) begin
+        if (correction_ownership.validation_active ||
+            dispatcher_ingress_drain_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
                 host_in_m_data[slot] = scheduler_m_data[slot];
@@ -542,7 +688,9 @@ module qshell_dynamic_service (
                 host_in_m_valid[slot] = scheduler_m_valid[slot];
                 scheduler_m_ready[slot] = host_in_m_ready[slot];
             end
-        end else if (service_zero_usable) begin
+        end else if (service_zero_usable &&
+                     (!configuration_request_fence ||
+                      passthrough_record_active)) begin
             host_in_s_ready[0] = host_in_m_ready[0];
             host_in_m_data[0] = host_in_s_data[0];
             host_in_m_keep[0] = host_in_s_keep[0];
@@ -596,6 +744,7 @@ module qshell_dynamic_service (
         .error_observed(correction_error_observed),
         .error_expected(correction_error_expected),
         .idle(correction_router_idle),
+        .return_drain_active(correction_return_drain_active),
         .corrections_accepted(corrections_accepted),
         .corrections_rejected(corrections_rejected),
         .rejection_snapshot_capture(telemetry_snapshot_capture),
@@ -676,15 +825,18 @@ module qshell_dynamic_service (
             host_out_m_keep[slot] = '0;
             host_out_m_last[slot] = 1'b0;
             host_out_m_valid[slot] = 1'b0;
-            if (correction_ownership.validation_active &&
+            if ((correction_ownership.validation_active ||
+                 correction_return_drain_active) &&
                 correction_selected_valid && correction_selected_slot == slot) begin
                 correction_input_data = host_out_s_data[slot];
                 correction_input_keep = host_out_s_keep[slot];
                 correction_input_last = host_out_s_last[slot];
-                correction_input_valid = host_out_s_valid[slot];
+                if (!correction_start_fence || correction_source_active) begin
+                    correction_input_valid = host_out_s_valid[slot];
+                    host_out_s_ready[slot] = correction_s_ready;
+                end
                 correction_input_endpoint = service_endpoint_id[slot];
                 correction_input_generation = service_generation[slot];
-                host_out_s_ready[slot] = correction_s_ready;
             end
         end
 
@@ -693,7 +845,9 @@ module qshell_dynamic_service (
             host_out_m_keep[0] = frame_m_keep;
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
-        end else if (service_zero_usable) begin
+        end else if (!correction_return_drain_active && service_zero_usable &&
+                     (!configuration_request_fence ||
+                      passthrough_correction_active)) begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = host_out_s_data[0];
             host_out_m_keep[0] = host_out_s_keep[0];
@@ -703,7 +857,17 @@ module qshell_dynamic_service (
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || !correction_ownership.validation_active) begin
+        if (!aresetn) begin
+            correction_source_active <= 1'b0;
+            correction_source_slot <= '0;
+        end else if (correction_source_active &&
+                     correction_return_drain_active) begin
+            if (correction_input_valid && correction_s_ready &&
+                correction_input_last) begin
+                correction_source_active <= 1'b0;
+                correction_source_slot <= '0;
+            end
+        end else if (!correction_ownership.validation_active) begin
             correction_source_active <= 1'b0;
             correction_source_slot <= '0;
         end else if (!correction_source_active && correction_input_valid &&

@@ -63,6 +63,9 @@ module qshell_route_dispatcher #(
     input  logic         s_tlast,
     input  logic         s_tvalid,
     output logic         s_tready,
+    output logic         ingress_drain_active,
+    output logic         ingress_packet_active,
+    output logic         configuration_reserved,
 
     output logic [511:0] m_tdata,
     output logic [63:0]  m_tkeep,
@@ -128,8 +131,8 @@ module qshell_route_dispatcher #(
 
     typedef enum logic [3:0] {
         ST_IDLE, ST_VALIDATE, ST_ROUTE_SCAN, ST_SERVICE_SCAN, ST_CLASSIFY,
-        ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE, ST_CHECK_BEAT, ST_WRITE_BEAT,
-        ST_REJECT, ST_DISCARD, ST_ACCEPT, ST_COMMIT, ST_PREFETCH, ST_OUTPUT
+        ST_DECIDE, ST_CAPTURE, ST_REJECT, ST_DISCARD, ST_COMMIT,
+        ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -146,6 +149,9 @@ module qshell_route_dispatcher #(
         CONFIG_EXECUTE
     } config_phase_t;
     config_phase_t config_phase;
+    logic configuration_grant;
+    logic configuration_grant_eligible;
+    logic configuration_request_fence;
     logic [3:0] config_request_op;
     logic [31:0] config_request_capability_id;
     logic [31:0] config_request_context_id;
@@ -264,6 +270,7 @@ module qshell_route_dispatcher #(
     logic [OWNER_INDEX_W-1:0] ownership_lookup_owner;
     logic [ROUTE_INDEX_W-1:0] ownership_lookup_matched_route;
     logic [OWNER_INDEX_W-1:0] ownership_lookup_matched_owner;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_probes;
     logic ownership_lookup_route_found;
     logic ownership_lookup_owner_found;
     logic [31:0] ownership_lookup_context;
@@ -343,10 +350,6 @@ module qshell_route_dispatcher #(
         .read_data(memory_read_data)
     );
     logic [STORED_BEAT_W-1:0] captured_first_beat;
-    logic [STORED_BEAT_W-1:0] captured_stream_beat;
-    logic [BEAT_INDEX_W-1:0] captured_stream_address;
-    logic captured_stream_final;
-    logic [63:0] captured_stream_cycle;
     logic [15:0] pending_rejection_code;
     logic [31:0] pending_rejection_capability;
     logic [31:0] pending_rejection_observed;
@@ -359,17 +362,29 @@ module qshell_route_dispatcher #(
     logic [31:0] decision_error_expected;
     logic decision_lookup_found;
     logic decision_record_complete;
-    logic [31:0] decision_remaining_payload;
     logic [ROUTE_INDEX_W-1:0] decision_route_index;
     logic [31:0] decision_service_slot;
     logic [31:0] decision_service_generation;
     logic decision_end_of_round;
     logic [63:0] decision_accept_cycle;
     logic [STORED_BEAT_W-1:0] decision_stored_beat;
-    logic [BEAT_INDEX_W-1:0] capture_index;
     logic [BEAT_COUNT_W-1:0] record_beats;
+    logic memory_write_command_valid;
+    (* keep = "true", dont_touch = "true" *)
+    logic [BEAT_INDEX_W-1:0] memory_write_command_address;
+    (* keep = "true", dont_touch = "true" *)
+    logic [STORED_BEAT_W-1:0] memory_write_command_data;
+    logic incoming_tail_write;
+    logic [31:0] capture_remaining_payload;
+    logic capture_complete;
+    logic capture_framing_error_valid;
+    logic [15:0] capture_framing_error_code;
+    logic [31:0] capture_framing_error_observed;
+    logic [31:0] capture_framing_error_expected;
+    logic [BEAT_COUNT_W-1:0] capture_record_beats;
+    logic [63:0] capture_last_cycle;
     logic [BEAT_INDEX_W-1:0] output_index;
-    logic [31:0] remaining_payload;
+    logic ingress_packet_open;
     logic [ROUTE_INDEX_W-1:0] captured_route_index;
     logic [31:0] captured_service_slot;
     logic [31:0] captured_service_generation;
@@ -575,6 +590,26 @@ module qshell_route_dispatcher #(
             int'(route_index) * OWNERSHIP_SLOTS_PER_ROUTE + int'(owner_index));
     endfunction
 
+    // Rounds are retained in consecutive ring slots, and the expected round and
+    // the insert slot advance together, so the slot of a retained round follows
+    // from its distance to the next expected round. The lookup probes that slot
+    // first; the remaining slots are still scanned if it does not match.
+    function automatic logic [OWNER_INDEX_W-1:0] predicted_owner_slot(
+        input logic [ROUTE_INDEX_W-1:0] route_index,
+        input logic [31:0] round_id
+    );
+        logic [31:0] slot;
+        begin
+            if ((OWNERSHIP_SLOTS_PER_ROUTE & (OWNERSHIP_SLOTS_PER_ROUTE - 1)) == 0) begin
+                slot = ownership_insert_slot[route_index] + round_id -
+                       route_expected_round[route_index];
+                predicted_owner_slot = slot[OWNER_INDEX_W-1:0];
+            end else begin
+                predicted_owner_slot = '0;
+            end
+        end
+    endfunction
+
     task automatic retain_round_ownership(
         input logic [ROUTE_INDEX_W-1:0] index,
         input logic [31:0] service_slot,
@@ -674,13 +709,35 @@ module qshell_route_dispatcher #(
         end
     endtask
 
-    task automatic accept_complete_record(input logic [ROUTE_INDEX_W-1:0] index);
+    task automatic accept_complete_record(
+        input logic [ROUTE_INDEX_W-1:0] index,
+        input logic end_of_round
+    );
         begin
             ingress_accepted <= saturating_increment(ingress_accepted);
-            if (!captured_end_of_round) begin
+            if (!end_of_round) begin
                 route_expected_sequence[index] <=
                     route_expected_sequence[index] + 1'b1;
                 route_round_open[index] <= 1'b1;
+            end
+        end
+    endtask
+
+    task automatic finish_record_acceptance(
+        input logic [ROUTE_INDEX_W-1:0] route_index,
+        input logic end_of_round
+    );
+        begin
+            accept_complete_record(route_index, end_of_round);
+            if (end_of_round) begin
+                captured_commit_fallback <=
+                    automatic_fallback_condition[route_index] &&
+                    !route_automatic_trigger_seen[route_index];
+                captured_commit_fallback_reason <=
+                    automatic_fallback_reason[route_index];
+                state <= ST_COMMIT;
+            end else begin
+                state <= ST_OUTPUT;
             end
         end
     endtask
@@ -885,6 +942,7 @@ module qshell_route_dispatcher #(
                 RELEASE_LOOKUP_IDLE: begin
                     release_context_ready <= 1'b0;
                     if (release_context_valid &&
+                        !configuration_grant &&
                         !correction_ownership.query_valid &&
                         !correction_ownership.accept_valid &&
                         config_phase == CONFIG_IDLE &&
@@ -962,6 +1020,7 @@ module qshell_route_dispatcher #(
             ownership_lookup_owner <= '0;
             ownership_lookup_matched_route <= '0;
             ownership_lookup_matched_owner <= '0;
+            ownership_lookup_probes <= '0;
             ownership_lookup_route_found <= 1'b0;
             ownership_lookup_owner_found <= 1'b0;
             ownership_lookup_context <= '0;
@@ -978,6 +1037,7 @@ module qshell_route_dispatcher #(
             case (ownership_lookup_state)
                 OWNERSHIP_LOOKUP_IDLE: begin
                     if (correction_ownership.query_valid &&
+                        !configuration_grant &&
                         config_phase == CONFIG_IDLE &&
                         release_lookup_state == RELEASE_LOOKUP_IDLE) begin
                         ownership_lookup_route <= '0;
@@ -1005,7 +1065,10 @@ module qshell_route_dispatcher #(
                             correction_ownership.query_capability_id) begin
                         ownership_lookup_route_found <= 1'b1;
                         ownership_lookup_matched_route <= ownership_lookup_route;
-                        ownership_lookup_owner <= '0;
+                        ownership_lookup_owner <= predicted_owner_slot(
+                            ownership_lookup_route,
+                            correction_ownership.query_round_id);
+                        ownership_lookup_probes <= '0;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
                     end else if (ownership_lookup_route ==
                                  ROUTE_INDEX_W'(ROUTE_SLOTS-1)) begin
@@ -1037,11 +1100,16 @@ module qshell_route_dispatcher #(
                         ownership_lookup_matched_owner <= ownership_lookup_owner;
                         ownership_lookup_record <= ownership_memory_read_data;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_CAPTURE;
-                    end else if (ownership_lookup_owner ==
+                    end else if (ownership_lookup_probes ==
                                  OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE-1)) begin
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
                     end else begin
-                        ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
+                        ownership_lookup_probes <= ownership_lookup_probes + 1'b1;
+                        if (ownership_lookup_owner ==
+                            OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE-1))
+                            ownership_lookup_owner <= '0;
+                        else
+                            ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
                     end
                 end
@@ -1083,8 +1151,26 @@ module qshell_route_dispatcher #(
         end
     end
 
+    assign configuration_request_fence = route_config.valid &&
+                                         route_config.op != CFG_RESET &&
+                                         route_config.op != CFG_READ_BINDING;
+
     always_comb begin
+        configuration_grant_eligible = route_config.valid &&
+            route_config.op != CFG_RESET &&
+            config_phase == CONFIG_IDLE &&
+            ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+            release_lookup_state == RELEASE_LOOKUP_IDLE &&
+            correction_ownership.validator_idle &&
+            !correction_ownership.query_valid &&
+            !release_context_valid &&
+            !correction_ownership.accept_valid &&
+            !route_config.response_valid && !error_valid &&
+            (route_config.op == CFG_READ_BINDING ||
+             (configuration_request_fence && state == ST_IDLE &&
+              configuration_safe));
         correction_ownership.accept_ready = state == ST_IDLE &&
+                                            !configuration_grant &&
                                             config_phase == CONFIG_IDLE &&
                                             ownership_lookup_state ==
                                                 OWNERSHIP_LOOKUP_IDLE &&
@@ -1092,55 +1178,73 @@ module qshell_route_dispatcher #(
                                             !error_valid;
         // Diagnostic reads may cross a stalled partial record; mutations
         // retain both the idle-state and complete-record fences.
-        route_config.ready = ((state == ST_IDLE && configuration_safe) ||
-                              (route_config.valid &&
-                               route_config.op == CFG_READ_BINDING)) &&
-                             config_phase == CONFIG_IDLE &&
-                             ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
-                             release_lookup_state == RELEASE_LOOKUP_IDLE &&
-                             correction_ownership.validator_idle &&
-                             !correction_ownership.accept_valid &&
-                             !route_config.response_valid && !error_valid;
-        s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
-                    state == ST_DISCARD) &&
+        if (route_config.valid && route_config.op == CFG_RESET) begin
+            // Epoch reset is the destructive escape hatch for partial ingress,
+            // stalled output, and pending diagnostics; it must not wait for
+            // datapath quiescence or downstream stream readiness.
+            route_config.ready = config_phase == CONFIG_IDLE &&
+                                 !route_config.response_valid;
+        end else begin
+            route_config.ready = configuration_grant;
+        end
+        s_tready = (state == ST_IDLE || state == ST_DISCARD ||
+                    (state != ST_REJECT && ingress_packet_open)) &&
                    config_phase == CONFIG_IDLE &&
                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                   !(configuration_request_fence && state == ST_IDLE) &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
-        m_tvalid = state == ST_OUTPUT;
-        m_tdata = output_beat[511:0];
-        m_tkeep = output_beat[575:512];
-        m_tlast = output_beat[576];
+        ingress_drain_active = !enforcement_active && ingress_packet_open;
+        ingress_packet_active = ingress_packet_open;
+        configuration_reserved = configuration_grant;
+        m_tvalid = state == ST_OUTPUT ||
+                   (state == ST_COMMIT && record_beats != 0);
+        m_tdata = output_index == 0 ? decision_stored_beat[511:0] :
+                  output_beat[511:0];
+        m_tkeep = output_index == 0 ? decision_stored_beat[575:512] :
+                  output_beat[575:512];
+        m_tlast = output_index == 0 ? decision_stored_beat[576] :
+                  output_beat[576];
         m_service_slot = captured_service_slot;
         m_service_generation = captured_service_generation;
         m_route_slot = 32'(captured_route_index);
     end
 
-    // A validated first beat reaches block RAM only through a registered write
-    // command. Semantic checks, telemetry, and service lookup terminate at the
-    // decision registers rather than feeding the RAM write-enable pin.
+    // Every accepted tail beat terminates at a registered RAM command.
+    assign incoming_tail_write = s_tvalid && s_tready &&
+                                 state != ST_IDLE && state != ST_DISCARD &&
+                                 capture_record_beats <
+                                     BEAT_COUNT_W'(MAX_RECORD_BEATS);
+    always_ff @(posedge aclk) begin : register_record_write_command
+        if (!aresetn) begin
+            memory_write_command_valid <= 1'b0;
+        end else begin
+            memory_write_command_valid <= incoming_tail_write;
+            if (incoming_tail_write) begin
+                memory_write_command_address <= BEAT_INDEX_W'(capture_record_beats);
+                memory_write_command_data <= {s_tlast, s_tkeep, s_tdata};
+            end
+        end
+    end
+
+    // Payload capture and semantic acceptance are separated from RAM pins.
     always_comb begin : record_memory_control
-        memory_write_enable = 1'b0;
-        memory_write_address = '0;
-        memory_write_data = '0;
+        memory_write_enable = aresetn && memory_write_command_valid;
+        memory_write_address = memory_write_command_address;
+        memory_write_data = memory_write_command_data;
         memory_read_enable = 1'b0;
         memory_read_address = '0;
 
-        if (aresetn && state == ST_WRITE_FIRST) begin
-            memory_write_enable = 1'b1;
-            memory_write_data = decision_stored_beat;
-        end else if (aresetn && state == ST_WRITE_BEAT) begin
-            memory_write_enable = 1'b1;
-            memory_write_address = captured_stream_address;
-            memory_write_data = captured_stream_beat;
-        end
-
-        if (aresetn && state == ST_PREFETCH) begin
+        if (aresetn && state == ST_COMMIT &&
+            record_beats > 1 && output_index == 0) begin
+            // The first beat remains in the accepted-header register; prefetch
+            // the first stored continuation while semantic acceptance commits.
             memory_read_enable = 1'b1;
-            memory_read_address = output_index;
+            memory_read_address = output_index == 0 ? BEAT_INDEX_W'(1) :
+                                  output_index;
         end else if (aresetn && m_tvalid && m_tready &&
                      BEAT_COUNT_W'(output_index) + 1'b1 != record_beats) begin
             memory_read_enable = 1'b1;
@@ -1153,6 +1257,7 @@ module qshell_route_dispatcher #(
             enforcement_active <= 1'b0;
             state <= ST_IDLE;
             config_phase <= CONFIG_IDLE;
+            configuration_grant <= 1'b0;
             config_request_op <= '0;
             config_request_capability_id <= '0;
             config_request_context_id <= '0;
@@ -1177,16 +1282,21 @@ module qshell_route_dispatcher #(
             config_open_corrections <= 0;
             config_ownership_route <= '0;
             config_ownership_owner <= '0;
-            capture_index <= '0;
             record_beats <= '0;
             output_index <= '0;
-            remaining_payload <= '0;
+            capture_remaining_payload <= '0;
+            capture_complete <= 1'b0;
+            capture_framing_error_valid <= 1'b0;
+            capture_framing_error_code <= '0;
+            capture_framing_error_observed <= '0;
+            capture_framing_error_expected <= '0;
+            capture_record_beats <= '0;
+            capture_last_cycle <= '0;
+            ingress_packet_open <= 1'b0;
 
             // Captured beat payloads are inaccessible outside their valid
             // states; reset only state and compact control metadata.
 
-            captured_stream_address <= '0;
-            captured_stream_final <= 1'b0;
             pending_rejection_code <= '0;
             pending_rejection_capability <= '0;
             pending_rejection_observed <= '0;
@@ -1318,6 +1428,10 @@ module qshell_route_dispatcher #(
 
             end
         end else begin
+            if (route_config.valid && route_config.ready)
+                configuration_grant <= 1'b0;
+            else
+                configuration_grant <= configuration_grant_eligible;
             telemetry_clear <= 1'b0;
             rejection_event_valid <= 1'b0;
             route_change_event_valid <= 1'b0;
@@ -1994,6 +2108,10 @@ module qshell_route_dispatcher #(
 
                     CFG_RESET: begin
                         enforcement_active <= 1'b0;
+                        error_valid <= 1'b0;
+                        pending_rejection_code <= '0;
+                        output_index <= '0;
+                        record_beats <= '0;
                         ingress_accepted <= '0;
                         ingress_rejected <= '0;
                         route_installs <= '0;
@@ -2049,77 +2167,84 @@ module qshell_route_dispatcher #(
             end
 
             if (s_tvalid && s_tready) begin : consume_stream
+                ingress_packet_open <= !s_tlast;
                 case (state)
                     ST_IDLE: begin
                         captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
                         state <= ST_VALIDATE;
                     end
-                    ST_CAPTURE: begin
-                        captured_stream_beat <= {s_tlast, s_tkeep, s_tdata};
-                        captured_stream_address <= capture_index;
-                        captured_stream_cycle <= telemetry_cycle;
-                        state <= ST_CHECK_BEAT;
-                    end
+                    ST_CAPTURE: begin end
                     ST_DISCARD: begin
                         if (s_tlast)
                             state <= ST_IDLE;
                     end
                     default: begin end
                 endcase
-            end
-
-            if (state == ST_CHECK_BEAT) begin : check_captured_beat
-                logic [6:0] valid_bytes;
-                logic keep_valid;
-                valid_bytes = low_valid_bytes(captured_stream_beat[575:512]);
-                keep_valid = keep_is_contiguous(
-                    captured_stream_beat[575:512]);
-                if (!keep_valid || valid_bytes == 0) begin
-                    queue_rejection(QSHELL_ERROR_INVALID_KEEP,
-                                    route_capability[captured_route_index],
-                                    keep_valid ? 32'(valid_bytes) : 32'hffff_ffff,
-                                    remaining_payload,
-                                    captured_stream_beat[576]);
-                end else if (remaining_payload <= 64) begin
-                    if (valid_bytes != remaining_payload[6:0]) begin
-                        queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
-                                        route_capability[captured_route_index],
-                                        32'(valid_bytes), remaining_payload,
-                                        captured_stream_beat[576]);
-                    end else if (!captured_stream_beat[576]) begin
-                        queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
-                                        route_capability[captured_route_index],
-                                        0, 1, 1'b0);
-                    end else begin
-                        record_beats <= BEAT_COUNT_W'(capture_index) + 1'b1;
-                        output_index <= '0;
-                        remaining_payload <= '0;
-                        dispatch_latency_pending <= 1'b1;
-                        dispatch_latency_route <= captured_route_index;
-                        dispatch_latency_start_cycle <= captured_stream_cycle;
-                        captured_completion_cycle <= captured_stream_cycle;
-                        captured_stream_final <= 1'b1;
-                        state <= ST_WRITE_BEAT;
+                if (state == ST_IDLE) begin
+                    capture_complete <= s_tlast;
+                    capture_framing_error_valid <= 1'b0;
+                    capture_framing_error_code <= '0;
+                    capture_framing_error_observed <= '0;
+                    capture_framing_error_expected <= '0;
+                    capture_record_beats <= 1;
+                    capture_last_cycle <= telemetry_cycle;
+                end else if (state != ST_DISCARD) begin : capture_continuation
+                    logic [6:0] valid_bytes;
+                    logic keep_valid;
+                    logic [31:0] remaining_before;
+                    valid_bytes = low_valid_bytes(s_tkeep);
+                    keep_valid = keep_is_contiguous(s_tkeep);
+                    remaining_before = capture_record_beats == 1 ?
+                        first_remaining_payload : capture_remaining_payload;
+                    if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))
+                        capture_record_beats <= capture_record_beats + 1'b1;
+                    if (s_tlast) begin
+                        capture_complete <= 1'b1;
+                        capture_last_cycle <= telemetry_cycle;
                     end
-                end else if (valid_bytes != 7'd64) begin
-                    queue_rejection(QSHELL_ERROR_INVALID_KEEP,
-                                    route_capability[captured_route_index],
-                                    32'(valid_bytes), 64,
-                                    captured_stream_beat[576]);
-                end else if (captured_stream_beat[576]) begin
-                    queue_rejection(QSHELL_ERROR_UNEXPECTED_LAST,
-                                    route_capability[captured_route_index],
-                                    1, 0, 1'b1);
-                end else begin
-                    capture_index <= capture_index + 1'b1;
-                    remaining_payload <= remaining_payload - 64;
-                    captured_stream_final <= 1'b0;
-                    state <= ST_WRITE_BEAT;
+                    if (!capture_framing_error_valid) begin
+                        if (capture_record_beats >=
+                            BEAT_COUNT_W'(MAX_RECORD_BEATS)) begin
+                            capture_framing_error_valid <= 1'b1;
+                            capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                            capture_framing_error_observed <=
+                                32'(capture_record_beats) + 1'b1;
+                            capture_framing_error_expected <= MAX_RECORD_BEATS;
+                        end else if (!keep_valid || valid_bytes == 0) begin
+                            capture_framing_error_valid <= 1'b1;
+                            capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                            capture_framing_error_observed <= keep_valid ?
+                                32'(valid_bytes) : 32'hffff_ffff;
+                            capture_framing_error_expected <= remaining_before;
+                        end else if (remaining_before <= 64) begin
+                            if (valid_bytes != remaining_before[6:0]) begin
+                                capture_framing_error_valid <= 1'b1;
+                                capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                                capture_framing_error_observed <= 32'(valid_bytes);
+                                capture_framing_error_expected <= remaining_before;
+                            end else if (!s_tlast) begin
+                                capture_framing_error_valid <= 1'b1;
+                                capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                                capture_framing_error_expected <= 1;
+                            end else begin
+                                capture_remaining_payload <= '0;
+                            end
+                        end else if (valid_bytes != 7'd64) begin
+                            capture_framing_error_valid <= 1'b1;
+                            capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                            capture_framing_error_observed <= 32'(valid_bytes);
+                            capture_framing_error_expected <= 64;
+                        end else if (s_tlast) begin
+                            capture_framing_error_valid <= 1'b1;
+                            capture_framing_error_observed <= 1;
+                            capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                        end else begin
+                            capture_remaining_payload <= remaining_before - 64;
+                        end
+                    end
                 end
             end
 
-            if (state == ST_WRITE_BEAT)
-                state <= captured_stream_final ? ST_ACCEPT : ST_CAPTURE;
 
             if (state == ST_REJECT) begin
                 error_valid <= 1'b1;
@@ -2131,9 +2256,8 @@ module qshell_route_dispatcher #(
                 rejection_event_valid <=
                     int'(pending_rejection_code) < ERROR_CODE_COUNT;
                 rejection_event_code <= pending_rejection_code;
-                capture_index <= '0;
-                remaining_payload <= '0;
-                state <= pending_rejection_ended ? ST_IDLE : ST_DISCARD;
+                state <= (pending_rejection_ended || !ingress_packet_open) ?
+                         ST_IDLE : ST_DISCARD;
             end
 
             if (state == ST_VALIDATE) begin
@@ -2155,7 +2279,6 @@ module qshell_route_dispatcher #(
                 decision_error_capability <= first_route_capability_id;
                 decision_lookup_found <= 1'b0;
                 decision_record_complete <= first_record_complete;
-                decision_remaining_payload <= first_remaining_payload;
                 decision_end_of_round <=
                     (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
                 decision_accept_cycle <= telemetry_cycle;
@@ -2354,42 +2477,47 @@ module qshell_route_dispatcher #(
                     captured_service_slot <= decision_service_slot;
                     captured_service_generation <= decision_service_generation;
                     captured_end_of_round <= decision_end_of_round;
-                    captured_completion_cycle <= decision_accept_cycle;
-                    capture_index <= 1;
-                    state <= ST_WRITE_FIRST;
+                    if (capture_framing_error_valid) begin
+                        queue_rejection(capture_framing_error_code,
+                                        route_capability[decision_route_index],
+                                        capture_framing_error_observed,
+                                        capture_framing_error_expected,
+                                        !ingress_packet_open);
+                    end else if (capture_complete) begin
+                        record_beats <= capture_record_beats;
+                        output_index <= '0;
+                        captured_completion_cycle <= capture_record_beats == 1 ?
+                            decision_accept_cycle : capture_last_cycle;
+                        dispatch_latency_pending <= 1'b1;
+                        dispatch_latency_route <= decision_route_index;
+                        dispatch_latency_start_cycle <=
+                            capture_record_beats == 1 ? decision_accept_cycle :
+                            capture_last_cycle;
+                        finish_record_acceptance(decision_route_index,
+                                                 decision_end_of_round);
+                    end else begin
+                        state <= ST_CAPTURE;
+                    end
                 end
             end
 
-            if (state == ST_WRITE_FIRST) begin
-                if (decision_record_complete) begin
-                    record_beats <= 1;
-                    output_index <= '0;
-                    dispatch_latency_pending <= 1'b1;
-                    dispatch_latency_route <= decision_route_index;
-                    dispatch_latency_start_cycle <= decision_accept_cycle;
-                    // Commit route and ownership state only after the registered
-                    // first-beat write command has completed.
-                    state <= ST_ACCEPT;
-                end else begin
-                    remaining_payload <= decision_remaining_payload;
-                    state <= ST_CAPTURE;
-                end
-            end
-
-            if (state == ST_ACCEPT) begin
-                accept_complete_record(captured_route_index);
-                if (captured_end_of_round) begin
-                    // Bind the health/fallback decision to the same accepted
-                    // record cycle as before adding the commit stage.
-                    captured_commit_fallback <=
-                        automatic_fallback_condition[captured_route_index] &&
-                        !route_automatic_trigger_seen[captured_route_index];
-                    captured_commit_fallback_reason <=
-                        automatic_fallback_reason[captured_route_index];
-                    state <= ST_COMMIT;
-                end else begin
-                    state <= ST_PREFETCH;
-                end
+            if (state == ST_CAPTURE && capture_framing_error_valid) begin
+                queue_rejection(capture_framing_error_code,
+                                route_capability[captured_route_index],
+                                capture_framing_error_observed,
+                                capture_framing_error_expected,
+                                !ingress_packet_open);
+            end else if (state == ST_CAPTURE && capture_complete) begin
+                record_beats <= capture_record_beats;
+                output_index <= '0;
+                captured_completion_cycle <= capture_record_beats == 1 ?
+                    decision_accept_cycle : capture_last_cycle;
+                dispatch_latency_pending <= 1'b1;
+                dispatch_latency_route <= captured_route_index;
+                dispatch_latency_start_cycle <= capture_record_beats == 1 ?
+                    decision_accept_cycle : capture_last_cycle;
+                finish_record_acceptance(captured_route_index,
+                                         captured_end_of_round);
             end
 
             if (state == ST_COMMIT) begin
@@ -2413,23 +2541,24 @@ module qshell_route_dispatcher #(
                         captured_commit_fallback_reason);
                 end
                 captured_commit_fallback <= 1'b0;
-                state <= ST_PREFETCH;
-            end
-
-            if (state == ST_PREFETCH) begin
-                state <= ST_OUTPUT;
+                state <= record_beats == 0 ? ST_IDLE : ST_OUTPUT;
             end
 
             if (m_tvalid && m_tready) begin
                 if (BEAT_COUNT_W'(output_index) + 1'b1 == record_beats) begin
                     output_index <= '0;
-                    capture_index <= '0;
                     record_beats <= '0;
                     state <= ST_IDLE;
                 end else begin
                     output_index <= output_index + 1'b1;
                 end
             end
+
+            // Run last so a simultaneous transfer cannot override reset.
+            // Keep consuming only the tail of any already accepted packet.
+            if (config_phase == CONFIG_EXECUTE &&
+                config_request_op == CFG_RESET)
+                state <= ingress_packet_open ? ST_DISCARD : ST_IDLE;
         end
     end
 

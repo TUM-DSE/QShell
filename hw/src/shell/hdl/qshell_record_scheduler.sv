@@ -375,12 +375,11 @@ module qshell_record_scheduler #(
         input_service_valid = s_service_slot < SERVICE_SLOTS;
         input_route = s_route_slot[ROUTE_INDEX_W-1:0];
         input_service = s_service_slot[SERVICE_INDEX_W-1:0];
-        // Every admitted record crosses the bounded complete-record queue.
-        // This removes the dedicated combinational bypass across the
-        // reconfigurable application boundary. Service policy still controls
-        // admission, but no payload is exposed before the complete record is
-        // resident.
-        input_shared = input_service_valid;
+        // Shared services queue complete records for arbitration. An
+        // exclusive service has a single stream, so its records pass straight
+        // to the registered output queue; the dispatcher has already framed
+        // and authorized the complete record before its first beat arrives.
+        input_shared = input_service_valid && service_shared[input_service];
     end
 
     always_comb begin : select_candidates
@@ -593,16 +592,17 @@ module qshell_record_scheduler #(
             else if (input_route_valid)
                 telemetry_backpressure_cycle[input_route] = 1'b1;
         end
+        // Exclusive records enter the output queue directly. They are
+        // dequeued when the output queue delivers them, like queued records.
         if (s_tvalid && s_tready && s_tlast && !drop_active) begin
             if (bypass_active) begin
                 telemetry_enqueue_record[bypass_route] = 1'b1;
-                telemetry_dequeue_record[bypass_route] = 1'b1;
                 telemetry_service_request_record[bypass_service] = 1'b1;
-            end else if (input_route_valid && input_service_valid &&
+            end else if (!capture_active && input_route_valid &&
+                         input_service_valid &&
                          s_service_generation == service_generation[input_service] &&
                          !input_shared) begin
                 telemetry_enqueue_record[input_route] = 1'b1;
-                telemetry_dequeue_record[input_route] = 1'b1;
                 telemetry_service_request_record[input_service] = 1'b1;
             end
         end
@@ -616,6 +616,10 @@ module qshell_record_scheduler #(
                 dequeue_record[output_route[service]] = 1'b1;
                 buffered_record_enqueued[output_route[service]] =
                     buffered_record_enqueued[output_route[service]] + 1'b1;
+            end else if (!output_active[service] && scheduler_tvalid[service] &&
+                         scheduler_tready[service] && scheduler_tlast[service]) begin
+                buffered_record_enqueued[scheduler_route[service]] =
+                    buffered_record_enqueued[scheduler_route[service]] + 1'b1;
             end
             if (output_queue_record_complete[service]) begin
                 buffered_record_complete[
@@ -919,7 +923,7 @@ module qshell_record_scheduler #(
             .s_tready(scheduler_tready[service]),
             .s_route(scheduler_route[service]),
             .s_generation(scheduler_generation[service]),
-            .s_first(!output_latency_sampled[service]),
+            .s_first(output_active[service] && !output_latency_sampled[service]),
             .s_enqueue_cycle(output_enqueue_cycle[service]),
             .service_available(service_available[service]),
             .service_generation(service_generation[service]),

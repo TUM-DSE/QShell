@@ -17,7 +17,8 @@ module tb;
     logic [N_REGIONS-1:0] slot_decoupled;
     logic [511:0] command;
     logic [63:0] value;
-
+    logic first_install_done;
+    logic [511:0] ingress_first_beat;
     qshell_dynamic_service dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
@@ -163,6 +164,15 @@ module tb;
         submit(16 + QSHELL_ROUTE_FALLBACK_BYTES, request_id, 16'd0);
     endtask
 
+    task automatic remove_fallback(input logic [31:0] capability,
+                                   input logic [31:0] request_id);
+        initialize_command(16'd48, request_id,
+                           QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 + QSHELL_ROUTE_FALLBACK_CAPABILITY_ID_LSB +: 32] =
+            capability;
+        submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
+    endtask
+
     task automatic trigger_fallback(input logic [31:0] capability,
                                     input logic [31:0] request_id,
                                     input logic [15:0] expected_result);
@@ -177,6 +187,91 @@ module tb;
         initialize_command(16'd50, request_id, QSHELL_ROUTE_CHANGE_KEY_BYTES);
         command[128 +: 32] = capability;
         submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
+    endtask
+
+    task automatic read_route_binding(input logic [31:0] capability,
+                                      input logic [31:0] request_id);
+        initialize_command(16'd51, request_id,
+                           QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = capability;
+        submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
+    endtask
+
+    task automatic read_route_binding_with_held_correction_start;
+        int timeout;
+        logic [63:0] rejected_before;
+        begin
+            fork
+                read_route_binding(32'hcafe, 32'h12c);
+                begin
+                    wait (dut.control_route_config.valid);
+                    rejected_before = dut.corrections_rejected;
+                    @(negedge aclk);
+                    axis_host_out_user[0].tdata = '0;
+                    axis_host_out_user[0].tkeep = '0;
+                    axis_host_out_user[0].tlast = 1'b1;
+                    axis_host_out_user[0].tvalid = 1'b1;
+                    #1;
+                    if (axis_host_out_user[0].tready)
+                        $fatal(1, "READ_BINDING did not reserve a new correction start");
+
+                    timeout = 0;
+                    while (!(dut.dispatcher_route_config.valid &&
+                             dut.dispatcher_route_config.ready) &&
+                           timeout < 64) begin
+                        @(posedge aclk);
+                        if (axis_host_out_user[0].tready)
+                            $fatal(1, "correction start handshook before READ_BINDING capture");
+                        @(negedge aclk);
+                        timeout++;
+                    end
+                    if (!(dut.dispatcher_route_config.valid &&
+                          dut.dispatcher_route_config.ready))
+                        $fatal(1, "READ_BINDING request capture timed out");
+
+                    // The config request is captured first; afterward the
+                    // held AXI source completes its real handshake and the
+                    // malformed correction is rejected without output.
+                    @(posedge aclk);
+                    if (axis_host_out_user[0].tready)
+                        $fatal(1, "correction start handshook on READ_BINDING capture edge");
+                    timeout = 0;
+                    while (!axis_host_out_user[0].tready && timeout < 64) begin
+                        @(posedge aclk);
+                        timeout++;
+                    end
+                    if (!axis_host_out_user[0].tready)
+                        $fatal(1, "held correction start did not resume after READ_BINDING capture");
+                    @(negedge aclk);
+                    axis_host_out_user[0].tvalid = 1'b0;
+                    timeout = 0;
+                    while (dut.corrections_rejected == rejected_before &&
+                           timeout < 64) begin
+                        @(posedge aclk);
+                        timeout++;
+                    end
+                    if (dut.corrections_rejected != rejected_before + 1 ||
+                        axis_host_out_shell[0].tvalid)
+                        $fatal(1, "post-READ_BINDING malformed correction did not fail closed");
+                end
+                begin
+                    int response_timeout;
+                    response_timeout = 0;
+                    while (!(dut.control_route_config.response_valid &&
+                             dut.control_route_config.response_ready) &&
+                           response_timeout < 8192) begin
+                        @(posedge aclk);
+                        response_timeout++;
+                    end
+                    if (!(dut.control_route_config.response_valid &&
+                          dut.control_route_config.response_ready))
+                        $fatal(1, "READ_BINDING response handshake timed out");
+                    if (dut.control_route_config.read_decoder_endpoint_id !=
+                        32'h40)
+                        $fatal(1, "READ_BINDING returned a stale active endpoint");
+                end
+            join
+        end
     endtask
 
     task automatic remove_route(input logic [31:0] capability,
@@ -446,8 +541,116 @@ module tb;
 
         set_service(32'h30, 32'h10);
         set_service(32'h40, 32'h11);
-        install_route(32'hcafe, 32'h10, 32'h20,
-                      32'h40, 32'h50, 32'd0, 32'h12);
+        // A held first return beat is fenced while a first install is pending;
+        // it must neither leak through the legacy path nor block registered
+        // configuration acceptance.
+        axis_host_in_user[0].tready = 1'b1;
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_shell[0].tlast = 1'b0;
+        axis_host_in_shell[0].tkeep = '1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+
+        axis_host_out_user[0].tvalid = 1'b1;
+        axis_host_out_user[0].tlast = 1'b1;
+        axis_host_out_user[0].tdata = '0;
+        axis_host_out_shell[0].tready = 1'b1;
+        first_install_done = 1'b0;
+        fork
+            begin
+                install_route(32'hcafe, 32'h10, 32'h20,
+                              32'h40, 32'h50, 32'd0, 32'h12);
+                first_install_done = 1'b1;
+            end
+        join_none
+        wait (dut.dispatcher_route_config.valid);
+        @(negedge aclk);
+        if (dut.dispatcher_route_config.ready)
+            $fatal(1, "configuration grant did not wait for an open passthrough tail");
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tkeep = '1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        do @(negedge aclk);
+        while (!(dut.dispatcher_route_config.valid &&
+                 dut.dispatcher_route_config.ready));
+        @(posedge aclk);
+        do begin
+            @(negedge aclk);
+            if (axis_host_out_user[0].tready ||
+                axis_host_out_shell[0].tvalid)
+                $fatal(1, "held return start escaped before config response");
+        end while (!(dut.control_route_config.response_valid &&
+                     dut.control_route_config.response_ready));
+        @(posedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
+        wait (first_install_done);
+        axis_host_out_shell[0].tready = 1'b0;
+
+        // Enforcement is now active. A mutation arriving between the beats
+        // of an accepted record must not block its tail or strand the config.
+        ingress_first_beat = record_header(QSHELL_CLASS_SYNDROME,
+            32'hcafe, 32'h10, 32'h20, 32'd0, 32'h10001, 32'd0, 32'd0);
+        ingress_first_beat[QSHELL_FLAGS_LSB +: 16] = 16'd0;
+        ingress_first_beat[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd17;
+        ingress_first_beat[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 32'd1;
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = ingress_first_beat;
+        axis_host_in_shell[0].tkeep = '1;
+        axis_host_in_shell[0].tlast = 1'b0;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b1;
+
+        // Also assert a new slot return precisely in the reserved-grant cycle:
+        // it must be held off while config acceptance captures the request.
+        first_install_done = 1'b0;
+        fork
+            begin
+                install_fallback(32'hcafe, 32'h30, 32'h12a);
+                first_install_done = 1'b1;
+            end
+        join_none
+        wait (dut.dispatcher_route_config.valid);
+        @(negedge aclk);
+        if (dut.dispatcher_route_config.ready)
+            $fatal(1, "configuration grant stranded an open enforced record");
+        axis_host_in_shell[0].tdata = 512'h5a;
+        axis_host_in_shell[0].tkeep = 64'h1;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        do @(negedge aclk);
+        while (!(dut.dispatcher_route_config.valid &&
+                 dut.dispatcher_route_config.ready));
+        axis_host_out_user[0].tvalid = 1'b1;
+        axis_host_out_user[0].tlast = 1'b1;
+        axis_host_out_user[0].tdata = '0;
+        if (axis_host_out_user[0].tready ||
+            axis_host_out_shell[0].tvalid)
+            $fatal(1, "reserved config grant did not fence a new correction start");
+        @(posedge aclk);
+        do begin
+            @(negedge aclk);
+            if (axis_host_out_user[0].tready ||
+                axis_host_out_shell[0].tvalid)
+                $fatal(1, "reserved-grant correction start escaped before response");
+        end while (!(dut.control_route_config.response_valid &&
+                     dut.control_route_config.response_ready));
+        @(posedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
+        wait (first_install_done);
+        axis_host_in_user[0].tready = 1'b0;
+        remove_fallback(32'hcafe, 32'h12b);
+        read_route_binding_with_held_correction_start();
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
         send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,

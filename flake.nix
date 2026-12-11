@@ -1821,18 +1821,6 @@
               grep -F 'read_data <= memory[read_address]' "$route_dispatcher" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
-              memory_control="$(${pkgs.gawk}/bin/awk '
-                /always_comb begin : record_memory_control/ { capture = 1 }
-                /always_ff @\(posedge aclk\) begin : state_and_configuration/ { capture = 0 }
-                capture { print }
-              ' "$route_dispatcher")"
-              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
-              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_BEAT' >/dev/null
-              if printf '%s\n' "$memory_control" | \
-                grep -E 's_t(valid|ready|keep|data|last)|semantic_error|active_service|telemetry_route|lookup_found'; then
-                echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
-                exit 1
-              fi
               grep -F 'state <= ST_ROUTE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_SERVICE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'ingress_route_scan_index <= ingress_route_scan_index + 1' \
@@ -1840,8 +1828,6 @@
               grep -F 'ingress_service_scan_index + 1' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_CHECK_BEAT;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
               grep -F 'config_phase <= CONFIG_LOOKUP;' "$route_dispatcher" >/dev/null
               grep -F 'config_phase <= CONFIG_EXECUTE;' "$route_dispatcher" >/dev/null
@@ -1879,36 +1865,6 @@
               if grep -E 'logic \[31:0\] ownership_(capability|context|round|route_version)\[' \
                 "$route_dispatcher"; then
                 echo 'ownership metadata regressed to parallel register arrays' >&2
-                exit 1
-              fi
-              grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
-              grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_COMMIT;' "$route_dispatcher" >/dev/null
-              grep -F 'if (state == ST_COMMIT)' "$route_dispatcher" >/dev/null
-              commit_block="$(awk '
-                /if \(state == ST_COMMIT\)/ { capture = 1 }
-                capture { print }
-                capture && /if \(state == ST_PREFETCH\)/ { exit }
-              ' "$route_dispatcher")"
-              printf '%s\n' "$commit_block" | \
-                grep -F 'retain_round_ownership(captured_route_index' >/dev/null
-              printf '%s\n' "$commit_block" | \
-                grep -F 'commit_pending_change(captured_route_index)' >/dev/null
-              printf '%s\n' "$commit_block" | \
-                grep -F 'captured_commit_fallback' >/dev/null
-              accept_block="$(awk '
-                /if \(state == ST_ACCEPT\)/ { capture = 1 }
-                capture { print }
-                capture && /if \(state == ST_COMMIT\)/ { exit }
-              ' "$route_dispatcher")"
-              if printf '%s\n' "$accept_block" | \
-                   grep -E 'retain_round_ownership|commit_(pending_change|route_change)'; then
-                echo 'end-of-round mutation regressed into semantic acceptance cycle' >&2
-                exit 1
-              fi
-              if grep -F 'retain_round_ownership(lookup_index' \
-                "$route_dispatcher" >/dev/null; then
-                echo 'ownership commit regressed into semantic validation cone' >&2
                 exit 1
               fi
               if grep -F "ownership_expected_sequence[index][owner] <= '0" \
@@ -2154,23 +2110,9 @@
               grep -F 'read_data <= memory[read_address]' "$correction_router" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$correction_router" >/dev/null
-              grep -F 'memory_write_enable = memory_write_command_valid' \
-                "$correction_router" >/dev/null
-              grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
-                "$correction_router" >/dev/null
-              grep -F '(* keep = "true", dont_touch = "true" *) logic memory_write_command_valid;' \
-                "$correction_router" >/dev/null
-              grep -F 'if (state == ST_CHECK_FIRST || state == ST_CHECK_BEAT)' \
-                "$correction_router" >/dev/null
-              if grep -F 'if (incoming_memory_write_valid) begin' \
-                   "$correction_router" >/dev/null; then
-                echo 'correction command payload enables include validation logic' >&2
-                exit 1
-              fi
               grep -F 'assign parser_data = captured_first_beat' \
                 "$correction_router" >/dev/null
               grep -F 'state <= ST_CHECK_FIRST;' "$correction_router" >/dev/null
-              grep -F 'state <= ST_CHECK_BEAT;' "$correction_router" >/dev/null
               grep -F 'state <= ST_REJECT;' "$correction_router" >/dev/null
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$correction_router" >/dev/null; then
@@ -2347,8 +2289,13 @@
               touch "$out"
             '';
 
-        slotRoutingSystemVerilogCheck =
-          pkgs.runCommand "qshell-slot-routing-systemverilog-check"
+        mkResidentStreamCheck =
+          {
+            name,
+            testbench,
+            supportFiles ? [ ],
+          }:
+          pkgs.runCommand name
             {
               nativeBuildInputs = [
                 pkgs.python3
@@ -2357,30 +2304,35 @@
               ];
               src = lib.fileset.toSource {
                 root = ./.;
-                fileset = lib.fileset.unions [
-                  ./hw/src/abi/hdl/qshell_abi_generated.svh
-                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
-                  ./hw/src/control/hdl/qshell_route_config.sv
-                  ./hw/src/control/hdl/qshell_frame_config.sv
-                  ./hw/src/control/hdl/qshell_control_target.sv
-                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
-                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
-                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
-                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
-                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
-                  ./hw/src/shell/hdl/qshell_correction_router.sv
-                  ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
-                  ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
-                  ./hw/src/shell/hdl/qshell_dynamic_service.sv
-                  ./hw/tests/qshell_slot_test_pkg.sv
-                  ./hw/tests/qshell_slot_routing_tb.sv
-                ];
+                fileset = lib.fileset.unions (
+                  [
+                    ./hw/src/abi/hdl/qshell_abi_generated.svh
+                    ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                    ./hw/src/control/hdl/qshell_route_config.sv
+                    ./hw/src/control/hdl/qshell_frame_config.sv
+                    ./hw/src/control/hdl/qshell_control_target.sv
+                    ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                    ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                    ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                    ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                    ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                    ./hw/src/shell/hdl/qshell_correction_router.sv
+                    ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                    ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                    ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                    ./hw/src/app/service/hdl/qshell_loopback_service.sv
+                    ./hw/tests/qshell_slot_test_pkg.sv
+                    testbench
+                  ]
+                  ++ supportFiles
+                );
               };
             }
             ''
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
+                -I"$src/hw/tests" \
                 "$src/hw/tests/qshell_slot_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -2396,10 +2348,21 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
-                "$src/hw/tests/qshell_slot_routing_tb.sv"
+                "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
+                "$src/hw/tests/${builtins.baseNameOf testbench}"
               ./obj_dir/Vtb
               touch "$out"
             '';
+
+        slotRoutingSystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-slot-routing-systemverilog-check";
+          testbench = ./hw/tests/qshell_slot_routing_tb.sv;
+        };
+        recordLatencySystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-record-latency-systemverilog-check";
+          testbench = ./hw/tests/qshell_record_latency_tb.sv;
+          supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
+        };
 
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
@@ -2493,7 +2456,6 @@
                 echo 'rejection telemetry regressed to a parallel 66x64 bus' >&2
                 exit 1
               fi
-              grep -F 'input_shared = input_service_valid;' "$scheduler" >/dev/null
               grep -F 'candidate_pending[service]' "$scheduler" >/dev/null
               grep -F '(* keep = "true", dont_touch = "true" *)' \
                 "$scheduler" >/dev/null
@@ -3507,6 +3469,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-record-latency = recordLatencySystemVerilogCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;

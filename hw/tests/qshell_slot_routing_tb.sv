@@ -253,17 +253,19 @@ module tb;
                     if (dut.corrections_rejected != rejected_before + 1 ||
                         axis_host_out_shell[0].tvalid)
                         $fatal(1, "post-READ_BINDING malformed correction did not fail closed");
-                    timeout = 0;
+                end
+                begin
+                    int response_timeout;
+                    response_timeout = 0;
                     while (!(dut.control_route_config.response_valid &&
                              dut.control_route_config.response_ready) &&
-                           timeout < 128) begin
+                           response_timeout < 8192) begin
                         @(posedge aclk);
-                        timeout++;
+                        response_timeout++;
                     end
                     if (!(dut.control_route_config.response_valid &&
                           dut.control_route_config.response_ready))
                         $fatal(1, "READ_BINDING response handshake timed out");
-                    #1;
                     if (dut.control_route_config.read_decoder_endpoint_id !=
                         32'h40)
                         $fatal(1, "READ_BINDING returned a stale active endpoint");

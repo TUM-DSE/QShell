@@ -238,6 +238,30 @@ struct resident_frame_word {
   std::uint64_t z_value = 0;
 };
 
+struct slot_trace_record {
+  std::uint32_t slot = 0;
+  std::uint32_t endpoint_id = 0;
+  std::uint32_t context_id = 0;
+  std::uint32_t round_id = 0;
+  std::uint32_t schema_id = 0;
+  std::uint32_t capability_id = 0;
+  std::uint32_t route_version = 0;
+  std::uint32_t owner_generation = 0;
+  std::uint32_t record_sequence = 0;
+  std::uint64_t start_cycle = 0;
+  std::uint64_t end_cycle = 0;
+};
+
+struct slot_trace_status {
+  std::uint32_t epoch = 0;
+  std::uint32_t capacity = 0;
+  std::uint32_t count = 0;
+  bool enabled = false;
+  bool frozen = false;
+  bool overflow = false;
+  bool invalid = false;
+};
+
 struct datapath_control_event_snapshot {
   std::uint32_t snapshot_generation = 0;
   std::uint32_t reset_generation = 0;
@@ -305,6 +329,14 @@ public:
                                  abi::error_code code);
   datapath_control_event_snapshot
   read_datapath_control_events(std::uint32_t snapshot_generation);
+  void clear_slot_trace();
+  void arm_slot_trace();
+  void freeze_slot_trace();
+  slot_trace_status read_slot_trace_status();
+  slot_trace_record read_slot_trace_record(std::uint32_t expected_epoch,
+                                           std::uint32_t index);
+  std::vector<slot_trace_record>
+  read_slot_trace_snapshot(std::uint32_t expected_epoch);
   datapath_route_change_reason_snapshot
   read_datapath_route_change_reason(std::uint32_t snapshot_generation,
                                     abi::route_change_reason reason);

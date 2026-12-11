@@ -43,6 +43,7 @@ module qshell_correction_router #(
     output logic [63:0]       error_observed,
     output logic [63:0]       error_expected,
     output logic              idle,
+    output logic              return_drain_active,
     output logic [63:0]       corrections_accepted,
     output logic [63:0]       corrections_rejected,
     input  logic              rejection_snapshot_capture,
@@ -134,6 +135,7 @@ module qshell_correction_router #(
     logic [BEAT_COUNT_W-1:0] record_beats;
     logic [BEAT_INDEX_W-1:0] output_index;
     logic [31:0] remaining_payload;
+    logic correction_packet_open;
     logic [63:0] correction_input_complete_cycle;
     logic [31:0] return_latency_route;
 
@@ -443,6 +445,8 @@ module qshell_correction_router #(
         correction_ownership.accept_route_slot = final_accept_route_slot;
         correction_ownership.accept_owner_slot = final_accept_owner_slot;
         correction_ownership.accept_end_of_round = final_accept_end_of_round;
+        return_drain_active = !correction_ownership.validation_active &&
+                              correction_packet_open;
     end
 
     always_comb begin
@@ -523,7 +527,11 @@ module qshell_correction_router #(
 
     always_ff @(posedge aclk) begin
         if (!aresetn || flush) begin
-            state <= ST_IDLE;
+            correction_packet_open <= aresetn && flush &&
+                (s_tvalid && s_tready ? !s_tlast : correction_packet_open);
+            state <= aresetn && flush &&
+                (s_tvalid && s_tready ? !s_tlast : correction_packet_open) ?
+                ST_DISCARD : ST_IDLE;
             capture_index <= '0;
             record_beats <= '0;
             output_index <= '0;
@@ -580,6 +588,8 @@ module qshell_correction_router #(
             round_trip_event_service_generation <= '0;
             round_trip_event_latency <= '0;
         end else begin
+            if (s_tvalid && s_tready)
+                correction_packet_open <= !s_tlast;
             rejection_event_valid <= 1'b0;
             route_latency_event_valid <= 1'b0;
             service_latency_event_valid <= 1'b0;

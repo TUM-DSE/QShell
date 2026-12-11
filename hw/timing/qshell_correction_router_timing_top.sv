@@ -132,6 +132,7 @@ module qshell_correction_router_timing_top #(
         .m_return_route_slot(m_return_route_slot),
         .m_input_complete_cycle(m_input_complete_cycle),
         .idle(idle),
+        .return_drain_active(),
         .return_presented_valid(return_presented_valid),
         .return_presented_route_slot(return_presented_route_slot),
         .return_presented_input_cycle(return_presented_input_cycle),

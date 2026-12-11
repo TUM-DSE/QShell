@@ -283,6 +283,17 @@ module tb;
                request_id, 16'd0);
     endtask
 
+    task automatic stage_route(input logic [31:0] capability,
+                               input logic [31:0] endpoint,
+                               input logic [31:0] request_id);
+        initialize_command(16'd2, request_id, QSHELL_STAGE_ROUTE_BYTES);
+        command[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] =
+            capability;
+        command[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] =
+            endpoint;
+        submit(16 + QSHELL_STAGE_ROUTE_BYTES, request_id, 16'd0);
+    endtask
+
     function automatic logic [511:0] record_header(
         input logic [7:0] record_class,
         input logic [31:0] capability,
@@ -344,28 +355,98 @@ module tb;
             do @(posedge aclk); while (!axis_host_in_shell[0].tready);
             @(negedge aclk);
             axis_host_in_shell[0].tvalid = 1'b0;
-            if (expect_accept && expected_slot == 0) begin
-                while (!axis_host_in_user[0].tvalid) @(negedge aclk);
-                if (axis_host_in_user[1].tvalid ||
-                    axis_host_in_user[0].tdata[
-                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
-                    dut.service_endpoint_id[0])
-                    $fatal(1, "slot 0 syndrome steering mismatch");
-                axis_host_in_user[0].tready = 1'b1;
+            if (expect_accept) begin
+                case (expected_slot)
+                    0: while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+                    1: while (!axis_host_in_user[1].tvalid) @(negedge aclk);
+`ifdef TEST_REGIONS_3
+                    2: while (!axis_host_in_user[2].tvalid) @(negedge aclk);
+`endif
+`ifdef TEST_REGIONS_5
+                    2: while (!axis_host_in_user[2].tvalid) @(negedge aclk);
+                    3: while (!axis_host_in_user[3].tvalid) @(negedge aclk);
+                    4: while (!axis_host_in_user[4].tvalid) @(negedge aclk);
+`endif
+                    default: $fatal(1, "unexpected expected slot %0d",
+                                    expected_slot);
+                endcase
+                if ((expected_slot != 0 && axis_host_in_user[0].tvalid) ||
+                    (N_REGIONS > 1 && expected_slot != 1 &&
+                     axis_host_in_user[1].tvalid) ||
+`ifdef TEST_REGIONS_3
+                    (expected_slot != 2 && axis_host_in_user[2].tvalid) ||
+`endif
+`ifdef TEST_REGIONS_5
+                    (expected_slot != 2 && axis_host_in_user[2].tvalid) ||
+                    (expected_slot != 3 && axis_host_in_user[3].tvalid) ||
+                    (expected_slot != 4 && axis_host_in_user[4].tvalid) ||
+`endif
+                    1'b0)
+                    $fatal(1, "syndrome leaked to an unintended slot");
+                case (expected_slot)
+                    0: begin
+                        if (axis_host_in_user[0].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[0])
+                            $fatal(1, "slot 0 syndrome binding mismatch");
+                        axis_host_in_user[0].tready = 1'b1;
+                    end
+                    1: begin
+                        if (axis_host_in_user[1].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[1])
+                            $fatal(1, "slot 1 syndrome binding mismatch");
+                        axis_host_in_user[1].tready = 1'b1;
+                    end
+`ifdef TEST_REGIONS_3
+                    2: begin
+                        if (axis_host_in_user[2].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[2])
+                            $fatal(1, "slot 2 syndrome binding mismatch");
+                        axis_host_in_user[2].tready = 1'b1;
+                    end
+`endif
+`ifdef TEST_REGIONS_5
+                    2: begin
+                        if (axis_host_in_user[2].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[2])
+                            $fatal(1, "slot 2 syndrome binding mismatch");
+                        axis_host_in_user[2].tready = 1'b1;
+                    end
+                    3: begin
+                        if (axis_host_in_user[3].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[3])
+                            $fatal(1, "slot 3 syndrome binding mismatch");
+                        axis_host_in_user[3].tready = 1'b1;
+                    end
+                    4: begin
+                        if (axis_host_in_user[4].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[4])
+                            $fatal(1, "slot 4 syndrome binding mismatch");
+                        axis_host_in_user[4].tready = 1'b1;
+                    end
+`endif
+                    default: $fatal(1, "unexpected expected slot %0d",
+                                    expected_slot);
+                endcase
                 @(posedge aclk);
                 @(negedge aclk);
-                axis_host_in_user[0].tready = 1'b0;
-            end else if (expect_accept) begin
-                while (!axis_host_in_user[1].tvalid) @(negedge aclk);
-                if (axis_host_in_user[0].tvalid ||
-                    axis_host_in_user[1].tdata[
-                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
-                    dut.service_endpoint_id[1])
-                    $fatal(1, "slot 1 syndrome steering mismatch");
-                axis_host_in_user[1].tready = 1'b1;
-                @(posedge aclk);
-                @(negedge aclk);
-                axis_host_in_user[1].tready = 1'b0;
+                case (expected_slot)
+                    0: axis_host_in_user[0].tready = 1'b0;
+                    1: axis_host_in_user[1].tready = 1'b0;
+`ifdef TEST_REGIONS_3
+                    2: axis_host_in_user[2].tready = 1'b0;
+`endif
+`ifdef TEST_REGIONS_5
+                    2: axis_host_in_user[2].tready = 1'b0;
+                    3: axis_host_in_user[3].tready = 1'b0;
+                    4: axis_host_in_user[4].tready = 1'b0;
+`endif
+                endcase
             end else begin
                 int timeout;
                 timeout = 0;
@@ -373,9 +454,19 @@ module tb;
                     @(posedge aclk);
                     timeout++;
                 end
-                if (dut.ingress_rejected != rejected_before + 1 ||
-                    axis_host_in_user[0].tvalid || axis_host_in_user[1].tvalid)
+                if (dut.ingress_rejected != rejected_before + 1)
                     $fatal(1, "unavailable slot did not reject syndrome");
+                if (axis_host_in_user[0].tvalid ||
+                    (N_REGIONS > 1 && axis_host_in_user[1].tvalid)
+`ifdef TEST_REGIONS_3
+                    || axis_host_in_user[2].tvalid
+`endif
+`ifdef TEST_REGIONS_5
+                    || axis_host_in_user[2].tvalid ||
+                    axis_host_in_user[3].tvalid || axis_host_in_user[4].tvalid
+`endif
+                    )
+                    $fatal(1, "rejected syndrome leaked to an output slot");
             end
         end
     endtask
@@ -461,38 +552,110 @@ module tb;
                                    input logic [31:0] route_version,
                                    input logic expect_accept);
         logic [511:0] record_data;
+        logic [63:0] record_keep;
         logic [63:0] rejected_before;
         begin
             record_data = record_header(QSHELL_CLASS_CORRECTION,
                 capability, context_id, producer_endpoint,
                 destination_endpoint, 32'h10002, round_id, route_version);
+            record_keep = 64'h0000_ffff_ffff_ffff;
+            if (physical_slot >= 2) begin
+                record_data[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 32'd8;
+                record_data[384 +: 64] = 64'h5a5a_cafe_1234_beef;
+                record_keep = 64'h00ff_ffff_ffff_ffff;
+            end
             rejected_before = dut.corrections_rejected;
             @(negedge aclk);
-            if (physical_slot == 0) begin
-                axis_host_out_user[0].tdata = record_data;
-                axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
-                axis_host_out_user[0].tlast = 1'b1;
-                axis_host_out_user[0].tvalid = 1'b1;
-                do @(posedge aclk); while (!axis_host_out_user[0].tready);
-                @(negedge aclk);
-                axis_host_out_user[0].tvalid = 1'b0;
-            end else begin
-                axis_host_out_user[1].tdata = record_data;
-                axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
-                axis_host_out_user[1].tlast = 1'b1;
-                axis_host_out_user[1].tvalid = 1'b1;
-                do @(posedge aclk); while (!axis_host_out_user[1].tready);
-                @(negedge aclk);
-                axis_host_out_user[1].tvalid = 1'b0;
-            end
+            case (physical_slot)
+                0: begin
+                    axis_host_out_user[0].tdata = record_data;
+                    axis_host_out_user[0].tkeep = record_keep;
+                    axis_host_out_user[0].tlast = 1'b1;
+                    axis_host_out_user[0].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[0].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[0].tvalid = 1'b0;
+                end
+                1: begin
+                    axis_host_out_user[1].tdata = record_data;
+                    axis_host_out_user[1].tkeep = record_keep;
+                    axis_host_out_user[1].tlast = 1'b1;
+                    axis_host_out_user[1].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[1].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[1].tvalid = 1'b0;
+                end
+`ifdef TEST_REGIONS_3
+                2: begin
+                    axis_host_out_user[2].tdata = record_data;
+                    axis_host_out_user[2].tkeep = record_keep;
+                    axis_host_out_user[2].tlast = 1'b1;
+                    axis_host_out_user[2].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[2].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[2].tvalid = 1'b0;
+                end
+`endif
+`ifdef TEST_REGIONS_5
+                2: begin
+                    axis_host_out_user[2].tdata = record_data;
+                    axis_host_out_user[2].tkeep = record_keep;
+                    axis_host_out_user[2].tlast = 1'b1;
+                    axis_host_out_user[2].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[2].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[2].tvalid = 1'b0;
+                end
+                3: begin
+                    axis_host_out_user[3].tdata = record_data;
+                    axis_host_out_user[3].tkeep = record_keep;
+                    axis_host_out_user[3].tlast = 1'b1;
+                    axis_host_out_user[3].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[3].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[3].tvalid = 1'b0;
+                end
+                4: begin
+                    axis_host_out_user[4].tdata = record_data;
+                    axis_host_out_user[4].tkeep = record_keep;
+                    axis_host_out_user[4].tlast = 1'b1;
+                    axis_host_out_user[4].tvalid = 1'b1;
+                    do @(posedge aclk);
+                    while (!axis_host_out_user[4].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[4].tvalid = 1'b0;
+                end
+`endif
+                default: $fatal(1, "unexpected correction physical slot %0d",
+                                physical_slot);
+            endcase
             if (expect_accept) begin
                 while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
-                if (axis_host_out_shell[0].tdata !== record_data)
-                    $fatal(1, "validated correction changed");
+                if (axis_host_out_shell[0].tdata !== record_data ||
+                    axis_host_out_shell[0].tkeep !== record_keep ||
+                    !axis_host_out_shell[0].tlast)
+                    $fatal(1, "validated correction identity or payload changed");
+                if ((N_REGIONS > 1 && axis_host_out_shell[1].tvalid)
+`ifdef TEST_REGIONS_3
+                    || axis_host_out_shell[2].tvalid
+`endif
+`ifdef TEST_REGIONS_5
+                    || axis_host_out_shell[2].tvalid ||
+                    axis_host_out_shell[3].tvalid || axis_host_out_shell[4].tvalid
+`endif
+                    )
+                    $fatal(1, "validated correction leaked to another shell slot");
                 axis_host_out_shell[0].tready = 1'b1;
                 @(posedge aclk);
                 @(negedge aclk);
                 axis_host_out_shell[0].tready = 1'b0;
+                if (dut.corrections_rejected != rejected_before)
+                    $fatal(1, "valid correction was also rejected");
             end else begin
                 for (int wait_cycles = 0;
                      wait_cycles < 64 &&
@@ -541,6 +704,21 @@ module tb;
 
         set_service(32'h30, 32'h10);
         set_service(32'h40, 32'h11);
+        if (N_REGIONS > 2) begin
+            for (int slot = 2; slot < N_REGIONS; slot++)
+                set_service(32'h60 + (slot - 2) * 16,
+                            32'h32 + slot);
+            repeat (8) @(posedge aclk);
+            if (!dut.service_available[N_REGIONS-1] ||
+                !dut.service_state_valid[N_REGIONS-1] ||
+                dut.service_endpoint_id[N_REGIONS-1] !=
+                    32'h60 + (N_REGIONS - 3) * 16)
+                $fatal(1, "last service not ready: regions=%0d valid=%b endpoint=%h lifecycle=%0d generation=%0d",
+                       N_REGIONS, dut.service_state_valid[N_REGIONS-1],
+                       dut.service_endpoint_id[N_REGIONS-1],
+                       dut.service_lifecycle[N_REGIONS-1],
+                       dut.service_generation[N_REGIONS-1]);
+        end
         // A held first return beat is fenced while a first install is pending;
         // it must neither leak through the legacy path nor block registered
         // configuration acceptance.
@@ -807,6 +985,50 @@ module tb;
 
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");
+
+        if (N_REGIONS > 2) begin
+            logic [31:0] last_endpoint;
+            logic [31:0] last_generation;
+            int reload_cycles;
+            last_endpoint = 32'h60 + (N_REGIONS - 3) * 16;
+            stage_route(32'hd00d, last_endpoint, 32'h35);
+            send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd1,
+                                 32'd0, 1'b1, 1, 1'b1);
+            send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd2,
+                          N_REGIONS-1, 1'b1);
+            send_correction(N_REGIONS-1, 32'hd00d, 32'h13,
+                            last_endpoint, 32'h53, 32'd2,
+                            32'd9, 1'b1);
+
+            last_generation = dut.service_generation[N_REGIONS-1];
+            slot_decoupled[0] = 1'b1;
+            @(posedge aclk);
+            #1;
+            if (dut.service_available[0] ||
+                !dut.service_available[N_REGIONS-1])
+                $fatal(1, "sibling decouple isolation mismatch");
+            send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd3,
+                          N_REGIONS-1, 1'b1);
+            send_correction(N_REGIONS-1, 32'hd00d, 32'h13,
+                            last_endpoint, 32'h53, 32'd3,
+                            32'd9, 1'b1);
+
+            slot_decoupled[0] = 1'b0;
+            reload_cycles = 0;
+            while (!dut.service_available[0] && reload_cycles < 32) begin
+                @(posedge aclk);
+                reload_cycles++;
+            end
+            if (!dut.service_available[0] ||
+                dut.service_endpoint_id[0] != 32'h30 ||
+                dut.service_generation[N_REGIONS-1] != last_generation)
+                $fatal(1, "sibling reload changed service state");
+            send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd4,
+                          N_REGIONS-1, 1'b1);
+            send_correction(N_REGIONS-1, 32'hd00d, 32'h13,
+                            last_endpoint, 32'h53, 32'd4,
+                            32'd9, 1'b1);
+        end
 
         $display("qshell_slot_routing_tb: PASS");
         $finish;

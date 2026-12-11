@@ -613,7 +613,11 @@
         };
 
         mkQshellShellPackage =
-          board:
+          {
+            board,
+            regionConfiguration ? null,
+            strict ? false,
+          }:
           coyoteNix.lib.mkCoyoteShellPackage {
             inherit
               pkgs
@@ -625,8 +629,13 @@
             inherit (qshellBoards.${board}) xilinxVersion;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellShellHwSource;
-            pname = "qshell-${board}-shell";
+            pname = "qshell-${board}${if regionConfiguration == null then "" else "-regions"}-shell";
             version = "0.1.0";
+            inherit strict;
+            cmakeFlags = if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags;
+            implementation = pkgs.lib.optionalAttrs (regionConfiguration != null) {
+              topology = regionConfiguration.layout.topology;
+            };
             synthesisAnalysis = {
               enable = true;
               enforce = false;
@@ -650,23 +659,39 @@
               slotTopology = {
                 gatewayRegion = 0;
                 endpointBinding = "privileged-dynamic";
-                descriptors = [
-                  {
-                    region = 0;
-                    targetBoard = board;
-                    slotClass = "proven-single-region-${board}";
-                    resourceEnvelope = "existing-routed-floorplan";
-                    streamAbi = "1";
-                    controlAbi = "qshell-control";
-                  }
-                ];
+                descriptors =
+                  if regionConfiguration != null then
+                    regionConfiguration.slotDescriptors
+                  else
+                    [
+                      {
+                        region = 0;
+                        targetBoard = board;
+                        slotClass = "proven-single-region-${board}";
+                        resourceEnvelope = "existing-routed-floorplan";
+                        streamAbi = "1";
+                        controlAbi = "qshell-control";
+                      }
+                    ];
+                physicalLayout =
+                  if regionConfiguration == null then null else regionConfiguration.layout.description;
               };
             };
           };
 
         qshellShells = {
-          u280 = mkQshellShellPackage "u280";
-          v80 = mkQshellShellPackage "v80";
+          u280 = mkQshellShellPackage { board = "u280"; };
+          v80 = mkQshellShellPackage { board = "v80"; };
+        };
+
+        qshellV80RegionConfiguration = import ./nix/v80-region-layout.nix {
+          inherit pkgs;
+          inherit (coyoteNix.lib) mkCoyoteRegionLayout;
+        };
+        qshellV80RegionShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          strict = true;
         };
 
         qshellV80CoprocessorPcieGeneration = 5;
@@ -1295,6 +1320,8 @@
             cmakeFlags ? [ ],
             provenance ? { },
             implementation ? { },
+            shellPackage ? qshellShells.${board},
+            strict ? false,
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -1309,7 +1336,7 @@
               cmakeFlags
               ;
             xilinxShell = doctor.xilinxShell;
-            shellPackage = qshellShells.${board};
+            inherit shellPackage strict;
             provenance = {
               inherit qshellRevision;
               qshellService = "qshell";
@@ -1554,6 +1581,7 @@
               board
               ;
             withXilinx = true;
+            xilinxShell = doctor.xilinxShell;
             packages = [
               qshellHost
               xdbWrapper
@@ -1632,6 +1660,21 @@
               "$root/tests/registry_test.cpp"
           '';
         };
+
+        buildConfigurationCheck =
+          pkgs.runCommand "qshell-build-configuration-check"
+            {
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+              ];
+            }
+            ''
+              python3 ${./hw/tests/build_configuration_test.py} \
+                ${qshellShellHwSource} ${coyoteRoot} "$out"
+            '';
 
         abiGeneratedCheck =
           pkgs.runCommand "qshell-abi-generated-check"
@@ -2294,6 +2337,7 @@
             name,
             testbench,
             supportFiles ? [ ],
+            regionCounts ? [ 2 ],
           }:
           pkgs.runCommand name
             {
@@ -2329,7 +2373,12 @@
               };
             }
             ''
+              for regions in ${lib.concatMapStringsSep " " toString regionCounts}; do
+                rm -rf obj_dir
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                -DN_REGIONS=$regions \
+                $(if [ "$regions" = 3 ]; then echo -DTEST_REGIONS_3; fi) \
+                $(if [ "$regions" = 5 ]; then echo -DTEST_REGIONS_5; fi) \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
                 -I"$src/hw/tests" \
@@ -2351,12 +2400,18 @@
                 "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
                 "$src/hw/tests/${builtins.baseNameOf testbench}"
               ./obj_dir/Vtb
+              done
               touch "$out"
             '';
 
         slotRoutingSystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-slot-routing-systemverilog-check";
           testbench = ./hw/tests/qshell_slot_routing_tb.sv;
+          regionCounts = [
+            2
+            3
+            5
+          ];
         };
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
@@ -3298,6 +3353,11 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-regions-shell = qshellV80RegionShell;
+            qshell-v80-regions-static-synth = qshellV80RegionShell.coyoteTwoStage.stages.staticSynth;
+            qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
+            qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
+            qshell-v80-regions-shell-timing-check = qshellV80RegionShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =
@@ -3446,6 +3506,7 @@
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
+            build-configuration = buildConfigurationCheck;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             qshell-loopback-service = loopbackServiceSystemVerilogCheck;
@@ -3493,6 +3554,7 @@
           lib = {
             inherit
               generateDiagram
+              mkQshellShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage
               qshellAbiSource
@@ -3514,7 +3576,10 @@
               peerStreams = false;
               serviceMmio = true;
             };
-            shellPackages = qshellShells;
+            shellPackages = qshellShells // {
+              v80-regions = qshellV80RegionShell;
+            };
+            regionConfigurations.v80 = qshellV80RegionConfiguration;
           };
 
           formatter = treefmtEval.config.build.wrapper;

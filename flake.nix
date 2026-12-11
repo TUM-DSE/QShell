@@ -2394,26 +2394,32 @@
               };
             }
             ''
-              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
-                -I${coyoteRoot}/hw/hdl/pkg \
-                -I"$src/hw/src/abi/hdl" \
-                "$src/hw/tests/qshell_slot_test_pkg.sv" \
-                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
-                "$src/hw/src/control/hdl/qshell_route_config.sv" \
-                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
-                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
-                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
-                "$src/hw/src/control/hdl/qshell_control_target.sv" \
-                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
-                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
-                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
-                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
-                "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
-                "$src/hw/tests/qshell_slot_routing_tb.sv"
-              ./obj_dir/Vtb
+              for regions in 2 3 5; do
+                rm -rf obj_dir
+                verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                  -DN_REGIONS=$regions \
+                  $(if [ "$regions" = 3 ]; then echo -DTEST_REGIONS_3; fi) \
+                  $(if [ "$regions" = 5 ]; then echo -DTEST_REGIONS_5; fi) \
+                  -I${coyoteRoot}/hw/hdl/pkg \
+                  -I"$src/hw/src/abi/hdl" \
+                  "$src/hw/tests/qshell_slot_test_pkg.sv" \
+                  ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                  "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                  "$src/hw/src/control/hdl/qshell_frame_config.sv" \
+                  "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                  "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                  "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                  "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                  "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                  "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                  "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                  "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                  "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                  "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                  "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
+                  "$src/hw/tests/qshell_slot_routing_tb.sv"
+                ./obj_dir/Vtb
+              done
               touch "$out"
             '';
 

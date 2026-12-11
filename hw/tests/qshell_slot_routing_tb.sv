@@ -249,28 +249,98 @@ module tb;
             do @(posedge aclk); while (!axis_host_in_shell[0].tready);
             @(negedge aclk);
             axis_host_in_shell[0].tvalid = 1'b0;
-            if (expect_accept && expected_slot == 0) begin
-                while (!axis_host_in_user[0].tvalid) @(negedge aclk);
-                if (axis_host_in_user[1].tvalid ||
-                    axis_host_in_user[0].tdata[
-                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
-                    dut.service_endpoint_id[0])
-                    $fatal(1, "slot 0 syndrome steering mismatch");
-                axis_host_in_user[0].tready = 1'b1;
+            if (expect_accept) begin
+                case (expected_slot)
+                    0: while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+                    1: while (!axis_host_in_user[1].tvalid) @(negedge aclk);
+`ifdef TEST_REGIONS_3
+                    2: while (!axis_host_in_user[2].tvalid) @(negedge aclk);
+`endif
+`ifdef TEST_REGIONS_5
+                    2: while (!axis_host_in_user[2].tvalid) @(negedge aclk);
+                    3: while (!axis_host_in_user[3].tvalid) @(negedge aclk);
+                    4: while (!axis_host_in_user[4].tvalid) @(negedge aclk);
+`endif
+                    default: $fatal(1, "unexpected expected slot %0d",
+                                    expected_slot);
+                endcase
+                if ((expected_slot != 0 && axis_host_in_user[0].tvalid) ||
+                    (N_REGIONS > 1 && expected_slot != 1 &&
+                     axis_host_in_user[1].tvalid) ||
+`ifdef TEST_REGIONS_3
+                    (expected_slot != 2 && axis_host_in_user[2].tvalid) ||
+`endif
+`ifdef TEST_REGIONS_5
+                    (expected_slot != 2 && axis_host_in_user[2].tvalid) ||
+                    (expected_slot != 3 && axis_host_in_user[3].tvalid) ||
+                    (expected_slot != 4 && axis_host_in_user[4].tvalid) ||
+`endif
+                    1'b0)
+                    $fatal(1, "syndrome leaked to an unintended slot");
+                case (expected_slot)
+                    0: begin
+                        if (axis_host_in_user[0].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[0])
+                            $fatal(1, "slot 0 syndrome binding mismatch");
+                        axis_host_in_user[0].tready = 1'b1;
+                    end
+                    1: begin
+                        if (axis_host_in_user[1].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[1])
+                            $fatal(1, "slot 1 syndrome binding mismatch");
+                        axis_host_in_user[1].tready = 1'b1;
+                    end
+`ifdef TEST_REGIONS_3
+                    2: begin
+                        if (axis_host_in_user[2].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[2])
+                            $fatal(1, "slot 2 syndrome binding mismatch");
+                        axis_host_in_user[2].tready = 1'b1;
+                    end
+`endif
+`ifdef TEST_REGIONS_5
+                    2: begin
+                        if (axis_host_in_user[2].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[2])
+                            $fatal(1, "slot 2 syndrome binding mismatch");
+                        axis_host_in_user[2].tready = 1'b1;
+                    end
+                    3: begin
+                        if (axis_host_in_user[3].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[3])
+                            $fatal(1, "slot 3 syndrome binding mismatch");
+                        axis_host_in_user[3].tready = 1'b1;
+                    end
+                    4: begin
+                        if (axis_host_in_user[4].tdata[
+                                QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
+                            dut.service_endpoint_id[4])
+                            $fatal(1, "slot 4 syndrome binding mismatch");
+                        axis_host_in_user[4].tready = 1'b1;
+                    end
+`endif
+                    default: $fatal(1, "unexpected expected slot %0d",
+                                    expected_slot);
+                endcase
                 @(posedge aclk);
                 @(negedge aclk);
-                axis_host_in_user[0].tready = 1'b0;
-            end else if (expect_accept) begin
-                while (!axis_host_in_user[1].tvalid) @(negedge aclk);
-                if (axis_host_in_user[0].tvalid ||
-                    axis_host_in_user[1].tdata[
-                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] !=
-                    dut.service_endpoint_id[1])
-                    $fatal(1, "slot 1 syndrome steering mismatch");
-                axis_host_in_user[1].tready = 1'b1;
-                @(posedge aclk);
-                @(negedge aclk);
-                axis_host_in_user[1].tready = 1'b0;
+                case (expected_slot)
+                    0: axis_host_in_user[0].tready = 1'b0;
+                    1: axis_host_in_user[1].tready = 1'b0;
+`ifdef TEST_REGIONS_3
+                    2: axis_host_in_user[2].tready = 1'b0;
+`endif
+`ifdef TEST_REGIONS_5
+                    2: axis_host_in_user[2].tready = 1'b0;
+                    3: axis_host_in_user[3].tready = 1'b0;
+                    4: axis_host_in_user[4].tready = 1'b0;
+`endif
+                endcase
             end else begin
                 int timeout;
                 timeout = 0;
@@ -278,9 +348,19 @@ module tb;
                     @(posedge aclk);
                     timeout++;
                 end
-                if (dut.ingress_rejected != rejected_before + 1 ||
-                    axis_host_in_user[0].tvalid || axis_host_in_user[1].tvalid)
+                if (dut.ingress_rejected != rejected_before + 1)
                     $fatal(1, "unavailable slot did not reject syndrome");
+                if (axis_host_in_user[0].tvalid ||
+                    (N_REGIONS > 1 && axis_host_in_user[1].tvalid)
+`ifdef TEST_REGIONS_3
+                    || axis_host_in_user[2].tvalid
+`endif
+`ifdef TEST_REGIONS_5
+                    || axis_host_in_user[2].tvalid ||
+                    axis_host_in_user[3].tvalid || axis_host_in_user[4].tvalid
+`endif
+                    )
+                    $fatal(1, "rejected syndrome leaked to an output slot");
             end
         end
     endtask

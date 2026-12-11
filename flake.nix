@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    # Check-local compiler for Coyote's interface-sized queue parameters.
     verilator-nixpkgs.url = "github:NixOS/nixpkgs/0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5";
     flake-utils.url = "github:numtide/flake-utils";
     treefmt-nix = {

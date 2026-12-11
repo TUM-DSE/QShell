@@ -120,10 +120,17 @@ records and on the static adapter's beat-preserving padding contract; it does
 not infer physical producer identity from Coyote `dest`.
 `run_qshell_control_return_modes_test.sh` simulates the actual QShell return
 path with capability off/on and compares per-record input-to-return cycles.
-`run_qshell_packed_coyote_path_test.sh` uses the pinned Coyote `req_parser`,
-`req_credits_wr`, `dest_req_arb`, `axis_mux_user_wr`, and `qdma_wr_wrapper`; it
-models the generated 512-beat host FIFO and checks reordered d3/d13-sized
-records, PMTU chunk splits, QDMA `mty`, descriptor completions, and early-TLAST
-credit stall. These component-level simulations do not establish simultaneous
+`run_qshell_packed_coyote_path_test.sh` instantiates the pinned Coyote
+`local_credits_host_wr`, including its real queues, parser, credits, destination
+mux and stream mux, followed by `qdma_wr_wrapper`. Only generated vendor FIFO,
+register-slice and ECC IP are modeled. It checks reordered d3/d13-sized records,
+PMTU splits, QDMA `mty`, completions, bounded output stalls, producer backpressure,
+stalled-output stability and early-TLAST credit stall. Both modes must retain
+identical beat counts and handshake-cycle spans. The public Nix checks are
+`qshell-packed-coyote-path` and `qshell-packed-return-parity`; the latter also
+exercises the actual QShell formatter across native payload sizes 0 through731.
+The Coyote check uses a separately pinned, check-only Verilator: the main
+compiler cannot elaborate Coyote's interface-sized queue parameter. Other
+packages keep the main toolchain. These component-level simulations do not establish simultaneous
 decoder execution; that requires separate hardware instrumentation/common-clock
 evidence.

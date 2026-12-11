@@ -866,19 +866,21 @@ void control_client::freeze_slot_trace() {
 slot_trace_status control_client::read_slot_trace_status() {
   const auto body = execute(abi::control_opcode::read_slot_trace_status, {});
   if (body.size() != abi::slot_trace_status_bytes ||
-      read_le<std::uint64_t>(body, abi::slot_trace_status_offset::reserved) != 0)
+      read_le<std::uint64_t>(body, abi::slot_trace_status_offset::reserved) !=
+          0)
     throw abi::codec_error("QShell slot-trace status response is malformed");
-  const auto flags = read_le<std::uint32_t>(
-      body, abi::slot_trace_status_offset::flags);
+  const auto flags =
+      read_le<std::uint32_t>(body, abi::slot_trace_status_offset::flags);
   const auto result = slot_trace_status{
       read_le<std::uint32_t>(body, abi::slot_trace_status_offset::epoch),
       read_le<std::uint32_t>(body, abi::slot_trace_status_offset::capacity),
       read_le<std::uint32_t>(body, abi::slot_trace_status_offset::count),
-      (flags & 1u) != 0, (flags & 2u) != 0, (flags & 4u) != 0,
+      (flags & 1u) != 0,
+      (flags & 2u) != 0,
+      (flags & 4u) != 0,
       (flags & 8u) != 0};
-  if ((flags & ~15u) != 0 || result.capacity != 16 ||
-      result.count > result.capacity ||
-      (result.enabled && result.frozen))
+  if ((flags & ~15u) != 0 || result.capacity == 0 ||
+      result.count > result.capacity || (result.enabled && result.frozen))
     throw abi::codec_error("QShell slot-trace status values are invalid");
   return result;
 }
@@ -886,7 +888,8 @@ slot_trace_status control_client::read_slot_trace_status() {
 slot_trace_record control_client::read_slot_trace_record(std::uint32_t index) {
   std::vector<std::uint8_t> request;
   append_u32(request, index);
-  const auto body = execute(abi::control_opcode::read_slot_trace_record, request);
+  const auto body =
+      execute(abi::control_opcode::read_slot_trace_record, request);
   if (body.size() != abi::slot_trace_record_bytes)
     throw abi::codec_error("QShell slot-trace record response is malformed");
   slot_trace_record record{
@@ -895,9 +898,12 @@ slot_trace_record control_client::read_slot_trace_record(std::uint32_t index) {
       read_le<std::uint32_t>(body, abi::slot_trace_record_offset::context_id),
       read_le<std::uint32_t>(body, abi::slot_trace_record_offset::round_id),
       read_le<std::uint32_t>(body, abi::slot_trace_record_offset::schema_id),
-      read_le<std::uint32_t>(body, abi::slot_trace_record_offset::capability_id),
-      read_le<std::uint32_t>(body, abi::slot_trace_record_offset::route_version),
-      read_le<std::uint32_t>(body, abi::slot_trace_record_offset::owner_generation),
+      read_le<std::uint32_t>(body,
+                             abi::slot_trace_record_offset::capability_id),
+      read_le<std::uint32_t>(body,
+                             abi::slot_trace_record_offset::route_version),
+      read_le<std::uint32_t>(body,
+                             abi::slot_trace_record_offset::owner_generation),
       read_le<std::uint64_t>(body, abi::slot_trace_record_offset::start_cycle),
       read_le<std::uint64_t>(body, abi::slot_trace_record_offset::end_cycle)};
   if (record.endpoint_id == 0 || record.start_cycle > record.end_cycle)

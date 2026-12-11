@@ -276,7 +276,6 @@ module qshell_control_target #(
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_cycle;
     logic [7:0] pending_rejection_telemetry_path;
     logic [15:0] pending_rejection_code;
-    logic [31:0] pending_slot_trace_index;
     logic [63:0] snapshot_route_installs;
     logic [63:0] snapshot_route_commits;
     logic [63:0] snapshot_route_removals;
@@ -1898,7 +1897,6 @@ module qshell_control_target #(
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
                         end else begin
-                            pending_slot_trace_index <= execution_command[128 +: 32];
                             slot_trace_read_index <= execution_command[128 +: 5];
                             slot_trace_read_request <= 1'b1;
                             state <= STATE_SLOT_TRACE_READ;
@@ -2094,7 +2092,6 @@ module qshell_control_target #(
             telemetry_rejection_read_index <= '0;
             pending_rejection_telemetry_path <= '0;
             pending_rejection_code <= '0;
-            pending_slot_trace_index <= '0;
             slot_trace_clear <= 1'b0;
             slot_trace_arm <= 1'b0;
             slot_trace_freeze <= 1'b0;

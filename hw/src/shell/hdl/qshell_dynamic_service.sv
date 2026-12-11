@@ -165,6 +165,8 @@ module qshell_dynamic_service (
     logic [31:0] reset_generation;
     logic [63:0] telemetry_cycle;
     logic slot_trace_clear;
+    logic slot_trace_clear_effective;
+    logic [31:0] slot_trace_reset_generation;
     logic slot_trace_arm;
     logic slot_trace_freeze;
     logic slot_trace_read_request;
@@ -815,6 +817,15 @@ module qshell_dynamic_service (
             s_axis_host_out[trace_slot].tlast;
     end
 
+    always_ff @(posedge aclk) begin
+        if (!aresetn)
+            slot_trace_reset_generation <= reset_generation;
+        else
+            slot_trace_reset_generation <= reset_generation;
+    end
+    assign slot_trace_clear_effective = slot_trace_clear ||
+        (reset_generation != slot_trace_reset_generation);
+
     qshell_slot_boundary_trace #(
         .SLOT_COUNT(N_REGIONS),
         .CAPACITY(16)
@@ -832,7 +843,7 @@ module qshell_dynamic_service (
         .endpoint_id(service_endpoint_id),
         .owner_generation(service_generation),
         .telemetry_cycle(telemetry_cycle),
-        .clear(slot_trace_clear),
+        .clear(slot_trace_clear_effective),
         .arm(slot_trace_arm),
         .freeze(slot_trace_freeze),
         .read_request(slot_trace_read_request),

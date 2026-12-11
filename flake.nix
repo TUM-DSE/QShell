@@ -2329,6 +2329,30 @@
               touch "$out"
             '';
 
+        slotBoundaryTraceSystemVerilogCheck =
+          pkgs.runCommand "qshell-slot-boundary-trace-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                  ./hw/tests/qshell_slot_boundary_trace_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/tests/qshell_slot_boundary_trace_tb.sv"
+              ./obj_dir/Vtb
+              touch "$out"
+            '';
+
         serviceLifecycleSystemVerilogCheck =
           pkgs.runCommand "qshell-service-lifecycle-systemverilog-check"
             {
@@ -3527,6 +3551,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;

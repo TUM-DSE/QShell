@@ -2062,6 +2062,31 @@ module tb;
             exercise_egress_stream();
         join
 
+        initialize_command(16'd60, 32'h80, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read_response();
+        acknowledge(32'h80, 2'b00);
+        initialize_command(16'd61, 32'h81, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read_response();
+        acknowledge(32'h81, 2'b00);
+        initialize_command(16'd62, 32'h82, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read_response();
+        acknowledge(32'h82, 2'b00);
+        initialize_command(16'd63, 32'h83, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read_response();
+        if (response[128 + QSHELL_SLOT_TRACE_STATUS_CAPACITY_LSB +: 32] != 16 ||
+            response[128 + QSHELL_SLOT_TRACE_STATUS_COUNT_LSB +: 32] != 0 ||
+            response[128 + QSHELL_SLOT_TRACE_STATUS_FLAGS_LSB +: 32] != 2)
+            $fatal(1, "slot-trace clear/arm/freeze/status control flow mismatch");
+        acknowledge(32'h83, 2'b00);
+
         // Unmapped accesses fail rather than aliasing state.
         read64(64'h080, 2'b10, value);
         write64(64'h080, 64'h0, 8'hff, 1'b1, 2'b10);

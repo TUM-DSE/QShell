@@ -94,7 +94,7 @@ module qshell_slot_boundary_trace #(
             for (int i = 0; i < CAPACITY; i++) records[i] <= '0;
         end else begin
             read_valid <= 1'b0;
-            if (read_request && frozen && read_index < count) begin
+            if (read_request && frozen && {1'b0, read_index} < count) begin
                 read_record <= records[read_index];
                 read_valid <= 1'b1;
             end
@@ -103,8 +103,9 @@ module qshell_slot_boundary_trace #(
                 frozen <= 1'b0;
                 count <= '0;
                 overflow <= 1'b0;
-                invalid <= 1'b0;
-                epoch <= epoch + 1'b1;
+                invalid <= epoch == 32'hffff_ffff;
+                if (epoch != 32'hffff_ffff)
+                    epoch <= epoch + 1'b1;
                 for (int i = 0; i < PENDING; i++) pending_valid[i] <= 1'b0;
                 request_active <= '0;
                 correction_active <= '0;
@@ -117,6 +118,7 @@ module qshell_slot_boundary_trace #(
             end
 
             if (freeze) begin
+                if (|request_accept || |correction_accept) invalid <= 1'b1;
                 for (int i = 0; i < PENDING; i++)
                     if (pending_valid[i]) invalid <= 1'b1;
             end
@@ -131,7 +133,11 @@ module qshell_slot_boundary_trace #(
                         if (request_keep[slot][47:0] != 48'hffff_ffff_ffff ||
                             request_data[slot][31:0] != 32'h3248_5351 ||
                             request_data[slot][39:32] != 8'd2 ||
-                            request_data[slot][47:40] != 8'd1) begin
+                            request_data[slot][79:64] != 16'd48 ||
+                            request_data[slot][95:80] != 16'd0 ||
+                            (| (request_data[slot][63:48] & 16'hfffc)) ||
+                            request_data[slot][47:40] != 8'd1 ||
+                            request_data[slot][32*8 +: 32] != endpoint_id[slot]) begin
                             invalid <= 1'b1;
                         end else begin
                             context_id = request_data[slot][16*8 +: 32];
@@ -146,7 +152,7 @@ module qshell_slot_boundary_trace #(
                             duplicate_count = 0;
                             for (int i = 0; i < PENDING; i++) begin
                                 if (!pending_valid[i] && !allocated_this_cycle[i] && free_index < 0) free_index = i;
-                                if (pending_valid[i] && pending_slot[i] == slot &&
+                                if (pending_valid[i] && pending_slot[i] == SLOT_BITS'(slot) &&
                                     pending_context[i] == context_id &&
                                     pending_round[i] == round_id &&
                                     pending_capability[i] == capability_id &&
@@ -154,9 +160,9 @@ module qshell_slot_boundary_trace #(
                                     pending_sequence[i] == sequence_id)
                                     duplicate_count++;
                             end
-                            if (duplicate_count != 0 || free_index < 0 || count == CAPACITY) begin
+                            if (duplicate_count != 0 || free_index < 0 || count == (INDEX_BITS+1)'(CAPACITY)) begin
                                 invalid <= 1'b1;
-                                if (free_index < 0 || count == CAPACITY) overflow <= 1'b1;
+                                if (free_index < 0 || count == (INDEX_BITS+1)'(CAPACITY)) overflow <= 1'b1;
                             end else begin
                                 allocated_this_cycle[free_index] = 1'b1;
                                 pending_valid[free_index] <= 1'b1;
@@ -180,7 +186,11 @@ module qshell_slot_boundary_trace #(
                         correction_header_valid[slot] <=
                             correction_keep[slot][47:0] == 48'hffff_ffff_ffff &&
                             correction_data[slot][31:0] == 32'h3248_5351 &&
-                            correction_data[slot][39:32] == 8'd2;
+                            correction_data[slot][39:32] == 8'd2 &&
+                            correction_data[slot][79:64] == 16'd48 &&
+                            correction_data[slot][95:80] == 16'd0 &&
+                            !(| (correction_data[slot][63:48] & 16'hfffc)) &&
+                            correction_data[slot][47:40] == 8'd2;
                         correction_context[slot] <= correction_data[slot][16*8 +: 32];
                         correction_round[slot] <= correction_data[slot][20*8 +: 32];
                         correction_source[slot] <= correction_data[slot][28*8 +: 32];
@@ -197,6 +207,9 @@ module qshell_slot_boundary_trace #(
                              (correction_keep[slot][47:0] != 48'hffff_ffff_ffff ||
                               correction_data[slot][31:0] != 32'h3248_5351 ||
                               correction_data[slot][39:32] != 8'd2 ||
+                              correction_data[slot][79:64] != 16'd48 ||
+                              correction_data[slot][95:80] != 16'd0 ||
+                              (| (correction_data[slot][63:48] & 16'hfffc)) ||
                               correction_data[slot][47:40] != 8'd2)) ||
                             (correction_active[slot] &&
                              !correction_header_valid[slot])) begin
@@ -212,7 +225,7 @@ module qshell_slot_boundary_trace #(
                             match_index = -1;
                             match_count = 0;
                             for (int i = 0; i < PENDING; i++) begin
-                                if (pending_valid[i] && pending_slot[i] == slot &&
+                                if (pending_valid[i] && pending_slot[i] == SLOT_BITS'(slot) &&
                                     pending_context[i] == context_id &&
                                     pending_round[i] == round_id &&
                                     pending_source[i] == destination_id &&
@@ -228,12 +241,12 @@ module qshell_slot_boundary_trace #(
                             end
                             if (match_count != 1) begin
                                 invalid <= 1'b1;
-                            end else if (count + completed_this_cycle >= CAPACITY) begin
+                            end else if (int'(count) + completed_this_cycle >= CAPACITY) begin
                                 invalid <= 1'b1;
                                 overflow <= 1'b1;
                                 pending_valid[match_index] <= 1'b0;
                             end else begin
-                                records[count + completed_this_cycle] <= {
+                                records[int'(count) + completed_this_cycle] <= {
                                     telemetry_cycle,
                                     pending_start[match_index],
                                     pending_generation[match_index],
@@ -251,6 +264,8 @@ module qshell_slot_boundary_trace #(
                         end
                     end
                 end
+                if (completed_this_cycle != 0)
+                    count <= (INDEX_BITS+1)'(int'(count) + completed_this_cycle);
             end
         end
     end

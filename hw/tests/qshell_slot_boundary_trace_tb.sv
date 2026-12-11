@@ -1,0 +1,218 @@
+`timescale 1ns / 1ps
+
+module tb;
+    logic clk = 1'b0;
+    logic resetn = 1'b0;
+    logic [2:0] request_accept = '0;
+    logic [2:0] request_last = '0;
+    logic [2:0][511:0] request_data = '0;
+    logic [2:0][63:0] request_keep = '0;
+    logic [2:0] correction_accept = '0;
+    logic [2:0] correction_last_accept = '0;
+    logic [2:0][511:0] correction_data = '0;
+    logic [2:0][63:0] correction_keep = '0;
+    logic [2:0][31:0] endpoint_id = {32'd103, 32'd102, 32'd101};
+    logic [2:0][31:0] owner_generation = {32'd3, 32'd2, 32'd1};
+    logic [63:0] telemetry_cycle = 0;
+    logic clear = 0;
+    logic arm = 0;
+    logic freeze = 0;
+    logic read_request = 0;
+    logic [3:0] read_index = 0;
+    logic enabled, frozen, overflow, invalid, read_valid;
+    logic [31:0] epoch;
+    logic [4:0] count;
+    logic [383:0] read_record;
+    logic [63:0] expected_slot1_start;
+    logic [63:0] expected_multibeat_end;
+    logic [63:0] expected_slot1_end;
+
+    always #5 clk = ~clk;
+    always @(posedge clk) begin
+        if (!resetn) telemetry_cycle <= 0;
+        else telemetry_cycle <= telemetry_cycle + 1;
+    end
+
+    qshell_slot_boundary_trace #(.SLOT_COUNT(3), .CAPACITY(16)) dut (
+        .aclk(clk), .aresetn(resetn),
+        .request_accept(request_accept), .request_last(request_last),
+        .request_data(request_data), .request_keep(request_keep),
+        .correction_accept(correction_accept),
+        .correction_last_accept(correction_last_accept),
+        .correction_data(correction_data), .correction_keep(correction_keep),
+        .endpoint_id(endpoint_id), .owner_generation(owner_generation),
+        .telemetry_cycle(telemetry_cycle), .clear(clear), .arm(arm),
+        .freeze(freeze), .read_request(read_request), .read_index(read_index),
+        .enabled(enabled), .frozen(frozen), .epoch(epoch), .count(count),
+        .overflow(overflow), .invalid(invalid), .read_valid(read_valid),
+        .read_record(read_record)
+    );
+
+    task automatic tick;
+        @(posedge clk); #1;
+    endtask
+
+    task automatic pulse_clear;
+        clear = 1; tick(); clear = 0; tick();
+    endtask
+
+    task automatic pulse_arm;
+        arm = 1; tick(); arm = 0; tick();
+    endtask
+
+    task automatic put_header(input int slot, input bit correction,
+                              input int context_id, input int round_id,
+                              input int sequence_id);
+        if (correction) begin
+            correction_data[slot] = '0;
+            correction_data[slot][31:0] = 32'h3248_5351;
+            correction_data[slot][39:32] = 8'd2;
+            correction_data[slot][79:64] = 16'd48;
+            correction_data[slot][47:40] = 8'd2;
+            correction_data[slot][16*8 +: 32] = context_id;
+            correction_data[slot][20*8 +: 32] = round_id;
+            correction_data[slot][24*8 +: 32] = 32'h2222;
+            correction_data[slot][28*8 +: 32] = endpoint_id[slot];
+            correction_data[slot][32*8 +: 32] = 32'd900;
+            correction_data[slot][36*8 +: 32] = 32'habc;
+            correction_data[slot][40*8 +: 32] = 32'd7;
+            correction_data[slot][44*8 +: 32] = sequence_id;
+            correction_keep[slot] = 64'h0000_ffff_ffff_ffff;
+        end else begin
+            request_data[slot] = '0;
+            request_data[slot][31:0] = 32'h3248_5351;
+            request_data[slot][39:32] = 8'd2;
+            request_data[slot][79:64] = 16'd48;
+            request_data[slot][47:40] = 8'd1;
+            request_data[slot][16*8 +: 32] = context_id;
+            request_data[slot][20*8 +: 32] = round_id;
+            request_data[slot][24*8 +: 32] = 32'h1111;
+            request_data[slot][28*8 +: 32] = 32'd900;
+            request_data[slot][32*8 +: 32] = endpoint_id[slot];
+            request_data[slot][36*8 +: 32] = 32'habc;
+            request_data[slot][40*8 +: 32] = 32'd7;
+            request_data[slot][44*8 +: 32] = sequence_id;
+            request_keep[slot] = 64'h0000_ffff_ffff_ffff;
+        end
+    endtask
+
+    task automatic send_request(input int slot, input int context_id,
+                                input int round_id, input int sequence_id,
+                                input bit multi);
+        put_header(slot, 0, context_id, round_id, sequence_id);
+        request_accept[slot] = 1;
+        request_last[slot] = !multi;
+        if (slot == 1) expected_slot1_start = telemetry_cycle;
+        tick();
+        if (multi) begin
+            request_data[slot] = '0;
+            request_keep[slot] = '1;
+            request_last[slot] = 1;
+            tick();
+        end
+        request_accept[slot] = 0;
+        request_last[slot] = 0;
+    endtask
+
+    task automatic send_correction(input int slot, input int context_id,
+                                   input int round_id, input int sequence_id,
+                                   input bit multi);
+        put_header(slot, 1, context_id, round_id, sequence_id);
+        correction_accept[slot] = 1;
+        correction_last_accept[slot] = !multi;
+        if (!multi) expected_multibeat_end = telemetry_cycle;
+        tick();
+        if (multi) begin
+            correction_accept[slot] = 0;
+            correction_last_accept[slot] = 0;
+            correction_data[slot] = '0;
+            correction_keep[slot] = '0;
+            tick(); // arbitrary backpressure gap; no trace event
+            correction_accept[slot] = 1;
+            correction_last_accept[slot] = 1;
+            expected_multibeat_end = telemetry_cycle;
+            tick();
+        end
+        correction_accept[slot] = 0;
+        correction_last_accept[slot] = 0;
+    endtask
+
+    task automatic read_record_at(input int index);
+        read_index = 4'(index);
+        read_request = 1;
+        tick();
+        read_request = 0;
+    endtask
+
+    initial begin
+        tick(); resetn = 1; tick();
+        // Default-disabled capture is passive and records nothing.
+        send_request(0, 10, 20, 1, 0);
+        if (count != 0 || enabled) $fatal(1, "trace was not disabled by default");
+        pulse_clear();
+        pulse_arm();
+        put_header(0, 0, 10, 20, 1);
+        put_header(1, 0, 11, 21, 2);
+        request_accept = 3'b011;
+        request_last = 3'b010;
+        expected_slot1_start = telemetry_cycle;
+        tick();
+        request_accept = 3'b001;
+        request_last = 3'b001;
+        request_keep[0] = '1;
+        tick();
+        request_accept = '0;
+        request_last = '0;
+        send_correction(1, 11, 21, 2, 1);
+        expected_slot1_end = expected_multibeat_end;
+        send_correction(0, 10, 20, 1, 0);
+        if (count != 2 || invalid || overflow)
+            $fatal(1, "overlapping/reordered windows did not pair cleanly");
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!frozen || enabled) $fatal(1, "freeze did not stop capture");
+        read_record_at(0);
+        if (!read_valid || read_record[0 +: 32] != 1 ||
+            read_record[64 +: 32] != 11 ||
+            read_record[256 +: 64] != expected_slot1_start ||
+            read_record[320 +: 64] != expected_slot1_end)
+            $fatal(1, "first staggered correction record mismatch");
+        read_record_at(1);
+        if (!read_valid || read_record[0 +: 32] != 0 ||
+            read_record[64 +: 32] != 10)
+            $fatal(1, "second staggered correction record mismatch");
+
+        pulse_clear();
+        if (epoch != 2 || count != 0 || invalid || overflow)
+            $fatal(1, "clear did not advance epoch and clear trace state");
+        pulse_arm();
+        send_request(2, 30, 40, 3, 0);
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!invalid) $fatal(1, "missing return was not invalidated at freeze");
+
+        pulse_clear();
+        pulse_arm();
+        send_request(1, 50, 60, 7, 0);
+        send_correction(1, 50, 60, 8, 0);
+        if (!invalid || count != 0)
+            $fatal(1, "identity-mismatched correction fabricated a trace");
+
+        resetn = 0; tick(); resetn = 1; tick();
+        pulse_clear();
+        pulse_arm();
+        for (int i = 0; i < 16; i++) begin
+            send_request(0, 100 + i, 200 + i, 300 + i, 0);
+            send_correction(0, 100 + i, 200 + i, 300 + i, 0);
+        end
+        if (count != 16 || invalid || overflow)
+            $fatal(1, "trace did not fill its bounded capacity");
+        send_request(0, 999, 999, 999, 0);
+        if (!overflow || !invalid || count != 16)
+            $fatal(1, "trace overflow was not rejected/invalidation marked");
+
+        resetn = 0; tick(); resetn = 1; tick();
+        if (count != 0 || enabled || frozen || invalid || overflow)
+            $fatal(1, "reset did not clear trace state");
+        $display("qshell_slot_boundary_trace_tb: PASS");
+        $finish;
+    end
+endmodule

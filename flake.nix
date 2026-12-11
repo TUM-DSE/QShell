@@ -2320,7 +2320,11 @@
             '';
 
         mkResidentStreamCheck =
-          { name, testbench }:
+          {
+            name,
+            testbench,
+            supportFiles ? [ ],
+          }:
           pkgs.runCommand name
             {
               nativeBuildInputs = [
@@ -2330,31 +2334,35 @@
               ];
               src = lib.fileset.toSource {
                 root = ./.;
-                fileset = lib.fileset.unions [
-                  ./hw/src/abi/hdl/qshell_abi_generated.svh
-                  ./hw/src/abi/hdl/qshell_record_first_beat.sv
-                  ./hw/src/control/hdl/qshell_route_config.sv
-                  ./hw/src/control/hdl/qshell_frame_config.sv
-                  ./hw/src/control/hdl/qshell_control_target.sv
-                  ./hw/src/shell/hdl/qshell_correction_ownership.sv
-                  ./hw/src/shell/hdl/qshell_event_counter_bank.sv
-                  ./hw/src/shell/hdl/qshell_latency_statistics.sv
-                  ./hw/src/shell/hdl/qshell_route_dispatcher.sv
-                  ./hw/src/shell/hdl/qshell_record_scheduler.sv
-                  ./hw/src/shell/hdl/qshell_correction_router.sv
-                  ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
-                  ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
-                  ./hw/src/shell/hdl/qshell_dynamic_service.sv
-                  ./hw/src/app/service/hdl/qshell_loopback_service.sv
-                  ./hw/tests/qshell_slot_test_pkg.sv
-                  testbench
-                ];
+                fileset = lib.fileset.unions (
+                  [
+                    ./hw/src/abi/hdl/qshell_abi_generated.svh
+                    ./hw/src/abi/hdl/qshell_record_first_beat.sv
+                    ./hw/src/control/hdl/qshell_route_config.sv
+                    ./hw/src/control/hdl/qshell_frame_config.sv
+                    ./hw/src/control/hdl/qshell_control_target.sv
+                    ./hw/src/shell/hdl/qshell_correction_ownership.sv
+                    ./hw/src/shell/hdl/qshell_event_counter_bank.sv
+                    ./hw/src/shell/hdl/qshell_latency_statistics.sv
+                    ./hw/src/shell/hdl/qshell_route_dispatcher.sv
+                    ./hw/src/shell/hdl/qshell_record_scheduler.sv
+                    ./hw/src/shell/hdl/qshell_correction_router.sv
+                    ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                    ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                    ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                    ./hw/src/app/service/hdl/qshell_loopback_service.sv
+                    ./hw/tests/qshell_slot_test_pkg.sv
+                    testbench
+                  ]
+                  ++ supportFiles
+                );
               };
             }
             ''
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
+                -I"$src/hw/tests" \
                 "$src/hw/tests/qshell_slot_test_pkg.sv" \
                 ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
                 "$src/hw/src/control/hdl/qshell_route_config.sv" \
@@ -2383,6 +2391,7 @@
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
           testbench = ./hw/tests/qshell_record_latency_tb.sv;
+          supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
         };
 
         controlSystemVerilogCheck =

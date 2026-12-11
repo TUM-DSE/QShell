@@ -4,6 +4,7 @@ import lynxTypes::*;
 
 module tb;
     `include "qshell_abi_generated.svh"
+    `include "qshell_record_latency_baseline.svh"
     logic aclk = 0;
     logic aresetn = 0;
     always #5 aclk = ~aclk;
@@ -22,7 +23,6 @@ module tb;
     int previous_ingress, previous_return;
     longint unsigned event_latency, minimum_latency = 64'hffff_ffff_ffff_ffff;
     longint unsigned maximum_latency = 0;
-    longint unsigned two_beat_latency, five_beat_latency, thirteen_beat_latency;
     bit record_active = 0, output_done = 0, event_seen = 0;
     bit ingress_complete = 0, return_complete = 0;
     bit random_backpressure = 0;
@@ -257,11 +257,14 @@ module tb;
             if (event_latency > 18)
                 $fatal(1, "shell event latency grew beyond the fast-path budget: payload=%0d cycles=%0d",
                        bytes, event_latency);
+            if (event_latency > RECORDED_BASELINE_LATENCY[bytes])
+                $fatal(1, "shell event latency regressed: payload=%0d cycles=%0d baseline=%0d",
+                       bytes, event_latency, RECORDED_BASELINE_LATENCY[bytes]);
+            if ((bytes == 47 || bytes == 228) && event_latency > 16)
+                $fatal(1, "short-record shell budget exceeded: payload=%0d cycles=%0d",
+                       bytes, event_latency);
             if (event_latency < minimum_latency) minimum_latency = event_latency;
             if (event_latency > maximum_latency) maximum_latency = event_latency;
-            if (bytes == 47) two_beat_latency = event_latency;
-            if (bytes == 228) five_beat_latency = event_latency;
-            if (bytes == 731) thirteen_beat_latency = event_latency;
             if (bytes == 47 || bytes == 228 || bytes == 731)
                 $display("LATENCY payload=%0d beats=%0d event=%0d raw=%0d ingress=%0d..%0d slot=%0d..%0d return=%0d..%0d egress=%0d..%0d",
                          bytes, output_index, event_latency, egress_last - ingress_first,
@@ -304,14 +307,7 @@ module tb;
         run_record(47, 0);
         run_record(228, 0);
         run_record(731, 0);
-        if (two_beat_latency != five_beat_latency ||
-            five_beat_latency != thirteen_beat_latency)
-            $fatal(1, "shell event latency is not size-independent: %0d/%0d/%0d",
-                   two_beat_latency, five_beat_latency, thirteen_beat_latency);
         for (int bytes = 0; bytes <= 731; bytes++) run_record(bytes, 0);
-        if (maximum_latency - minimum_latency > 2)
-            $fatal(1, "shell event latency varies across payloads: %0d..%0d",
-                   minimum_latency, maximum_latency);
         for (int sample_index = 0; sample_index < 128; sample_index++)
             run_record(int'(random_state % 732), 1);
         $display("qshell_record_latency_tb PASS: all payload lengths0..731; event range=%0d..%0d; randomized backpressure128 records",

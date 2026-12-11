@@ -189,6 +189,89 @@ module tb;
         submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
     endtask
 
+    task automatic read_route_binding(input logic [31:0] capability,
+                                      input logic [31:0] request_id);
+        initialize_command(16'd51, request_id,
+                           QSHELL_ROUTE_CHANGE_KEY_BYTES);
+        command[128 +: 32] = capability;
+        submit(16 + QSHELL_ROUTE_CHANGE_KEY_BYTES, request_id, 16'd0);
+    endtask
+
+    task automatic read_route_binding_with_held_correction_start;
+        int timeout;
+        logic [63:0] rejected_before;
+        begin
+            fork
+                read_route_binding(32'hcafe, 32'h12c);
+                begin
+                    wait (dut.control_route_config.valid);
+                    rejected_before = dut.corrections_rejected;
+                    @(negedge aclk);
+                    axis_host_out_user[0].tdata = '0;
+                    axis_host_out_user[0].tkeep = '0;
+                    axis_host_out_user[0].tlast = 1'b1;
+                    axis_host_out_user[0].tvalid = 1'b1;
+                    #1;
+                    if (axis_host_out_user[0].tready)
+                        $fatal(1, "READ_BINDING did not reserve a new correction start");
+
+                    timeout = 0;
+                    while (!(dut.dispatcher_route_config.valid &&
+                             dut.dispatcher_route_config.ready) &&
+                           timeout < 64) begin
+                        @(posedge aclk);
+                        if (axis_host_out_user[0].tready)
+                            $fatal(1, "correction start handshook before READ_BINDING capture");
+                        @(negedge aclk);
+                        timeout++;
+                    end
+                    if (!(dut.dispatcher_route_config.valid &&
+                          dut.dispatcher_route_config.ready))
+                        $fatal(1, "READ_BINDING request capture timed out");
+
+                    // The config request is captured first; afterward the
+                    // held AXI source completes its real handshake and the
+                    // malformed correction is rejected without output.
+                    @(posedge aclk);
+                    if (axis_host_out_user[0].tready)
+                        $fatal(1, "correction start handshook on READ_BINDING capture edge");
+                    timeout = 0;
+                    while (!axis_host_out_user[0].tready && timeout < 64) begin
+                        @(posedge aclk);
+                        timeout++;
+                    end
+                    if (!axis_host_out_user[0].tready)
+                        $fatal(1, "held correction start did not resume after READ_BINDING capture");
+                    @(negedge aclk);
+                    axis_host_out_user[0].tvalid = 1'b0;
+                    timeout = 0;
+                    while (dut.corrections_rejected == rejected_before &&
+                           timeout < 64) begin
+                        @(posedge aclk);
+                        timeout++;
+                    end
+                    if (dut.corrections_rejected != rejected_before + 1 ||
+                        axis_host_out_shell[0].tvalid)
+                        $fatal(1, "post-READ_BINDING malformed correction did not fail closed");
+                    timeout = 0;
+                    while (!(dut.control_route_config.response_valid &&
+                             dut.control_route_config.response_ready) &&
+                           timeout < 128) begin
+                        @(posedge aclk);
+                        timeout++;
+                    end
+                    if (!(dut.control_route_config.response_valid &&
+                          dut.control_route_config.response_ready))
+                        $fatal(1, "READ_BINDING response handshake timed out");
+                    #1;
+                    if (dut.control_route_config.read_decoder_endpoint_id !=
+                        32'h40)
+                        $fatal(1, "READ_BINDING returned a stale active endpoint");
+                end
+            join
+        end
+    endtask
+
     task automatic remove_route(input logic [31:0] capability,
                                 input logic [31:0] request_id);
         initialize_command(16'd3, request_id,
@@ -565,6 +648,7 @@ module tb;
         wait (first_install_done);
         axis_host_in_user[0].tready = 1'b0;
         remove_fallback(32'hcafe, 32'h12b);
+        read_route_binding_with_held_correction_start();
 
         send_syndrome(32'hcafe, 32'h10, 32'h20, 32'd0, 1, 1'b1);
         send_correction(1, 32'hcafe, 32'h10, 32'h40, 32'h50,

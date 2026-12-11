@@ -65,6 +65,7 @@ module qshell_route_dispatcher #(
     output logic         s_tready,
     output logic         ingress_drain_active,
     output logic         ingress_packet_active,
+    output logic         configuration_reserved,
 
     output logic [511:0] m_tdata,
     output logic [63:0]  m_tkeep,
@@ -1126,8 +1127,8 @@ module qshell_route_dispatcher #(
                                          route_config.op != CFG_READ_BINDING;
 
     always_comb begin
-        configuration_grant_eligible = configuration_request_fence &&
-            state == ST_IDLE && configuration_safe &&
+        configuration_grant_eligible = route_config.valid &&
+            route_config.op != CFG_RESET &&
             config_phase == CONFIG_IDLE &&
             ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
             release_lookup_state == RELEASE_LOOKUP_IDLE &&
@@ -1135,7 +1136,10 @@ module qshell_route_dispatcher #(
             !correction_ownership.query_valid &&
             !release_context_valid &&
             !correction_ownership.accept_valid &&
-            !route_config.response_valid && !error_valid;
+            !route_config.response_valid && !error_valid &&
+            (route_config.op == CFG_READ_BINDING ||
+             (configuration_request_fence && state == ST_IDLE &&
+              configuration_safe));
         correction_ownership.accept_ready = state == ST_IDLE &&
                                             !configuration_grant &&
                                             config_phase == CONFIG_IDLE &&
@@ -1152,14 +1156,7 @@ module qshell_route_dispatcher #(
             route_config.ready = config_phase == CONFIG_IDLE &&
                                  !route_config.response_valid;
         end else begin
-            route_config.ready = route_config.op == CFG_READ_BINDING ?
-                config_phase == CONFIG_IDLE &&
-                ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
-                release_lookup_state == RELEASE_LOOKUP_IDLE &&
-                correction_ownership.validator_idle &&
-                !correction_ownership.accept_valid &&
-                !route_config.response_valid && !error_valid :
-                configuration_grant;
+            route_config.ready = configuration_grant;
         end
         s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
                     state == ST_DISCARD) &&
@@ -1172,7 +1169,8 @@ module qshell_route_dispatcher #(
                    (!error_valid || error_ready);
 
         ingress_drain_active = !enforcement_active && ingress_packet_open;
-        ingress_packet_active = state == ST_CAPTURE || state == ST_DISCARD;
+        ingress_packet_active = ingress_packet_open;
+        configuration_reserved = configuration_grant;
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];

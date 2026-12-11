@@ -64,6 +64,7 @@ module qshell_route_dispatcher #(
     input  logic         s_tvalid,
     output logic         s_tready,
     output logic         ingress_drain_active,
+    output logic         ingress_packet_active,
 
     output logic [511:0] m_tdata,
     output logic [63:0]  m_tkeep,
@@ -147,6 +148,9 @@ module qshell_route_dispatcher #(
         CONFIG_EXECUTE
     } config_phase_t;
     config_phase_t config_phase;
+    logic configuration_grant;
+    logic configuration_grant_eligible;
+    logic configuration_request_fence;
     logic [3:0] config_request_op;
     logic [31:0] config_request_capability_id;
     logic [31:0] config_request_context_id;
@@ -908,6 +912,7 @@ module qshell_route_dispatcher #(
                 RELEASE_LOOKUP_IDLE: begin
                     release_context_ready <= 1'b0;
                     if (release_context_valid &&
+                        !configuration_grant &&
                         !correction_ownership.query_valid &&
                         !correction_ownership.accept_valid &&
                         config_phase == CONFIG_IDLE &&
@@ -1002,6 +1007,7 @@ module qshell_route_dispatcher #(
             case (ownership_lookup_state)
                 OWNERSHIP_LOOKUP_IDLE: begin
                     if (correction_ownership.query_valid &&
+                        !configuration_grant &&
                         config_phase == CONFIG_IDLE &&
                         release_lookup_state == RELEASE_LOOKUP_IDLE) begin
                         ownership_lookup_route <= '0;
@@ -1115,8 +1121,23 @@ module qshell_route_dispatcher #(
         end
     end
 
+    assign configuration_request_fence = route_config.valid &&
+                                         route_config.op != CFG_RESET &&
+                                         route_config.op != CFG_READ_BINDING;
+
     always_comb begin
+        configuration_grant_eligible = configuration_request_fence &&
+            state == ST_IDLE && configuration_safe &&
+            config_phase == CONFIG_IDLE &&
+            ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+            release_lookup_state == RELEASE_LOOKUP_IDLE &&
+            correction_ownership.validator_idle &&
+            !correction_ownership.query_valid &&
+            !release_context_valid &&
+            !correction_ownership.accept_valid &&
+            !route_config.response_valid && !error_valid;
         correction_ownership.accept_ready = state == ST_IDLE &&
+                                            !configuration_grant &&
                                             config_phase == CONFIG_IDLE &&
                                             ownership_lookup_state ==
                                                 OWNERSHIP_LOOKUP_IDLE &&
@@ -1131,26 +1152,27 @@ module qshell_route_dispatcher #(
             route_config.ready = config_phase == CONFIG_IDLE &&
                                  !route_config.response_valid;
         end else begin
-            route_config.ready = ((state == ST_IDLE && configuration_safe) ||
-                                  (route_config.valid &&
-                                   route_config.op == CFG_READ_BINDING)) &&
-                                 config_phase == CONFIG_IDLE &&
-                                 ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
-                                 release_lookup_state == RELEASE_LOOKUP_IDLE &&
-                                 correction_ownership.validator_idle &&
-                                 !correction_ownership.accept_valid &&
-                                 !route_config.response_valid && !error_valid;
+            route_config.ready = route_config.op == CFG_READ_BINDING ?
+                config_phase == CONFIG_IDLE &&
+                ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                release_lookup_state == RELEASE_LOOKUP_IDLE &&
+                correction_ownership.validator_idle &&
+                !correction_ownership.accept_valid &&
+                !route_config.response_valid && !error_valid :
+                configuration_grant;
         end
         s_tready = (state == ST_IDLE || state == ST_CAPTURE ||
                     state == ST_DISCARD) &&
                    config_phase == CONFIG_IDLE &&
                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                   !(configuration_request_fence && state == ST_IDLE) &&
                    !(route_config.valid && route_config.ready) &&
                    !(correction_ownership.accept_valid &&
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
         ingress_drain_active = !enforcement_active && ingress_packet_open;
+        ingress_packet_active = state == ST_CAPTURE || state == ST_DISCARD;
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = output_beat[575:512];
@@ -1199,6 +1221,7 @@ module qshell_route_dispatcher #(
             enforcement_active <= 1'b0;
             state <= ST_IDLE;
             config_phase <= CONFIG_IDLE;
+            configuration_grant <= 1'b0;
             config_request_op <= '0;
             config_request_capability_id <= '0;
             config_request_context_id <= '0;
@@ -1365,6 +1388,10 @@ module qshell_route_dispatcher #(
 
             end
         end else begin
+            if (route_config.valid && route_config.ready)
+                configuration_grant <= 1'b0;
+            else
+                configuration_grant <= configuration_grant_eligible;
             telemetry_clear <= 1'b0;
             rejection_event_valid <= 1'b0;
             route_change_event_valid <= 1'b0;

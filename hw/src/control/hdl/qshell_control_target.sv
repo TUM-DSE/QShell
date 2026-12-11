@@ -5,6 +5,7 @@ import lynxTypes::*;
 module qshell_control_target #(
     parameter int SERVICE_SLOTS = 1,
     parameter int ROUTE_SLOTS = 4,
+    parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
     parameter int SERVICE_INIT_CYCLES = 2
 ) (
     AXI4L.s s_axi_ctrl,
@@ -343,8 +344,11 @@ module qshell_control_target #(
             REG_MAGIC:
                 read_word_data = CONTROL_MAGIC;
             REG_VERSION:
-                read_word_data = {8'd1, 8'd1, RESPONSE_BYTES[15:0],
-                                  COMMAND_BYTES[15:0], CONTROL_ABI_VERSION};
+                read_word_data = {
+                    (PACKED_HOST_RETURN_CAPABLE ? 8'h81 : 8'h01), 8'd1,
+                    RESPONSE_BYTES[15:0], COMMAND_BYTES[15:0],
+                    CONTROL_ABI_VERSION
+                };
             REG_STATUS:
                 read_word_data = {
                     reset_generation,

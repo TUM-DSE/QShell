@@ -17,8 +17,17 @@ option(
     "Configure only the Coyote static layer and registered co-processor provider"
     OFF
 )
+option(
+    QSHELL_PACKED_HOST_RETURN
+    "Build the opt-in aligned QShell host-replay return image"
+    OFF
+)
 if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
+endif()
+if(QSHELL_PACKED_HOST_RETURN AND (QSHELL_STATIC_ONLY_BUILD OR BUILD_APP))
+    message(FATAL_ERROR
+        "QSHELL_PACKED_HOST_RETURN must be selected when building the resident shell image")
 endif()
 
 # The resident service uses one aggregate host gateway, one privileged control
@@ -99,27 +108,37 @@ endif()
 # package. Shell builds and full project preflights register the implementation
 # sources; a static-only provider build deliberately excludes resident QShell.
 if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
+    set(QSHELL_SERVICE_TOP qshell_dynamic_service)
+    if(QSHELL_PACKED_HOST_RETURN)
+        set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed)
+    endif()
+    set(QSHELL_DYNAMIC_SERVICE_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
+    )
+    if(QSHELL_PACKED_HOST_RETURN)
+        list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service_packed.sv")
+    endif()
     register_dynamic_service(
         NAME qshell
-        TOP qshell_dynamic_service
+        TOP ${QSHELL_SERVICE_TOP}
         ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
-        SOURCES
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
+        SOURCES ${QSHELL_DYNAMIC_SERVICE_SOURCES}
         INCLUDE_DIRS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"
         INIT_TCL

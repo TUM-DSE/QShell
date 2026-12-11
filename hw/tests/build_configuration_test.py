@@ -23,7 +23,15 @@ with tempfile.TemporaryDirectory() as tmp:
     tool.chmod(0o755)
     floorplan = root / "configuration-only.xdc"
     floorplan.write_text("# Device geometry is qualified by native DFX checks.\n")
-    cases = [("default", [], True, 1)]
+    cases = [
+        ("default", [], True, 1),
+        (
+            "packed-host-return",
+            ["-DQSHELL_PACKED_HOST_RETURN=ON"],
+            True,
+            1,
+        ),
+    ]
     cases.extend(
         (
             f"regions-{count}",
@@ -88,6 +96,20 @@ with tempfile.TemporaryDirectory() as tmp:
                 f"Unexpected configuration result for {name}:\n{result.stdout}"
             )
         if success:
+            if name in {"default", "packed-host-return"}:
+                base_tcl = (build / "base.tcl").read_text()
+                expected_top = (
+                    "qshell_dynamic_service_packed"
+                    if name == "packed-host-return"
+                    else "qshell_dynamic_service"
+                )
+                if (
+                    f"set cfg(external_dynamic_service_top) {expected_top}"
+                    not in base_tcl
+                ):
+                    raise SystemExit(
+                        f"{name} image selected an unexpected resident service top"
+                    )
             script = root / f"{name}-consume.cmake"
             script.write_text(
                 f'include("{build / "export.cmake"}")\n'

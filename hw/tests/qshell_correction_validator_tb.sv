@@ -45,6 +45,7 @@ module tb;
     logic [1:0][63:0] dispatch_latency_maximum;
     logic [1:0][63:0] dispatch_latency_total;
 
+    logic correction_flush;
     logic [511:0] correction_s_data;
     logic [63:0] correction_s_keep;
     logic correction_s_last;
@@ -117,7 +118,7 @@ module tb;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(2),
-        .MAX_RECORD_BEATS(4),
+        .MAX_RECORD_BEATS(13),
         .OWNERSHIP_SLOTS_PER_ROUTE(4)
     ) inst_dispatcher (
         .aclk(aclk),
@@ -194,13 +195,13 @@ module tb;
     );
 
     qshell_correction_router #(
-        .MAX_RECORD_BEATS(4),
+        .MAX_RECORD_BEATS(13),
         .ROUTE_SLOTS(2),
         .SERVICE_SLOTS(1)
     ) inst_validator (
         .aclk(aclk),
         .aresetn(aresetn),
-        .flush(1'b0),
+        .flush(correction_flush),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(service_endpoint_id),
         .service_generation(service_generation),
@@ -357,6 +358,78 @@ module tb;
         end
     endtask
 
+    task automatic send_sized_syndrome(
+        input logic [31:0] capability_id,
+        input logic [31:0] context_id,
+        input logic [31:0] round_id,
+        input logic [31:0] expected_version,
+        input int payload_bytes,
+        input logic insert_bubble
+    );
+        logic [511:0] beat_data;
+        logic [511:0] expected_data;
+        int remaining;
+        int beat_count;
+        int beat_bytes;
+        begin
+            beat_count = 1 + (payload_bytes > 16 ?
+                              (payload_bytes - 16 + 63) / 64 : 0);
+            beat_data = make_first_beat(
+                QSHELL_CLASS_SYNDROME, capability_id, context_id, 32'h20, 0,
+                32'h10001, round_id, 0, 0, QSHELL_FLAG_END_OF_ROUND,
+                payload_bytes);
+            beat_data[384 +: 32] = 32'h4433_2211;
+            expected_data = beat_data;
+            expected_data[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            expected_data[QSHELL_ROUTE_VERSION_LSB +: 32] = expected_version;
+            remaining = payload_bytes;
+            for (int beat = 0; beat < beat_count; beat++) begin
+                if (beat == 0 || insert_bubble) @(negedge aclk);
+                syndrome_s_data = beat_data;
+                syndrome_s_keep = beat == 0 ?
+                    (beat_count == 1 ? keep_for_bytes(48 + payload_bytes) :
+                     64'hffff_ffff_ffff_ffff) :
+                    keep_for_bytes(remaining >= 64 ? 64 : remaining);
+                syndrome_s_last = beat == beat_count - 1;
+                syndrome_s_valid = 1'b1;
+                if (beat > 0 && !insert_bubble && !syndrome_s_ready)
+                    $fatal(1, "dispatcher stalled a sustained continuation beat");
+                while (!syndrome_s_ready) @(negedge aclk);
+                @(posedge aclk);
+                @(negedge aclk);
+                if (beat == 0)
+                    remaining -= 16;
+                else
+                    remaining -= remaining >= 64 ? 64 : remaining;
+                beat_data = 512'(beat + 1);
+                if (insert_bubble && beat < beat_count - 1)
+                    syndrome_s_valid = 1'b0;
+            end
+            syndrome_s_valid = 1'b0;
+            syndrome_m_ready = 1'b1;
+            for (int beat = 0; beat < beat_count; beat++) begin
+                while (!syndrome_m_valid) @(negedge aclk);
+                if (beat == 0) begin
+                    if (syndrome_m_data !== expected_data ||
+                        syndrome_m_keep !== keep_for_bytes(
+                            beat_count == 1 ? 48 + payload_bytes : 64))
+                        $fatal(1, "sized syndrome first beat changed");
+                end else begin
+                    beat_bytes = payload_bytes - 16 - ((beat - 1) * 64);
+                    if (beat_bytes > 64) beat_bytes = 64;
+                    if (syndrome_m_data !== 512'(beat) ||
+                        syndrome_m_keep !== keep_for_bytes(beat_bytes))
+                        $fatal(1, "sized syndrome payload beat %0d changed", beat);
+                end
+                if (syndrome_m_last !== (beat == beat_count - 1))
+                    $fatal(1, "sized syndrome last mismatch at beat %0d", beat);
+                @(posedge aclk);
+                @(negedge aclk);
+            end
+            syndrome_m_ready = 1'b0;
+        end
+    endtask
+
     task automatic send_syndrome_eor(
         input logic [31:0] round_id,
         input logic [31:0] expected_version
@@ -503,6 +576,139 @@ module tb;
         end
     endtask
 
+    task automatic reject_malformed_then_drain(
+        input logic [511:0] first_beat,
+        input logic [15:0] expected_error
+    );
+        begin
+            @(negedge aclk);
+            correction_s_data = first_beat;
+            correction_s_keep = '1;
+            correction_s_last = 1'b0;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_data = 512'hfeed_0123;
+            correction_s_keep = 64'hffff_ffff_ffff_fffd;
+            correction_s_last = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            expect_correction_error(expected_error);
+        end
+    endtask
+
+    task automatic flush_partial_correction(input logic [511:0] first_beat);
+        begin
+            @(negedge aclk);
+            correction_s_data = first_beat;
+            correction_s_keep = '1;
+            correction_s_last = 1'b0;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_flush = 1'b1;
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_flush = 1'b0;
+            correction_s_data = 512'hf1a5_1234;
+            correction_s_keep = keep_for_bytes(64);
+            correction_s_last = 1'b1;
+            correction_s_valid = 1'b1;
+            while (!correction_s_ready) @(negedge aclk);
+            @(posedge aclk);
+            @(negedge aclk);
+            correction_s_valid = 1'b0;
+        end
+    endtask
+
+    task automatic send_sized_correction(
+        input logic [31:0] round_id,
+        input int payload_bytes
+    );
+        logic [511:0] beat_data;
+        int remaining;
+        int beat_count;
+        int beat_bytes;
+        logic [63:0] first_input_cycle;
+        logic [63:0] last_input_cycle;
+        logic [63:0] first_output_cycle;
+        logic [63:0] last_output_cycle;
+        begin
+            beat_count = 1 + (payload_bytes > 16 ?
+                              (payload_bytes - 16 + 63) / 64 : 0);
+            beat_data = make_first_beat(
+                QSHELL_CLASS_CORRECTION, 32'h200, 32'h11, 32'h30, 32'h50,
+                32'h10002, round_id, 3, 0, QSHELL_FLAG_END_OF_ROUND,
+                payload_bytes);
+            remaining = payload_bytes;
+            for (int beat = 0; beat < beat_count; beat++) begin
+                if (beat == 0) @(negedge aclk);
+                correction_s_data = beat_data;
+                correction_s_keep = beat == 0 ?
+                    (beat_count == 1 ? keep_for_bytes(48 + payload_bytes) :
+                     64'hffff_ffff_ffff_ffff) :
+                    keep_for_bytes(remaining >= 64 ? 64 : remaining);
+                correction_s_last = beat == beat_count - 1;
+                correction_s_valid = 1'b1;
+                if (beat > 0 && !correction_s_ready)
+                    $fatal(1, "continuation beat stalled before handshake");
+                while (!correction_s_ready) @(negedge aclk);
+                @(posedge aclk);
+                if (beat == 0)
+                    first_input_cycle = telemetry_cycle;
+                last_input_cycle = telemetry_cycle;
+                @(negedge aclk);
+                if (beat == beat_count - 1)
+                    correction_s_valid = 1'b0;
+                if (beat == 0)
+                    remaining -= 16;
+                else
+                    remaining -= remaining >= 64 ? 64 : remaining;
+                beat_data = 512'(beat + 1);
+            end
+            correction_m_ready = 1'b1;
+            for (int beat = 0; beat < beat_count; beat++) begin
+                while (!correction_m_valid) @(negedge aclk);
+                @(posedge aclk);
+                if (beat == 0)
+                    first_output_cycle = telemetry_cycle;
+                last_output_cycle = telemetry_cycle;
+                beat_bytes = beat == 0 ?
+                    (beat_count == 1 ? 48 + payload_bytes : 64) :
+                    payload_bytes - 16 - ((beat - 1) * 64);
+                if (beat_bytes > 64) beat_bytes = 64;
+                if (correction_m_data !== (beat == 0 ?
+                                           make_first_beat(
+                                               QSHELL_CLASS_CORRECTION,
+                                               32'h200, 32'h11, 32'h30,
+                                               32'h50, 32'h10002, round_id, 3,
+                                               0, QSHELL_FLAG_END_OF_ROUND,
+                                               payload_bytes) : 512'(beat)) ||
+                    correction_m_keep !== keep_for_bytes(beat_bytes) ||
+                    correction_m_last !== (beat == beat_count - 1))
+                    $fatal(1, "sized correction output mismatch at beat %0d", beat);
+                @(negedge aclk);
+            end
+            correction_m_ready = 1'b0;
+            if (corrections_accepted == 0 || last_input_cycle < first_input_cycle ||
+                last_output_cycle < first_output_cycle)
+                $fatal(1, "sized correction cycle accounting failed");
+            $display("correction payload=%0d beats=%0d ingress-first->egress-last=%0d ingress-first->last-input=%0d last-input->first-egress=%0d first-egress->last-egress=%0d (validator-only; no loopback subtraction)",
+                     payload_bytes, beat_count,
+                     last_output_cycle - first_input_cycle,
+                     last_input_cycle - first_input_cycle,
+                     first_output_cycle - last_input_cycle,
+                     last_output_cycle - first_output_cycle);
+        end
+    endtask
+
     task automatic expect_correction_output(input logic [511:0] expected);
         begin
             while (!correction_m_valid) @(negedge aclk);
@@ -536,6 +742,7 @@ module tb;
         logic [511:0] value;
         logic [511:0] malformed_first;
         logic [63:0] reason_sum;
+        logic [31:0] sweep_round;
 
         route_config.valid = 1'b0;
         route_config.response_ready = 1'b0;
@@ -551,6 +758,7 @@ module tb;
         syndrome_s_last = 1'b0;
         syndrome_s_valid = 1'b0;
         syndrome_m_ready = 1'b0;
+        correction_flush = 1'b0;
         correction_s_data = '0;
         correction_s_keep = '0;
         correction_s_last = 1'b0;
@@ -733,6 +941,42 @@ module tb;
                     $fatal(1, "return latency depends on round: round %0d took %0d cycles, round 0 took %0d",
                            i, sample, first_sample);
             end
+            // Abandon an outstanding lookup for capability100, then issue a
+            // different route/round immediately after its malformed tail.
+            // The provider must observe query_valid low before the new query.
+            send_route_syndrome_eor(32'h200, 32'h11, 32'd120, 32'd3);
+            value = correction(5, 7, 0);
+            value[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 80;
+            reject_malformed_then_drain(value, QSHELL_ERROR_INVALID_KEEP);
+            send_sized_correction(32'd120, 17);
+            send_route_syndrome_eor(32'h200, 32'h11, 32'd121, 32'd3);
+            send_route_syndrome_eor(32'h200, 32'h11, 32'd122, 32'd3);
+            malformed_first = make_first_beat(
+                QSHELL_CLASS_CORRECTION, 32'h200, 32'h11, 32'h30, 32'h50,
+                32'h10002, 32'd121, 3, 0, QSHELL_FLAG_END_OF_ROUND, 80);
+            flush_partial_correction(malformed_first);
+            send_sized_correction(32'd122, 17);
+            sweep_round = 123;
+            send_sized_syndrome(32'h200, 32'h11, sweep_round, 3, 0, 1'b0);
+            send_sized_correction(sweep_round, 0);
+            sweep_round++;
+            send_sized_syndrome(32'h200, 32'h11, sweep_round, 3, 16, 1'b0);
+            send_sized_correction(sweep_round, 16);
+            sweep_round++;
+            for (int beats = 2; beats <= 13; beats++) begin
+                int minimum_payload;
+                minimum_payload = 16 + 64 * (beats - 2) + 1;
+                send_sized_syndrome(32'h200, 32'h11, sweep_round, 3,
+                                    minimum_payload, 1'b0);
+                send_sized_correction(sweep_round, minimum_payload);
+                sweep_round++;
+                send_sized_syndrome(32'h200, 32'h11, sweep_round, 3,
+                                    minimum_payload + 63, 1'b1);
+                send_sized_correction(sweep_round, minimum_payload + 63);
+                sweep_round++;
+            end
+            send_sized_syndrome(32'h200, 32'h11, sweep_round, 3, 731, 1'b0);
+            send_sized_correction(sweep_round, 731);
         end
 
         $display("qshell_correction_validator_tb: PASS");

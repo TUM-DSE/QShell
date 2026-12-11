@@ -1554,6 +1554,7 @@
               board
               ;
             withXilinx = true;
+            xilinxShell = doctor.xilinxShell;
             packages = [
               qshellHost
               xdbWrapper
@@ -1632,6 +1633,21 @@
               "$root/tests/registry_test.cpp"
           '';
         };
+
+        buildConfigurationCheck =
+          pkgs.runCommand "qshell-build-configuration-check"
+            {
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+              ];
+            }
+            ''
+              python3 ${./hw/tests/build_configuration_test.py} \
+                ${qshellShellHwSource} ${coyoteRoot} "$out"
+            '';
 
         abiGeneratedCheck =
           pkgs.runCommand "qshell-abi-generated-check"
@@ -3483,6 +3499,7 @@
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
+            build-configuration = buildConfigurationCheck;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             qshell-loopback-service = loopbackServiceSystemVerilogCheck;

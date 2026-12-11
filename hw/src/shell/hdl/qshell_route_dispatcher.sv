@@ -265,6 +265,7 @@ module qshell_route_dispatcher #(
     logic [OWNER_INDEX_W-1:0] ownership_lookup_owner;
     logic [ROUTE_INDEX_W-1:0] ownership_lookup_matched_route;
     logic [OWNER_INDEX_W-1:0] ownership_lookup_matched_owner;
+    logic [OWNER_INDEX_W-1:0] ownership_lookup_probes;
     logic ownership_lookup_route_found;
     logic ownership_lookup_owner_found;
     logic [31:0] ownership_lookup_context;
@@ -575,6 +576,26 @@ module qshell_route_dispatcher #(
     );
         ownership_address = OWNERSHIP_ADDR_W'(
             int'(route_index) * OWNERSHIP_SLOTS_PER_ROUTE + int'(owner_index));
+    endfunction
+
+    // Rounds are retained in consecutive ring slots, and the expected round and
+    // the insert slot advance together, so the slot of a retained round follows
+    // from its distance to the next expected round. The lookup probes that slot
+    // first; the remaining slots are still scanned if it does not match.
+    function automatic logic [OWNER_INDEX_W-1:0] predicted_owner_slot(
+        input logic [ROUTE_INDEX_W-1:0] route_index,
+        input logic [31:0] round_id
+    );
+        logic [31:0] slot;
+        begin
+            if ((OWNERSHIP_SLOTS_PER_ROUTE & (OWNERSHIP_SLOTS_PER_ROUTE - 1)) == 0) begin
+                slot = ownership_insert_slot[route_index] + round_id -
+                       route_expected_round[route_index];
+                predicted_owner_slot = slot[OWNER_INDEX_W-1:0];
+            end else begin
+                predicted_owner_slot = '0;
+            end
+        end
     endfunction
 
     task automatic retain_round_ownership(
@@ -964,6 +985,7 @@ module qshell_route_dispatcher #(
             ownership_lookup_owner <= '0;
             ownership_lookup_matched_route <= '0;
             ownership_lookup_matched_owner <= '0;
+            ownership_lookup_probes <= '0;
             ownership_lookup_route_found <= 1'b0;
             ownership_lookup_owner_found <= 1'b0;
             ownership_lookup_context <= '0;
@@ -1007,7 +1029,10 @@ module qshell_route_dispatcher #(
                             correction_ownership.query_capability_id) begin
                         ownership_lookup_route_found <= 1'b1;
                         ownership_lookup_matched_route <= ownership_lookup_route;
-                        ownership_lookup_owner <= '0;
+                        ownership_lookup_owner <= predicted_owner_slot(
+                            ownership_lookup_route,
+                            correction_ownership.query_round_id);
+                        ownership_lookup_probes <= '0;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
                     end else if (ownership_lookup_route ==
                                  ROUTE_INDEX_W'(ROUTE_SLOTS-1)) begin
@@ -1039,11 +1064,16 @@ module qshell_route_dispatcher #(
                         ownership_lookup_matched_owner <= ownership_lookup_owner;
                         ownership_lookup_record <= ownership_memory_read_data;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_CAPTURE;
-                    end else if (ownership_lookup_owner ==
+                    end else if (ownership_lookup_probes ==
                                  OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE-1)) begin
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_RESPOND;
                     end else begin
-                        ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
+                        ownership_lookup_probes <= ownership_lookup_probes + 1'b1;
+                        if (ownership_lookup_owner ==
+                            OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE-1))
+                            ownership_lookup_owner <= '0;
+                        else
+                            ownership_lookup_owner <= ownership_lookup_owner + 1'b1;
                         ownership_lookup_state <= OWNERSHIP_LOOKUP_OWNER;
                     end
                 end

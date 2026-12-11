@@ -39,7 +39,8 @@ void coyote_transport::ensure_capacity(std::size_t bytes) {
 std::vector<std::uint8_t>
 coyote_transport::roundtrip(const std::vector<std::uint8_t> &tx_bytes,
                             std::size_t rx_window_bytes,
-                            std::chrono::milliseconds timeout) {
+                            std::chrono::milliseconds timeout,
+                            std::chrono::microseconds poll_interval) {
   if (tx_bytes.empty()) {
     throw std::runtime_error("TX payload must not be empty");
   }
@@ -75,10 +76,77 @@ coyote_transport::roundtrip(const std::vector<std::uint8_t> &tx_bytes,
       throw std::runtime_error(
           "Timed out waiting for LOCAL_TRANSFER completion");
     }
-    std::this_thread::sleep_for(std::chrono::microseconds(50));
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
   }
 
   return std::vector<std::uint8_t>(dst_mem_, dst_mem_ + rx_window_bytes);
+}
+
+std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
+    const std::vector<std::vector<std::uint8_t>> &tx_records,
+    std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
+    std::chrono::microseconds poll_interval) {
+  if (tx_records.empty() || rx_window_bytes == 0 ||
+      rx_window_bytes > std::numeric_limits<std::uint32_t>::max()) {
+    throw std::runtime_error("invalid batched transfer geometry");
+  }
+  std::size_t largest = rx_window_bytes;
+  for (const auto &tx : tx_records) {
+    if (tx.empty() || tx.size() > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid batched TX record");
+    }
+    largest = std::max(largest, tx.size());
+  }
+  if (batch_src_.size() < tx_records.size() || batch_capacity_ < largest) {
+    const auto bytes = static_cast<std::uint32_t>(largest);
+    batch_src_.clear();
+    batch_dst_.clear();
+    for (std::size_t i = 0; i < tx_records.size(); ++i) {
+      batch_src_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      batch_dst_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      if (!batch_src_.back() || !batch_dst_.back()) {
+        throw std::runtime_error("Failed to allocate Coyote buffers");
+      }
+    }
+    batch_capacity_ = largest;
+  }
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    std::memcpy(batch_src_[i], tx_records[i].data(), tx_records[i].size());
+    std::memset(batch_dst_[i], 0, rx_window_bytes);
+  }
+  thread_.clearCompleted();
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    coyote::localSg src_sg = {
+        .addr = batch_src_[i],
+        .len = static_cast<std::uint32_t>(tx_records[i].size()),
+        .stream = 1};
+    coyote::localSg dst_sg = {.addr = batch_dst_[i],
+                              .len =
+                                  static_cast<std::uint32_t>(rx_window_bytes),
+                              .stream = 1};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_TRANSFER, src_sg, dst_sg);
+  }
+  const auto expected = static_cast<int>(tx_records.size());
+  const auto t0 = std::chrono::steady_clock::now();
+  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_TRANSFER) <
+         expected) {
+    if (std::chrono::steady_clock::now() - t0 > timeout) {
+      throw std::runtime_error(
+          "Timed out waiting for LOCAL_TRANSFER completion");
+    }
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+  std::vector<std::vector<std::uint8_t>> rx;
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    rx.emplace_back(batch_dst_[i], batch_dst_[i] + rx_window_bytes);
+  }
+  return rx;
 }
 
 } // namespace qshell

@@ -25,17 +25,12 @@ public:
   roundtrip_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
                  std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
                  std::chrono::microseconds poll_interval);
-  std::vector<std::vector<std::uint8_t>>
-  roundtrip_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
-                 const std::vector<std::size_t> &rx_window_bytes,
-                 const std::vector<std::uint32_t> &rx_destinations,
-                 std::chrono::milliseconds timeout,
-                 std::chrono::microseconds poll_interval);
-  std::vector<std::vector<std::uint8_t>> roundtrip_many(
+  // Post one destination-0 receive descriptor, then source descriptors for
+  // every input record. Returned correction records share one beat-aligned
+  // buffer and are delimited by their QShell headers.
+  std::vector<std::uint8_t> roundtrip_packed_many(
       const std::vector<std::vector<std::uint8_t>> &tx_records,
-      const std::vector<std::size_t> &rx_window_bytes,
-      const std::vector<std::uint32_t> &rx_destinations,
-      const std::vector<std::vector<std::uint8_t>> &rx_initial_contents,
+      const std::vector<std::uint8_t> &rx_initial_contents,
       std::chrono::milliseconds timeout,
       std::chrono::microseconds poll_interval);
 

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -88,7 +89,7 @@ int mixed_replay_records(int argc, char **argv) {
   std::size_t limit = 0;
   std::uint32_t queue_limit = 4, service_interval = 1, timeout_ms = 1000;
   std::uint32_t device = 0;
-  bool setup = false;
+  bool setup = false, packed_return = false;
 
   po::options_description options("qshell mixed-replay options");
   options.add_options()("help,h", "show help")(
@@ -105,6 +106,8 @@ int mixed_replay_records(int argc, char **argv) {
       "service interval in shell cycles")(
       "setup", po::bool_switch(&setup),
       "reset and install all manifest routes")(
+      "packed-return", po::bool_switch(&packed_return),
+      "explicitly use the packed host-return transport (required)")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
       "physical FPGA device")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(1000),
@@ -117,6 +120,10 @@ int mixed_replay_records(int argc, char **argv) {
     return 0;
   }
   po::notify(vm);
+  if (!packed_return) {
+    throw std::runtime_error(
+        "mixed replay requires explicit --packed-return for its packed image");
+  }
   if (queue_limit == 0 || service_interval == 0 || timeout_ms == 0) {
     throw std::runtime_error(
         "queue-limit, service-interval, and timeout-ms must be positive");
@@ -173,17 +180,34 @@ int mixed_replay_records(int argc, char **argv) {
 
   qshell::coyote_control_io io(device);
   qshell::control_client client(io);
-  std::vector<qshell::service_binding> bindings;
+  if (!client.supports_packed_host_return()) {
+    throw std::runtime_error("--packed-return requires a QShell image "
+                             "advertising packed host return");
+  }
+  std::vector<qshell::service_binding> bindings(streams.size());
   std::vector<std::uint32_t> route_versions(streams.size(), 0);
-  bindings.reserve(streams.size());
+  std::vector<std::size_t> binding_order;
+  std::set<std::uint32_t> seen_endpoints;
+  for (std::size_t i = 0; i < streams.size(); ++i) {
+    if (seen_endpoints.insert(streams[i].endpoint).second)
+      binding_order.push_back(i);
+  }
+  std::sort(binding_order.begin(), binding_order.end(),
+            [&](auto left, auto right) {
+              return streams[left].region < streams[right].region;
+            });
   if (setup) {
     client.reset_epoch();
-    for (const auto &stream : streams) {
+    for (const auto index : binding_order) {
+      const auto &stream = streams[index];
       client.set_service_state({stream.endpoint, false, false});
       qshell::abi::service_scheduler_policy_body policy;
       policy.endpoint_id = stream.endpoint;
       policy.mode = qshell::abi::scheduler_mode::bounded;
-      policy.max_streams = 1;
+      policy.max_streams = static_cast<std::uint32_t>(std::count_if(
+          streams.begin(), streams.end(), [&](const auto &candidate) {
+            return candidate.endpoint == stream.endpoint;
+          }));
       policy.max_records_per_stream = queue_limit;
       policy.max_record_beats = max_record_beats;
       policy.service_interval_cycles = service_interval;
@@ -196,7 +220,10 @@ int mixed_replay_records(int argc, char **argv) {
             " to physical RP " + std::to_string(binding.physical_slot) +
             ", manifest requires " + std::to_string(stream.region));
       }
-      bindings.push_back(binding);
+      for (std::size_t i = 0; i < streams.size(); ++i) {
+        if (streams[i].endpoint == stream.endpoint)
+          bindings[i] = binding;
+      }
     }
     for (const auto &stream : streams) {
       qshell::abi::install_route_body route;
@@ -220,7 +247,8 @@ int mixed_replay_records(int argc, char **argv) {
       }
     }
   } else {
-    for (const auto &stream : streams) {
+    for (std::size_t i = 0; i < streams.size(); ++i) {
+      const auto &stream = streams[i];
       const auto binding = wait_healthy(client, stream.endpoint);
       if (binding.physical_slot != stream.region) {
         throw std::runtime_error(
@@ -236,8 +264,8 @@ int mixed_replay_records(int argc, char **argv) {
         throw std::runtime_error(
             "manifest route does not match installed route");
       }
-      bindings.push_back(binding);
-      route_versions[bindings.size() - 1] =
+      bindings[i] = binding;
+      route_versions[i] =
           client.read_route_binding(stream.capability).active_route_version;
     }
   }
@@ -250,19 +278,19 @@ int mixed_replay_records(int argc, char **argv) {
     throw std::runtime_error("failed to open output: " + output_path);
   }
   output << "{\"kind\":\"setup\",\"streams\":" << streams.size()
-         << ",\"gateway_vfpga\":0,\"setup\":" << (setup ? "true" : "false")
-         << "}\n";
+         << ",\"gateway_vfpga\":0,\"packed_host_return\":true,\"setup\":"
+         << (setup ? "true" : "false") << "}\n";
 
   qshell::coyote_transport transport(0, device);
   for (std::size_t round = 0; round < rounds; ++round) {
     for (std::size_t i = 0; i < streams.size(); ++i) {
       require_binding(client, streams[i], bindings[i], route_versions[i]);
     }
-    std::vector<std::vector<std::uint8_t>> tx;
+    const auto counters_before = client.snapshot_datapath();
+    std::vector<std::vector<std::uint8_t>> tx, round_answers;
     std::vector<qshell::abi::record_header> expected;
-    std::vector<std::size_t> rx_windows, response_bounds;
-    std::vector<std::uint32_t> rx_destinations;
-    std::vector<std::vector<std::uint8_t>> round_answers, poison_contents;
+    std::vector<std::size_t> response_bounds;
+    std::size_t receive_bytes = 0;
     for (std::size_t i = 0; i < streams.size(); ++i) {
       const auto &stream = streams[i];
       qshell::abi::record input;
@@ -287,14 +315,6 @@ int mixed_replay_records(int argc, char **argv) {
       identity.route_version = route_versions[i];
       expected.push_back(identity);
       round_answers.push_back(answers[i][round]);
-      qshell::abi::record expected_record;
-      expected_record.header = identity;
-      expected_record.payload = answers[i][round];
-      auto poison = flatten(qshell::abi::encode_record(expected_record));
-      for (auto &byte : poison) {
-        byte ^= 0xff;
-      }
-      poison_contents.push_back(std::move(poison));
       const auto exact_bytes =
           qshell::abi::header_bytes + answers[i][round].size();
       if (exact_bytes > stream.response_bound) {
@@ -302,19 +322,42 @@ int mixed_replay_records(int argc, char **argv) {
             "known answer exceeds response bound for endpoint " +
             std::to_string(stream.endpoint));
       }
-      rx_windows.push_back(exact_bytes);
+      const auto aligned_bytes = ((exact_bytes + qshell::abi::beat_bytes - 1) /
+                                  qshell::abi::beat_bytes) *
+                                 qshell::abi::beat_bytes;
+      if (aligned_bytes >
+          std::numeric_limits<std::size_t>::max() - receive_bytes) {
+        throw std::runtime_error("packed response batch size overflow");
+      }
+      receive_bytes += aligned_bytes;
       response_bounds.push_back(stream.response_bound);
-      rx_destinations.push_back(stream.region);
     }
 
-    const auto windows = transport.roundtrip_many(
-        tx, rx_windows, rx_destinations, poison_contents,
-        std::chrono::milliseconds(timeout_ms), std::chrono::microseconds(50));
+    std::vector<std::uint8_t> receive_poison(receive_bytes, 0xa5);
+    const auto beat_stream = transport.roundtrip_packed_many(
+        tx, receive_poison, std::chrono::milliseconds(timeout_ms),
+        std::chrono::microseconds(50));
     for (std::size_t i = 0; i < streams.size(); ++i) {
       require_binding(client, streams[i], bindings[i], route_versions[i]);
     }
-    const auto records = qshell::match_replay_responses(
-        windows, expected, response_bounds, round_answers);
+    const auto counters_after = client.snapshot_datapath();
+    if (counters_after.reset_generation != counters_before.reset_generation ||
+        counters_after.ingress_accepted < counters_before.ingress_accepted ||
+        counters_after.ingress_rejected != counters_before.ingress_rejected ||
+        counters_after.corrections_accepted <
+            counters_before.corrections_accepted ||
+        counters_after.corrections_rejected !=
+            counters_before.corrections_rejected ||
+        counters_after.ingress_accepted - counters_before.ingress_accepted !=
+            streams.size() ||
+        counters_after.corrections_accepted -
+                counters_before.corrections_accepted !=
+            streams.size()) {
+      throw std::runtime_error("QShell datapath counters indicate missing or "
+                               "rejected batch records");
+    }
+    const auto records = qshell::match_packed_replay_responses(
+        beat_stream, expected, response_bounds, round_answers);
     output << "{\"round\":" << round << ",\"responses\":[";
     for (std::size_t i = 0; i < records.size(); ++i) {
       output << (i ? "," : "") << "{\"endpoint\":" << streams[i].endpoint

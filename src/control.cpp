@@ -101,6 +101,8 @@ control_client::control_client(control_io &io,
   };
   io_.transact(identity);
   const auto version = identity[1].value;
+  packed_host_return_capable_ =
+      (version & control_feature_packed_host_return) != 0;
   if (identity[0].value != control_magic ||
       (version & 0xffffu) != control_abi_version ||
       ((version >> 16) & 0xffffu) != control_command_bytes ||

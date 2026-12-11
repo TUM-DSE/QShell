@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -41,7 +43,9 @@ std::uint32_t parse_u32(const std::string &text, const char *name) {
 
 std::vector<replay_stream_spec> parse_replay_manifest(std::istream &input) {
   std::vector<replay_stream_spec> streams;
-  std::set<std::uint32_t> endpoints, regions, contexts, capabilities;
+  std::map<std::uint32_t, std::uint32_t> endpoint_regions;
+  std::map<std::uint32_t, std::uint32_t> region_endpoints;
+  std::set<std::uint32_t> contexts, capabilities;
   std::string line;
   std::size_t line_number = 0;
   while (std::getline(input, line)) {
@@ -74,25 +78,31 @@ std::vector<replay_stream_spec> parse_replay_manifest(std::istream &input) {
         spec.correction_endpoint == 0 || spec.capability == 0 ||
         spec.context == 0 || spec.syndrome_schema == 0 ||
         spec.correction_schema == 0 || spec.payload_file.empty() ||
-        spec.expected_file.empty() || spec.region >= 4 ||
+        spec.expected_file.empty() ||
+        spec.region > std::numeric_limits<std::uint16_t>::max() ||
         spec.response_bound < abi::header_bytes) {
       throw std::runtime_error("manifest line " + std::to_string(line_number) +
                                " has an out-of-range or empty field");
     }
-    if (!endpoints.insert(spec.endpoint).second ||
-        !regions.insert(spec.region).second ||
+    const auto endpoint_binding =
+        endpoint_regions.emplace(spec.endpoint, spec.region);
+    const auto region_binding =
+        region_endpoints.emplace(spec.region, spec.endpoint);
+    if ((!endpoint_binding.second &&
+         endpoint_binding.first->second != spec.region) ||
+        (!region_binding.second &&
+         region_binding.first->second != spec.endpoint) ||
         !contexts.insert(spec.context).second ||
         !capabilities.insert(spec.capability).second) {
-      throw std::runtime_error("manifest endpoint, region, context, and "
-                               "capability identities must be unique");
+      throw std::runtime_error(
+          "each endpoint must map to one region, each region to one endpoint, "
+          "and context/capability identities must be unique");
     }
     streams.push_back(std::move(spec));
   }
-  if (streams.empty() || streams.size() > 4) {
-    throw std::runtime_error("manifest must contain between 1 and 4 streams");
+  if (streams.empty()) {
+    throw std::runtime_error("manifest must contain at least one stream");
   }
-  std::sort(streams.begin(), streams.end(),
-            [](const auto &a, const auto &b) { return a.region < b.region; });
   return streams;
 }
 
@@ -102,12 +112,17 @@ void validate_replay_regions(const std::vector<replay_stream_spec> &streams,
     throw std::runtime_error("no replay streams");
   }
   if (setup) {
-    for (std::size_t i = 0; i < streams.size(); ++i) {
-      if (streams[i].region != i) {
-        throw std::runtime_error(
-            "--setup requires manifest regions contiguous from zero; include "
-            "real streams for every physical slot");
-      }
+    std::set<std::uint32_t> regions;
+    std::uint32_t highest = 0;
+    for (const auto &stream : streams) {
+      regions.insert(stream.region);
+      highest = std::max(highest, stream.region);
+    }
+    if (highest == std::numeric_limits<std::uint32_t>::max() ||
+        regions.size() != static_cast<std::size_t>(highest) + 1) {
+      throw std::runtime_error(
+          "--setup requires real streams for every physical region from zero "
+          "through the highest manifest region");
     }
   }
 }

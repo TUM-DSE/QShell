@@ -13,6 +13,8 @@ namespace qshell {
 
 inline constexpr std::uint64_t control_magic = 0x0000000031435351ull;
 inline constexpr std::uint16_t control_abi_version = 1;
+inline constexpr std::uint64_t control_feature_packed_host_return =
+    std::uint64_t{1} << 63;
 inline constexpr std::size_t control_command_bytes = 64;
 inline constexpr std::size_t control_response_bytes = 64;
 
@@ -252,6 +254,9 @@ class control_client {
 public:
   explicit control_client(control_io &io, std::chrono::milliseconds timeout =
                                               std::chrono::milliseconds(100));
+  bool supports_packed_host_return() const noexcept {
+    return packed_host_return_capable_;
+  }
 
   abi::install_route_body install_route(const abi::install_route_body &route);
   abi::stage_route_body stage_route(const abi::stage_route_body &route);
@@ -325,6 +330,7 @@ public:
 private:
   control_io &io_;
   std::chrono::milliseconds timeout_;
+  bool packed_host_return_capable_ = false;
   std::uint32_t next_request_id_ = 1;
   std::mutex mutex_;
 

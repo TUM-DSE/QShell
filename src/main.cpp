@@ -197,6 +197,12 @@ int raw_roundtrip(int argc, char **argv) {
     std::cout << "TX: " << qshell::to_hex_string(tx_bytes) << '\n';
   }
 
+  qshell::coyote_control_io control_io(0);
+  qshell::control_client control(control_io);
+  if (control.supports_packed_host_return()) {
+    throw std::runtime_error("raw-roundtrip uses legacy exact-length RX; this "
+                             "image requires packed replay");
+  }
   qshell::coyote_transport transport(vfpga);
   const auto rx_window_bytes = transport.roundtrip(
       tx_bytes, rx_window, std::chrono::milliseconds(timeout_ms));

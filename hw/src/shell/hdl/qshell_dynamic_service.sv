@@ -132,7 +132,9 @@ module qshell_route_config_pipeline (
     end
 endmodule
 
-module qshell_dynamic_service (
+module qshell_dynamic_service #(
+    parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0
+) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
     AXI4S.m     m_axis_host_in  [N_REGIONS],
@@ -366,7 +368,8 @@ module qshell_dynamic_service (
     );
 
     qshell_control_target #(
-        .SERVICE_SLOTS(N_REGIONS)
+        .SERVICE_SLOTS(N_REGIONS),
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_HOST_RETURN_CAPABLE)
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(control_route_config),
@@ -712,6 +715,7 @@ module qshell_dynamic_service (
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
+        .PACKED_HOST_RETURN(PACKED_HOST_RETURN_CAPABLE),
         .ROUTE_SLOTS(4),
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
@@ -799,6 +803,21 @@ module qshell_dynamic_service (
         .idle(frame_idle)
     );
 
+    function automatic logic [511:0] packed_tail_data(
+        input logic [511:0] data,
+        input logic [63:0] keep
+    );
+        logic [511:0] result;
+        begin
+            result = '0;
+            for (int byte_index = 0; byte_index < 64; byte_index++) begin
+                if (keep[byte_index])
+                    result[byte_index * 8 +: 8] = data[byte_index * 8 +: 8];
+            end
+            packed_tail_data = result;
+        end
+    endfunction
+
     always_comb begin : correction_slot_arbitration
         correction_selected_slot = correction_source_slot;
         correction_selected_valid = correction_source_active;
@@ -849,8 +868,13 @@ module qshell_dynamic_service (
                      (!configuration_request_fence ||
                       passthrough_correction_active)) begin
             host_out_s_ready[0] = host_out_m_ready[0];
-            host_out_m_data[0] = host_out_s_data[0];
-            host_out_m_keep[0] = host_out_s_keep[0];
+            host_out_m_data[0] = PACKED_HOST_RETURN_CAPABLE
+                                    ? packed_tail_data(host_out_s_data[0],
+                                                       host_out_s_keep[0])
+                                    : host_out_s_data[0];
+            host_out_m_keep[0] = PACKED_HOST_RETURN_CAPABLE
+                                     ? '1
+                                     : host_out_s_keep[0];
             host_out_m_last[0] = host_out_s_last[0];
             host_out_m_valid[0] = host_out_s_valid[0];
         end

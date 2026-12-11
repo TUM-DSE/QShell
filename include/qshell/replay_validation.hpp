@@ -15,4 +15,12 @@ std::vector<abi::record> match_replay_responses(
     const std::vector<std::size_t> &response_bounds,
     const std::vector<std::vector<std::uint8_t>> &known_answers = {});
 
+// Parse individually beat-aligned QShell records captured in one packed host
+// return transfer, then apply the same order-independent identity/KAT checks.
+std::vector<abi::record> match_packed_replay_responses(
+    const std::vector<std::uint8_t> &beat_stream,
+    const std::vector<abi::record_header> &expected,
+    const std::vector<std::size_t> &response_bounds,
+    const std::vector<std::vector<std::uint8_t>> &known_answers = {});
+
 } // namespace qshell

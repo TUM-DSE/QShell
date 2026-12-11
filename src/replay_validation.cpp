@@ -105,4 +105,53 @@ std::vector<abi::record> match_replay_responses(
   return matched;
 }
 
+std::vector<abi::record> match_packed_replay_responses(
+    const std::vector<std::uint8_t> &beat_stream,
+    const std::vector<abi::record_header> &expected,
+    const std::vector<std::size_t> &response_bounds,
+    const std::vector<std::vector<std::uint8_t>> &known_answers) {
+  constexpr std::size_t beat_bytes = abi::beat_bytes;
+  if (expected.empty() || expected.size() != response_bounds.size() ||
+      (!known_answers.empty() && known_answers.size() != expected.size()) ||
+      beat_stream.empty() || beat_stream.size() % beat_bytes != 0) {
+    throw std::runtime_error("invalid packed host-return stream geometry");
+  }
+  const auto max_bound =
+      *std::max_element(response_bounds.begin(), response_bounds.end());
+  std::vector<std::vector<std::uint8_t>> records;
+  std::size_t offset = 0;
+  while (offset < beat_stream.size() && records.size() < expected.size()) {
+    if (beat_stream.size() - offset < abi::header_bytes) {
+      throw std::runtime_error("packed response has a truncated header");
+    }
+    const auto payload =
+        read_u32(beat_stream, offset + abi::offset::payload_bytes);
+    if (payload > max_bound || abi::header_bytes > max_bound - payload) {
+      throw std::runtime_error("packed response exceeds manifest bound");
+    }
+    const auto length = abi::header_bytes + static_cast<std::size_t>(payload);
+    const auto aligned_length =
+        ((length + beat_bytes - 1) / beat_bytes) * beat_bytes;
+    if (aligned_length > beat_stream.size() - offset) {
+      throw std::runtime_error(
+          "packed response is truncated before its beat boundary");
+    }
+    for (std::size_t pad = length; pad < aligned_length; ++pad) {
+      if (beat_stream[offset + pad] != 0) {
+        throw std::runtime_error("packed response tail padding is not zero");
+      }
+    }
+    records.emplace_back(
+        beat_stream.begin() + static_cast<std::ptrdiff_t>(offset),
+        beat_stream.begin() + static_cast<std::ptrdiff_t>(offset + length));
+    offset += aligned_length;
+  }
+  if (records.size() != expected.size() || offset != beat_stream.size()) {
+    throw std::runtime_error(
+        "packed host-return stream has missing or unexpected records");
+  }
+  return match_replay_responses(records, expected, response_bounds,
+                                known_answers);
+}
+
 } // namespace qshell

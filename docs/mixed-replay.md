@@ -1,8 +1,8 @@
-# Heterogeneous replay
+# Heterogeneous host replay
 
-`qshell mixed-replay` issues one record per manifest stream per round. Each
-stream targets one service endpoint and physical RP, and may use a different
-schema, input payload file, known-answer file, and correction response bound.
+`qshell mixed-replay` issues one syndrome record per manifest stream per round.
+Each stream specifies a service endpoint, expected physical region, route
+identity, schemas, input payload file, known correction file, and response bound.
 The TSV manifest has exactly eleven tab-separated fields, in this order:
 
 ```text
@@ -10,34 +10,82 @@ endpoint  region  source_endpoint  correction_endpoint  capability  context  syn
 ```
 
 Fields are unsigned decimal numbers except the two file paths. Data files have
-one hex-encoded payload per nonblank line; `#` lines are ignored. Input and
-known-answer files must have the same number of records for every stream. The
-known-answer file contains the expected correction payload for each input
-round. Paths are resolved relative to the manifest file. `response_bound_bytes`
-includes the 48-byte QShell record header.
+one hex-encoded payload per nonblank line; `#` lines are ignored. Paths are
+resolved relative to the manifest. Input and known-answer files must have the
+same number of records for every stream. A service endpoint maps to one physical
+region but can have multiple contexts/routes; setup sets the scheduler stream
+limit from that endpoint's manifest count. `response_bound_bytes` includes the
+48-byte QShell record header.
 
 Example invocation:
 
 ```sh
-qshell mixed-replay --manifest streams.tsv --output replay.jsonl --setup
+qshell mixed-replay --manifest streams.tsv --output replay.jsonl \
+  --setup --packed-return
 ```
 
-`--setup` resets the epoch and allocates service bindings in ascending region
-order (the current QShell datapath has four physical RP slots). The manifest
-must include a real service stream for every region from
-zero through the highest region; setup fails if the allocated physical slot
-does not match. Without `--setup`, sparse regions are allowed, but each active
-service binding and route owner/generation must match the manifest before and
-during replay. The Coyote gateway vFPGA remains 0; `--device` selects the FPGA
-device and does not mean physical RP.
+Build the resident shell with `-DQSHELL_PACKED_HOST_RETURN=ON` to opt in.
+`--packed-return` is mandatory and must match the compile-time image capability
+advertised by bit 7 of the top byte of QShell's existing read-only `REG_VERSION`
+word. The command checks this before route setup or data traffic. The legacy
+`replay` and `raw-roundtrip` commands reject packed images; mixed replay rejects
+legacy images. The default QShell build leaves the capability clear and preserves
+legacy wire behavior.
 
-The host API exposes completed transfer counts, not actual received byte
-counts. Therefore each destination descriptor uses that round's exact
-known-answer record length (header plus expected payload), not a shared maximum
-window. Coyote's read credit logic counts requested beats and does not
-terminate from TLAST; a whole-beat short response times out. Each receive buffer
-is prefilled with bytewise complements of the expected record, then payloads
-are compared against the known answer. Header-declared length alone is not
-evidence that DMA wrote that many bytes. This interface requires deterministic
-known answers to size and validate responses; the transport API cannot report
-exact received-byte counts independently of those answers.
+`--setup` resets the epoch and binds services in ascending physical-region
+order. The manifest must include a real service stream for every region from
+zero through the highest requested region; setup verifies each reported slot.
+Without `--setup`, sparse regions are allowed only after active binding, route
+owner, route version, and service generation checks. Manifest order is retained
+for TX issue: all per-record input DMA descriptors are posted in that order
+before the host waits for the batch. The Coyote gateway vFPGA remains 0;
+`--device` selects the FPGA device and is not a physical region.
+
+## Packed host-return path
+
+The packed mode is a QShell host-replay adapter, not a peer-stream feature. The
+static opt-in image keeps the existing return stream on gateway destination 0.
+Every validated correction remains one intact QShell AXI record with the same
+header, payload, beat count, and TLAST. Only unused bytes in each record's
+already-existing final beat are zeroed, and that beat's TKEEP is made full. The
+adapter is combinational and adds no beats or pipeline cycles; legacy images
+retain the existing TKEEP/data behavior.
+
+Coyote's host-write credit logic waits for the requested number of beats;
+`req_credits_wr` and `axis_mux_user_wr` do not terminate descriptors on TLAST.
+The QDMA C2H wrapper also creates TLAST from descriptor beat count and uses
+TKEEP-derived `mty` only on the descriptor-final beat. Therefore the host posts
+one destination-0 aggregate write descriptor per round, with length
+`sum(round_up_64(48 + expected_payload_bytes))`. Its parser splits this into PMTU_HOST chunks, including inside a record. In the
+pinned Coyote tree `PMTU_HOST` is 4096 bytes; `common_infrastructure.tcl` rounds
+host FIFO size up to `nn >= PMTU` and configures its depth as
+`n_outs * (nn / 64)` beats. Thus each parsed chunk (64 beats at the current
+default) fits even a one-outstanding FIFO. The current QShell U280 simulation
+image uses eight outstanding requests and a 512-beat host FIFO. The behavioral
+path test models that depth. The host parses each
+beat-aligned QShell header, advances by the record's rounded-up beat length,
+and then matches responses by exact class/context/round/schema/source/
+destination/capability/version/sequence identity, independent of output order.
+
+Known-answer files provide exact per-round output lengths and payloads. The
+aggregate RX buffer is poisoned before DMA; exact header, framing, bound, zero
+pad, and known-answer checks reject truncated, malformed, missing, duplicate,
+unexpected, and wrong responses. Before/after datapath snapshots also require
+exactly one ingress and accepted correction per manifest stream, with no
+increase in rejection counters. A missing whole beat leaves Coyote's aggregate
+credit short and times out before parsing. Header length alone is not treated as
+evidence of received bytes.
+
+Coyote's host API exposes completed descriptor counts, not actual byte counts.
+The packed path relies on the QShell correction validator to emit only complete
+records and on the static adapter's beat-preserving padding contract; it does
+not infer physical producer identity from Coyote `dest`.
+`run_qshell_control_return_modes_test.sh` simulates the actual QShell return
+path with capability off/on and compares per-record input-to-return cycles.
+`run_qshell_packed_coyote_path_test.sh` uses the pinned Coyote `req_parser`,
+`req_credits_wr`, `dest_req_arb`, `axis_mux_user_wr`, and `qdma_wr_wrapper`; it
+models the generated 512-beat host FIFO and checks reordered d3/d13-sized
+records, PMTU chunk splits, QDMA `mty`, descriptor completions, and early-TLAST
+credit stall. These component-level simulations do not establish simultaneous
+decoder execution; that requires separate hardware instrumentation/common-clock
+evidence.

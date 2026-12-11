@@ -251,6 +251,11 @@ int replay_records(int argc, char **argv) {
 
   qshell::coyote_control_io io(device);
   qshell::control_client client(io);
+  if (client.supports_packed_host_return()) {
+    throw std::runtime_error(
+        "replay uses legacy exact-length RX; this image requires mixed-replay "
+        "--packed-return");
+  }
 
   if (passthrough && (setup || routes != 1)) {
     throw std::runtime_error(
@@ -370,7 +375,7 @@ int replay_records(int argc, char **argv) {
                                                               : "bounded")
       << "\",\"shell_clock_cycle_ns\":4}\n";
 
-  qshell::coyote_transport transport(vfpga);
+  qshell::coyote_transport transport(vfpga, device);
   auto before = read_banks();
   const std::size_t groups = payloads.size() / routes;
   const auto poll =

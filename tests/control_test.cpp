@@ -51,6 +51,7 @@ std::uint32_t read_u32(const std::vector<std::uint8_t> &bytes,
 class mock_control_io final : public qshell::control_io {
 public:
   bool good_identity = true;
+  bool packed_host_return = false;
   bool force_busy = false;
   bool stall_response = false;
   bool malformed_latency_reserved = false;
@@ -171,6 +172,8 @@ private:
     }
     if (offset == qshell::control_register::version) {
       return (1ull << 56) | (1ull << 48) |
+             (packed_host_return ? qshell::control_feature_packed_host_return
+                                 : 0) |
              (qshell::control_response_bytes << 32) |
              (qshell::control_command_bytes << 16) |
              qshell::control_abi_version;
@@ -1048,6 +1051,11 @@ private:
 int main() {
   mock_control_io io;
   qshell::control_client client(io);
+  assert(!client.supports_packed_host_return());
+  mock_control_io packed_io;
+  packed_io.packed_host_return = true;
+  qshell::control_client packed_client(packed_io);
+  assert(packed_client.supports_packed_host_return());
 
   qshell::abi::install_route_body route;
   route.capability_id = 0xcafe;

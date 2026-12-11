@@ -1,5 +1,6 @@
 #include "qshell/replay_validation.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <functional>
@@ -40,6 +41,17 @@ qshell::abi::record_header header(const qshell::abi::record &record) {
   return record.header;
 }
 
+std::vector<std::uint8_t>
+pack_frames(const std::vector<qshell::abi::record> &records) {
+  std::vector<std::uint8_t> packed;
+  for (const auto &record : records) {
+    for (const auto &beat : qshell::abi::encode_record(record)) {
+      packed.insert(packed.end(), beat.data.begin(), beat.data.end());
+    }
+  }
+  return packed;
+}
+
 void must_fail(const std::function<void()> &fn) {
   bool failed = false;
   try {
@@ -60,6 +72,11 @@ int main() {
   const auto matched = qshell::match_replay_responses(
       {bytes(large, 256), bytes(small, 256)}, expected, bounds);
   assert(matched[0] == small && matched[1] == large);
+
+  const auto packed = pack_frames({large, small});
+  const auto packed_matched = qshell::match_packed_replay_responses(
+      packed, expected, bounds, {small.payload, large.payload});
+  assert(packed_matched[0] == small && packed_matched[1] == large);
 
   must_fail([&] {
     qshell::match_replay_responses({bytes(small, 256), bytes(small, 256)},
@@ -91,6 +108,55 @@ int main() {
     qshell::match_replay_responses({bytes(large, 256), bytes(small, 256)},
                                    expected, {128, 64});
   });
+  auto bad_tail = packed;
+  bad_tail.back() = 0x7f;
+  must_fail([&] {
+    qshell::match_packed_replay_responses(bad_tail, expected, bounds,
+                                          {small.payload, large.payload});
+  });
+  auto short_packed = packed;
+  short_packed.resize(short_packed.size() - qshell::abi::beat_bytes);
+  must_fail([&] {
+    qshell::match_packed_replay_responses(short_packed, expected, bounds,
+                                          {small.payload, large.payload});
+  });
+  const auto d3 = make(3, 73, 9);
+  const auto d13 = make(13, 731, 731);
+  const std::vector<qshell::abi::record_header> mixed_expected{header(d3),
+                                                               header(d13)};
+  const std::vector<std::size_t> mixed_bounds{64, 800};
+  const auto mixed_stream = pack_frames({d13, d3});
+  assert(mixed_stream.size() == 14 * qshell::abi::beat_bytes);
+  const auto mixed_matched = qshell::match_packed_replay_responses(
+      mixed_stream, mixed_expected, mixed_bounds, {d3.payload, d13.payload});
+  assert(mixed_matched[0] == d3 && mixed_matched[1] == d13);
+  auto missing_tail = mixed_stream;
+  missing_tail.resize(missing_tail.size() - qshell::abi::beat_bytes);
+  must_fail([&] {
+    qshell::match_packed_replay_responses(
+        missing_tail, mixed_expected, mixed_bounds, {d3.payload, d13.payload});
+  });
+
+  std::vector<qshell::abi::record> chunked_records;
+  std::vector<qshell::abi::record_header> chunked_expected;
+  std::vector<std::size_t> chunked_bounds;
+  std::vector<std::vector<std::uint8_t>> chunked_answers;
+  for (std::uint32_t context = 100; context < 140; ++context) {
+    auto record = make(context, 731, 731);
+    chunked_expected.push_back(header(record));
+    chunked_bounds.push_back(800);
+    chunked_answers.push_back(record.payload);
+    chunked_records.push_back(std::move(record));
+  }
+  std::reverse(chunked_records.begin(), chunked_records.end());
+  const auto chunked_stream = pack_frames(chunked_records);
+  constexpr std::size_t pmtu_bytes = 4096;
+  assert(chunked_stream.size() == 40 * 13 * qshell::abi::beat_bytes);
+  assert(pmtu_bytes % (13 * qshell::abi::beat_bytes) != 0);
+  assert(qshell::match_packed_replay_responses(chunked_stream, chunked_expected,
+                                               chunked_bounds, chunked_answers)
+             .size() == chunked_expected.size());
+
   auto truncated = bytes(small, 256);
   truncated.resize(qshell::abi::header_bytes - 1);
   must_fail([&] {

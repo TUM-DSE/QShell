@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+int replay_records(int argc, char **argv);
+
 namespace {
 
 std::vector<std::uint8_t> read_file(const std::string &path) {
@@ -531,6 +533,8 @@ void print_top_level_help() {
       << "  route-stage     stage a decoder owner for round-boundary commit\n"
       << "  route-read      read one committed resident route\n"
       << "  control-status  read coherent resident control status\n"
+      << "  replay          replay service payloads through installed routes "
+         "with per-transfer telemetry\n"
       << "  coprocessor-control  inspect or change one logical co-processor "
          "binding\n"
       << "  help            show this help\n";
@@ -561,6 +565,9 @@ int main(int argc, char **argv) {
     }
     if (command == "control-status") {
       return control_status(argc - 1, argv + 1);
+    }
+    if (command == "replay") {
+      return replay_records(argc - 1, argv + 1);
     }
     if (command == "coprocessor-control") {
       return coprocessor_control(argc - 1, argv + 1);

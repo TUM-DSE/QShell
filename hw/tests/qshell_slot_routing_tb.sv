@@ -188,6 +188,17 @@ module tb;
                request_id, 16'd0);
     endtask
 
+    task automatic stage_route(input logic [31:0] capability,
+                               input logic [31:0] endpoint,
+                               input logic [31:0] request_id);
+        initialize_command(16'd2, request_id, QSHELL_STAGE_ROUTE_BYTES);
+        command[128 + QSHELL_STAGE_ROUTE_CAPABILITY_ID_LSB +: 32] =
+            capability;
+        command[128 + QSHELL_STAGE_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] =
+            endpoint;
+        submit(16 + QSHELL_STAGE_ROUTE_BYTES, request_id, 16'd0);
+    endtask
+
     function automatic logic [511:0] record_header(
         input logic [7:0] record_class,
         input logic [31:0] capability,
@@ -526,6 +537,21 @@ module tb;
 
         set_service(32'h30, 32'h10);
         set_service(32'h40, 32'h11);
+        if (N_REGIONS > 2) begin
+            for (int slot = 2; slot < N_REGIONS; slot++)
+                set_service(32'h60 + (slot - 2) * 16,
+                            32'h32 + slot);
+            repeat (8) @(posedge aclk);
+            if (!dut.service_available[N_REGIONS-1] ||
+                !dut.service_state_valid[N_REGIONS-1] ||
+                dut.service_endpoint_id[N_REGIONS-1] !=
+                    32'h60 + (N_REGIONS - 3) * 16)
+                $fatal(1, "last service not ready: regions=%0d valid=%b endpoint=%h lifecycle=%0d generation=%0d",
+                       N_REGIONS, dut.service_state_valid[N_REGIONS-1],
+                       dut.service_endpoint_id[N_REGIONS-1],
+                       dut.service_lifecycle[N_REGIONS-1],
+                       dut.service_generation[N_REGIONS-1]);
+        end
         install_route(32'hcafe, 32'h10, 32'h20,
                       32'h40, 32'h50, 32'd0, 32'h12);
 
@@ -684,6 +710,46 @@ module tb;
 
         if (axis_host_in_shell[1].tready)
             $fatal(1, "non-gateway host ingress was enabled");
+
+        if (N_REGIONS > 2) begin
+            logic [31:0] last_endpoint;
+            last_endpoint = 32'h60 + (N_REGIONS - 3) * 16;
+            stage_route(32'hd00d, last_endpoint, 32'h35);
+            send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd1,
+                                 32'd0, 1'b1, 1, 1'b1);
+            while (dut.inst_route_dispatcher.route_active_endpoint[3] !=
+                   last_endpoint)
+                @(posedge aclk);
+            send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd2,
+                          N_REGIONS-1, 1'b1);
+
+            begin
+                logic [31:0] last_generation;
+                int reload_cycles;
+                last_generation = dut.service_generation[N_REGIONS-1];
+                slot_decoupled[0] = 1'b1;
+                @(posedge aclk);
+                #1;
+                if (dut.service_available[0] ||
+                    !dut.service_available[N_REGIONS-1])
+                    $fatal(1, "sibling decouple isolation mismatch");
+                send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd3,
+                              N_REGIONS-1, 1'b1);
+
+                slot_decoupled[0] = 1'b0;
+                reload_cycles = 0;
+                while (!dut.service_available[0] && reload_cycles < 32) begin
+                    @(posedge aclk);
+                    reload_cycles++;
+                end
+                if (!dut.service_available[0] ||
+                    dut.service_endpoint_id[0] != 32'h30 ||
+                    dut.service_generation[N_REGIONS-1] != last_generation)
+                    $fatal(1, "sibling reload changed service state");
+                send_syndrome(32'hd00d, 32'h13, 32'h23, 32'd4,
+                              N_REGIONS-1, 1'b1);
+            end
+        end
 
         $display("qshell_slot_routing_tb: PASS");
         $finish;

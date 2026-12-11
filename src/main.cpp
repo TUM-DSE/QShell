@@ -19,6 +19,7 @@
 #include <vector>
 
 int replay_records(int argc, char **argv);
+int mixed_replay_records(int argc, char **argv);
 
 namespace {
 
@@ -535,6 +536,7 @@ void print_top_level_help() {
       << "  control-status  read coherent resident control status\n"
       << "  replay          replay service payloads through installed routes "
          "with per-transfer telemetry\n"
+      << "  mixed-replay    replay heterogeneous streams from a TSV manifest\n"
       << "  coprocessor-control  inspect or change one logical co-processor "
          "binding\n"
       << "  help            show this help\n";
@@ -568,6 +570,9 @@ int main(int argc, char **argv) {
     }
     if (command == "replay") {
       return replay_records(argc - 1, argv + 1);
+    }
+    if (command == "mixed-replay") {
+      return mixed_replay_records(argc - 1, argv + 1);
     }
     if (command == "coprocessor-control") {
       return coprocessor_control(argc - 1, argv + 1);

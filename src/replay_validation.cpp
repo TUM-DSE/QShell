@@ -38,9 +38,8 @@ std::vector<abi::axis_beat> frame(const std::vector<std::uint8_t> &window,
     abi::axis_beat beat;
     std::copy_n(window.begin() + static_cast<std::ptrdiff_t>(pos), count,
                 beat.data.begin());
-    beat.keep = count == abi::beat_bytes
-                    ? UINT64_MAX
-                    : (std::uint64_t{1} << count) - 1;
+    beat.keep =
+        count == abi::beat_bytes ? UINT64_MAX : (std::uint64_t{1} << count) - 1;
     beat.last = pos + count == length;
     beats.push_back(beat);
   }
@@ -52,15 +51,18 @@ std::vector<abi::axis_beat> frame(const std::vector<std::uint8_t> &window,
 std::vector<abi::record> match_replay_responses(
     const std::vector<std::vector<std::uint8_t>> &windows,
     const std::vector<abi::record_header> &expected,
-    const std::vector<std::size_t> &response_bounds) {
-  if (windows.size() != expected.size() || expected.size() != response_bounds.size() ||
-      expected.empty()) {
-    throw std::runtime_error("response batch geometry does not match expected streams");
+    const std::vector<std::size_t> &response_bounds,
+    const std::vector<std::vector<std::uint8_t>> &known_answers) {
+  if (windows.size() != expected.size() ||
+      expected.size() != response_bounds.size() || expected.empty() ||
+      (!known_answers.empty() && known_answers.size() != expected.size())) {
+    throw std::runtime_error(
+        "response batch geometry does not match expected streams");
   }
   std::vector<abi::record> matched(expected.size());
   std::vector<bool> seen(expected.size(), false);
-  const auto max_bound = *std::max_element(response_bounds.begin(),
-                                           response_bounds.end());
+  const auto max_bound =
+      *std::max_element(response_bounds.begin(), response_bounds.end());
   for (const auto &window : windows) {
     auto record = abi::decode_record(frame(window, max_bound), max_bound);
     bool found = false;
@@ -80,7 +82,12 @@ std::vector<abi::record> match_replay_responses(
           throw std::runtime_error("duplicate replay response identity");
         }
         if (abi::header_bytes + record.payload.size() > response_bounds[i]) {
-          throw std::runtime_error("response exceeds its stream response bound");
+          throw std::runtime_error(
+              "response exceeds its stream response bound");
+        }
+        if (!known_answers.empty() && record.payload != known_answers[i]) {
+          throw std::runtime_error(
+              "response payload differs from known answer");
         }
         matched[i] = std::move(record);
         seen[i] = true;

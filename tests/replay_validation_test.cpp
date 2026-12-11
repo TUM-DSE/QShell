@@ -42,7 +42,11 @@ qshell::abi::record_header header(const qshell::abi::record &record) {
 
 void must_fail(const std::function<void()> &fn) {
   bool failed = false;
-  try { fn(); } catch (const std::runtime_error &) { failed = true; }
+  try {
+    fn();
+  } catch (const std::runtime_error &) {
+    failed = true;
+  }
   assert(failed);
 }
 } // namespace
@@ -62,11 +66,24 @@ int main() {
                                    expected, bounds);
   });
   must_fail([&] {
-    auto unexpected = large;
-    unexpected.header.route_version++;
-    qshell::match_replay_responses({bytes(unexpected, 256), bytes(small, 256)},
-                                   expected, bounds);
+    qshell::match_replay_responses({bytes(large, 256), bytes(small, 256)},
+                                   expected, bounds, {{0xff}, small.payload});
   });
+  const std::vector<std::function<void(qshell::abi::record_header &)>>
+      mutations = {[](auto &h) { ++h.context_id; },
+                   [](auto &h) { ++h.schema_id; },
+                   [](auto &h) { ++h.source_endpoint_id; },
+                   [](auto &h) { ++h.destination_endpoint_id; },
+                   [](auto &h) { ++h.route_capability_id; },
+                   [](auto &h) { ++h.route_version; }};
+  for (const auto &mutate : mutations) {
+    must_fail([&] {
+      auto unexpected = large;
+      mutate(unexpected.header);
+      qshell::match_replay_responses(
+          {bytes(unexpected, 256), bytes(small, 256)}, expected, bounds);
+    });
+  }
   must_fail([&] {
     qshell::match_replay_responses({bytes(small, 256)}, expected, bounds);
   });

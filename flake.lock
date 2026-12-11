@@ -883,6 +883,7 @@
         "flake-utils": "flake-utils_2",
         "nixpkgs": "nixpkgs_2",
         "treefmt-nix": "treefmt-nix_3",
+        "verilator-nixpkgs": "verilator-nixpkgs",
         "xdb": "xdb"
       }
     },
@@ -1140,6 +1141,22 @@
       "original": {
         "owner": "pyproject-nix",
         "repo": "uv2nix",
+        "type": "github"
+      }
+    },
+    "verilator-nixpkgs": {
+      "locked": {
+        "lastModified": 1778003029,
+        "narHash": "sha256-q/nkKLDtHIyLjZpKhWk3cSK5IYsFqtMd6UtXF3ddjgA=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5",
         "type": "github"
       }
     },

@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    verilator-nixpkgs.url = "github:NixOS/nixpkgs/0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5";
     flake-utils.url = "github:numtide/flake-utils";
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
@@ -34,6 +35,7 @@
   outputs =
     inputs@{
       nixpkgs,
+      verilator-nixpkgs,
       flake-utils,
       coyote,
       xdb,
@@ -50,6 +52,7 @@
       let
         lib = nixpkgs.lib;
         pkgs = nixpkgs.legacyPackages.${system};
+        coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
         inputRevision =
@@ -2465,6 +2468,56 @@
           supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
         };
 
+        packedCoyotePathCheck =
+          pkgs.runCommand "qshell-packed-coyote-path-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.diffutils
+                pkgs.gnugrep
+                pkgs.gnused
+                pkgs.gnumake
+                pkgs.stdenv.cc
+                coyotePathVerilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw/tests ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_packed_coyote_path_test.sh"
+              touch "$out"
+            '';
+
+        packedReturnParityCheck =
+          pkgs.runCommand "qshell-packed-return-parity-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.diffutils
+                pkgs.gnugrep
+                pkgs.gnused
+                pkgs.gnumake
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_control_return_modes_test.sh"
+              bash "$src/hw/tests/run_qshell_record_latency_parity_test.sh"
+              touch "$out"
+            '';
+
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
             {
@@ -3582,6 +3635,8 @@
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
+            qshell-packed-coyote-path = packedCoyotePathCheck;
+            qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;

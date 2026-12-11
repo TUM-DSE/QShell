@@ -39,7 +39,7 @@ package lynxTypes;
     typedef struct packed {
         logic [OPCODE_BITS-1:0] opcode;
         logic [STRM_BITS-1:0] strm;
-        logic [DEST_BITS-1:0] vfid;
+        logic [N_REGIONS_BITS-1:0] vfid;
         logic [PID_BITS-1:0] pid;
         logic [DEST_BITS-1:0] dest;
         logic last;
@@ -48,7 +48,7 @@ package lynxTypes;
         logic actv;
         logic host;
         logic [OFFS_BITS-1:0] offs;
-        logic [128-OFFS_BITS-2-VADDR_BITS-LEN_BITS-1-2*DEST_BITS-PID_BITS-STRM_BITS-OPCODE_BITS-1:0] rsrvd;
+        logic [128-OFFS_BITS-2-VADDR_BITS-LEN_BITS-1-DEST_BITS-N_REGIONS_BITS-PID_BITS-STRM_BITS-OPCODE_BITS-1:0] rsrvd;
     } req_t;
 
     typedef struct packed {
@@ -90,7 +90,7 @@ package lynxTypes;
     } qdma_c2h_cmd_t;
 endpackage
 
-interface metaIntf #(parameter type STYPE = logic[63:0]) (
+interface metaIntf #(parameter type STYPE = lynxTypes::req_t) (
     input logic aclk,
     input logic aresetn
 );
@@ -110,6 +110,19 @@ interface AXI4S (
     logic tlast, tvalid, tready;
     modport s(input tdata, tkeep, tlast, tvalid, output tready);
     modport m(output tdata, tkeep, tlast, tvalid, input tready);
+endinterface
+
+// Routed AXI stream interface used by Coyote local_credits_host_wr.
+interface AXI4SR (
+    input logic aclk,
+    input logic aresetn
+);
+    logic [511:0] tdata;
+    logic [63:0] tkeep;
+    logic [5:0] tid;
+    logic tlast, tvalid, tready;
+    modport s(input tdata, tkeep, tid, tlast, tvalid, output tready);
+    modport m(output tdata, tkeep, tid, tlast, tvalid, input tready);
 endinterface
 
 interface dmaIntf(input logic aclk);

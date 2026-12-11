@@ -2,46 +2,10 @@
 
 import lynxTypes::*;
 
-// One-entry metadata slice model; the credit controller and data mux under
-// test are the unmodified Coyote source modules.
-module meta_reg #(parameter DATA_BITS = 32) (
-    input logic aclk,
-    input logic aresetn,
-    metaIntf.s s_meta,
-    metaIntf.m m_meta
-);
-    logic valid_q;
-    logic [DATA_BITS-1:0] data_q;
-    always_comb begin
-        s_meta.ready = !valid_q || m_meta.ready;
-        m_meta.valid = valid_q;
-        m_meta.data = data_q;
-    end
-    always_ff @(posedge aclk) begin
-        if (!aresetn) begin
-            valid_q <= 1'b0;
-            data_q <= '0;
-        end else if (s_meta.ready) begin
-            valid_q <= s_meta.valid;
-            if (s_meta.valid) data_q <= s_meta.data;
-        end
-    end
-endmodule
-
-module qdma_ecc (
-    input logic [56:0] ecc_data_in,
-    output logic [56:0] ecc_data_out,
-    output logic [6:0] ecc_chkbits_out
-);
-    assign ecc_data_out = ecc_data_in;
-    assign ecc_chkbits_out = ^ecc_data_in ? 7'h55 : 7'h2a;
-endmodule
-
 module tb #(
     parameter bit SHORT_RETURN = 1'b0,
     parameter bit PACKED_MODE = 1'b1
 );
-    localparam int FIFO_DEPTH = 512;
     localparam int MAX_BEATS = 600;
     localparam int LARGE_FRAME_BYTES = 779;
     localparam int LARGE_FRAME_BEATS = 13;
@@ -49,6 +13,8 @@ module tb #(
     localparam int SMALL_FRAME_BEATS = 1;
     localparam int LOOPBACK_FRAME_BYTES = 75;
     localparam int LOOPBACK_FRAME_BEATS = 2;
+    localparam int MEDIUM_FRAME_BYTES = 256;
+    localparam int MEDIUM_FRAME_BEATS = 4;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -56,34 +22,19 @@ module tb #(
     always @(posedge aclk) cycle_counter++;
 
     metaIntf #(.STYPE(req_t)) host_request(aclk, aresetn);
-    metaIntf #(.STYPE(req_t)) parsed_request(aclk, aresetn);
-    metaIntf #(.STYPE(req_t)) credited_request(aclk, aresetn);
-    metaIntf #(.STYPE(req_t)) request_by_destination[1](aclk, aresetn);
     metaIntf #(.STYPE(req_t)) dma_metadata(aclk, aresetn);
-    metaIntf #(.STYPE(mux_user_t)) user_sequence(aclk, aresetn);
+    AXI4SR producer_axis[1](aclk, aresetn);
+    AXI4S fifo_stream(aclk, aresetn);
+    AXI4S dma_stream[1](aclk, aresetn);
 
-    req_parser #(.PARSE_SIZE(PMTU_HOST)) parser (
-        .aclk(aclk), .aresetn(aresetn),
-        .s_req(host_request), .m_req(parsed_request)
+    // Exercise Coyote's real aggregate host-write implementation. Only its
+    // generated vendor FIFO/register-slice IP is replaced by public-port models.
+    local_credits_host_wr #(.N_DESTS(1), .QDEPTH(4)) local_credits (
+        .s_req(host_request), .m_req(dma_metadata),
+        .s_axis(producer_axis), .m_axis(fifo_stream),
+        .aclk(aclk), .aresetn(aresetn)
     );
     logic fifo_xfer;
-    req_credits_wr credits (
-        .aclk(aclk), .aresetn(aresetn),
-        .s_req(parsed_request), .m_req(credited_request), .xfer(fifo_xfer)
-    );
-
-    dest_req_arb #(.N_DESTS(1)) request_arbiter (
-        .aclk(aclk), .aresetn(aresetn), .s_req(request_by_destination),
-        .m_req(dma_metadata), .mux(user_sequence)
-    );
-
-    AXI4S fifo_stream[1](aclk, aresetn);
-    AXI4S mux_stream(aclk, aresetn);
-    AXI4S dma_stream[1](aclk, aresetn);
-    axis_mux_user_wr #(.N_DESTS(1)) user_mux (
-        .aclk(aclk), .aresetn(aresetn), .mux(user_sequence),
-        .s_axis(fifo_stream), .m_axis(mux_stream)
-    );
 
     dmaIntf dma_write[1](aclk);
     qdmaC2HIntf qdma_command();
@@ -102,44 +53,40 @@ module tb #(
         .pfch_tag(pfch_tag)
     );
 
-    assign dma_stream[0].tvalid = mux_stream.tvalid;
-    assign dma_stream[0].tdata = mux_stream.tdata;
-    assign dma_stream[0].tkeep = mux_stream.tkeep;
-    assign dma_stream[0].tlast = mux_stream.tlast;
-    assign mux_stream.tready = dma_stream[0].tready;
+    assign dma_stream[0].tvalid = fifo_stream.tvalid;
+    assign dma_stream[0].tdata = fifo_stream.tdata;
+    assign dma_stream[0].tkeep = fifo_stream.tkeep;
+    assign dma_stream[0].tlast = fifo_stream.tlast;
+    assign fifo_stream.tready = dma_stream[0].tready;
 
-    // The local host-write FIFO model uses the generated QShell U280 sim
-    // geometry: 512 beats, while req_parser splits at 4096 bytes (64 beats).
-    logic [511:0] fifo_data[0:FIFO_DEPTH-1];
-    logic [63:0] fifo_keep[0:FIFO_DEPTH-1];
-    logic fifo_last[0:FIFO_DEPTH-1];
-    int fifo_read = 0, fifo_write = 0, fifo_count = 0;
+    // The documented host FIFO model has a 512-beat capacity; req_parser
+    // splits aligned host writes at PMTU_HOST (4096 bytes / 64 beats).
     logic [511:0] packed_beats[0:MAX_BEATS-1];
     logic [511:0] source_beats[0:MAX_BEATS-1];
     logic [63:0] source_keep[0:MAX_BEATS-1];
     logic packed_last[0:MAX_BEATS-1];
     int total_beats = 0, output_beats = 0;
     int valid_record_bytes = 0;
-    int produced_beats = 0, observed_beats = 0;
+    int produced_beats = 0, host_output_beats = 0, observed_beats = 0;
     int cycle_counter = 0, first_output_cycle = -1, final_output_cycle = -1;
     int expected_chunk_beats = 0, chunk_beats_seen = 0, descriptor_count = 0;
+    int first_descriptor_len = 0;
     logic producer_enable = 1'b0;
-    logic producer_valid, producer_ready, fifo_pop;
+    logic producer_valid, producer_ready;
 
     always_comb begin
         producer_valid = producer_enable && produced_beats < output_beats;
-        producer_ready = fifo_count < FIFO_DEPTH || fifo_pop;
+        producer_ready = producer_axis[0].tready;
         fifo_xfer = producer_valid && producer_ready;
-        fifo_pop = fifo_stream[0].tvalid && fifo_stream[0].tready;
-
-        fifo_stream[0].tvalid = fifo_count != 0;
-        fifo_stream[0].tdata = fifo_count != 0 ? fifo_data[fifo_read] : '0;
-        fifo_stream[0].tkeep = fifo_count != 0 ? fifo_keep[fifo_read] : '0;
-        fifo_stream[0].tlast = fifo_count != 0 ? fifo_last[fifo_read] : 1'b0;
-
-        request_by_destination[0].valid = credited_request.valid;
-        request_by_destination[0].data = credited_request.data;
-        credited_request.ready = request_by_destination[0].ready;
+        producer_axis[0].tvalid = producer_valid;
+        producer_axis[0].tdata = PACKED_MODE
+                                     ? packed_beats[produced_beats]
+                                     : source_beats[produced_beats];
+        producer_axis[0].tkeep = PACKED_MODE
+                                     ? 64'hffff_ffff_ffff_ffff
+                                     : source_keep[produced_beats];
+        producer_axis[0].tlast = packed_last[produced_beats];
+        producer_axis[0].tid = '0;
         dma_metadata.ready = dma_write[0].ready;
 
         dma_write[0].valid = dma_metadata.valid;
@@ -160,12 +107,11 @@ module tb #(
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
-            fifo_read <= 0;
-            fifo_write <= 0;
-            fifo_count <= 0;
             produced_beats <= 0;
+            host_output_beats <= 0;
             observed_beats <= 0;
             descriptor_count <= 0;
+            first_descriptor_len <= 0;
             chunk_beats_seen <= 0;
             expected_chunk_beats <= 0;
             qdma_status_valid_q <= 1'b0;
@@ -175,45 +121,37 @@ module tb #(
                                    qdma_data.tlast;
             if (dma_write[0].rsp.done)
                 dma_completion_count <= dma_completion_count + 1;
-            if (fifo_xfer) begin
-                fifo_data[fifo_write] <= PACKED_MODE
-                                               ? packed_beats[produced_beats]
-                                               : source_beats[produced_beats];
-                fifo_keep[fifo_write] <= PACKED_MODE
-                                               ? 64'hffff_ffff_ffff_ffff
-                                               : source_keep[produced_beats];
-                fifo_last[fifo_write] <= packed_last[produced_beats];
-                fifo_write <= fifo_write == FIFO_DEPTH-1 ? 0 : fifo_write + 1;
-                produced_beats <= produced_beats + 1;
+            if (fifo_xfer) produced_beats <= produced_beats + 1;
+            if (fifo_stream.tvalid && fifo_stream.tready) begin
+                if (host_output_beats >= output_beats ||
+                    fifo_stream.tdata !== (PACKED_MODE
+                        ? packed_beats[host_output_beats]
+                        : source_beats[host_output_beats]) ||
+                    fifo_stream.tkeep !== (PACKED_MODE
+                        ? 64'hffff_ffff_ffff_ffff
+                        : source_keep[host_output_beats]) ||
+                    fifo_stream.tlast !== packed_last[host_output_beats])
+                    $fatal(1, "Coyote local-credit mux altered QShell beat %0d",
+                           host_output_beats);
+                host_output_beats <= host_output_beats + 1;
             end
-            if (fifo_pop) begin
-                if (mux_stream.tlast !== fifo_last[fifo_read])
-                    $fatal(1, "Coyote user mux changed a QShell record TLAST");
-                fifo_read <= fifo_read == FIFO_DEPTH-1 ? 0 : fifo_read + 1;
-            end
-            case ({fifo_xfer, fifo_pop})
-                2'b10: fifo_count <= fifo_count + 1;
-                2'b01: fifo_count <= fifo_count - 1;
-                default: fifo_count <= fifo_count;
-            endcase
 
-            if (credited_request.valid && credited_request.ready) begin
-                $display("credit descriptor #%0d len=%0d producer=%0d fifo=%0d",
-                         descriptor_count, credited_request.data.len,
-                         produced_beats, fifo_count);
-                if (credited_request.data.dest != 0 ||
-                    credited_request.data.len == 0 ||
-                    credited_request.data.len % 64 != 0)
+            if (dma_metadata.valid && dma_metadata.ready) begin
+                $display("credit descriptor #%0d len=%0d producer=%0d",
+                         descriptor_count, dma_metadata.data.len, produced_beats);
+                if (dma_metadata.data.dest != 0 ||
+                    dma_metadata.data.len == 0 ||
+                    dma_metadata.data.len % 64 != 0)
                     $fatal(1, "host RX request was not beat aligned on channel 0");
             end
             if (dma_write[0].valid && dma_write[0].ready) begin
                 expected_chunk_beats <= dma_write[0].req.len / 64;
                 chunk_beats_seen <= 0;
+                if (descriptor_count == 0)
+                    first_descriptor_len <= dma_write[0].req.len;
                 descriptor_count <= descriptor_count + 1;
                 $display("QDMA cmd len=%0d", dma_write[0].req.len);
             end
-            if (user_sequence.valid && user_sequence.ready)
-                $display("mux seq len_minus1=%0d", user_sequence.data.len);
             if (qdma_data.tvalid && qdma_data.tready) begin
                 if (observed_beats >= total_beats ||
                     qdma_data.payload.tdata !==
@@ -221,8 +159,18 @@ module tb #(
                                      : source_beats[observed_beats]))
                     $fatal(1, "QDMA altered packed record bytes/order at beat %0d",
                            observed_beats);
-                if (qdma_data.payload.mty != 0)
-                    $fatal(1, "aligned packed descriptor had nonzero final mty");
+                begin
+                    logic [63:0] expected_keep;
+                    logic [5:0] expected_mty;
+                    expected_keep = PACKED_MODE ? '1 : source_keep[observed_beats];
+                    expected_mty = chunk_beats_seen == expected_chunk_beats - 1
+                        ? 6'(64 - $countones(expected_keep)) : 6'd0;
+                    if (qdma_data.payload.mty !== expected_mty)
+                        $fatal(1, "QDMA mty mismatch beat=%0d chunk=%0d/%0d keep=%h got=%0d expected=%0d",
+                               observed_beats, chunk_beats_seen,
+                               expected_chunk_beats, expected_keep,
+                               qdma_data.payload.mty, expected_mty);
+                end
                 if (qdma_data.tlast !==
                     (chunk_beats_seen == expected_chunk_beats - 1)) begin
                     $display("credit chunk len=%0d expected beats=%0d seen=%0d qdma last=%0d total=%0d",
@@ -337,20 +285,23 @@ module tb #(
         aresetn = 1'b1;
         repeat (2) @(posedge aclk);
 
-        // The large correction is first in return order, followed by distinct
-        // 9-byte/731-byte payloads and a third small response. The remaining
+        // Return order deliberately mixes 13-, 1-, 2-, and 4-beat frames:
+        // 731-byte and 9-byte native responses followed by short records. The remaining
         // large records force actual PMTU_HOST chunk boundaries through frames
         // and more than one 512-beat host FIFO fill/drain cycle.
         add_frame(LARGE_FRAME_BYTES, 32'hd1300000);
         add_frame(SMALL_FRAME_BYTES, 32'hd3000000);
         add_frame(LOOPBACK_FRAME_BYTES, 32'h10000000);
+        add_frame(MEDIUM_FRAME_BYTES, 32'h10000002);
         for (int i = 0; i < 39; i++)
             add_frame(LARGE_FRAME_BYTES, 32'hd1300100 + i*4096);
         // A final 64-byte record leaves descriptor-final TKEEP full in both
         // modes, allowing per-record latency/credit comparison on the same
         // aggregate Coyote DMA geometry.
         add_frame(64, 32'h10000001);
-        if (total_beats != 524 || valid_record_bytes != 31356)
+        if (total_beats != 528 || valid_record_bytes != 31612 ||
+            SMALL_FRAME_BEATS != 1 || LOOPBACK_FRAME_BEATS != 2 ||
+            MEDIUM_FRAME_BEATS != 4)
             $fatal(1, "packed beat accounting for stress batch changed");
 
         // Load the QDMA prefetch tag used by the real C2H wrapper.
@@ -378,7 +329,14 @@ module tb #(
         end
         producer_enable = 1'b1;
         host_request.data.dest = 0;
-        host_request.data.len = total_beats * 64;
+        // A single aligned beat is a valid sub-PMTU receive and must complete
+        // before the remainder of the multi-PMTU stress stream is requested.
+        host_request.data.len = 64;
+        host_request.data.last = 1'b0;
+        host_request.valid = 1'b1;
+        do @(posedge aclk); while (!host_request.ready);
+        @(negedge aclk);
+        host_request.data.len = (total_beats - 1) * 64;
         host_request.data.last = 1'b1;
         host_request.valid = 1'b1;
         do @(posedge aclk); while (!host_request.ready);
@@ -386,22 +344,23 @@ module tb #(
         host_request.valid = 1'b0;
         if (SHORT_RETURN) begin
             repeat (6000) @(posedge aclk);
-            if (observed_beats != 8 * (PMTU_HOST/64) || descriptor_count != 8 ||
-                dma_completion_count != 8 || produced_beats != total_beats - 1)
-                $fatal(1, "short whole-beat response did not stall the final credit descriptor");
+            if (observed_beats != 1 + 8 * (PMTU_HOST/64) || descriptor_count != 9 ||
+                dma_completion_count != 9 || produced_beats != total_beats - 1 ||
+                host_output_beats != observed_beats || first_descriptor_len != 64)
+                $fatal(1, "short whole-beat response did not withhold the final credit descriptor");
             $display("PASS: Coyote beat credits withheld completion on short aggregate RX");
             $finish;
         end
 
         wait_for_output(total_beats);
         repeat (2) @(posedge aclk);
-        if (descriptor_count != (total_beats + (PMTU_HOST/64) - 1) /
-                                (PMTU_HOST/64))
+        if (descriptor_count != 1 + (total_beats - 1 + (PMTU_HOST/64) - 1) /
+                                (PMTU_HOST/64) || first_descriptor_len != 64)
             $fatal(1, "Coyote PMTU chunk count mismatch: %0d", descriptor_count);
-        if (produced_beats != total_beats || fifo_count != 0 ||
+        if (produced_beats != total_beats || host_output_beats != total_beats ||
             dma_completion_count != descriptor_count) begin
-            $display("produced=%0d expected=%0d fifo=%0d dma_done=%0d desc=%0d",
-                     produced_beats, total_beats, fifo_count,
+            $display("produced=%0d expected=%0d dma_done=%0d desc=%0d",
+                     produced_beats, total_beats,
                      dma_completion_count, descriptor_count);
             $fatal(1, "packed host-return FIFO or QDMA completion count mismatch");
         end

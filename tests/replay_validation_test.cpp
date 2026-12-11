@@ -64,6 +64,11 @@ void must_fail(const std::function<void()> &fn) {
 } // namespace
 
 int main() {
+  qshell::validate_replay_return_mode(false, false);
+  qshell::validate_replay_return_mode(true, true);
+  must_fail([] { qshell::validate_replay_return_mode(true, false); });
+  must_fail([] { qshell::validate_replay_return_mode(false, true); });
+
   const auto small = make(1, 31, 3);
   const auto large = make(2, 42, 91);
   const std::vector<qshell::abi::record_header> expected{header(small),
@@ -130,6 +135,24 @@ int main() {
   const auto mixed_matched = qshell::match_packed_replay_responses(
       mixed_stream, mixed_expected, mixed_bounds, {d3.payload, d13.payload});
   assert(mixed_matched[0] == d3 && mixed_matched[1] == d13);
+
+  for (const std::size_t routes : {1, 2, 4}) {
+    std::vector<qshell::abi::record> group, returned;
+    std::vector<qshell::abi::record_header> identities;
+    std::vector<std::size_t> limits(routes, 800);
+    std::vector<std::vector<std::uint8_t>> answers;
+    for (std::size_t route = 0; route < routes; ++route) {
+      group.push_back(make(static_cast<std::uint32_t>(route + 1), 731, 731));
+      identities.push_back(header(group.back()));
+      answers.push_back(group.back().payload);
+    }
+    returned.assign(group.rbegin(), group.rend());
+    const auto grouped_stream = pack_frames(returned);
+    assert(grouped_stream.size() == routes * 13 * qshell::abi::beat_bytes);
+    const auto grouped = qshell::match_packed_replay_responses(
+        grouped_stream, identities, limits, answers);
+    assert(grouped == group);
+  }
   auto missing_tail = mixed_stream;
   missing_tail.resize(missing_tail.size() - qshell::abi::beat_bytes);
   must_fail([&] {

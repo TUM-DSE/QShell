@@ -7,6 +7,9 @@
 
 namespace qshell {
 
+// Reject a CLI replay transport that does not match the static image feature.
+void validate_replay_return_mode(bool request_packed, bool image_packed);
+
 // Decode a bounded response window, then associate each record with exactly
 // one expected header. Arrival order is deliberately irrelevant.
 std::vector<abi::record> match_replay_responses(

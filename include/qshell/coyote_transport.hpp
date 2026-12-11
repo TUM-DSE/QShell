@@ -25,9 +25,8 @@ public:
   roundtrip_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
                  std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
                  std::chrono::microseconds poll_interval);
-  // Post one destination-0 receive descriptor, then source descriptors for
-  // every input record. Returned correction records share one beat-aligned
-  // buffer and are delimited by their QShell headers.
+
+  // Aggregate aligned response records on Coyote's QShell host-output channel.
   std::vector<std::uint8_t> roundtrip_packed_many(
       const std::vector<std::vector<std::uint8_t>> &tx_records,
       const std::vector<std::uint8_t> &rx_initial_contents,

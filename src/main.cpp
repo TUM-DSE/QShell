@@ -2,6 +2,7 @@
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
+#include "qshell/replay_validation.hpp"
 
 #include <coyote/cCoprocessor.hpp>
 #include <coyote/cResidentServiceControl.hpp>
@@ -199,10 +200,8 @@ int raw_roundtrip(int argc, char **argv) {
 
   qshell::coyote_control_io control_io(0);
   qshell::control_client control(control_io);
-  if (control.supports_packed_host_return()) {
-    throw std::runtime_error("raw-roundtrip uses legacy exact-length RX; this "
-                             "image requires packed replay");
-  }
+  qshell::validate_replay_return_mode(false,
+                                      control.supports_packed_host_return());
   qshell::coyote_transport transport(vfpga);
   const auto rx_window_bytes = transport.roundtrip(
       tx_bytes, rx_window, std::chrono::milliseconds(timeout_ms));

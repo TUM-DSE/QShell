@@ -48,6 +48,17 @@ std::vector<abi::axis_beat> frame(const std::vector<std::uint8_t> &window,
 
 } // namespace
 
+void validate_replay_return_mode(bool request_packed, bool image_packed) {
+  if (request_packed && !image_packed) {
+    throw std::runtime_error("--packed-return requires a QShell image "
+                             "advertising packed host return");
+  }
+  if (!request_packed && image_packed) {
+    throw std::runtime_error(
+        "this QShell image requires the packed host-return replay mode");
+  }
+}
+
 std::vector<abi::record> match_replay_responses(
     const std::vector<std::vector<std::uint8_t>> &windows,
     const std::vector<abi::record_header> &expected,

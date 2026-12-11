@@ -180,10 +180,8 @@ int mixed_replay_records(int argc, char **argv) {
 
   qshell::coyote_control_io io(device);
   qshell::control_client client(io);
-  if (!client.supports_packed_host_return()) {
-    throw std::runtime_error("--packed-return requires a QShell image "
-                             "advertising packed host return");
-  }
+  qshell::validate_replay_return_mode(packed_return,
+                                      client.supports_packed_host_return());
   std::vector<qshell::service_binding> bindings(streams.size());
   std::vector<std::uint32_t> route_versions(streams.size(), 0);
   std::vector<std::size_t> binding_order;

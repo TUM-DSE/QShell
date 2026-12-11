@@ -27,10 +27,14 @@ qshell mixed-replay --manifest streams.tsv --output replay.jsonl \
 Build the resident shell with `-DQSHELL_PACKED_HOST_RETURN=ON` to opt in.
 `--packed-return` is mandatory and must match the compile-time image capability
 advertised by bit 7 of the top byte of QShell's existing read-only `REG_VERSION`
-word. The command checks this before route setup or data traffic. The legacy
-`replay` and `raw-roundtrip` commands reject packed images; mixed replay rejects
-legacy images. The default QShell build leaves the capability clear and preserves
-legacy wire behavior.
+word. Commands check this before route setup or data traffic. Existing
+`replay --packed-return` retains the same endpoint/route groups, JSON telemetry
+fields, and exact `--response-bytes` contract while receiving the group's
+corrections as one packed host stream. `mixed-replay --packed-return` uses the
+manifest's heterogeneous endpoints, schemas, payload sizes, and KAT files.
+Unpacked `replay` and `raw-roundtrip` reject a packed image; packed replay rejects
+a legacy image. The default QShell build leaves the capability clear and
+preserves legacy wire behavior.
 
 `--setup` resets the epoch and binds services in ascending physical-region
 order. The manifest must include a real service stream for every region from

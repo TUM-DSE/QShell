@@ -62,9 +62,12 @@ manifest's INPUT syndrome schema (not the correction schema) and record
 sequence. Intervals are output in manifest order, regardless of record
 completion order.
 
-Trace output reports raw common-clock start/end/duration cycles and pairwise
-positive overlaps. Fractions are overlap divided by the shorter interval, and
-are zero for zero-duration intervals. Touching windows have zero overlap. Per
+Trace output includes the capture epoch and validated frozen count/capacity/
+flags, plus raw common-clock start/end/duration cycles. Pairwise overlap output
+includes only distinct physical slots (multiple contexts sharing one slot are
+not reported as physical-slot concurrency). Each pair reports overlap divided
+by each interval and by the shorter interval; these fractions are zero for
+zero-duration intervals. Touching windows have zero overlap. Per
 slot p50/p99 use linear interpolation at `p*(n-1)` between sorted observations;
 max is exact. Values are cycles only; no clock frequency or nanoseconds are
 inferred. The evidence describes simultaneously in-flight physical-slot work,

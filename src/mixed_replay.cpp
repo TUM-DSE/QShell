@@ -385,11 +385,14 @@ int mixed_replay_records(int argc, char **argv) {
     const auto records = qshell::match_packed_replay_responses(
         beat_stream, expected, response_bounds, round_answers);
     std::vector<qshell::slot_trace_record> trace_records;
+    qshell::slot_trace_status trace_frozen_status{};
     if (slot_trace) {
       client.freeze_slot_trace();
-      const auto frozen = client.read_slot_trace_status();
-      if (frozen.epoch != trace_epoch || frozen.enabled || !frozen.frozen ||
-          frozen.overflow || frozen.invalid || frozen.count != streams.size())
+      trace_frozen_status = client.read_slot_trace_status();
+      if (trace_frozen_status.epoch != trace_epoch ||
+          trace_frozen_status.enabled || !trace_frozen_status.frozen ||
+          trace_frozen_status.overflow || trace_frozen_status.invalid ||
+          trace_frozen_status.count != streams.size())
         throw std::runtime_error("slot-trace frozen status/count invalid");
       trace_records = qshell::order_slot_trace_records(
           client.read_slot_trace_snapshot(trace_epoch), trace_expected);
@@ -408,7 +411,19 @@ int mixed_replay_records(int argc, char **argv) {
     output << "]";
     if (slot_trace) {
       output << ",\"slot_trace_semantics\":\"simultaneous_in_flight_physical_"
-                "slot_work\",\"slot_trace\":{\"intervals\":[";
+                "slot_work\",\"slot_trace\":{\"capture\":{\"epoch\":"
+             << trace_epoch
+             << ",\"status\":{\"count\":" << trace_frozen_status.count
+             << ",\"capacity\":" << trace_frozen_status.capacity
+             << ",\"enabled\":"
+             << (trace_frozen_status.enabled ? "true" : "false")
+             << ",\"frozen\":"
+             << (trace_frozen_status.frozen ? "true" : "false")
+             << ",\"overflow\":"
+             << (trace_frozen_status.overflow ? "true" : "false")
+             << ",\"invalid\":"
+             << (trace_frozen_status.invalid ? "true" : "false")
+             << "}},\"intervals\":[";
       for (std::size_t i = 0; i < trace_records.size(); ++i) {
         const auto &r = trace_records[i];
         output << (i ? "," : "") << "{\"slot\":" << r.slot
@@ -425,22 +440,17 @@ int mixed_replay_records(int argc, char **argv) {
                << "}";
       }
       output << "],\"pairwise_overlaps\":[";
-      bool first_pair = true;
-      for (std::size_t i = 0; i < trace_records.size(); ++i) {
-        for (std::size_t j = i + 1; j < trace_records.size(); ++j) {
-          const auto overlap =
-              qshell::slot_trace_overlap(trace_records[i], trace_records[j]);
-          const auto shorter = std::min(
-              trace_records[i].end_cycle - trace_records[i].start_cycle,
-              trace_records[j].end_cycle - trace_records[j].start_cycle);
-          output << (first_pair ? "" : ",")
-                 << "{\"slot_a\":" << trace_records[i].slot
-                 << ",\"slot_b\":" << trace_records[j].slot
-                 << ",\"overlap_cycles\":" << overlap
-                 << ",\"fraction_of_shorter_interval\":"
-                 << qshell::slot_trace_fraction(overlap, shorter) << "}";
-          first_pair = false;
-        }
+      const auto overlaps = qshell::slot_trace_pair_overlaps(trace_records);
+      for (std::size_t i = 0; i < overlaps.size(); ++i) {
+        const auto &pair = overlaps[i];
+        output << (i ? "," : "")
+               << "{\"slot_a\":" << trace_records[pair.index_a].slot
+               << ",\"slot_b\":" << trace_records[pair.index_b].slot
+               << ",\"overlap_cycles\":" << pair.overlap_cycles
+               << ",\"fraction_of_interval_a\":" << pair.fraction_a
+               << ",\"fraction_of_interval_b\":" << pair.fraction_b
+               << ",\"fraction_of_shorter_interval\":" << pair.fraction_shorter
+               << "}";
       }
       output << "]}";
     }

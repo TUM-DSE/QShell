@@ -3,6 +3,8 @@
 #include "qshell/control.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -62,8 +64,36 @@ inline double slot_trace_fraction(std::uint64_t overlap,
   return duration == 0 ? 0.0 : static_cast<double>(overlap) / duration;
 }
 
+struct slot_trace_pair_overlap {
+  std::size_t index_a;
+  std::size_t index_b;
+  std::uint64_t overlap_cycles;
+  double fraction_a;
+  double fraction_b;
+  double fraction_shorter;
+};
+
+inline std::vector<slot_trace_pair_overlap>
+slot_trace_pair_overlaps(const std::vector<slot_trace_record> &records) {
+  std::vector<slot_trace_pair_overlap> result;
+  for (std::size_t i = 0; i < records.size(); ++i) {
+    for (std::size_t j = i + 1; j < records.size(); ++j) {
+      if (records[i].slot == records[j].slot)
+        continue;
+      const auto overlap = slot_trace_overlap(records[i], records[j]);
+      const auto duration_a = records[i].end_cycle - records[i].start_cycle;
+      const auto duration_b = records[j].end_cycle - records[j].start_cycle;
+      result.push_back(
+          {i, j, overlap, slot_trace_fraction(overlap, duration_a),
+           slot_trace_fraction(overlap, duration_b),
+           slot_trace_fraction(overlap, std::min(duration_a, duration_b))});
+    }
+  }
+  return result;
+}
+
 inline double slot_trace_quantile(std::vector<std::uint64_t> values, double p) {
-  if (values.empty() || p < 0 || p > 1)
+  if (values.empty() || !std::isfinite(p) || p < 0 || p > 1)
     throw std::invalid_argument("invalid slot-trace quantile input");
   std::sort(values.begin(), values.end());
   const double pos = p * static_cast<double>(values.size() - 1);

@@ -9,8 +9,7 @@
 
 namespace qshell {
 
-coyote_transport::coyote_transport(std::int32_t vfpga_id,
-                                   std::uint32_t device)
+coyote_transport::coyote_transport(std::int32_t vfpga_id, std::uint32_t device)
     : thread_(vfpga_id, getpid(), device), src_mem_(nullptr), dst_mem_(nullptr),
       capacity_(0) {}
 
@@ -221,7 +220,8 @@ std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(
       std::this_thread::sleep_for(poll_interval);
     }
   }
-  if (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) != expected_reads ||
+  if (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) !=
+          expected_reads ||
       thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) != 1) {
     throw std::runtime_error("unexpected packed replay DMA completion count");
   }

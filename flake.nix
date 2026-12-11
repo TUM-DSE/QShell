@@ -617,67 +617,75 @@
             board,
             regionConfiguration ? null,
             strict ? false,
+            packedHostReturn ? false,
           }:
-          coyoteNix.lib.mkCoyoteShellPackage {
-            inherit
-              pkgs
-              tools
-              coyoteRoot
-              xilinxShareRoot
-              board
-              ;
-            inherit (qshellBoards.${board}) xilinxVersion;
-            xilinxShell = doctor.xilinxShell;
-            hwSource = qshellShellHwSource;
-            pname = "qshell-${board}${if regionConfiguration == null then "" else "-regions"}-shell";
-            version = "0.1.0";
-            inherit strict;
-            cmakeFlags = if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags;
-            implementation = pkgs.lib.optionalAttrs (regionConfiguration != null) {
-              topology = regionConfiguration.layout.topology;
-            };
-            synthesisAnalysis = {
-              enable = true;
-              enforce = false;
-              rejectSetupWnsBelow = 0.0;
-              passSetupWnsAtLeast = 0.5;
-              maximumLogicLevels = null;
-              maxPaths = 100;
-              maxFanoutNets = 100;
-            };
-            timingOracle = {
-              enforce = false;
-              rejectRqaBelow = 3;
-              passRqaAtLeast = 4;
-              maxPaths = 100;
-            };
-            provenance = {
-              inherit qshellRevision;
-              service = "qshell";
-              serviceAbi = "2";
-              seedApplication = "qshell-loopback";
-              slotTopology = {
-                gatewayRegion = 0;
-                endpointBinding = "privileged-dynamic";
-                descriptors =
-                  if regionConfiguration != null then
-                    regionConfiguration.slotDescriptors
-                  else
-                    [
-                      {
-                        region = 0;
-                        targetBoard = board;
-                        slotClass = "proven-single-region-${board}";
-                        resourceEnvelope = "existing-routed-floorplan";
-                        streamAbi = "1";
-                        controlAbi = "qshell-control";
-                      }
-                    ];
-                physicalLayout =
-                  if regionConfiguration == null then null else regionConfiguration.layout.description;
+          if packedHostReturn && board != "v80" then
+            throw "QShell packed host return is supported only for V80"
+          else
+            coyoteNix.lib.mkCoyoteShellPackage {
+              inherit
+                pkgs
+                tools
+                coyoteRoot
+                xilinxShareRoot
+                board
+                ;
+              inherit (qshellBoards.${board}) xilinxVersion;
+              xilinxShell = doctor.xilinxShell;
+              hwSource = qshellShellHwSource;
+              pname = "qshell-${board}${
+                if regionConfiguration == null then "" else "-regions"
+              }${pkgs.lib.optionalString packedHostReturn "-packed"}-shell";
+              version = "0.1.0";
+              inherit strict;
+              cmakeFlags =
+                (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
+                ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON";
+              implementation = pkgs.lib.optionalAttrs (regionConfiguration != null) {
+                topology = regionConfiguration.layout.topology;
+              };
+              synthesisAnalysis = {
+                enable = true;
+                enforce = false;
+                rejectSetupWnsBelow = 0.0;
+                passSetupWnsAtLeast = 0.5;
+                maximumLogicLevels = null;
+                maxPaths = 100;
+                maxFanoutNets = 100;
+              };
+              timingOracle = {
+                enforce = false;
+                rejectRqaBelow = 3;
+                passRqaAtLeast = 4;
+                maxPaths = 100;
+              };
+              provenance = {
+                inherit qshellRevision packedHostReturn;
+                service = "qshell";
+                serviceAbi = "2";
+                seedApplication = "qshell-loopback";
+                slotTopology = {
+                  gatewayRegion = 0;
+                  endpointBinding = "privileged-dynamic";
+                  descriptors =
+                    if regionConfiguration != null then
+                      regionConfiguration.slotDescriptors
+                    else
+                      [
+                        {
+                          region = 0;
+                          targetBoard = board;
+                          slotClass = "proven-single-region-${board}";
+                          resourceEnvelope = "existing-routed-floorplan";
+                          streamAbi = "1";
+                          controlAbi = "qshell-control";
+                        }
+                      ];
+                  physicalLayout =
+                    if regionConfiguration == null then null else regionConfiguration.layout.description;
+                };
               };
             };
-          };
 
         qshellShells = {
           u280 = mkQshellShellPackage { board = "u280"; };
@@ -691,6 +699,18 @@
         qshellV80RegionShell = mkQshellShellPackage {
           board = "v80";
           regionConfiguration = qshellV80RegionConfiguration;
+          strict = true;
+        };
+
+        qshellV80PackedShell = mkQshellShellPackage {
+          board = "v80";
+          packedHostReturn = true;
+          strict = true;
+        };
+        qshellV80RegionPackedShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          packedHostReturn = true;
           strict = true;
         };
 
@@ -3382,6 +3402,8 @@
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-regions-shell = qshellV80RegionShell;
+            qshell-v80-packed-shell = qshellV80PackedShell;
+            qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
             qshell-v80-regions-static-synth = qshellV80RegionShell.coyoteTwoStage.stages.staticSynth;
             qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
             qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
@@ -3607,6 +3629,8 @@
             };
             shellPackages = qshellShells // {
               v80-regions = qshellV80RegionShell;
+              v80-packed = qshellV80PackedShell;
+              v80-regions-packed = qshellV80RegionPackedShell;
             };
             regionConfigurations.v80 = qshellV80RegionConfiguration;
           };

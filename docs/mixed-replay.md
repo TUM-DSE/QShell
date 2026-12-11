@@ -25,6 +25,17 @@ qshell mixed-replay --manifest streams.tsv --output replay.jsonl \
 ```
 
 Build the resident shell with `-DQSHELL_PACKED_HOST_RETURN=ON` to opt in.
+The Nix constructor exposes `packedHostReturn = true` (V80 only), with explicit
+strict one- and three-region outputs:
+
+```sh
+nix build .#qshell-v80-packed-shell
+nix build .#qshell-v80-regions-packed-shell
+```
+
+Both legacy shell outputs keep packing disabled. The one-region packed output
+is the transport-equivalent baseline for the mixed layout; timing closure and
+native PR preservation must be checked for each actual artifact before use.
 `--packed-return` is mandatory and must match the compile-time image capability
 advertised by bit 7 of the top byte of QShell's existing read-only `REG_VERSION`
 word. Commands check this before route setup or data traffic. Existing

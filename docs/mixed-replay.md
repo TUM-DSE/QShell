@@ -63,7 +63,12 @@ sequence. Intervals are output in manifest order, regardless of record
 completion order.
 
 Trace output includes the capture epoch and validated frozen count/capacity/
-flags, plus raw common-clock start/end/duration cycles. Pairwise overlap output
+flags, plus raw common-clock start/end/duration cycles. The passive observer
+registers accepted request/correction beats per slot before parsing; it carries
+the acceptance-cycle counter and ownership identity through that pipeline, so
+reported cycles remain the original handshake cycles and the datapath is never
+stalled. Freeze with queued observer work fails closed; clear discards queued
+work as part of starting a new epoch. Pairwise overlap output
 includes only distinct physical slots (multiple contexts sharing one slot are
 not reported as physical-slot concurrency). Each pair reports overlap divided
 by each interval and by the shorter interval; these fractions are zero for

@@ -26,6 +26,7 @@ module tb;
     logic [63:0] expected_slot1_start;
     logic [63:0] expected_multibeat_end;
     logic [63:0] expected_slot1_end;
+    logic [63:0] expected_adjacent_start;
 
     always #5 clk = ~clk;
     always @(posedge clk) begin
@@ -139,6 +140,7 @@ module tb;
         end
         correction_accept[slot] = 0;
         correction_last_accept[slot] = 0;
+        tick(); // let the registered final beat drain through the observer
     endtask
 
     task automatic change_owner_mid_correction(input bit change_endpoint);
@@ -197,7 +199,7 @@ module tb;
         expected_slot1_end = expected_multibeat_end;
         send_correction(0, 10, 20, 1, 0);
         if (count != 2 || invalid || overflow)
-            $fatal(1, "overlapping/reordered windows did not pair cleanly");
+            $fatal(1, "overlapping/reordered windows failed: count=%0d invalid=%0b overflow=%0b", count, invalid, overflow);
         freeze = 1; tick(); freeze = 0; tick();
         if (!frozen || enabled) $fatal(1, "freeze did not stop capture");
         read_record_at(0);
@@ -254,6 +256,7 @@ module tb;
         tick();
         correction_accept[1] = 0;
         correction_last_accept[1] = 0;
+        tick();
         if (!invalid || count != 0)
             $fatal(1, "early TLAST fabricated a correction trace");
 
@@ -266,6 +269,7 @@ module tb;
         correction_last_accept[1] = 0;
         tick();
         correction_accept[1] = 0;
+        tick();
         if (!invalid || count != 0)
             $fatal(1, "short declared correction payload keep was accepted");
 
@@ -283,11 +287,113 @@ module tb;
         correction_last_accept[1] = 0;
         tick();
         correction_accept[1] = 0;
+        tick();
         if (!invalid || count != 0)
             $fatal(1, "short continuation keep for a 731-byte correction was accepted");
 
         change_owner_mid_correction(0);
         change_owner_mid_correction(1);
+
+        // Back-to-back accepted request beats must not queue behind observer
+        // processing: two slots, then the same slot on adjacent cycles.
+        pulse_clear();
+        pulse_arm();
+        put_header(0, 0, 80, 90, 40);
+        put_header(1, 0, 81, 91, 41);
+        request_accept = 3'b011;
+        request_last = 3'b011;
+        expected_slot1_start = telemetry_cycle;
+        tick();
+        put_header(0, 0, 82, 92, 42);
+        put_header(1, 0, 83, 93, 43);
+        expected_adjacent_start = telemetry_cycle;
+        tick();
+        request_accept = '0;
+        request_last = '0;
+        tick(); // drain the final registered request beats
+        send_correction(0, 82, 92, 42, 0);
+        send_correction(1, 81, 91, 41, 0);
+        send_correction(0, 80, 90, 40, 0);
+        send_correction(1, 83, 93, 43, 0);
+        if (count != 4 || invalid || overflow)
+            $fatal(1, "continuous simultaneous slot events were lost");
+        freeze = 1; tick(); freeze = 0; tick();
+        read_record_at(0);
+        if (read_record[256 +: 32] != 42 ||
+            read_record[288 +: 64] != expected_adjacent_start)
+            $fatal(1, "adjacent-cycle request timestamp was shifted");
+        read_record_at(1);
+        if (read_record[256 +: 32] != 41 ||
+            read_record[288 +: 64] != expected_slot1_start)
+            $fatal(1, "simultaneous slot request timestamp was shifted");
+
+        // Clear at a pipeline boundary discards captured-but-unprocessed work.
+        pulse_clear();
+        pulse_arm();
+        send_request(2, 84, 94, 44, 0);
+        pulse_clear();
+        if (count != 0 || invalid || overflow)
+            $fatal(1, "clear retained a queued observer event");
+
+        // Ownership is qualified at the accepted cycle and rechecked while
+        // the event is in the observer pipeline.
+        pulse_arm();
+        send_request(1, 85, 95, 45, 0);
+        owner_generation[1] = owner_generation[1] + 1;
+        tick();
+        send_correction(1, 85, 95, 45, 0);
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!invalid || count != 0)
+            $fatal(1, "queued event survived an ownership generation change");
+
+        // A request queued before processing must retain its accepted header;
+        // a correction queued before processing must retain its TLAST data and
+        // timestamp even after the live stream changes on the next cycle.
+        pulse_clear();
+        pulse_arm();
+        put_header(0, 0, 86, 96, 46);
+        request_accept[0] = 1;
+        request_last[0] = 1;
+        expected_adjacent_start = telemetry_cycle;
+        tick();
+        request_accept[0] = 0;
+        request_last[0] = 0;
+        request_data[0] = '0;
+        request_keep[0] = '0;
+        put_header(0, 1, 86, 96, 46);
+        correction_accept[0] = 1;
+        correction_last_accept[0] = 1;
+        expected_multibeat_end = telemetry_cycle;
+        tick(); // queued request processes as correction is captured
+        correction_accept[0] = 0;
+        correction_last_accept[0] = 0;
+        correction_data[0] = '0;
+        correction_keep[0] = '0;
+        tick(); // process queued TLAST after live data and cycle have changed
+        if (count != 1 || invalid)
+            $fatal(1, "queued events did not process from captured values");
+        freeze = 1; tick(); freeze = 0; tick();
+        read_record_at(0);
+        if (!read_valid || read_record[256 +: 32] != 46 ||
+            read_record[288 +: 64] != expected_adjacent_start ||
+            read_record[352 +: 64] != expected_multibeat_end)
+            $fatal(1, "queued request/correction timestamps or identity shifted");
+
+        // Freeze exactly one cycle after correction TLAST acceptance must not
+        // publish the still-queued event; this rejects same-edge live parsing.
+        pulse_clear();
+        pulse_arm();
+        send_request(0, 87, 97, 47, 0);
+        tick();
+        put_header(0, 1, 87, 97, 47);
+        correction_accept[0] = 1;
+        correction_last_accept[0] = 1;
+        tick();
+        correction_accept[0] = 0;
+        correction_last_accept[0] = 0;
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!invalid || count != 0)
+            $fatal(1, "freeze published a correction before queued processing");
 
         resetn = 0; tick(); resetn = 1; tick();
         pulse_clear();
@@ -299,6 +405,7 @@ module tb;
         if (count != 16 || invalid || overflow)
             $fatal(1, "trace did not fill its bounded capacity");
         send_request(0, 999, 999, 999, 0);
+        tick(); // drain the accepted request through the observer pipeline
         if (!overflow || !invalid || count != 16)
             $fatal(1, "trace overflow was not rejected/invalidation marked");
 

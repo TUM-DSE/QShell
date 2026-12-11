@@ -52,6 +52,19 @@ module qshell_slot_boundary_trace #(
     integer match_index;
     integer match_count;
     integer duplicate_count;
+    // A one-cycle passive observer pipeline. Every slot has an independent
+    // beat register, so accepted traffic is never serialized or backpressured.
+    logic [SLOT_COUNT-1:0] event_request_valid;
+    logic [SLOT_COUNT-1:0] event_request_last;
+    logic [SLOT_COUNT-1:0][383:0] event_request_data;
+    logic [SLOT_COUNT-1:0][47:0] event_request_keep;
+    logic [SLOT_COUNT-1:0] event_correction_valid;
+    logic [SLOT_COUNT-1:0] event_correction_last;
+    logic [SLOT_COUNT-1:0][383:0] event_correction_data;
+    logic [SLOT_COUNT-1:0][63:0] event_correction_keep;
+    logic [SLOT_COUNT-1:0][31:0] event_endpoint;
+    logic [SLOT_COUNT-1:0][31:0] event_generation;
+    logic [63:0] event_cycle;
     logic [SLOT_COUNT-1:0] request_active;
     logic [SLOT_COUNT-1:0] correction_active;
     logic [SLOT_COUNT-1:0][31:0] correction_context;
@@ -75,7 +88,7 @@ module qshell_slot_boundary_trace #(
     endfunction
 
     function automatic logic correction_first_frame_valid(
-        input logic [511:0] data,
+        input logic [383:0] data,
         input logic [63:0] keep,
         input logic last
     );
@@ -123,6 +136,17 @@ module qshell_slot_boundary_trace #(
             invalid <= 1'b0;
             read_valid <= 1'b0;
             read_record <= '0;
+            event_request_valid <= '0;
+            event_correction_valid <= '0;
+            event_request_last <= '0;
+            event_correction_last <= '0;
+            event_request_data <= '0;
+            event_request_keep <= '0;
+            event_correction_data <= '0;
+            event_correction_keep <= '0;
+            event_endpoint <= '0;
+            event_generation <= '0;
+            event_cycle <= '0;
             request_active <= '0;
             correction_active <= '0;
             correction_header_valid <= '0;
@@ -148,6 +172,8 @@ module qshell_slot_boundary_trace #(
                 correction_active <= '0;
                 correction_header_valid <= '0;
                 correction_remaining <= '0;
+                event_request_valid <= '0;
+                event_correction_valid <= '0;
             end else if (arm && !frozen) begin
                 enabled <= 1'b1;
             end else if (freeze) begin
@@ -156,11 +182,14 @@ module qshell_slot_boundary_trace #(
             end
 
             if (freeze) begin
-                if (|request_accept || |correction_accept) invalid <= 1'b1;
+                if (|request_accept || |correction_accept ||
+                    |event_request_valid || |event_correction_valid) invalid <= 1'b1;
+                event_request_valid <= '0;
+                event_correction_valid <= '0;
                 for (int i = 0; i < PENDING; i++)
                     if (pending_valid[i]) invalid <= 1'b1;
             end
-            if (enabled && !frozen && !clear) begin
+            if (enabled && !frozen && !clear && !freeze) begin
                 // A reload can change ownership after a correction header was
                 // accepted. Its saved first-beat identity must not hide that
                 // change while the remainder of the frame is in flight.
@@ -170,28 +199,36 @@ module qshell_slot_boundary_trace #(
                          pending_generation[i] != owner_generation[pending_slot[i]]))
                         invalid <= 1'b1;
                 end
+                for (int slot = 0; slot < SLOT_COUNT; slot++) begin
+                    if ((event_request_valid[slot] || event_correction_valid[slot]) &&
+                        (event_endpoint[slot] != endpoint_id[slot] ||
+                         event_generation[slot] != owner_generation[slot]))
+                        invalid <= 1'b1;
+                end
+                // Parser work below consumes only the registered accepted
+                // events; live ownership inputs above remain independent.
                 allocated_this_cycle = '0;
                 completed_this_cycle = 0;
                 for (int slot = 0; slot < SLOT_COUNT; slot++) begin
-                    if (request_accept[slot] && request_active[slot] && request_last[slot])
+                    if (event_request_valid[slot] && request_active[slot] && event_request_last[slot])
                         request_active[slot] <= 1'b0;
-                    if (request_accept[slot] && !request_active[slot]) begin
-                        request_active[slot] <= !request_last[slot];
-                        if (request_keep[slot][47:0] != 48'hffff_ffff_ffff ||
-                            request_data[slot][31:0] != 32'h3248_5351 ||
-                            request_data[slot][39:32] != 8'd2 ||
-                            request_data[slot][79:64] != 16'd48 ||
-                            request_data[slot][95:80] != 16'd0 ||
-                            (| (request_data[slot][63:48] & 16'hfffc)) ||
-                            request_data[slot][47:40] != 8'd1) begin
+                    if (event_request_valid[slot] && !request_active[slot]) begin
+                        request_active[slot] <= !event_request_last[slot];
+                        if (event_request_keep[slot] != 48'hffff_ffff_ffff ||
+                            event_request_data[slot][31:0] != 32'h3248_5351 ||
+                            event_request_data[slot][39:32] != 8'd2 ||
+                            event_request_data[slot][79:64] != 16'd48 ||
+                            event_request_data[slot][95:80] != 16'd0 ||
+                            (| (event_request_data[slot][63:48] & 16'hfffc)) ||
+                            event_request_data[slot][47:40] != 8'd1) begin
                             invalid <= 1'b1;
                         end else begin
-                            context_id = request_data[slot][16*8 +: 32];
-                            round_id = request_data[slot][20*8 +: 32];
-                            schema_id = request_data[slot][24*8 +: 32];
-                            capability_id = request_data[slot][36*8 +: 32];
-                            route_version = request_data[slot][40*8 +: 32];
-                            sequence_id = request_data[slot][44*8 +: 32];
+                            context_id = event_request_data[slot][16*8 +: 32];
+                            round_id = event_request_data[slot][20*8 +: 32];
+                            schema_id = event_request_data[slot][24*8 +: 32];
+                            capability_id = event_request_data[slot][36*8 +: 32];
+                            route_version = event_request_data[slot][40*8 +: 32];
+                            sequence_id = event_request_data[slot][44*8 +: 32];
                             free_index = -1;
                             duplicate_count = 0;
                             for (int i = 0; i < PENDING; i++) begin
@@ -211,63 +248,63 @@ module qshell_slot_boundary_trace #(
                                 allocated_this_cycle[free_index] = 1'b1;
                                 pending_valid[free_index] <= 1'b1;
                                 pending_slot[free_index] <= SLOT_BITS'(slot);
-                                pending_endpoint[free_index] <= endpoint_id[slot];
-                                pending_generation[free_index] <= owner_generation[slot];
+                                pending_endpoint[free_index] <= event_endpoint[slot];
+                                pending_generation[free_index] <= event_generation[slot];
                                 pending_context[free_index] <= context_id;
                                 pending_round[free_index] <= round_id;
                                 pending_schema[free_index] <= schema_id;
                                 pending_capability[free_index] <= capability_id;
                                 pending_version[free_index] <= route_version;
                                 pending_sequence[free_index] <= sequence_id;
-                                pending_start[free_index] <= telemetry_cycle;
+                                pending_start[free_index] <= event_cycle;
                             end
                         end
                     end
-                    if (correction_accept[slot] && !correction_active[slot]) begin
-                        correction_active[slot] <= !correction_last_accept[slot];
+                    if (event_correction_valid[slot] && !correction_active[slot]) begin
+                        correction_active[slot] <= !event_correction_last[slot];
                         correction_header_valid[slot] <= correction_first_frame_valid(
-                            correction_data[slot], correction_keep[slot],
-                            correction_last_accept[slot]);
+                            event_correction_data[slot], event_correction_keep[slot],
+                            event_correction_last[slot]);
                         correction_remaining[slot] <=
-                            correction_data[slot][127:96] > 16 ?
-                            correction_data[slot][127:96] - 16 : 0;
-                        if (!correction_first_frame_valid(correction_data[slot],
-                                correction_keep[slot], correction_last_accept[slot]))
+                            event_correction_data[slot][127:96] > 16 ?
+                            event_correction_data[slot][127:96] - 16 : 0;
+                        if (!correction_first_frame_valid(event_correction_data[slot],
+                                event_correction_keep[slot], event_correction_last[slot]))
                             invalid <= 1'b1;
-                        correction_context[slot] <= correction_data[slot][16*8 +: 32];
-                        correction_round[slot] <= correction_data[slot][20*8 +: 32];
-                        correction_capability[slot] <= correction_data[slot][36*8 +: 32];
-                        correction_version[slot] <= correction_data[slot][40*8 +: 32];
-                        correction_sequence[slot] <= correction_data[slot][44*8 +: 32];
-                        correction_endpoint[slot] <= endpoint_id[slot];
-                        correction_generation[slot] <= owner_generation[slot];
-                    end else if (correction_accept[slot] && correction_active[slot]) begin
+                        correction_context[slot] <= event_correction_data[slot][16*8 +: 32];
+                        correction_round[slot] <= event_correction_data[slot][20*8 +: 32];
+                        correction_capability[slot] <= event_correction_data[slot][36*8 +: 32];
+                        correction_version[slot] <= event_correction_data[slot][40*8 +: 32];
+                        correction_sequence[slot] <= event_correction_data[slot][44*8 +: 32];
+                        correction_endpoint[slot] <= event_endpoint[slot];
+                        correction_generation[slot] <= event_generation[slot];
+                    end else if (event_correction_valid[slot] && correction_active[slot]) begin
                         correction_header_valid[slot] <= correction_header_valid[slot] &&
                             correction_continuation_valid(correction_remaining[slot],
-                                correction_keep[slot], correction_last_accept[slot]);
+                                event_correction_keep[slot], event_correction_last[slot]);
                         if (!correction_continuation_valid(correction_remaining[slot],
-                                correction_keep[slot], correction_last_accept[slot]))
+                                event_correction_keep[slot], event_correction_last[slot]))
                             invalid <= 1'b1;
                         correction_remaining[slot] <= correction_remaining[slot] > 64 ?
                             correction_remaining[slot] - 64 : 0;
                     end
-                    if (correction_last_accept[slot]) begin
+                    if (event_correction_valid[slot] && event_correction_last[slot]) begin
                         correction_active[slot] <= 1'b0;
                         if ((!correction_active[slot] &&
-                             !correction_first_frame_valid(correction_data[slot],
-                                 correction_keep[slot], correction_last_accept[slot])) ||
+                             !correction_first_frame_valid(event_correction_data[slot],
+                                 event_correction_keep[slot], event_correction_last[slot])) ||
                             (correction_active[slot] &&
                              (!correction_header_valid[slot] ||
                               !correction_continuation_valid(
-                                  correction_remaining[slot], correction_keep[slot],
-                                  correction_last_accept[slot])))) begin
+                                  correction_remaining[slot], event_correction_keep[slot],
+                                  event_correction_last[slot])))) begin
                             invalid <= 1'b1;
                         end else begin
-                            context_id = correction_active[slot] ? correction_context[slot] : correction_data[slot][16*8 +: 32];
-                            round_id = correction_active[slot] ? correction_round[slot] : correction_data[slot][20*8 +: 32];
-                            capability_id = correction_active[slot] ? correction_capability[slot] : correction_data[slot][36*8 +: 32];
-                            route_version = correction_active[slot] ? correction_version[slot] : correction_data[slot][40*8 +: 32];
-                            sequence_id = correction_active[slot] ? correction_sequence[slot] : correction_data[slot][44*8 +: 32];
+                            context_id = correction_active[slot] ? correction_context[slot] : event_correction_data[slot][16*8 +: 32];
+                            round_id = correction_active[slot] ? correction_round[slot] : event_correction_data[slot][20*8 +: 32];
+                            capability_id = correction_active[slot] ? correction_capability[slot] : event_correction_data[slot][36*8 +: 32];
+                            route_version = correction_active[slot] ? correction_version[slot] : event_correction_data[slot][40*8 +: 32];
+                            sequence_id = correction_active[slot] ? correction_sequence[slot] : event_correction_data[slot][44*8 +: 32];
                             match_index = -1;
                             match_count = 0;
                             for (int i = 0; i < PENDING; i++) begin
@@ -277,8 +314,8 @@ module qshell_slot_boundary_trace #(
                                 if (pending_valid[i] && pending_slot[i] == SLOT_BITS'(slot) &&
                                     pending_context[i] == context_id &&
                                     pending_round[i] == round_id &&
-                                    pending_endpoint[i] == (correction_active[slot] ? correction_endpoint[slot] : endpoint_id[slot]) &&
-                                    pending_generation[i] == (correction_active[slot] ? correction_generation[slot] : owner_generation[slot]) &&
+                                    pending_endpoint[i] == (correction_active[slot] ? correction_endpoint[slot] : event_endpoint[slot]) &&
+                                    pending_generation[i] == (correction_active[slot] ? correction_generation[slot] : event_generation[slot]) &&
                                     pending_capability[i] == capability_id &&
                                     pending_version[i] == route_version &&
                                     pending_sequence[i] == sequence_id) begin
@@ -294,7 +331,7 @@ module qshell_slot_boundary_trace #(
                                 pending_valid[match_index] <= 1'b0;
                             end else begin
                                 records[int'(count) + completed_this_cycle] <= {
-                                    telemetry_cycle,
+                                    event_cycle,
                                     pending_start[match_index],
                                     pending_sequence[match_index],
                                     pending_generation[match_index],
@@ -314,6 +351,24 @@ module qshell_slot_boundary_trace #(
                 end
                 if (completed_this_cycle != 0)
                     count <= (INDEX_BITS+1)'(int'(count) + completed_this_cycle);
+            end
+            if (enabled && !frozen && !clear && !freeze) begin
+                event_request_valid <= request_accept;
+                event_request_last <= request_last;
+                event_correction_valid <= correction_accept;
+                event_correction_last <= correction_last_accept;
+                event_correction_keep <= correction_keep;
+                event_endpoint <= endpoint_id;
+                event_generation <= owner_generation;
+                event_cycle <= telemetry_cycle;
+                for (int slot = 0; slot < SLOT_COUNT; slot++) begin
+                    event_request_data[slot] <= request_data[slot][383:0];
+                    event_request_keep[slot] <= request_keep[slot][47:0];
+                    event_correction_data[slot] <= correction_data[slot][383:0];
+                end
+            end else begin
+                event_request_valid <= '0;
+                event_correction_valid <= '0;
             end
         end
     end

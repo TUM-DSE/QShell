@@ -147,8 +147,22 @@ module tb;
 
     always @(posedge aclk) begin
         cycle = cycle + 1;
-        if (aresetn && !record_active && egress[0].tvalid)
-            $fatal(1, "unexpected output outside a record");
+        // Keep protocol observations in one clocked writer. The driver only
+        // changes record_active between edges, never resets sampled endpoints.
+        if (!aresetn || !record_active) begin
+            ingress_first = -1; ingress_last = -1;
+            slot_first = -1; slot_last = -1;
+            return_first = -1; return_last = -1;
+            egress_first = -1; egress_last = -1;
+            previous_ingress = -1; previous_return = -1;
+            output_index = 0; output_done = 0; event_seen = 0;
+            ingress_complete = 0; return_complete = 0;
+            event_latency = 0;
+            output_stalled = 0;
+        end
+        if (aresetn && !record_active &&
+            (egress[0].tvalid || dut.round_trip_event_valid))
+            $fatal(1, "unexpected output or latency event outside a record");
         if (aresetn && record_active) begin
             if (!random_backpressure && payload_bytes == 731) begin
                 if (ingress[0].tvalid)
@@ -221,13 +235,6 @@ module tb;
         @(negedge aclk);
         payload_bytes = bytes;
         random_backpressure = stall;
-        ingress_first = -1; ingress_last = -1;
-        slot_first = -1; slot_last = -1;
-        return_first = -1; return_last = -1;
-        egress_first = -1; egress_last = -1;
-        previous_ingress = -1; previous_return = -1;
-        output_index = 0; output_done = 0; event_seen = 0;
-        ingress_complete = 0; return_complete = 0;
         record_active = 1;
         for (int index = 0; index < (48 + bytes + 63) / 64; index++) begin
             ingress[0].tdata = beat(index, 0);
@@ -239,6 +246,11 @@ module tb;
         end
         ingress[0].tvalid = 0;
         while (!output_done || !event_seen) @(negedge aclk);
+        if (ingress_first < 0 || ingress_last < ingress_first ||
+            slot_first < 0 || slot_last < slot_first ||
+            return_first < 0 || return_last < return_first ||
+            egress_first < 0 || egress_last < egress_first)
+            $fatal(1, "missing or reversed raw record endpoints");
         if (!stall) begin
             // Request-start to correction-acceptance telemetry is distinct
             // from raw ingress-first to egress-last elapsed time.

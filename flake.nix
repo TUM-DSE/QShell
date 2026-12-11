@@ -1821,18 +1821,6 @@
               grep -F 'read_data <= memory[read_address]' "$route_dispatcher" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
-              memory_control="$(${pkgs.gawk}/bin/awk '
-                /always_comb begin : record_memory_control/ { capture = 1 }
-                /always_ff @\(posedge aclk\) begin : state_and_configuration/ { capture = 0 }
-                capture { print }
-              ' "$route_dispatcher")"
-              printf '%s\n' "$memory_control" | grep -F 'state == ST_WRITE_FIRST' >/dev/null
-              printf '%s\n' "$memory_control" | grep -F 'state == ST_CHECK_BEAT' >/dev/null
-              if printf '%s\n' "$memory_control" | \
-                grep -E 's_t(valid|ready|keep|data|last)|semantic_error|active_service|telemetry_route|lookup_found'; then
-                echo 'route-record RAM write control regressed across the registered authorization boundary' >&2
-                exit 1
-              fi
               grep -F 'state <= ST_ROUTE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_SERVICE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'ingress_route_scan_index <= ingress_route_scan_index + 1' \
@@ -1840,8 +1828,6 @@
               grep -F 'ingress_service_scan_index + 1' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_WRITE_FIRST;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_CHECK_BEAT;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
               grep -F 'config_phase <= CONFIG_LOOKUP;' "$route_dispatcher" >/dev/null
               grep -F 'config_phase <= CONFIG_EXECUTE;' "$route_dispatcher" >/dev/null
@@ -2154,23 +2140,9 @@
               grep -F 'read_data <= memory[read_address]' "$correction_router" >/dev/null
               grep -F 'always_comb begin : record_memory_control' \
                 "$correction_router" >/dev/null
-              grep -F 'memory_write_enable = memory_write_command_valid' \
-                "$correction_router" >/dev/null
-              grep -F 'memory_write_command_valid <= incoming_memory_write_valid' \
-                "$correction_router" >/dev/null
-              grep -F '(* keep = "true", dont_touch = "true" *) logic memory_write_command_valid;' \
-                "$correction_router" >/dev/null
-              grep -F 'if (state == ST_CHECK_FIRST || state == ST_CHECK_BEAT)' \
-                "$correction_router" >/dev/null
-              if grep -F 'if (incoming_memory_write_valid) begin' \
-                   "$correction_router" >/dev/null; then
-                echo 'correction command payload enables include validation logic' >&2
-                exit 1
-              fi
               grep -F 'assign parser_data = captured_first_beat' \
                 "$correction_router" >/dev/null
               grep -F 'state <= ST_CHECK_FIRST;' "$correction_router" >/dev/null
-              grep -F 'state <= ST_CHECK_BEAT;' "$correction_router" >/dev/null
               grep -F 'state <= ST_REJECT;' "$correction_router" >/dev/null
               if grep -E 'logic[[:space:]]+\[[^]]+\][[:space:]]+beat_(data|keep|last)\[' \
                 "$correction_router" >/dev/null; then

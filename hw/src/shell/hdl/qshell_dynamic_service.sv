@@ -169,6 +169,8 @@ module qshell_dynamic_service (
     logic passthrough_correction_active;
     logic configuration_safe;
     logic configuration_request_fence;
+    logic correction_start_fence;
+    logic dispatcher_configuration_reserved;
     logic registered_configuration_fence;
     logic dispatcher_s_ready;
     logic dispatcher_ingress_drain_active;
@@ -511,6 +513,10 @@ module qshell_dynamic_service (
         ((control_route_config.valid || dispatcher_route_config.valid) &&
          control_route_config.op != 4'd4 &&
          control_route_config.op != 4'd12);
+    assign correction_start_fence = configuration_request_fence ||
+        dispatcher_configuration_reserved ||
+        ((control_route_config.valid || dispatcher_route_config.valid) &&
+         control_route_config.op != 4'd4);
     assign configuration_safe = correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
                                  (configuration_request_fence ||
@@ -578,6 +584,7 @@ module qshell_dynamic_service (
         .s_tready(dispatcher_s_ready),
         .ingress_drain_active(dispatcher_ingress_drain_active),
         .ingress_packet_active(dispatcher_ingress_packet_active),
+        .configuration_reserved(dispatcher_configuration_reserved),
         .m_tdata(dispatcher_m_data),
         .m_tkeep(dispatcher_m_keep),
         .m_tlast(dispatcher_m_last),
@@ -824,8 +831,7 @@ module qshell_dynamic_service (
                 correction_input_data = host_out_s_data[slot];
                 correction_input_keep = host_out_s_keep[slot];
                 correction_input_last = host_out_s_last[slot];
-                if (!configuration_request_fence ||
-                    correction_source_active) begin
+                if (!correction_start_fence || correction_source_active) begin
                     correction_input_valid = host_out_s_valid[slot];
                     host_out_s_ready[slot] = correction_s_ready;
                 end

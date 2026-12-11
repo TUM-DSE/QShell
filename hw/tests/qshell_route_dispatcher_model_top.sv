@@ -179,6 +179,7 @@ module qshell_route_dispatcher_model_top (
         .s_tready(s_tready),
         .ingress_drain_active(),
         .ingress_packet_active(),
+        .configuration_reserved(),
         .m_tdata(m_tdata),
         .m_tkeep(m_tkeep),
         .m_tlast(m_tlast),

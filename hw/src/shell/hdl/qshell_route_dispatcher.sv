@@ -129,8 +129,8 @@ module qshell_route_dispatcher #(
 
     typedef enum logic [3:0] {
         ST_IDLE, ST_VALIDATE, ST_ROUTE_SCAN, ST_SERVICE_SCAN, ST_CLASSIFY,
-        ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE, ST_CHECK_BEAT, ST_WRITE_BEAT,
-        ST_REJECT, ST_DISCARD, ST_ACCEPT, ST_COMMIT, ST_PREFETCH, ST_OUTPUT
+        ST_DECIDE, ST_WRITE_FIRST, ST_CAPTURE, ST_CHECK_BEAT,
+        ST_REJECT, ST_DISCARD, ST_ACCEPT, ST_COMMIT, ST_OUTPUT
     } state_t;
     state_t state;
 
@@ -1173,13 +1173,18 @@ module qshell_route_dispatcher #(
         if (aresetn && state == ST_WRITE_FIRST) begin
             memory_write_enable = 1'b1;
             memory_write_data = decision_stored_beat;
-        end else if (aresetn && state == ST_WRITE_BEAT) begin
+        end else if (aresetn && state == ST_CHECK_BEAT) begin
+            // The write enable depends only on the state register. A beat
+            // that fails its checks is written but never read: the record is
+            // rejected before the output stage.
             memory_write_enable = 1'b1;
             memory_write_address = captured_stream_address;
             memory_write_data = captured_stream_beat;
         end
 
-        if (aresetn && state == ST_PREFETCH) begin
+        if (aresetn && state == ST_ACCEPT) begin
+            // Every stored beat was written by the previous cycle; the first
+            // beat is read while the record is accepted and committed.
             memory_read_enable = 1'b1;
             memory_read_address = output_index;
         end else if (aresetn && m_tvalid && m_tready &&
@@ -2148,7 +2153,7 @@ module qshell_route_dispatcher #(
                         dispatch_latency_start_cycle <= captured_stream_cycle;
                         captured_completion_cycle <= captured_stream_cycle;
                         captured_stream_final <= 1'b1;
-                        state <= ST_WRITE_BEAT;
+                        state <= ST_ACCEPT;
                     end
                 end else if (valid_bytes != 7'd64) begin
                     queue_rejection(QSHELL_ERROR_INVALID_KEEP,
@@ -2163,12 +2168,9 @@ module qshell_route_dispatcher #(
                     capture_index <= capture_index + 1'b1;
                     remaining_payload <= remaining_payload - 64;
                     captured_stream_final <= 1'b0;
-                    state <= ST_WRITE_BEAT;
+                    state <= ST_CAPTURE;
                 end
             end
-
-            if (state == ST_WRITE_BEAT)
-                state <= captured_stream_final ? ST_ACCEPT : ST_CAPTURE;
 
             if (state == ST_REJECT) begin
                 error_valid <= 1'b1;
@@ -2437,7 +2439,7 @@ module qshell_route_dispatcher #(
                         automatic_fallback_reason[captured_route_index];
                     state <= ST_COMMIT;
                 end else begin
-                    state <= ST_PREFETCH;
+                    state <= ST_OUTPUT;
                 end
             end
 
@@ -2462,10 +2464,6 @@ module qshell_route_dispatcher #(
                         captured_commit_fallback_reason);
                 end
                 captured_commit_fallback <= 1'b0;
-                state <= ST_PREFETCH;
-            end
-
-            if (state == ST_PREFETCH) begin
                 state <= ST_OUTPUT;
             end
 

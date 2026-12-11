@@ -54,6 +54,11 @@ enum class control_opcode : std::uint16_t {
   release_frame_context = 57,
   read_service_binding = 58,
   fence_route = 59,
+  clear_slot_trace = 60,
+  arm_slot_trace = 61,
+  freeze_slot_trace = 62,
+  read_slot_trace_status = 63,
+  read_slot_trace_record = 64,
   reset_epoch = 255,
 };
 
@@ -545,6 +550,29 @@ inline constexpr std::size_t x_value = 12;
 inline constexpr std::size_t z_value = 20;
 inline constexpr std::size_t reserved = 28;
 } // namespace frame_word_offset
+
+inline constexpr std::size_t slot_trace_record_bytes = 48;
+namespace slot_trace_record_offset {
+inline constexpr std::size_t slot = 0;
+inline constexpr std::size_t endpoint_id = 4;
+inline constexpr std::size_t context_id = 8;
+inline constexpr std::size_t round_id = 12;
+inline constexpr std::size_t schema_id = 16;
+inline constexpr std::size_t capability_id = 20;
+inline constexpr std::size_t route_version = 24;
+inline constexpr std::size_t owner_generation = 28;
+inline constexpr std::size_t start_cycle = 32;
+inline constexpr std::size_t end_cycle = 40;
+} // namespace slot_trace_record_offset
+
+inline constexpr std::size_t slot_trace_status_bytes = 24;
+namespace slot_trace_status_offset {
+inline constexpr std::size_t epoch = 0;
+inline constexpr std::size_t capacity = 4;
+inline constexpr std::size_t count = 8;
+inline constexpr std::size_t flags = 12;
+inline constexpr std::size_t reserved = 16;
+} // namespace slot_trace_status_offset
 
 inline constexpr std::size_t reset_epoch_response_bytes = 4;
 namespace reset_epoch_response_offset {

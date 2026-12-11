@@ -50,6 +50,25 @@ module qshell_dynamic_service (
     logic service_zero_usable;
     logic [31:0] reset_generation;
     logic [63:0] telemetry_cycle;
+    logic slot_trace_clear;
+    logic slot_trace_arm;
+    logic slot_trace_freeze;
+    logic slot_trace_read_request;
+    logic [4:0] slot_trace_read_index;
+    logic slot_trace_enabled;
+    logic slot_trace_frozen;
+    logic [31:0] slot_trace_epoch;
+    logic [4:0] slot_trace_count;
+    logic slot_trace_overflow;
+    logic slot_trace_invalid;
+    logic slot_trace_read_valid;
+    logic [383:0] slot_trace_read_record;
+    logic [N_REGIONS-1:0] slot_trace_request_accept;
+    logic [N_REGIONS-1:0] slot_trace_request_last;
+    logic [N_REGIONS-1:0] slot_trace_correction_accept;
+    logic [N_REGIONS-1:0][511:0] slot_trace_request_data;
+    logic [N_REGIONS-1:0][63:0] slot_trace_request_keep;
+    logic [N_REGIONS-1:0] slot_trace_correction_last_accept;
 
     logic passthrough_record_active;
     logic passthrough_correction_active;
@@ -267,6 +286,19 @@ module qshell_dynamic_service (
             ingress_rejection_snapshot_read_data),
         .telemetry_correction_rejection_read_data(
             correction_rejection_snapshot_read_data),
+        .slot_trace_clear(slot_trace_clear),
+        .slot_trace_arm(slot_trace_arm),
+        .slot_trace_freeze(slot_trace_freeze),
+        .slot_trace_read_request(slot_trace_read_request),
+        .slot_trace_read_index(slot_trace_read_index),
+        .slot_trace_enabled(slot_trace_enabled),
+        .slot_trace_frozen(slot_trace_frozen),
+        .slot_trace_epoch(slot_trace_epoch),
+        .slot_trace_count(slot_trace_count),
+        .slot_trace_overflow(slot_trace_overflow),
+        .slot_trace_invalid(slot_trace_invalid),
+        .slot_trace_read_valid(slot_trace_read_valid),
+        .slot_trace_read_record(slot_trace_read_record),
         .datapath_ingress_accepted(ingress_accepted),
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
@@ -623,6 +655,53 @@ module qshell_dynamic_service (
         .round_trip_event_service_generation(
             round_trip_event_service_generation),
         .round_trip_event_latency(round_trip_event_latency)
+    );
+
+    for (genvar trace_slot = 0; trace_slot < N_REGIONS; trace_slot++) begin : slot_trace_inputs
+        assign slot_trace_request_accept[trace_slot] =
+            host_in_m_valid[trace_slot] && host_in_m_ready[trace_slot];
+        assign slot_trace_request_last[trace_slot] = host_in_m_last[trace_slot];
+        assign slot_trace_correction_accept[trace_slot] =
+            s_axis_host_out[trace_slot].tvalid &&
+            s_axis_host_out[trace_slot].tready;
+        assign slot_trace_request_data[trace_slot] = host_in_m_data[trace_slot];
+        assign slot_trace_request_keep[trace_slot] = host_in_m_keep[trace_slot];
+        assign slot_trace_correction_last_accept[trace_slot] =
+            s_axis_host_out[trace_slot].tvalid &&
+            s_axis_host_out[trace_slot].tready &&
+            s_axis_host_out[trace_slot].tlast;
+    end
+
+    qshell_slot_boundary_trace #(
+        .SLOT_COUNT(N_REGIONS),
+        .CAPACITY(16)
+    ) inst_slot_boundary_trace (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .request_accept(slot_trace_request_accept),
+        .request_last(slot_trace_request_last),
+        .request_data(slot_trace_request_data),
+        .request_keep(slot_trace_request_keep),
+        .correction_accept(slot_trace_correction_accept),
+        .correction_last_accept(slot_trace_correction_last_accept),
+        .correction_data(host_out_s_data),
+        .correction_keep(host_out_s_keep),
+        .endpoint_id(service_endpoint_id),
+        .owner_generation(service_generation),
+        .telemetry_cycle(telemetry_cycle),
+        .clear(slot_trace_clear),
+        .arm(slot_trace_arm),
+        .freeze(slot_trace_freeze),
+        .read_request(slot_trace_read_request),
+        .read_index(slot_trace_read_index),
+        .enabled(slot_trace_enabled),
+        .frozen(slot_trace_frozen),
+        .epoch(slot_trace_epoch),
+        .count(slot_trace_count),
+        .overflow(slot_trace_overflow),
+        .invalid(slot_trace_invalid),
+        .read_valid(slot_trace_read_valid),
+        .read_record(slot_trace_read_record)
     );
 
     qshell_pauli_frame_commit inst_pauli_frame_commit (

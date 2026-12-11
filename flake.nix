@@ -2388,6 +2388,7 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                   ./hw/tests/qshell_slot_test_pkg.sv
                   ./hw/tests/qshell_slot_routing_tb.sv
                 ];
@@ -2411,6 +2412,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_slot_routing_tb.sv"
               ./obj_dir/Vtb
@@ -2443,6 +2445,7 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
                 ];
@@ -2596,6 +2599,7 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb

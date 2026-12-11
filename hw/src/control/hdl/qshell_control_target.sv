@@ -31,6 +31,19 @@ module qshell_control_target #(
     output logic [6:0] telemetry_rejection_read_index,
     input logic [63:0] telemetry_ingress_rejection_read_data,
     input logic [63:0] telemetry_correction_rejection_read_data,
+    output logic slot_trace_clear,
+    output logic slot_trace_arm,
+    output logic slot_trace_freeze,
+    output logic slot_trace_read_request,
+    output logic [4:0] slot_trace_read_index,
+    input logic slot_trace_enabled,
+    input logic slot_trace_frozen,
+    input logic [31:0] slot_trace_epoch,
+    input logic [4:0] slot_trace_count,
+    input logic slot_trace_overflow,
+    input logic slot_trace_invalid,
+    input logic slot_trace_read_valid,
+    input logic [383:0] slot_trace_read_record,
     input logic [63:0] datapath_ingress_accepted,
     input logic [63:0] datapath_ingress_rejected,
     input logic [63:0] datapath_corrections_accepted,
@@ -112,6 +125,7 @@ module qshell_control_target #(
     localparam logic [4:0] STATE_SERVICE_POLICY = 5'd15;
     localparam logic [4:0] STATE_SERVICE_APPLY = 5'd16;
     localparam logic [4:0] STATE_SERVICE_SCHEDULER_POLICY = 5'd17;
+    localparam logic [4:0] STATE_SLOT_TRACE_READ = 5'd18;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -262,6 +276,7 @@ module qshell_control_target #(
     logic [ROUTE_SLOTS-1:0][63:0] snapshot_route_health_event_cycle;
     logic [7:0] pending_rejection_telemetry_path;
     logic [15:0] pending_rejection_code;
+    logic [31:0] pending_slot_trace_index;
     logic [63:0] snapshot_route_installs;
     logic [63:0] snapshot_route_commits;
     logic [63:0] snapshot_route_removals;
@@ -1848,6 +1863,47 @@ module qshell_control_target #(
                         end
                     end
 
+                    16'd60, 16'd61, 16'd62: begin // slot trace clear/arm/freeze
+                        if (body_bytes != 16'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            if (opcode == 16'd60) slot_trace_clear <= 1'b1;
+                            if (opcode == 16'd61) slot_trace_arm <= 1'b1;
+                            if (opcode == 16'd62) slot_trace_freeze <= 1'b1;
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            16'd0, '0, 1'b0);
+                        end
+                    end
+                    16'd63: begin // read_slot_trace_status
+                        if (body_bytes != 16'd0) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            response_body[0 +: 32] = slot_trace_epoch;
+                            response_body[32 +: 32] = 32'd16;
+                            response_body[64 +: 32] = {{27{1'b0}}, slot_trace_count};
+                            response_body[96 +: 32] = {28'd0, slot_trace_invalid,
+                                slot_trace_overflow, slot_trace_frozen,
+                                slot_trace_enabled};
+                            finish_response(opcode, request_id, RESULT_SUCCESS,
+                                            QSHELL_SLOT_TRACE_STATUS_BYTES,
+                                            response_body, 1'b1);
+                        end
+                    end
+                    16'd64: begin // read_slot_trace_record
+                        if (body_bytes != 16'd4 ||
+                            execution_command[128 +: 32] >= slot_trace_count ||
+                            !slot_trace_frozen) begin
+                            finish_response(opcode, request_id, RESULT_INVALID_BODY,
+                                            16'd0, '0, 1'b0);
+                        end else begin
+                            pending_slot_trace_index <= execution_command[128 +: 32];
+                            slot_trace_read_index <= execution_command[128 +: 5];
+                            slot_trace_read_request <= 1'b1;
+                            state <= STATE_SLOT_TRACE_READ;
+                        end
+                    end
                     16'd255: begin // reset_epoch
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY, 16'd0, '0, 1'b0);
@@ -2038,6 +2094,12 @@ module qshell_control_target #(
             telemetry_rejection_read_index <= '0;
             pending_rejection_telemetry_path <= '0;
             pending_rejection_code <= '0;
+            pending_slot_trace_index <= '0;
+            slot_trace_clear <= 1'b0;
+            slot_trace_arm <= 1'b0;
+            slot_trace_freeze <= 1'b0;
+            slot_trace_read_request <= 1'b0;
+            slot_trace_read_index <= '0;
             // Generation zero makes all snapshot payload inaccessible.
             observed_service_lifecycle <= '0;
             observed_service_generation <= '0;
@@ -2057,6 +2119,10 @@ module qshell_control_target #(
             rresp <= 2'b00;
             rdata <= '0;
         end else begin
+            slot_trace_clear <= 1'b0;
+            slot_trace_arm <= 1'b0;
+            slot_trace_freeze <= 1'b0;
+            slot_trace_read_request <= 1'b0;
             if (shell_cycles != 64'hffff_ffff_ffff_ffff)
                 shell_cycles <= shell_cycles + 1'b1;
 
@@ -2223,6 +2289,15 @@ module qshell_control_target #(
                     RESULT_SUCCESS,
                     QSHELL_DATAPATH_REJECTION_REASON_BYTES,
                     rejection_body,
+                    1'b1);
+            end else if (state == STATE_SLOT_TRACE_READ && slot_trace_read_valid) begin
+                finish_response(
+                    16'd64,
+                    execution_command[
+                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                    RESULT_SUCCESS,
+                    QSHELL_SLOT_TRACE_RECORD_BYTES,
+                    slot_trace_read_record,
                     1'b1);
             end
             if (state == STATE_ROUTE_REQUEST && route_config.ready)

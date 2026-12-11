@@ -14,6 +14,7 @@
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
+#include "qshell/replay_validation.hpp"
 
 #include <boost/program_options.hpp>
 
@@ -377,6 +378,8 @@ int replay_records(int argc, char **argv) {
 
   for (std::size_t g = 0; g < groups; ++g) {
     std::vector<std::vector<std::uint8_t>> tx;
+    std::vector<qshell::abi::record_header> expected;
+    std::vector<std::size_t> response_bounds(routes, response_bytes);
     for (std::uint32_t r = 0; r < routes; ++r) {
       qshell::abi::record record;
       record.header.type = qshell::abi::record_class::syndrome;
@@ -392,13 +395,29 @@ int replay_records(int argc, char **argv) {
       record.header.record_sequence = 0;
       record.payload = payloads[g * routes + r];
       tx.push_back(flatten(qshell::abi::encode_record(record)));
+      qshell::abi::record_header identity;
+      identity.type = qshell::abi::record_class::correction;
+      identity.context_id = context_base + r;
+      identity.round_id = static_cast<std::uint32_t>(g);
+      identity.schema_id = correction_schema;
+      identity.source_endpoint_id = endpoint;
+      identity.destination_endpoint_id = correction_endpoint;
+      identity.route_capability_id = passthrough ? 0 : capability_base + r;
+      identity.route_version = passthrough ? 0 : 1;
+      expected.push_back(identity);
     }
 
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::vector<std::uint8_t>> rx;
     try {
-      rx = transport.roundtrip_many(tx, response_bytes,
-                                    std::chrono::milliseconds(timeout_ms), poll);
+      const auto windows = transport.roundtrip_many(
+          tx, response_bytes, std::chrono::milliseconds(timeout_ms), poll);
+      rx.resize(windows.size());
+      const auto records = qshell::match_replay_responses(
+          windows, expected, response_bounds);
+      for (std::size_t i = 0; i < records.size(); ++i) {
+        rx[i] = flatten(qshell::abi::encode_record(records[i]));
+      }
     } catch (const std::exception &) {
       if (!passthrough) {
         report_rejections(client);
@@ -422,10 +441,6 @@ int replay_records(int argc, char **argv) {
       const std::size_t offset = 0;
       const auto payload_bytes =
           read_u32(record, offset + qshell::abi::offset::payload_bytes);
-      if (qshell::abi::header_bytes + payload_bytes != response_bytes) {
-        throw std::runtime_error("group " + std::to_string(g) +
-                                 ": correction record length mismatch");
-      }
       out << (r ? "," : "") << "{\"capability\":" << capability_base + r
           << ",\"context\":"
           << read_u32(record, offset + qshell::abi::offset::context_id)

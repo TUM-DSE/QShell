@@ -84,7 +84,8 @@ add_library(qshell_host STATIC
   src/registry.cpp
   src/admission_executor.cpp
   src/control_plane_driver.cpp
-  src/coyote_transport.cpp)
+  src/coyote_transport.cpp
+  src/replay_validation.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -118,6 +119,10 @@ if(BUILD_TESTING)
   add_executable(qshell-host-test tests/qshell_test.cpp)
   target_link_libraries(qshell-host-test PRIVATE qshell_host)
   add_test(NAME qshell-host-test COMMAND qshell-host-test)
+
+  add_executable(qshell-replay-validation-test tests/replay_validation_test.cpp)
+  target_link_libraries(qshell-replay-validation-test PRIVATE qshell_host)
+  add_test(NAME qshell-replay-validation-test COMMAND qshell-replay-validation-test)
 
   add_executable(qshell-abi-test tests/abi_test.cpp)
   target_include_directories(qshell-abi-test PRIVATE tests/generated)
@@ -167,6 +172,7 @@ if(BUILD_TESTING)
   foreach(test_target IN ITEMS
       qshell-host-test
       qshell-abi-test
+      qshell-replay-validation-test
       qshell-control-test
       qshell-reference-model-test
       qshell-pauli-frame-test

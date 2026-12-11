@@ -161,6 +161,15 @@ module qshell_slot_boundary_trace #(
                     if (pending_valid[i]) invalid <= 1'b1;
             end
             if (enabled && !frozen && !clear) begin
+                // A reload can change ownership after a correction header was
+                // accepted. Its saved first-beat identity must not hide that
+                // change while the remainder of the frame is in flight.
+                for (int i = 0; i < PENDING; i++) begin
+                    if (pending_valid[i] &&
+                        (pending_endpoint[i] != endpoint_id[pending_slot[i]] ||
+                         pending_generation[i] != owner_generation[pending_slot[i]]))
+                        invalid <= 1'b1;
+                end
                 allocated_this_cycle = '0;
                 completed_this_cycle = 0;
                 for (int slot = 0; slot < SLOT_COUNT; slot++) begin

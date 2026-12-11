@@ -141,6 +141,32 @@ module tb;
         correction_last_accept[slot] = 0;
     endtask
 
+    task automatic change_owner_mid_correction(input bit change_endpoint);
+        pulse_clear();
+        pulse_arm();
+        send_request(1, 54, 64, 12, 0);
+        put_header(1, 1, 54, 64, 12);
+        correction_data[1][127:96] = 17;
+        correction_keep[1] = '1;
+        correction_accept[1] = 1;
+        correction_last_accept[1] = 0;
+        tick();
+        correction_accept[1] = 0;
+        if (change_endpoint) endpoint_id[1] = endpoint_id[1] + 10;
+        else owner_generation[1] = owner_generation[1] + 1;
+        tick();
+        correction_data[1] = '0;
+        correction_keep[1] = 64'd1;
+        correction_accept[1] = 1;
+        correction_last_accept[1] = 1;
+        tick();
+        correction_accept[1] = 0;
+        correction_last_accept[1] = 0;
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!invalid)
+            $fatal(1, "ownership change during correction left trace evidence valid");
+    endtask
+
     task automatic read_record_at(input int index);
         read_index = 4'(index);
         read_request = 1;
@@ -259,6 +285,9 @@ module tb;
         correction_accept[1] = 0;
         if (!invalid || count != 0)
             $fatal(1, "short continuation keep for a 731-byte correction was accepted");
+
+        change_owner_mid_correction(0);
+        change_owner_mid_correction(1);
 
         resetn = 0; tick(); resetn = 1; tick();
         pulse_clear();

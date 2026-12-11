@@ -24,13 +24,21 @@ sources=(
 	"$coyote_root/hw/hdl/static/qdma_wr_wrapper.sv"
 )
 
-for mode in packed short; do
-	params=()
-	if [[ "$mode" == short ]]; then
-		params=(-GSHORT_RETURN=1)
+for mode in legacy packed short; do
+	params=(-GPACKED_MODE=0)
+	if [[ "$mode" == packed ]]; then
+		params=(-GPACKED_MODE=1)
+	elif [[ "$mode" == short ]]; then
+		params=(-GPACKED_MODE=1 -GSHORT_RETURN=1)
 	fi
 	build_dir="$work_dir/$mode"
 	verilator --binary --timing --assert --top-module tb -Wno-fatal \
 		"${params[@]}" --Mdir "$build_dir" "${sources[@]}"
-	"$build_dir/Vtb"
+	"$build_dir/Vtb" | tee "$work_dir/$mode.log"
+	if [[ "$mode" != short ]]; then
+		grep '^PACKED_C2H_LATENCY ' "$work_dir/$mode.log" |
+			sed -E 's/ mode=[0-9]+//' >"$work_dir/$mode.latency"
+	fi
 done
+
+diff -u "$work_dir/legacy.latency" "$work_dir/packed.latency"

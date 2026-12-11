@@ -37,7 +37,10 @@ module qdma_ecc (
     assign ecc_chkbits_out = ^ecc_data_in ? 7'h55 : 7'h2a;
 endmodule
 
-module tb #(parameter bit SHORT_RETURN = 1'b0);
+module tb #(
+    parameter bit SHORT_RETURN = 1'b0,
+    parameter bit PACKED_MODE = 1'b1
+);
     localparam int FIFO_DEPTH = 512;
     localparam int MAX_BEATS = 600;
     localparam int LARGE_FRAME_BYTES = 779;
@@ -50,6 +53,7 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
     always #5 aclk = ~aclk;
+    always @(posedge aclk) cycle_counter++;
 
     metaIntf #(.STYPE(req_t)) host_request(aclk, aresetn);
     metaIntf #(.STYPE(req_t)) parsed_request(aclk, aresetn);
@@ -107,12 +111,17 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
     // The local host-write FIFO model uses the generated QShell U280 sim
     // geometry: 512 beats, while req_parser splits at 4096 bytes (64 beats).
     logic [511:0] fifo_data[0:FIFO_DEPTH-1];
+    logic [63:0] fifo_keep[0:FIFO_DEPTH-1];
     logic fifo_last[0:FIFO_DEPTH-1];
     int fifo_read = 0, fifo_write = 0, fifo_count = 0;
     logic [511:0] packed_beats[0:MAX_BEATS-1];
+    logic [511:0] source_beats[0:MAX_BEATS-1];
+    logic [63:0] source_keep[0:MAX_BEATS-1];
     logic packed_last[0:MAX_BEATS-1];
     int total_beats = 0, output_beats = 0;
+    int valid_record_bytes = 0;
     int produced_beats = 0, observed_beats = 0;
+    int cycle_counter = 0, first_output_cycle = -1, final_output_cycle = -1;
     int expected_chunk_beats = 0, chunk_beats_seen = 0, descriptor_count = 0;
     logic producer_enable = 1'b0;
     logic producer_valid, producer_ready, fifo_pop;
@@ -125,7 +134,7 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
 
         fifo_stream[0].tvalid = fifo_count != 0;
         fifo_stream[0].tdata = fifo_count != 0 ? fifo_data[fifo_read] : '0;
-        fifo_stream[0].tkeep = '1;
+        fifo_stream[0].tkeep = fifo_count != 0 ? fifo_keep[fifo_read] : '0;
         fifo_stream[0].tlast = fifo_count != 0 ? fifo_last[fifo_read] : 1'b0;
 
         request_by_destination[0].valid = credited_request.valid;
@@ -167,7 +176,12 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
             if (dma_write[0].rsp.done)
                 dma_completion_count <= dma_completion_count + 1;
             if (fifo_xfer) begin
-                fifo_data[fifo_write] <= packed_beats[produced_beats];
+                fifo_data[fifo_write] <= PACKED_MODE
+                                               ? packed_beats[produced_beats]
+                                               : source_beats[produced_beats];
+                fifo_keep[fifo_write] <= PACKED_MODE
+                                               ? 64'hffff_ffff_ffff_ffff
+                                               : source_keep[produced_beats];
                 fifo_last[fifo_write] <= packed_last[produced_beats];
                 fifo_write <= fifo_write == FIFO_DEPTH-1 ? 0 : fifo_write + 1;
                 produced_beats <= produced_beats + 1;
@@ -202,7 +216,9 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
                 $display("mux seq len_minus1=%0d", user_sequence.data.len);
             if (qdma_data.tvalid && qdma_data.tready) begin
                 if (observed_beats >= total_beats ||
-                    qdma_data.payload.tdata !== packed_beats[observed_beats])
+                    qdma_data.payload.tdata !==
+                        (PACKED_MODE ? packed_beats[observed_beats]
+                                     : source_beats[observed_beats]))
                     $fatal(1, "QDMA altered packed record bytes/order at beat %0d",
                            observed_beats);
                 if (qdma_data.payload.mty != 0)
@@ -214,6 +230,10 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
                              chunk_beats_seen, qdma_data.tlast, observed_beats);
                     $fatal(1, "QDMA TLAST did not match the credit descriptor boundary");
                 end
+                if (observed_beats == 0)
+                    first_output_cycle <= cycle_counter;
+                if (!SHORT_RETURN && observed_beats + 1 == output_beats)
+                    final_output_cycle <= cycle_counter;
                 observed_beats <= observed_beats + 1;
                 if (qdma_data.tlast) begin
                     $display("qdma descriptor done observed=%0d len=%0d",
@@ -292,9 +312,12 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
                 packed_beats[total_beats][byte_index*8 +: 8] =
                     keep[byte_index] ? data[byte_index*8 +: 8] : 8'd0;
             end
+            source_beats[total_beats] = data;
+            source_keep[total_beats] = keep;
             packed_last[total_beats] = beat == beats - 1;
             total_beats++;
         end
+        valid_record_bytes += frame_bytes;
     endtask
 
     task automatic wait_for_output(input int expected_beats);
@@ -323,7 +346,11 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
         add_frame(LOOPBACK_FRAME_BYTES, 32'h10000000);
         for (int i = 0; i < 39; i++)
             add_frame(LARGE_FRAME_BYTES, 32'hd1300100 + i*4096);
-        if (total_beats != 523)
+        // A final 64-byte record leaves descriptor-final TKEEP full in both
+        // modes, allowing per-record latency/credit comparison on the same
+        // aggregate Coyote DMA geometry.
+        add_frame(64, 32'h10000001);
+        if (total_beats != 524 || valid_record_bytes != 31356)
             $fatal(1, "packed beat accounting for stress batch changed");
 
         // Load the QDMA prefetch tag used by the real C2H wrapper.
@@ -343,6 +370,8 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
             packed_last[LARGE_FRAME_BEATS-2] = 1'b1;
             for (int beat = LARGE_FRAME_BEATS-1; beat < total_beats-1; beat++) begin
                 packed_beats[beat] = packed_beats[beat+1];
+                source_beats[beat] = source_beats[beat+1];
+                source_keep[beat] = source_keep[beat+1];
                 packed_last[beat] = packed_last[beat+1];
             end
             output_beats = total_beats - 1;
@@ -376,6 +405,9 @@ module tb #(parameter bit SHORT_RETURN = 1'b0);
                      dma_completion_count, descriptor_count);
             $fatal(1, "packed host-return FIFO or QDMA completion count mismatch");
         end
+        $display("PACKED_C2H_LATENCY mode=%0d beats=%0d valid_bytes=%0d cycles=%0d chunks=%0d",
+                 PACKED_MODE, observed_beats, valid_record_bytes,
+                 final_output_cycle - first_output_cycle + 1, descriptor_count);
         $display("PASS: Coyote credit/mux/QDMA preserved %0d reordered beats in %0d PMTU chunks", total_beats, descriptor_count);
         $finish;
     end

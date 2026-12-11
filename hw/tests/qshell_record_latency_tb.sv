@@ -20,6 +20,7 @@ module tb;
     int payload_bytes, round_id, output_index;
     int ingress_first, ingress_last, slot_first, slot_last;
     int return_first, return_last, egress_first, egress_last;
+    int owner_accept_cycle;
     int previous_ingress, previous_return;
     longint unsigned event_latency, minimum_latency = 64'hffff_ffff_ffff_ffff;
     longint unsigned maximum_latency = 0;
@@ -154,6 +155,7 @@ module tb;
             slot_first = -1; slot_last = -1;
             return_first = -1; return_last = -1;
             egress_first = -1; egress_last = -1;
+            owner_accept_cycle = -1;
             previous_ingress = -1; previous_return = -1;
             output_index = 0; output_done = 0; event_seen = 0;
             ingress_complete = 0; return_complete = 0;
@@ -197,6 +199,12 @@ module tb;
                 previous_return = cycle;
                 return_last = cycle;
                 if (from_slot[0].tlast) return_complete = 1;
+            end
+            if (dut.correction_ownership.accept_valid &&
+                dut.correction_ownership.accept_ready) begin
+                if (!return_complete || owner_accept_cycle >= 0)
+                    $fatal(1, "premature or duplicate ownership acceptance");
+                owner_accept_cycle = cycle;
             end
             if (dut.round_trip_event_valid) begin
                 if (event_seen) $fatal(1, "duplicate latency event");
@@ -251,6 +259,12 @@ module tb;
             return_first < 0 || return_last < return_first ||
             egress_first < 0 || egress_last < egress_first)
             $fatal(1, "missing or reversed raw record endpoints");
+        // Preserve the measured telemetry endpoints, not just its numeric cap.
+        // The original one-beat request timestamp is one edge after ingress.
+        if (owner_accept_cycle < 0 || event_latency !=
+            64'(owner_accept_cycle - ingress_last - (output_index == 1 ? 1 : 0)))
+            $fatal(1, "latency timestamp boundary changed: payload=%0d event=%0d ingress_last=%0d accept=%0d",
+                   bytes, event_latency, ingress_last, owner_accept_cycle);
         if (!stall) begin
             // Request-start to correction-acceptance telemetry is distinct
             // from raw ingress-first to egress-last elapsed time.

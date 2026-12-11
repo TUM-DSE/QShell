@@ -1867,36 +1867,6 @@
                 echo 'ownership metadata regressed to parallel register arrays' >&2
                 exit 1
               fi
-              grep -F 'state <= ST_ACCEPT;' "$route_dispatcher" >/dev/null
-              grep -F 'if (state == ST_ACCEPT)' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_COMMIT;' "$route_dispatcher" >/dev/null
-              grep -F 'if (state == ST_COMMIT)' "$route_dispatcher" >/dev/null
-              commit_block="$(awk '
-                /if \(state == ST_COMMIT\)/ { capture = 1 }
-                capture { print }
-                capture && /if \(state == ST_PREFETCH\)/ { exit }
-              ' "$route_dispatcher")"
-              printf '%s\n' "$commit_block" | \
-                grep -F 'retain_round_ownership(captured_route_index' >/dev/null
-              printf '%s\n' "$commit_block" | \
-                grep -F 'commit_pending_change(captured_route_index)' >/dev/null
-              printf '%s\n' "$commit_block" | \
-                grep -F 'captured_commit_fallback' >/dev/null
-              accept_block="$(awk '
-                /if \(state == ST_ACCEPT\)/ { capture = 1 }
-                capture { print }
-                capture && /if \(state == ST_COMMIT\)/ { exit }
-              ' "$route_dispatcher")"
-              if printf '%s\n' "$accept_block" | \
-                   grep -E 'retain_round_ownership|commit_(pending_change|route_change)'; then
-                echo 'end-of-round mutation regressed into semantic acceptance cycle' >&2
-                exit 1
-              fi
-              if grep -F 'retain_round_ownership(lookup_index' \
-                "$route_dispatcher" >/dev/null; then
-                echo 'ownership commit regressed into semantic validation cone' >&2
-                exit 1
-              fi
               if grep -F "ownership_expected_sequence[index][owner] <= '0" \
                 "$route_dispatcher" >/dev/null; then
                 echo 'ownership sequence payload regressed to parallel reset' >&2

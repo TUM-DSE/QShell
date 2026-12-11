@@ -19,6 +19,7 @@ module tb;
     logic [351:0] installed_route;
     logic [63:0] value;
     logic [63:0] aligned_value;
+    logic [31:0] reset_test_frame_generation;
     logic [N_REGIONS-1:0] slot_decoupled = '0;
 
     qshell_dynamic_service dut (
@@ -337,16 +338,306 @@ module tb;
         end
     endtask
 
+    task automatic send_rejected_routed_version(
+        input logic [31:0] version,
+        input logic [31:0] round_id
+    );
+        logic [511:0] record_data;
+        int rejected_before;
+        begin
+            record_data = '0;
+            record_data[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            record_data[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            record_data[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            record_data[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            record_data[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            record_data[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            record_data[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            record_data[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            record_data[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            record_data[QSHELL_ROUTE_VERSION_LSB +: 32] = version;
+            rejected_before = dut.ingress_rejected;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = record_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            for (int timeout = 0; dut.ingress_rejected == rejected_before; timeout++) begin
+                if (timeout > 64)
+                    $fatal(1, "nonzero ingress route-version rejection timed out");
+                @(negedge aclk);
+            end
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "rejected nonzero-version record reached service");
+        end
+    endtask
+
+    task automatic send_packed_invalid_length(input logic [31:0] round_id);
+        logic [511:0] first_record;
+        logic [511:0] second_record;
+        logic [511:0] first_beat;
+        logic [511:0] final_beat;
+        int rejected_before;
+        begin
+            first_record = '0;
+            first_record[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            first_record[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            first_record[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            first_record[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            first_record[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 4;
+            first_record[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            first_record[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            first_record[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            first_record[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            first_record[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            first_record[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 0;
+            first_record[48 * 8 +: 32] = 32'h4433_2211;
+            second_record = first_record;
+            second_record[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 1;
+            second_record[48 * 8 +: 32] = 32'h8877_6655;
+            first_beat = first_record;
+            first_beat[52 * 8 +: 12 * 8] = second_record[0 +: 12 * 8];
+            final_beat = second_record >> (12 * 8);
+            rejected_before = dut.ingress_rejected;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = first_beat;
+            axis_host_in_shell[0].tkeep = '1;
+            axis_host_in_shell[0].tlast = 1'b0;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = final_beat;
+            axis_host_in_shell[0].tkeep = 64'h0000_00ff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            for (int timeout = 0; dut.ingress_rejected == rejected_before; timeout++) begin
+                if (timeout > 64)
+                    $fatal(1, "canonical packed-record INVALID_LENGTH timed out");
+                @(negedge aclk);
+            end
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "packed invalid-length input reached service");
+        end
+    endtask
+
+    task automatic begin_partial_ingress_before_reset(input logic [31:0] round_id);
+        logic [511:0] first;
+        begin
+            first = '0;
+            first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 80;
+            first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            first[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            first[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = first;
+            axis_host_in_shell[0].tkeep = '1;
+            axis_host_in_shell[0].tlast = 1'b0;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+        end
+    endtask
+
+    task automatic finish_reset_discarded_ingress_tail;
+        logic [511:0] tail;
+        begin
+            tail = '0;
+            tail[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            tail[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            tail[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+            tail[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            tail[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            tail[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            tail[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            tail[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = tail;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            axis_host_in_user[0].tready = 1'b1;
+            #1;
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "pre-reset ingress tail escaped through pass-through");
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            axis_host_in_user[0].tready = 1'b0;
+            repeat (2) @(posedge aclk);
+            if (axis_host_in_user[0].tvalid)
+                $fatal(1, "discarded ingress tail became a late output beat");
+        end
+    endtask
+
+    task automatic prepare_reset_test_route(input logic [31:0] route_version);
+        begin
+            initialize_command(16'd53, 32'h70,
+                               QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+            command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] = 32'h10;
+            command[128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16] = 130;
+            stage_command(command);
+            submit_command(16 + QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES);
+            read_response();
+            reset_test_frame_generation =
+                response[128 + QSHELL_FRAME_CONTEXT_FRAME_GENERATION_LSB +: 32];
+            if (reset_test_frame_generation == 0)
+                $fatal(1, "reset recovery frame generation was zero");
+            acknowledge(32'h70, 2'b00);
+
+            initialize_command(16'd16, 32'h71,
+                               QSHELL_SET_SERVICE_STATE_BYTES);
+            command[128 +: 32] = 32'h30;
+            stage_command(command);
+            submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
+            acknowledge(32'h71, 2'b00);
+
+            initialize_command(16'd18, 32'h72,
+                               QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
+                QSHELL_SCHEDULER_MODE_BOUNDED;
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] = 2;
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] = 4;
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] = 65;
+            command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 100;
+            stage_command(command);
+            submit_command(16 + QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+            acknowledge(32'h72, 2'b00);
+
+            initialize_command(16'd16, 32'h73,
+                               QSHELL_SET_SERVICE_STATE_BYTES);
+            command[128 +: 32] = 32'h30;
+            command[160 +: 8] = 8'd1;
+            stage_command(command);
+            submit_command(16 + QSHELL_SET_SERVICE_STATE_BYTES);
+            acknowledge(32'h73, 2'b00);
+
+            initialize_command(16'd1, 32'h74, QSHELL_INSTALL_ROUTE_BYTES);
+            command[128 + QSHELL_INSTALL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            command[128 + QSHELL_INSTALL_ROUTE_CONTEXT_ID_LSB +: 32] = 32'h10;
+            command[128 + QSHELL_INSTALL_ROUTE_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+            command[128 + QSHELL_INSTALL_ROUTE_DECODER_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+            command[128 + QSHELL_INSTALL_ROUTE_SYNDROME_SCHEMA_ID_LSB +: 32] = 32'h10001;
+            command[128 + QSHELL_INSTALL_ROUTE_CORRECTION_SCHEMA_ID_LSB +: 32] =
+                QSHELL_SCHEMA_PAULI_FRAME_XOR;
+            command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUND_ID_LSB +: 32] = 0;
+            command[128 + QSHELL_INSTALL_ROUTE_INITIAL_ROUTE_VERSION_LSB +: 32] =
+                route_version;
+            command[128 + QSHELL_INSTALL_ROUTE_OUTPUT_WINDOW_ROUNDS_LSB +: 32] = 8;
+            command[128 + QSHELL_INSTALL_ROUTE_QUEUE_LIMIT_RECORDS_LSB +: 32] = 4;
+            stage_command(command);
+            submit_command(16 + QSHELL_INSTALL_ROUTE_BYTES);
+            read64(64'h028, 2'b00, value);
+            if (value[15:0] != 0)
+                $fatal(1, "reset recovery route install failed: %h", value);
+            acknowledge(32'h74, 2'b00);
+        end
+    endtask
+
+    task automatic reset_epoch_bounded(
+        input logic [31:0] request_id,
+        input logic [31:0] expected_generation,
+        input logic require_return_idle
+    );
+        begin
+            $display("reset_epoch request %0d -> generation %0d", request_id,
+                     expected_generation);
+            initialize_command(16'd255, request_id, 16'd0);
+            stage_command(command);
+            submit_command(16);
+            $display("reset_epoch request %0d completed", request_id);
+            read64(64'h028, 2'b00, value);
+            if (value[15:0] != 0 || value[63:32] != request_id)
+                $fatal(1, "reset_epoch mailbox command failed: %h", value);
+            read_response();
+            if (response[128 +: 32] != expected_generation)
+                $fatal(1, "reset_epoch generation mismatch: got %0d expected %0d",
+                       response[128 +: 32], expected_generation);
+            acknowledge(request_id, 2'b00);
+            read64(64'h010, 2'b00, value);
+            if (value[63:32] != expected_generation)
+                $fatal(1, "reset_epoch status generation mismatch");
+            repeat (3) @(posedge aclk);
+            if (axis_host_out_shell[0].tvalid || axis_host_in_user[0].tvalid)
+                $fatal(1, "reset_epoch leaked a stale host stream beat");
+            if (require_return_idle &&
+                (!dut.correction_router_idle || !dut.frame_idle ||
+                 dut.correction_source_active))
+                $fatal(1, "reset_epoch did not flush return, frame, and source-lock state");
+        end
+    endtask
+
+    task automatic send_partial_correction(
+        input logic [31:0] round_id,
+        input logic [31:0] route_version,
+        input logic [31:0] frame_generation,
+        output logic [511:0] continuation
+    );
+        logic [511:0] first;
+        logic [383:0] payload;
+        begin
+            payload = '0;
+            payload[0 +: 32] = frame_generation;
+            payload[32 +: 16] = 2;
+            payload[96 +: 64] = 64'h5;
+            payload[160 +: 64] = 64'ha;
+            payload[224 +: 32] = 2;
+            payload[256 +: 64] = 64'h2;
+            payload[320 +: 64] = 64'h1;
+            first = '0;
+            first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+            first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+            first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_CORRECTION;
+            first[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+            first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 48;
+            first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+            first[QSHELL_ROUND_ID_LSB +: 32] = round_id;
+            first[QSHELL_SCHEMA_ID_LSB +: 32] = QSHELL_SCHEMA_PAULI_FRAME_XOR;
+            first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h30;
+            first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h40;
+            first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+            first[QSHELL_ROUTE_VERSION_LSB +: 32] = route_version;
+            first[384 +: 128] = payload[0 +: 128];
+            continuation = '0;
+            continuation[0 +: 256] = payload[128 +: 256];
+
+            @(negedge aclk);
+            axis_host_out_user[0].tdata = first;
+            axis_host_out_user[0].tkeep = '1;
+            axis_host_out_user[0].tlast = 1'b0;
+            axis_host_out_user[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
+        end
+    endtask
+
     task automatic send_valid_correction(
         input logic [31:0] round_id,
-        input logic [31:0] route_version
+        input logic [31:0] route_version,
+        input logic [31:0] frame_generation,
+        input logic leave_output_stalled
     );
         logic [511:0] first;
         logic [511:0] continuation;
         logic [383:0] payload;
         begin
             payload = '0;
-            payload[0 +: 32] = 2; // resident slot generation after reuse
+            payload[0 +: 32] = frame_generation;
             payload[32 +: 16] = 2;
             payload[64 +: 32] = 0;
             payload[96 +: 64] = 64'h5;
@@ -393,6 +684,8 @@ module tb;
                     axis_host_out_shell[0].tdata !== first)
                     $fatal(1, "applied correction changed under backpressure");
             end
+            if (leave_output_stalled)
+                return;
             @(negedge aclk);
             axis_host_out_shell[0].tready = 1'b1;
             @(posedge aclk);
@@ -504,6 +797,9 @@ module tb;
         logic [511:0] shared_a1;
         logic [511:0] snapshot_response;
         logic [511:0] snapshot_traffic;
+        logic [511:0] reset_tail;
+        logic [511:0] reset_first;
+        logic [511:0] reset_correction_tail;
 
         control.araddr = '0;
         control.arprot = '0;
@@ -522,6 +818,7 @@ module tb;
         control.wvalid = 1'b0;
         response = '0;
         installed_route = '0;
+        reset_test_frame_generation = '0;
         axis_host_in_shell[0].tdata = '0;
         axis_host_in_shell[0].tkeep = '0;
         axis_host_in_shell[0].tlast = 1'b0;
@@ -934,7 +1231,7 @@ module tb;
 
         send_routed_record(32'd5, 32'd4, QSHELL_FLAG_END_OF_ROUND,
                            32'h30, 32'd7);
-        send_valid_correction(32'd5, 32'd7);
+        send_valid_correction(32'd5, 32'd7, 32'd2, 1'b0);
         initialize_command(16'd55, 32'h62, QSHELL_FRAME_WORD_REQUEST_BYTES);
         command[128 + QSHELL_FRAME_WORD_REQUEST_CONTEXT_ID_LSB +: 32] = 32'h10;
         command[128 + QSHELL_FRAME_WORD_REQUEST_FRAME_GENERATION_LSB +: 32] = 2;
@@ -1478,6 +1775,17 @@ module tb;
             $fatal(1, "live scheduler policy change did not fail closed");
         acknowledge(32'h23, 2'b00);
 
+        // Both actual resident ingress rejection triggers must leave the
+        // correction path usable. Rejection diagnostics are internal (the
+        // resident ties their ready inputs high); they are not host-out records.
+        $display("repro: nonzero route-version ingress rejection");
+        send_rejected_routed_version(32'd8, 32'd6);
+        $display("repro: packed-record INVALID_LENGTH ingress rejection");
+        send_packed_invalid_length(32'd6);
+        send_routed_record(32'd6, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                           32'h30, 32'd8);
+        send_valid_correction(32'd6, 32'd8, 32'd2, 1'b0);
+
         // A read-only binding query completes while a routed record is held
         // incomplete, without admitting any prefix. The finished record then
         // supplies the occupied queue used by the lifecycle/reset regression.
@@ -1591,6 +1899,164 @@ module tb;
             $fatal(1, "epoch reset did not clear datapath telemetry");
         acknowledge(32'h26, 2'b00);
 
+        // Reset must cancel a valid correction stalled at the real host-output
+        // boundary after a rejected nonzero ingress route-version record.
+        if (!$test$plusargs("packed_reset_only")) begin
+            prepare_reset_test_route(32'd1);
+            $display("integrated reset repro: nonzero route-version rejection then stalled correction");
+            send_rejected_routed_version(32'd1, 32'd0);
+            send_routed_record(32'd0, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                               32'h30, 32'd1);
+            send_valid_correction(32'd0, 32'd1,
+                                  reset_test_frame_generation, 1'b1);
+            begin_partial_ingress_before_reset(32'd1);
+            reset_epoch_bounded(32'h75, 32'd2, 1'b1);
+            finish_reset_discarded_ingress_tail();
+        end
+
+        // Repeat after a canonical 52-byte record pair packed into one 104-byte
+        // AXI transfer. The reset drops its stalled return and advances epoch.
+        if (!$test$plusargs("version_reset_only")) begin
+            prepare_reset_test_route(32'd2);
+            $display("integrated reset repro: packed canonical INVALID_LENGTH then stalled correction");
+            send_packed_invalid_length(32'd0);
+            $display("integrated packed rejection observed");
+            send_routed_record(32'd0, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                               32'h30, 32'd2);
+            $display("integrated post-rejection syndrome dispatched");
+            send_valid_correction(32'd0, 32'd2,
+                                  reset_test_frame_generation, 1'b1);
+            $display("integrated packed rejection correction stalled at host output");
+            begin_partial_ingress_before_reset(32'd1);
+            reset_epoch_bounded(32'h76, 32'd3, 1'b1);
+            finish_reset_discarded_ingress_tail();
+        end
+
+        // A fresh epoch is usable after cancellation; its return is delivered
+        // normally before exercising partial-ingress tail isolation.
+        prepare_reset_test_route(32'd3);
+        send_routed_record(32'd0, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                           32'h30, 32'd3);
+        send_valid_correction(32'd0, 32'd3,
+                              reset_test_frame_generation, 1'b0);
+
+        // Reset between ingress beats must route the old packet tail through
+        // discard even though enforcement has dropped and pass-through is open.
+        reset_first = '0;
+        reset_first[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+        reset_first[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+        reset_first[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+        reset_first[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+        reset_first[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 80;
+        reset_first[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+        reset_first[QSHELL_ROUND_ID_LSB +: 32] = 32'd1;
+        reset_first[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        reset_first[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        reset_first[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = reset_first;
+        axis_host_in_shell[0].tkeep = '1;
+        axis_host_in_shell[0].tlast = 1'b0;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        reset_epoch_bounded(32'h77, 32'd4, 1'b1);
+
+        reset_tail = '0;
+        reset_tail[QSHELL_MAGIC_LSB +: 32] = QSHELL_MAGIC;
+        reset_tail[QSHELL_ABI_VERSION_LSB +: 8] = QSHELL_ABI_VERSION[7:0];
+        reset_tail[QSHELL_RECORD_CLASS_LSB +: 8] = QSHELL_CLASS_SYNDROME;
+        reset_tail[QSHELL_HEADER_BYTES_LSB +: 16] = QSHELL_HEADER_BYTES[15:0];
+        reset_tail[QSHELL_CONTEXT_ID_LSB +: 32] = 32'h10;
+        reset_tail[QSHELL_SCHEMA_ID_LSB +: 32] = 32'h10001;
+        reset_tail[QSHELL_SOURCE_ENDPOINT_ID_LSB +: 32] = 32'h20;
+        reset_tail[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32] = 32'hcafe;
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = reset_tail;
+        axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_user[0].tready = 1'b1;
+        #1;
+        if (axis_host_in_user[0].tvalid)
+            $fatal(1, "pre-reset ingress tail escaped through pass-through");
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+        repeat (2) @(posedge aclk);
+        if (axis_host_in_user[0].tvalid)
+            $fatal(1, "discarded ingress tail became a late output beat");
+
+        // Pass-through resumes for a fresh record after the old packet tail.
+        @(negedge aclk);
+        axis_host_in_shell[0].tdata = 512'hfeed_1234;
+        axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+        axis_host_in_shell[0].tlast = 1'b1;
+        axis_host_in_shell[0].tvalid = 1'b1;
+        #1;
+        if (!axis_host_in_user[0].tvalid ||
+            axis_host_in_user[0].tdata != 512'hfeed_1234)
+            $fatal(1, "fresh pass-through stream did not resume after reset tail");
+        axis_host_in_user[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_in_shell[0].tvalid = 1'b0;
+        axis_host_in_user[0].tready = 1'b0;
+
+        // Return-source arbitration likewise retains the chosen producer until
+        // the reset-aborted packet tail is discarded, then reopens pass-through.
+        prepare_reset_test_route(32'd4);
+        send_routed_record(32'd0, 32'd0, QSHELL_FLAG_END_OF_ROUND,
+                           32'h30, 32'd4);
+        send_partial_correction(32'd0, 32'd4,
+                                reset_test_frame_generation,
+                                reset_correction_tail);
+        reset_epoch_bounded(32'h78, 32'd5, 1'b0);
+        @(negedge aclk);
+        axis_host_out_user[0].tdata = reset_correction_tail;
+        axis_host_out_user[0].tkeep = 64'h0000_0000_ffff_ffff;
+        axis_host_out_user[0].tlast = 1'b1;
+        axis_host_out_user[0].tvalid = 1'b1;
+        #1;
+        if (axis_host_out_shell[0].tvalid)
+            $fatal(1, "pre-reset correction tail escaped through pass-through");
+        begin
+            int timeout;
+            timeout = 0;
+            while (!axis_host_out_user[0].tready && timeout < 64) begin
+                @(negedge aclk);
+                timeout++;
+                if (axis_host_out_shell[0].tvalid)
+                    $fatal(1, "stale correction tail appeared at host output");
+            end
+            if (!axis_host_out_user[0].tready)
+                $fatal(1, "reset correction tail was not drained");
+        end
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
+        repeat (2) @(posedge aclk);
+        if (!dut.correction_router_idle || dut.correction_source_active ||
+            axis_host_out_shell[0].tvalid)
+            $fatal(1, "return discard tail did not release its source lock");
+
+        @(negedge aclk);
+        axis_host_out_user[0].tdata = 512'hbeef_5678;
+        axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
+        axis_host_out_user[0].tlast = 1'b1;
+        axis_host_out_user[0].tvalid = 1'b1;
+        #1;
+        if (!axis_host_out_shell[0].tvalid ||
+            axis_host_out_shell[0].tdata != 512'hbeef_5678)
+            $fatal(1, "fresh correction pass-through did not resume after tail");
+        axis_host_out_shell[0].tready = 1'b1;
+        @(posedge aclk);
+        @(negedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
+        axis_host_out_shell[0].tready = 1'b0;
+
         fork
             exercise_ingress_stream();
             exercise_egress_stream();
@@ -1605,7 +2071,7 @@ module tb;
     end
 
     initial begin
-        #100000;
+        #300000;
         $fatal(1, "timeout");
     end
 endmodule

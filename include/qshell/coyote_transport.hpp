@@ -13,11 +13,10 @@ class coyote_transport {
 public:
   explicit coyote_transport(std::int32_t vfpga_id = 0);
 
-  std::vector<std::uint8_t> roundtrip(const std::vector<std::uint8_t> &tx_bytes,
-                                      std::size_t rx_window_bytes,
-                                      std::chrono::milliseconds timeout,
-                                      std::chrono::microseconds poll_interval =
-                                          std::chrono::microseconds(50));
+  std::vector<std::uint8_t> roundtrip(
+      const std::vector<std::uint8_t> &tx_bytes, std::size_t rx_window_bytes,
+      std::chrono::milliseconds timeout,
+      std::chrono::microseconds poll_interval = std::chrono::microseconds(50));
 
   // Issue one transfer per record back to back, then wait for all of them.
   // Each record keeps its own framing (Coyote marks only a transfer's end).

@@ -2,13 +2,12 @@
 // collect per-transfer hardware telemetry.
 //
 // Each input line holds one opaque service payload in hex. Records are sent in
-// groups of --routes records, one per route and one Coyote transfer each, issued
-// back to back, so a group models one round boundary at which every route
-// delivers a syndrome. Response i is the i-th record the host received; its
-// context identifies the route.
-// After each group the command freezes the datapath telemetry and reports the
-// deltas of the service round-trip and per-route latency banks, together with
-// the exact correction payloads.
+// groups of --routes records, one per route and one Coyote transfer each,
+// issued back to back, so a group models one round boundary at which every
+// route delivers a syndrome. Response i is the i-th record the host received;
+// its context identifies the route. After each group the command freezes the
+// datapath telemetry and reports the deltas of the service round-trip and
+// per-route latency banks, together with the exact correction payloads.
 
 #include "qshell/abi.hpp"
 #include "qshell/control.hpp"
@@ -215,9 +214,9 @@ int replay_records(int argc, char **argv) {
       "spin", po::bool_switch(&spin),
       "busy-poll for completion instead of sleeping between polls")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
-      "physical FPGA device")(
-      "vfpga", po::value<std::int32_t>(&vfpga)->default_value(0),
-      "Coyote vFPGA id")(
+      "physical FPGA device")("vfpga",
+                              po::value<std::int32_t>(&vfpga)->default_value(0),
+                              "Coyote vFPGA id")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(1000),
       "transfer timeout in milliseconds");
 
@@ -253,7 +252,8 @@ int replay_records(int argc, char **argv) {
   qshell::control_client client(io);
 
   if (passthrough && (setup || routes != 1)) {
-    throw std::runtime_error("pass-through replay uses one stream and no setup");
+    throw std::runtime_error(
+        "pass-through replay uses one stream and no setup");
   }
   if (setup) {
     client.reset_epoch();
@@ -291,8 +291,8 @@ int replay_records(int argc, char **argv) {
   }
 
   // Resolve the physical route slot of every capability from a snapshot.
-  std::vector<std::uint32_t> route_slot(routes,
-                                        std::numeric_limits<std::uint32_t>::max());
+  std::vector<std::uint32_t> route_slot(
+      routes, std::numeric_limits<std::uint32_t>::max());
   if (!passthrough) {
     const auto snapshot = client.snapshot_datapath();
     for (std::uint32_t slot = 0; slot < 4; ++slot) {
@@ -329,18 +329,18 @@ int replay_records(int argc, char **argv) {
     const auto snapshot = client.snapshot_datapath();
     const auto generation = snapshot.snapshot_generation;
     b.shell_cycles = snapshot.shell_cycles;
-    b.service = client
-                    .read_datapath_service_latency(
-                        generation, binding.physical_slot, endpoint,
-                        binding.service_generation)
-                    .round_trip;
+    b.service =
+        client
+            .read_datapath_service_latency(generation, binding.physical_slot,
+                                           endpoint, binding.service_generation)
+            .round_trip;
     for (std::uint32_t r = 0; r < routes; ++r) {
       const auto cap = capability_base + r;
-      b.dispatch.push_back(
-          client
-              .read_datapath_route_latency(generation, route_slot[r], cap,
-                                           qshell::route_latency_metric::dispatch)
-              .latency);
+      b.dispatch.push_back(client
+                               .read_datapath_route_latency(
+                                   generation, route_slot[r], cap,
+                                   qshell::route_latency_metric::dispatch)
+                               .latency);
       b.queue.push_back(
           client
               .read_datapath_route_latency(generation, route_slot[r], cap,
@@ -372,8 +372,8 @@ int replay_records(int argc, char **argv) {
   qshell::coyote_transport transport(vfpga);
   auto before = read_banks();
   const std::size_t groups = payloads.size() / routes;
-  const auto poll = spin ? std::chrono::microseconds(0)
-                         : std::chrono::microseconds(50);
+  const auto poll =
+      spin ? std::chrono::microseconds(0) : std::chrono::microseconds(50);
 
   for (std::size_t g = 0; g < groups; ++g) {
     std::vector<std::vector<std::uint8_t>> tx;
@@ -397,8 +397,8 @@ int replay_records(int argc, char **argv) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::vector<std::uint8_t>> rx;
     try {
-      rx = transport.roundtrip_many(tx, response_bytes,
-                                    std::chrono::milliseconds(timeout_ms), poll);
+      rx = transport.roundtrip_many(
+          tx, response_bytes, std::chrono::milliseconds(timeout_ms), poll);
     } catch (const std::exception &) {
       if (!passthrough) {
         report_rejections(client);

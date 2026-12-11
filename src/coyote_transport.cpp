@@ -124,10 +124,10 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
         .addr = batch_src_[i],
         .len = static_cast<std::uint32_t>(tx_records[i].size()),
         .stream = 1};
-    coyote::localSg dst_sg = {
-        .addr = batch_dst_[i],
-        .len = static_cast<std::uint32_t>(rx_window_bytes),
-        .stream = 1};
+    coyote::localSg dst_sg = {.addr = batch_dst_[i],
+                              .len =
+                                  static_cast<std::uint32_t>(rx_window_bytes),
+                              .stream = 1};
     thread_.invoke(coyote::CoyoteOper::LOCAL_TRANSFER, src_sg, dst_sg);
   }
   const auto expected = static_cast<int>(tx_records.size());

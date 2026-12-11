@@ -15,6 +15,7 @@ module tb #(
     localparam int LOOPBACK_FRAME_BEATS = 2;
     localparam int MEDIUM_FRAME_BYTES = 256;
     localparam int MEDIUM_FRAME_BEATS = 4;
+    localparam int QDMA_STALL_CYCLES = 700;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -44,6 +45,11 @@ module tb #(
     logic [11:0] pfch_tag_qid = '0;
     logic [6:0] pfch_tag = '0;
     logic qdma_status_valid_q = 1'b0;
+    logic qdma_stall_done = 1'b0;
+    logic qdma_output_stalled_q = 1'b0;
+    logic [$bits(qdma_c2h_data_t):0] stalled_qdma_output;
+    int qdma_stall_cycles = 0, qdma_stall_observed = 0;
+    int producer_backpressure_cycles = 0;
     int dma_completion_count = 0;
     qdma_wr_wrapper #(.N_CHAN(1), .N_QUEUES_PER_CHAN(1)) qdma_writer (
         .aclk(aclk), .aresetn(aresetn), .s_dma_wr(dma_write),
@@ -96,7 +102,7 @@ module tb #(
         dma_write[0].req.last = dma_metadata.data.last;
 
         qdma_command.ready = 1'b1;
-        qdma_data.tready = 1'b1;
+        qdma_data.tready = qdma_stall_done;
         qdma_status.valid = qdma_status_valid_q;
         qdma_status.qid = QDMA_WR_QUEUE_START_IDX;
         qdma_status.drop = 1'b0;
@@ -115,8 +121,33 @@ module tb #(
             chunk_beats_seen <= 0;
             expected_chunk_beats <= 0;
             qdma_status_valid_q <= 1'b0;
+            qdma_stall_done <= 1'b0;
+            qdma_stall_cycles <= 0;
+            qdma_stall_observed <= 0;
+            producer_backpressure_cycles <= 0;
+            qdma_output_stalled_q <= 1'b0;
             dma_completion_count <= 0;
         end else begin
+            if (producer_enable && !qdma_stall_done) begin
+                if (qdma_stall_cycles == QDMA_STALL_CYCLES - 1) begin
+                    qdma_stall_done <= 1'b1;
+                    $display("QDMA bounded output stall released after %0d cycles",
+                             QDMA_STALL_CYCLES);
+                end else begin
+                    qdma_stall_cycles <= qdma_stall_cycles + 1;
+                end
+            end
+            qdma_output_stalled_q <= qdma_data.tvalid && !qdma_data.tready;
+            if (qdma_output_stalled_q &&
+                (!qdma_data.tvalid ||
+                 {qdma_data.tlast, qdma_data.payload} !== stalled_qdma_output))
+                $fatal(1, "QDMA output changed while downstream was stalled");
+            if (qdma_data.tvalid && !qdma_data.tready) begin
+                stalled_qdma_output <= {qdma_data.tlast, qdma_data.payload};
+                qdma_stall_observed <= qdma_stall_observed + 1;
+            end
+            if (producer_valid && !producer_ready)
+                producer_backpressure_cycles <= producer_backpressure_cycles + 1;
             qdma_status_valid_q <= qdma_data.tvalid && qdma_data.tready &&
                                    qdma_data.tlast;
             if (dma_write[0].rsp.done)
@@ -287,8 +318,8 @@ module tb #(
 
         // Return order deliberately mixes 13-, 1-, 2-, and 4-beat frames:
         // 731-byte and 9-byte native responses followed by short records. The remaining
-        // large records force actual PMTU_HOST chunk boundaries through frames
-        // and more than one 512-beat host FIFO fill/drain cycle.
+        // large records force PMTU_HOST chunk boundaries through frames and a
+        // verified 512-beat FIFO fill, producer backpressure, and drain.
         add_frame(LARGE_FRAME_BYTES, 32'hd1300000);
         add_frame(SMALL_FRAME_BYTES, 32'hd3000000);
         add_frame(LOOPBACK_FRAME_BYTES, 32'h10000000);
@@ -343,12 +374,19 @@ module tb #(
         @(negedge aclk);
         host_request.valid = 1'b0;
         if (SHORT_RETURN) begin
+            // The 528-beat request is split into 1 + 527. After truncation,
+            // the 1-beat descriptor plus eight 64-beat chunks complete (513
+            // beats / 9 descriptors); the final 15-beat chunk has only 14
+            // remaining beats and must not be issued.
             repeat (6000) @(posedge aclk);
             if (observed_beats != 1 + 8 * (PMTU_HOST/64) || descriptor_count != 9 ||
                 dma_completion_count != 9 || produced_beats != total_beats - 1 ||
-                host_output_beats != observed_beats || first_descriptor_len != 64)
+                host_output_beats != observed_beats || first_descriptor_len != 64 ||
+                !qdma_stall_done || qdma_stall_cycles != QDMA_STALL_CYCLES-1 ||
+                qdma_stall_observed == 0 || producer_backpressure_cycles == 0)
                 $fatal(1, "short whole-beat response did not withhold the final credit descriptor");
-            $display("PASS: Coyote beat credits withheld completion on short aggregate RX");
+            $display("PASS: Coyote short RX failed closed; QDMA stalled %0d cycles, producer backpressured %0d cycles",
+                     qdma_stall_observed, producer_backpressure_cycles);
             $finish;
         end
 
@@ -358,7 +396,9 @@ module tb #(
                                 (PMTU_HOST/64) || first_descriptor_len != 64)
             $fatal(1, "Coyote PMTU chunk count mismatch: %0d", descriptor_count);
         if (produced_beats != total_beats || host_output_beats != total_beats ||
-            dma_completion_count != descriptor_count) begin
+            dma_completion_count != descriptor_count || !qdma_stall_done ||
+            qdma_stall_cycles != QDMA_STALL_CYCLES-1 ||
+            qdma_stall_observed == 0 || producer_backpressure_cycles == 0) begin
             $display("produced=%0d expected=%0d dma_done=%0d desc=%0d",
                      produced_beats, total_beats,
                      dma_completion_count, descriptor_count);
@@ -367,7 +407,9 @@ module tb #(
         $display("PACKED_C2H_LATENCY mode=%0d beats=%0d valid_bytes=%0d cycles=%0d chunks=%0d",
                  PACKED_MODE, observed_beats, valid_record_bytes,
                  final_output_cycle - first_output_cycle + 1, descriptor_count);
-        $display("PASS: Coyote credit/mux/QDMA preserved %0d reordered beats in %0d PMTU chunks", total_beats, descriptor_count);
+        $display("PASS: Coyote credit/mux/QDMA preserved %0d reordered beats in %0d PMTU chunks; QDMA stalled %0d cycles, producer backpressured %0d cycles",
+                 total_beats, descriptor_count, qdma_stall_observed,
+                 producer_backpressure_cycles);
         $finish;
     end
 endmodule

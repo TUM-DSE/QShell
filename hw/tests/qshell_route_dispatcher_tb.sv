@@ -90,6 +90,13 @@ module tb;
     logic [3:0][63:0] route_health_event_cycle;
     logic quiesced;
     logic configuration_safe;
+    logic injected_query_valid;
+    logic [31:0] injected_query_capability_id;
+    logic [31:0] injected_query_round_id;
+    logic injected_accept_valid;
+    logic [31:0] injected_accept_route_slot;
+    logic [31:0] injected_accept_owner_slot;
+    logic injected_accept_end_of_round;
 
     logic [511:0] s_tdata;
     logic [63:0] s_tkeep;
@@ -97,6 +104,7 @@ module tb;
     logic s_tvalid;
     logic s_tready;
     logic ingress_drain_active;
+    logic ingress_packet_active;
     logic [511:0] m_tdata;
     logic [63:0] m_tkeep;
     logic m_tlast;
@@ -170,13 +178,15 @@ module tb;
     assign cfg_read_threshold_enabled = route_config.read_threshold_enabled;
     assign cfg_read_maximum_round_trip_cycles =
         route_config.read_maximum_round_trip_cycles;
-    assign correction_ownership.query_valid = 1'b0;
-    assign correction_ownership.query_capability_id = '0;
-    assign correction_ownership.query_round_id = '0;
-    assign correction_ownership.accept_valid = 1'b0;
-    assign correction_ownership.accept_route_slot = '0;
-    assign correction_ownership.accept_owner_slot = '0;
-    assign correction_ownership.accept_end_of_round = 1'b0;
+    assign correction_ownership.query_valid = injected_query_valid;
+    assign correction_ownership.query_capability_id =
+        injected_query_capability_id;
+    assign correction_ownership.query_round_id = injected_query_round_id;
+    assign correction_ownership.accept_valid = injected_accept_valid;
+    assign correction_ownership.accept_route_slot = injected_accept_route_slot;
+    assign correction_ownership.accept_owner_slot = injected_accept_owner_slot;
+    assign correction_ownership.accept_end_of_round =
+        injected_accept_end_of_round;
     assign correction_ownership.validator_idle = 1'b1;
 
     qshell_route_dispatcher #(
@@ -530,6 +540,13 @@ module tb;
         ingress_rejection_reasons = '0;
         quiesced = 1'b0;
         configuration_safe = 1'b1;
+        injected_query_valid = 1'b0;
+        injected_query_capability_id = '0;
+        injected_query_round_id = '0;
+        injected_accept_valid = 1'b0;
+        injected_accept_route_slot = '0;
+        injected_accept_owner_slot = '0;
+        injected_accept_end_of_round = 1'b0;
         round_trip_event_valid = 1'b0;
         round_trip_event_route_slot = '0;
         round_trip_event_route_version = '0;
@@ -548,7 +565,6 @@ module tb;
 
         install_route(32'h100, 32'h10, 32'h20, 32'h30, 32'd5, 32'd7);
         install_route(32'h200, 32'h11, 32'h21, 32'h30, 32'd0, 32'd2);
-
         // Installed service and physical limits reject excess routes/depth.
         clear_config_fields();
         cfg_capability_id = 32'h300;
@@ -640,6 +656,39 @@ module tb;
         expected_first[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] = 32'h30;
         expected_first[QSHELL_ROUTE_VERSION_LSB +: 32] = 32'd7;
         receive_beat(expected_first, keep_for_bytes(52), 1'b1, 0);
+
+        // Query a real retained owner, then race its authorized acceptance
+        // against a configuration request. The config must wait for accept.
+        @(negedge aclk);
+        injected_query_valid = 1'b1;
+        injected_query_capability_id = 32'h100;
+        injected_query_round_id = 32'd5;
+        while (!correction_ownership.response_valid) @(negedge aclk);
+        if (!correction_ownership.route_found ||
+            !correction_ownership.owner_found)
+            $fatal(1, "correction ownership query did not find the retained owner");
+        injected_accept_route_slot = correction_ownership.route_slot;
+        injected_accept_owner_slot = correction_ownership.owner_slot;
+        @(negedge aclk);
+        injected_query_valid = 1'b0;
+        fork
+            begin
+                clear_config_fields();
+                cfg_capability_id = 32'h100;
+                transact_config(CFG_READ, 16'd0);
+            end
+            begin
+                wait (route_config.valid);
+                injected_accept_valid = 1'b1;
+                injected_accept_end_of_round = 1'b1;
+                if (!correction_ownership.accept_ready || route_config.ready)
+                    $fatal(1, "config grant bypassed an authorized correction acceptance");
+                @(posedge aclk);
+                @(negedge aclk);
+                injected_accept_valid = 1'b0;
+                injected_accept_end_of_round = 1'b0;
+            end
+        join
 
         clear_config_fields();
         cfg_capability_id = 32'h100;
@@ -740,7 +789,7 @@ module tb;
         end
 
         clear_config_fields();
-        transact_config(CFG_RESET, 16'd0);
+        transact_reset_bounded(32);
         clear_config_fields();
         cfg_capability_id = 32'h100;
         transact_config(CFG_READ, 16'd5);

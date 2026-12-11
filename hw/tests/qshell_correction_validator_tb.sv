@@ -165,6 +165,7 @@ module tb;
         .s_tvalid(syndrome_s_valid),
         .s_tready(syndrome_s_ready),
         .ingress_drain_active(),
+        .ingress_packet_active(),
         .m_tdata(syndrome_m_data),
         .m_tkeep(syndrome_m_keep),
         .m_tlast(syndrome_m_last),

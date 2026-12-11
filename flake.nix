@@ -10,12 +10,14 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/develop";
+      url = "github:TUM-DSE/coyote/master";
       flake = false;
     };
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/master";
       inputs.coyote.follows = "coyote";
+      inputs.coyoteDriver.follows = "coyote";
+      inputs.site.follows = "doctor-cluster-xilinx";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };

@@ -956,6 +956,8 @@ module tb;
                 32'h10002, 32'd121, 3, 0, QSHELL_FLAG_END_OF_ROUND, 80);
             flush_partial_correction(malformed_first);
             send_sized_correction(32'd122, 17);
+            // Prove flush did not accept/close the older round121 owner.
+            send_sized_correction(32'd121, 17);
             sweep_round = 123;
             send_sized_syndrome(32'h200, 32'h11, sweep_round, 3, 0, 1'b0);
             send_sized_correction(sweep_round, 0);

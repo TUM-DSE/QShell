@@ -51,7 +51,27 @@ preserves legacy wire behavior.
 order. The manifest must include a real service stream for every region from
 zero through the highest requested region; setup verifies each reported slot.
 Without `--setup`, sparse regions are allowed only after active binding, route
-owner, route version, and service generation checks. Manifest order is retained
+owner, route version, and service generation checks. Optional `--slot-trace`
+enables bounded passive boundary tracing (capacity is checked before each
+round's data traffic); the default remains off and preserves the legacy JSON
+lines. Each batch is cleared, epoch-checked, armed, and verified before TX;
+after packed DMA completion and known-answer validation it is frozen and read
+as one coherent expected-epoch snapshot. Invalid, overflowed, partial, extra,
+or identity-mismatched evidence rejects the run. Trace identity uses the
+manifest's INPUT syndrome schema (not the correction schema) and record
+sequence. Intervals are output in manifest order, regardless of record
+completion order.
+
+Trace output reports raw common-clock start/end/duration cycles and pairwise
+positive overlaps. Fractions are overlap divided by the shorter interval, and
+are zero for zero-duration intervals. Touching windows have zero overlap. Per
+slot p50/p99 use linear interpolation at `p*(n-1)` between sorted observations;
+max is exact. Values are cycles only; no clock frequency or nanoseconds are
+inferred. The evidence describes simultaneously in-flight physical-slot work,
+not internal engine-stage overlap or proof of engine execution. Compare solo
+and concurrent runs externally.
+
+Manifest order is retained
 for TX issue: all per-record input DMA descriptors are posted in that order
 before the host waits for the batch. The Coyote gateway vFPGA remains 0;
 `--device` selects the FPGA device and is not a physical region.

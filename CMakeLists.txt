@@ -138,6 +138,10 @@ if(BUILD_TESTING)
   target_link_libraries(qshell-control-test PRIVATE qshell_host)
   add_test(NAME qshell-control-test COMMAND qshell-control-test)
 
+  add_executable(qshell-slot-trace-analysis-test tests/slot_trace_analysis_test.cpp)
+  target_link_libraries(qshell-slot-trace-analysis-test PRIVATE qshell_host)
+  add_test(NAME qshell-slot-trace-analysis-test COMMAND qshell-slot-trace-analysis-test)
+
   add_executable(qshell-reference-model-test tests/reference_model_test.cpp)
   target_link_libraries(qshell-reference-model-test PRIVATE qshell_host)
   add_test(NAME qshell-reference-model-test COMMAND qshell-reference-model-test)

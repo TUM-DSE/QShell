@@ -3,6 +3,7 @@
 #include "qshell/coyote_transport.hpp"
 #include "qshell/replay_manifest.hpp"
 #include "qshell/replay_validation.hpp"
+#include "qshell/slot_trace_analysis.hpp"
 
 #include <boost/program_options.hpp>
 
@@ -89,7 +90,7 @@ int mixed_replay_records(int argc, char **argv) {
   std::size_t limit = 0;
   std::uint32_t queue_limit = 4, service_interval = 1, timeout_ms = 1000;
   std::uint32_t device = 0;
-  bool setup = false, packed_return = false;
+  bool setup = false, packed_return = false, slot_trace = false;
 
   po::options_description options("qshell mixed-replay options");
   options.add_options()("help,h", "show help")(
@@ -108,6 +109,8 @@ int mixed_replay_records(int argc, char **argv) {
       "reset and install all manifest routes")(
       "packed-return", po::bool_switch(&packed_return),
       "explicitly use the packed host-return transport (required)")(
+      "slot-trace", po::bool_switch(&slot_trace),
+      "capture bounded passive per-round physical-slot intervals")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
       "physical FPGA device")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(1000),
@@ -280,6 +283,7 @@ int mixed_replay_records(int argc, char **argv) {
          << (setup ? "true" : "false") << "}\n";
 
   qshell::coyote_transport transport(0, device);
+  std::vector<std::vector<std::uint64_t>> trace_durations(streams.size());
   for (std::size_t round = 0; round < rounds; ++round) {
     for (std::size_t i = 0; i < streams.size(); ++i) {
       require_binding(client, streams[i], bindings[i], route_versions[i]);
@@ -288,6 +292,7 @@ int mixed_replay_records(int argc, char **argv) {
     std::vector<std::vector<std::uint8_t>> tx, round_answers;
     std::vector<qshell::abi::record_header> expected;
     std::vector<std::size_t> response_bounds;
+    std::vector<qshell::slot_trace_identity> trace_expected;
     std::size_t receive_bytes = 0;
     for (std::size_t i = 0; i < streams.size(); ++i) {
       const auto &stream = streams[i];
@@ -312,6 +317,11 @@ int mixed_replay_records(int argc, char **argv) {
       identity.route_capability_id = stream.capability;
       identity.route_version = route_versions[i];
       expected.push_back(identity);
+      trace_expected.push_back({stream.region, stream.endpoint, stream.context,
+                                static_cast<std::uint32_t>(round),
+                                stream.syndrome_schema, stream.capability,
+                                route_versions[i],
+                                bindings[i].service_generation, 0});
       round_answers.push_back(answers[i][round]);
       const auto exact_bytes =
           qshell::abi::header_bytes + answers[i][round].size();
@@ -331,6 +341,24 @@ int mixed_replay_records(int argc, char **argv) {
       response_bounds.push_back(stream.response_bound);
     }
 
+    std::uint32_t trace_epoch = 0;
+    if (slot_trace) {
+      client.clear_slot_trace();
+      const auto cleared = client.read_slot_trace_status();
+      if (cleared.enabled || cleared.frozen || cleared.overflow ||
+          cleared.invalid || cleared.count != 0 ||
+          cleared.capacity < streams.size())
+        throw std::runtime_error(
+            "slot-trace is not clear or lacks batch capacity");
+      trace_epoch = cleared.epoch;
+      client.arm_slot_trace();
+      const auto armed = client.read_slot_trace_status();
+      if (armed.epoch != trace_epoch || !armed.enabled || armed.frozen ||
+          armed.overflow || armed.invalid || armed.count != 0)
+        throw std::runtime_error("slot-trace failed to arm cleanly");
+      for (std::size_t i = 0; i < streams.size(); ++i)
+        require_binding(client, streams[i], bindings[i], route_versions[i]);
+    }
     std::vector<std::uint8_t> receive_poison(receive_bytes, 0xa5);
     const auto beat_stream = transport.roundtrip_packed_many(
         tx, receive_poison, std::chrono::milliseconds(timeout_ms),
@@ -356,6 +384,19 @@ int mixed_replay_records(int argc, char **argv) {
     }
     const auto records = qshell::match_packed_replay_responses(
         beat_stream, expected, response_bounds, round_answers);
+    std::vector<qshell::slot_trace_record> trace_records;
+    if (slot_trace) {
+      client.freeze_slot_trace();
+      const auto frozen = client.read_slot_trace_status();
+      if (frozen.epoch != trace_epoch || frozen.enabled || !frozen.frozen ||
+          frozen.overflow || frozen.invalid || frozen.count != streams.size())
+        throw std::runtime_error("slot-trace frozen status/count invalid");
+      trace_records = qshell::order_slot_trace_records(
+          client.read_slot_trace_snapshot(trace_epoch), trace_expected);
+      for (std::size_t i = 0; i < trace_records.size(); ++i)
+        trace_durations[i].push_back(trace_records[i].end_cycle -
+                                     trace_records[i].start_cycle);
+    }
     output << "{\"round\":" << round << ",\"responses\":[";
     for (std::size_t i = 0; i < records.size(); ++i) {
       output << (i ? "," : "") << "{\"endpoint\":" << streams[i].endpoint
@@ -363,6 +404,63 @@ int mixed_replay_records(int argc, char **argv) {
              << ",\"context\":" << streams[i].context
              << ",\"schema\":" << streams[i].correction_schema
              << ",\"payload\":\"" << to_hex(records[i].payload) << "\"}";
+    }
+    output << "]";
+    if (slot_trace) {
+      output << ",\"slot_trace_semantics\":\"simultaneous_in_flight_physical_"
+                "slot_work\",\"slot_trace\":{\"intervals\":[";
+      for (std::size_t i = 0; i < trace_records.size(); ++i) {
+        const auto &r = trace_records[i];
+        output << (i ? "," : "") << "{\"slot\":" << r.slot
+               << ",\"endpoint\":" << r.endpoint_id
+               << ",\"owner_generation\":" << r.owner_generation
+               << ",\"capability\":" << r.capability_id
+               << ",\"context\":" << r.context_id << ",\"round\":" << r.round_id
+               << ",\"schema\":" << r.schema_id
+               << ",\"route_version\":" << r.route_version
+               << ",\"record_sequence\":" << r.record_sequence
+               << ",\"start_cycle\":" << r.start_cycle
+               << ",\"end_cycle\":" << r.end_cycle
+               << ",\"duration_cycles\":" << (r.end_cycle - r.start_cycle)
+               << "}";
+      }
+      output << "],\"pairwise_overlaps\":[";
+      bool first_pair = true;
+      for (std::size_t i = 0; i < trace_records.size(); ++i) {
+        for (std::size_t j = i + 1; j < trace_records.size(); ++j) {
+          const auto overlap =
+              qshell::slot_trace_overlap(trace_records[i], trace_records[j]);
+          const auto shorter = std::min(
+              trace_records[i].end_cycle - trace_records[i].start_cycle,
+              trace_records[j].end_cycle - trace_records[j].start_cycle);
+          output << (first_pair ? "" : ",")
+                 << "{\"slot_a\":" << trace_records[i].slot
+                 << ",\"slot_b\":" << trace_records[j].slot
+                 << ",\"overlap_cycles\":" << overlap
+                 << ",\"fraction_of_shorter_interval\":"
+                 << qshell::slot_trace_fraction(overlap, shorter) << "}";
+          first_pair = false;
+        }
+      }
+      output << "]}";
+    }
+    output << "}\n";
+  }
+  if (slot_trace) {
+    output << "{\"kind\":\"slot_trace_summary\",\"quantiles\":\"linear_"
+              "interpolation\",\"clock_units\":\"cycles\",\"semantics\":"
+              "\"simultaneous_in_flight_physical_slot_work_not_engine_stage_"
+              "overlap\",\"slots\":[";
+    for (std::size_t i = 0; i < streams.size(); ++i) {
+      output << (i ? "," : "") << "{\"slot\":" << streams[i].region
+             << ",\"p50_cycles\":"
+             << qshell::slot_trace_quantile(trace_durations[i], 0.50)
+             << ",\"p99_cycles\":"
+             << qshell::slot_trace_quantile(trace_durations[i], 0.99)
+             << ",\"max_cycles\":"
+             << *std::max_element(trace_durations[i].begin(),
+                                  trace_durations[i].end())
+             << "}";
     }
     output << "]}\n";
   }

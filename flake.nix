@@ -662,15 +662,12 @@
                 passRqaAtLeast = 4;
                 maxPaths = 100;
               };
-              implementation =
-                (pkgs.lib.optionalAttrs (regionConfiguration != null) {
-                  topology = regionConfiguration.layout.topology;
-                })
-                // {
-                  slotTraceBackend = if slotTraceFifo then "in-order-per-slot-fifo-v1" else "identity-cam-v1";
-                };
+              implementation = pkgs.lib.optionalAttrs (regionConfiguration != null) {
+                topology = regionConfiguration.layout.topology;
+              };
               provenance = {
                 inherit qshellRevision packedHostReturn slotTraceFifo;
+                slotTraceBackend = if slotTraceFifo then "in-order-per-slot-fifo" else "identity-cam";
                 service = "qshell";
                 serviceAbi = "2";
                 seedApplication = "qshell-loopback";

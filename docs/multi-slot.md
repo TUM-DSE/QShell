@@ -56,14 +56,18 @@ nix develop .#versal --command env FDEV_NAME=v80 FPGA_BDF="$FPGA_BDF" \
   FPGA_BITSTREAM="$PWD/result-shell/bitstreams/cyt_top.pdi" xdb program
 ```
 
-Coyote's existing API loads a single physical region:
+Load a single physical region through the existing Coyote driver helper:
 
-```cpp
-#include <coyote/cRcnfg.hpp>
-
-coyote::cRcnfg reconfigure(0); // device index
-reconfigure.reconfigureApp(region1_pdi_path, 1); // physical region index
+```sh
+nix run .#reconfigure-app -- --device 0 --vfpga 1 \
+  result-apps/bitstreams/config_0/vfpga_c0_1.pdi
+# Replace only that slot with d9:
+nix run .#reconfigure-app -- --device 0 --vfpga 1 \
+  result-decoders/bitstreams/config_0/vfpga_c0_1.pdi
 ```
+
+This invokes Coyote's `cRcnfg::reconfigureApp(path, physical_region)` API, not a
+whole-shell program operation.
 
 Quiesce and drain the **target** app before replacing it. Load d3 into region0
 and d13 into region2, then load only region1's loopback or d9 image to swap the

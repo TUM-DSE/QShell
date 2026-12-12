@@ -3582,6 +3582,7 @@
             unload-driver = mkApp tools.unload-driver "unload-driver";
             hot-reset = mkApp tools.hot-reset "hot-reset";
             insert-driver = mkApp tools.insert-driver "insert-driver";
+            reconfigure-app = mkApp tools.reconfigure-app "reconfigure-app";
             set-hugepages = mkApp tools.set-hugepages "set-hugepages";
             vivado = mkApp tools.vivado "vivado";
             hw_server = mkApp tools.hw_server "hw_server";

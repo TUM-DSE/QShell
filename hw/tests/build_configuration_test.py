@@ -128,6 +128,23 @@ with tempfile.TemporaryDirectory() as tmp:
                     raise SystemExit(
                         f"{name} image selected an unexpected resident service top"
                     )
+                generated_tcl = "\n".join(
+                    path.read_text(errors="replace")
+                    for path in build.rglob("*.tcl")
+                    if path.is_file()
+                )
+                trace_expected = name in {
+                    "slot-trace-fifo",
+                    "packed-slot-trace-fifo",
+                }
+                for trace_source in (
+                    "qshell_slot_boundary_trace.sv",
+                    "qshell_slot_boundary_trace_fifo.sv",
+                ):
+                    if (trace_source in generated_tcl) != trace_expected:
+                        raise SystemExit(
+                            f"{name} image has unexpected {trace_source} inventory"
+                        )
             script = root / f"{name}-consume.cmake"
             script.write_text(
                 f'include("{build / "export.cmake"}")\n'

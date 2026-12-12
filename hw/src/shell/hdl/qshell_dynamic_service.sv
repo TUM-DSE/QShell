@@ -134,6 +134,7 @@ endmodule
 
 module qshell_dynamic_service #(
     parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
+    parameter bit SLOT_TRACE_ENABLE = 1'b0,
     parameter bit SLOT_TRACE_FIFO = 1'b0
 ) (
     AXI4L.s     s_axi_ctrl,
@@ -391,7 +392,8 @@ module qshell_dynamic_service #(
 
     qshell_control_target #(
         .SERVICE_SLOTS(N_REGIONS),
-        .PACKED_HOST_RETURN_CAPABLE(PACKED_HOST_RETURN_CAPABLE)
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_HOST_RETURN_CAPABLE),
+        .SLOT_TRACE_SUPPORTED(SLOT_TRACE_ENABLE)
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(control_route_config),
@@ -807,62 +809,73 @@ module qshell_dynamic_service #(
         .round_trip_event_latency(round_trip_event_latency)
     );
 
-    for (genvar trace_slot = 0; trace_slot < N_REGIONS; trace_slot++) begin : slot_trace_inputs
-        assign slot_trace_request_accept[trace_slot] =
-            host_in_m_valid[trace_slot] && host_in_m_ready[trace_slot];
-        assign slot_trace_request_last[trace_slot] = host_in_m_last[trace_slot];
-        assign slot_trace_correction_accept[trace_slot] =
-            s_axis_host_out[trace_slot].tvalid &&
-            s_axis_host_out[trace_slot].tready;
-        assign slot_trace_request_data[trace_slot] = host_in_m_data[trace_slot];
-        assign slot_trace_request_keep[trace_slot] = host_in_m_keep[trace_slot];
-        assign slot_trace_correction_last_accept[trace_slot] =
-            s_axis_host_out[trace_slot].tvalid &&
-            s_axis_host_out[trace_slot].tready &&
-            s_axis_host_out[trace_slot].tlast;
-    end
+    if (SLOT_TRACE_ENABLE) begin : slot_trace_observer_gen
+        for (genvar trace_slot = 0; trace_slot < N_REGIONS; trace_slot++) begin : inputs
+            assign slot_trace_request_accept[trace_slot] =
+                host_in_m_valid[trace_slot] && host_in_m_ready[trace_slot];
+            assign slot_trace_request_last[trace_slot] = host_in_m_last[trace_slot];
+            assign slot_trace_correction_accept[trace_slot] =
+                s_axis_host_out[trace_slot].tvalid &&
+                s_axis_host_out[trace_slot].tready;
+            assign slot_trace_request_data[trace_slot] = host_in_m_data[trace_slot];
+            assign slot_trace_request_keep[trace_slot] = host_in_m_keep[trace_slot];
+            assign slot_trace_correction_last_accept[trace_slot] =
+                s_axis_host_out[trace_slot].tvalid &&
+                s_axis_host_out[trace_slot].tready &&
+                s_axis_host_out[trace_slot].tlast;
+        end
 
-    always_ff @(posedge aclk) begin
-        if (!aresetn)
-            slot_trace_reset_generation <= reset_generation;
-        else
-            slot_trace_reset_generation <= reset_generation;
-    end
-    assign slot_trace_clear_effective = slot_trace_clear ||
-        (reset_generation != slot_trace_reset_generation);
+        always_ff @(posedge aclk) begin
+            if (!aresetn)
+                slot_trace_reset_generation <= reset_generation;
+            else
+                slot_trace_reset_generation <= reset_generation;
+        end
+        assign slot_trace_clear_effective = slot_trace_clear ||
+            (reset_generation != slot_trace_reset_generation);
 
-    qshell_slot_boundary_trace #(
-        .SLOT_COUNT(N_REGIONS),
-        .CAPACITY(16),
-        .FIFO_MODE(SLOT_TRACE_FIFO)
-    ) inst_slot_boundary_trace (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .request_accept(slot_trace_request_accept),
-        .request_last(slot_trace_request_last),
-        .request_data(slot_trace_request_data),
-        .request_keep(slot_trace_request_keep),
-        .correction_accept(slot_trace_correction_accept),
-        .correction_last_accept(slot_trace_correction_last_accept),
-        .correction_data(host_out_s_data),
-        .correction_keep(host_out_s_keep),
-        .endpoint_id(service_endpoint_id),
-        .owner_generation(service_generation),
-        .telemetry_cycle(telemetry_cycle),
-        .clear(slot_trace_clear_effective),
-        .arm(slot_trace_arm),
-        .freeze(slot_trace_freeze),
-        .read_request(slot_trace_read_request),
-        .read_index(slot_trace_read_index),
-        .enabled(slot_trace_enabled),
-        .frozen(slot_trace_frozen),
-        .epoch(slot_trace_epoch),
-        .count(slot_trace_count),
-        .overflow(slot_trace_overflow),
-        .invalid(slot_trace_invalid),
-        .read_valid(slot_trace_read_valid),
-        .read_record(slot_trace_read_record)
-    );
+        qshell_slot_boundary_trace #(
+            .SLOT_COUNT(N_REGIONS),
+            .CAPACITY(16),
+            .FIFO_MODE(SLOT_TRACE_FIFO)
+        ) inst_slot_boundary_trace (
+            .aclk(aclk),
+            .aresetn(aresetn),
+            .request_accept(slot_trace_request_accept),
+            .request_last(slot_trace_request_last),
+            .request_data(slot_trace_request_data),
+            .request_keep(slot_trace_request_keep),
+            .correction_accept(slot_trace_correction_accept),
+            .correction_last_accept(slot_trace_correction_last_accept),
+            .correction_data(host_out_s_data),
+            .correction_keep(host_out_s_keep),
+            .endpoint_id(service_endpoint_id),
+            .owner_generation(service_generation),
+            .telemetry_cycle(telemetry_cycle),
+            .clear(slot_trace_clear_effective),
+            .arm(slot_trace_arm),
+            .freeze(slot_trace_freeze),
+            .read_request(slot_trace_read_request),
+            .read_index(slot_trace_read_index),
+            .enabled(slot_trace_enabled),
+            .frozen(slot_trace_frozen),
+            .epoch(slot_trace_epoch),
+            .count(slot_trace_count),
+            .overflow(slot_trace_overflow),
+            .invalid(slot_trace_invalid),
+            .read_valid(slot_trace_read_valid),
+            .read_record(slot_trace_read_record)
+        );
+    end else begin : slot_trace_disabled
+        assign slot_trace_enabled = 1'b0;
+        assign slot_trace_frozen = 1'b0;
+        assign slot_trace_epoch = '0;
+        assign slot_trace_count = '0;
+        assign slot_trace_overflow = 1'b0;
+        assign slot_trace_invalid = 1'b0;
+        assign slot_trace_read_valid = 1'b0;
+        assign slot_trace_read_record = '0;
+    end
 
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),
@@ -1027,7 +1040,10 @@ module qshell_dynamic_service_fifo (
     input logic aclk,
     input logic aresetn
 );
-    qshell_dynamic_service #(.SLOT_TRACE_FIFO(1'b1)) inst_dynamic_service (
+    qshell_dynamic_service #(
+        .SLOT_TRACE_ENABLE(1'b1),
+        .SLOT_TRACE_FIFO(1'b1)
+    ) inst_dynamic_service (
         .s_axi_ctrl(s_axi_ctrl),
         .s_axis_host_in(s_axis_host_in),
         .m_axis_host_in(m_axis_host_in),

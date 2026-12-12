@@ -45,7 +45,7 @@ module tb;
     logic trace_observe = 1'b0;
     logic [63:0] observed_start_cycle [N_REGIONS];
     logic [63:0] observed_end_cycle [N_REGIONS];
-    qshell_dynamic_service dut (
+    qshell_dynamic_service #(.SLOT_TRACE_ENABLE(1'b1)) dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
         .m_axis_host_in(axis_host_in_user),

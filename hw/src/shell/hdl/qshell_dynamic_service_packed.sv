@@ -40,6 +40,7 @@ module qshell_dynamic_service_packed_fifo (
 );
     qshell_dynamic_service #(
         .PACKED_HOST_RETURN_CAPABLE(1'b1),
+        .SLOT_TRACE_ENABLE(1'b1),
         .SLOT_TRACE_FIFO(1'b1)
     ) inst_dynamic_service (
         .s_axi_ctrl(s_axi_ctrl),

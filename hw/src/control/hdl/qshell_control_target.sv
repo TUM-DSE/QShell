@@ -6,6 +6,7 @@ module qshell_control_target #(
     parameter int SERVICE_SLOTS = 1,
     parameter int ROUTE_SLOTS = 4,
     parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
+    parameter bit SLOT_TRACE_SUPPORTED = 1'b0,
     parameter int SERVICE_INIT_CYCLES = 2
 ) (
     AXI4L.s s_axi_ctrl,
@@ -1873,6 +1874,9 @@ module qshell_control_target #(
                         if (body_bytes != 16'd0) begin
                             finish_response(opcode, request_id, RESULT_INVALID_BODY,
                                             16'd0, '0, 1'b0);
+                        end else if (!SLOT_TRACE_SUPPORTED) begin
+                            finish_response(opcode, request_id, RESULT_UNSUPPORTED,
+                                            16'd0, '0, 1'b0);
                         end else begin
                             if (opcode == 16'd60) slot_trace_clear <= 1'b1;
                             if (opcode == 16'd61) slot_trace_arm <= 1'b1;
@@ -1887,7 +1891,8 @@ module qshell_control_target #(
                                             16'd0, '0, 1'b0);
                         end else begin
                             response_body[0 +: 32] = slot_trace_epoch;
-                            response_body[32 +: 32] = 32'd16;
+                            response_body[32 +: 32] = SLOT_TRACE_SUPPORTED
+                                ? 32'd16 : 32'd0;
                             response_body[64 +: 32] = {{27{1'b0}}, slot_trace_count};
                             response_body[96 +: 32] = {28'd0, slot_trace_invalid,
                                 slot_trace_overflow, slot_trace_frozen,

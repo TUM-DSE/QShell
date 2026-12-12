@@ -263,6 +263,25 @@ module tb;
         if (!fifo_invalid || fifo_count != 0)
             $fatal(1, "live owner change did not invalidate queued evidence");
         pulse_clear(); pulse_arm();
+        request_header(2, 513, 613, 713);
+        request_accept[2] = 1; request_last[2] = 1;
+        tick(); request_accept[2] = 0; request_last[2] = 0;
+        owner_generation[2] = owner_generation[2] + 1;
+        tick();
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!fifo_invalid || fifo_count != 0)
+            $fatal(1, "owner change before first-request processing was not invalidated");
+        pulse_clear(); pulse_arm();
+        send_request(2, 514, 614, 714);
+        correction_header(2, 514, 614, 714, 0);
+        correction_accept[2] = 1; correction_last_accept[2] = 1;
+        tick(); correction_accept[2] = 0; correction_last_accept[2] = 0;
+        owner_generation[2] = owner_generation[2] + 1;
+        tick();
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!fifo_invalid || fifo_count != 0)
+            $fatal(1, "owner change before correction processing was not invalidated");
+        pulse_clear(); pulse_arm();
         send_request(0, 508, 608, 708);
         correction_header(0, 508, 608, 708, 1);
         correction_accept[0] = 1; correction_last_accept[0] = 0;

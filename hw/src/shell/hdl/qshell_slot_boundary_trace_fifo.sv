@@ -235,6 +235,8 @@ module qshell_slot_boundary_trace_fifo #(
                         captured_owner_valid =
                             event_endpoint[slot] == endpoint_id[slot] &&
                             event_generation[slot] == owner_generation[slot];
+                        if ((event_request_valid[slot] || event_correction_valid[slot]) &&
+                            !captured_owner_valid) invalid <= 1'b1;
                         correction_first = event_correction_valid[slot] &&
                             !correction_active[slot];
                         correction_complete = event_correction_valid[slot] &&

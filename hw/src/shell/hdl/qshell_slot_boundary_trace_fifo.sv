@@ -40,16 +40,30 @@ module qshell_slot_boundary_trace_fifo #(
     logic [INDEX_BITS-1:0] fifo_write [SLOT_COUNT];
     logic [INDEX_BITS-1:0] fifo_read [SLOT_COUNT];
     logic [FIFO_COUNT_BITS-1:0] fifo_count [SLOT_COUNT];
-    logic [63:0] fifo_start [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_endpoint [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_generation [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_context [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_round [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_schema [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_capability [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_version [SLOT_COUNT][CAPACITY];
-    logic [31:0] fifo_sequence [SLOT_COUNT][CAPACITY];
-    logic [415:0] records [CAPACITY];
+    (* ram_style = "distributed" *) logic [63:0] fifo_start [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_endpoint [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_generation [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_context [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_round [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_schema [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_capability [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_version [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [31:0] fifo_sequence [SLOT_COUNT][CAPACITY];
+    (* ram_style = "distributed" *) logic [415:0] records [CAPACITY];
+    // One observer-only accepted-beat stage. Payload storage is intentionally
+    // unreset; valid bits own it and retain the original handshake cycle.
+    logic [SLOT_COUNT-1:0] event_request_valid;
+    logic [SLOT_COUNT-1:0] event_request_last;
+    logic [SLOT_COUNT-1:0][383:0] event_request_data;
+    logic [SLOT_COUNT-1:0][47:0] event_request_keep;
+    logic [SLOT_COUNT-1:0] event_correction_valid;
+    logic [SLOT_COUNT-1:0] event_correction_last;
+    logic [SLOT_COUNT-1:0][383:0] event_correction_data;
+    logic [SLOT_COUNT-1:0][63:0] event_correction_keep;
+    logic [SLOT_COUNT-1:0][SLOT_BITS-1:0] event_slot;
+    logic [SLOT_COUNT-1:0][31:0] event_endpoint;
+    logic [SLOT_COUNT-1:0][31:0] event_generation;
+    logic [63:0] event_cycle;
     logic [SLOT_COUNT-1:0] request_active;
     logic [SLOT_COUNT-1:0] correction_active;
     logic [SLOT_COUNT-1:0] correction_header_valid;
@@ -152,6 +166,7 @@ module qshell_slot_boundary_trace_fifo #(
         logic [31:0] pair_sequence;
         logic do_push;
         logic do_pop;
+        logic captured_owner_valid;
         if (!aresetn) begin
             enabled <= 1'b0;
             frozen <= 1'b0;
@@ -160,25 +175,17 @@ module qshell_slot_boundary_trace_fifo #(
             overflow <= 1'b0;
             invalid <= 1'b0;
             read_valid <= 1'b0;
-            read_record <= '0;
+            event_request_valid <= '0;
+            event_correction_valid <= '0;
             request_active <= '0;
             correction_active <= '0;
             correction_header_valid <= '0;
             correction_matches_head <= '0;
-            correction_remaining <= '0;
-            correction_context <= '0;
-            correction_round <= '0;
-            correction_capability <= '0;
-            correction_version <= '0;
-            correction_sequence <= '0;
-            correction_endpoint <= '0;
-            correction_generation <= '0;
             for (int slot = 0; slot < SLOT_COUNT; slot++) begin
                 fifo_write[slot] <= '0;
                 fifo_read[slot] <= '0;
                 fifo_count[slot] <= '0;
             end
-            for (int i = 0; i < CAPACITY; i++) records[i] <= '0;
         end else begin
             read_valid <= 1'b0;
             if (read_request && frozen && {1'b0, read_index} < count) begin
@@ -191,14 +198,16 @@ module qshell_slot_boundary_trace_fifo #(
                 count <= '0;
                 overflow <= 1'b0;
                 invalid <= epoch == 32'hffff_ffff;
+                event_request_valid <= '0;
+                event_correction_valid <= '0;
                 if (freeze && (|request_accept || |correction_accept ||
+                    |event_request_valid || |event_correction_valid ||
                     |request_active || |correction_active)) invalid <= 1'b1;
                 if (epoch != 32'hffff_ffff) epoch <= epoch + 1'b1;
                 request_active <= '0;
                 correction_active <= '0;
                 correction_header_valid <= '0;
                 correction_matches_head <= '0;
-                correction_remaining <= '0;
                 for (int slot = 0; slot < SLOT_COUNT; slot++) begin
                     fifo_write[slot] <= '0;
                     fifo_read[slot] <= '0;
@@ -214,23 +223,30 @@ module qshell_slot_boundary_trace_fifo #(
                 completed_this_cycle = 0;
                 if (freeze) begin
                     if (|request_accept || |correction_accept ||
+                        |event_request_valid || |event_correction_valid ||
                         |request_active || |correction_active) invalid <= 1'b1;
+                    event_request_valid <= '0;
+                    event_correction_valid <= '0;
                     for (int slot = 0; slot < SLOT_COUNT; slot++)
                         if (fifo_count[slot] != 0) invalid <= 1'b1;
                 end else if (enabled && !frozen) begin
                     for (int slot = 0; slot < SLOT_COUNT; slot++) begin
                         request_push = 1'b0;
-                        correction_first = correction_accept[slot] && !correction_active[slot];
-                        correction_complete = correction_accept[slot] &&
-                            correction_last_accept[slot];
+                        captured_owner_valid =
+                            event_endpoint[slot] == endpoint_id[slot] &&
+                            event_generation[slot] == owner_generation[slot];
+                        correction_first = event_correction_valid[slot] &&
+                            !correction_active[slot];
+                        correction_complete = event_correction_valid[slot] &&
+                            event_correction_last[slot];
                         request_header_valid = 1'b0;
-                        if (request_accept[slot]) begin
+                        if (event_request_valid[slot] && captured_owner_valid) begin
                             if (request_active[slot]) begin
-                                if (request_last[slot]) request_active[slot] <= 1'b0;
+                                if (event_request_last[slot]) request_active[slot] <= 1'b0;
                             end else begin
-                                request_active[slot] <= !request_last[slot];
+                                request_active[slot] <= !event_request_last[slot];
                                 request_header_valid = request_first_frame_valid(
-                                    request_data[slot][383:0], request_keep[slot][47:0]);
+                                    event_request_data[slot], event_request_keep[slot]);
                                 if (!request_header_valid) begin
                                     invalid <= 1'b1;
                                 end else begin
@@ -262,35 +278,35 @@ module qshell_slot_boundary_trace_fifo #(
                         response_owner_generation = '0;
                         head_index = fifo_read[slot];
 
-                        if (correction_accept[slot]) begin
+                        if (event_correction_valid[slot] && captured_owner_valid) begin
                             if (correction_first) begin
                                 response_header_valid = correction_first_frame_valid(
-                                    correction_data[slot][383:0], correction_keep[slot],
-                                    correction_last_accept[slot]);
-                                response_context_id = correction_data[slot][16*8 +: 32];
-                                response_round_id = correction_data[slot][20*8 +: 32];
-                                response_capability_id = correction_data[slot][36*8 +: 32];
-                                response_version_id = correction_data[slot][40*8 +: 32];
-                                response_sequence_id = correction_data[slot][44*8 +: 32];
-                                response_owner_endpoint = endpoint_id[slot];
-                                response_owner_generation = owner_generation[slot];
+                                    event_correction_data[slot], event_correction_keep[slot],
+                                    event_correction_last[slot]);
+                                response_context_id = event_correction_data[slot][16*8 +: 32];
+                                response_round_id = event_correction_data[slot][20*8 +: 32];
+                                response_capability_id = event_correction_data[slot][36*8 +: 32];
+                                response_version_id = event_correction_data[slot][40*8 +: 32];
+                                response_sequence_id = event_correction_data[slot][44*8 +: 32];
+                                response_owner_endpoint = event_endpoint[slot];
+                                response_owner_generation = event_generation[slot];
                                 if (!response_header_valid) invalid <= 1'b1;
                                 if (fifo_count[slot] != 0) begin
                                     response_matches_head = response_header_valid &&
                                         fifo_context[slot][head_index] == response_context_id &&
                                         fifo_round[slot][head_index] == response_round_id &&
-                                        fifo_endpoint[slot][head_index] == endpoint_id[slot] &&
-                                        fifo_generation[slot][head_index] == owner_generation[slot] &&
+                                        fifo_endpoint[slot][head_index] == event_endpoint[slot] &&
+                                        fifo_generation[slot][head_index] == event_generation[slot] &&
                                         fifo_capability[slot][head_index] == response_capability_id &&
                                         fifo_version[slot][head_index] == response_version_id &&
                                         fifo_sequence[slot][head_index] == response_sequence_id;
                                 end else if (request_push) begin
                                     response_matches_new = response_header_valid &&
-                                        request_data[slot][16*8 +: 32] == response_context_id &&
-                                        request_data[slot][20*8 +: 32] == response_round_id &&
-                                        request_data[slot][36*8 +: 32] == response_capability_id &&
-                                        request_data[slot][40*8 +: 32] == response_version_id &&
-                                        request_data[slot][44*8 +: 32] == response_sequence_id;
+                                        event_request_data[slot][16*8 +: 32] == response_context_id &&
+                                        event_request_data[slot][20*8 +: 32] == response_round_id &&
+                                        event_request_data[slot][36*8 +: 32] == response_capability_id &&
+                                        event_request_data[slot][40*8 +: 32] == response_version_id &&
+                                        event_request_data[slot][44*8 +: 32] == response_sequence_id;
                                     pair_from_new = response_matches_new;
                                 end
                                 correction_header_valid[slot] <= response_header_valid;
@@ -304,13 +320,13 @@ module qshell_slot_boundary_trace_fifo #(
                                 correction_endpoint[slot] <= response_owner_endpoint;
                                 correction_generation[slot] <= response_owner_generation;
                                 correction_remaining[slot] <=
-                                    correction_data[slot][127:96] > 16 ?
-                                    correction_data[slot][127:96] - 16 : 0;
-                                correction_active[slot] <= !correction_last_accept[slot];
+                                    event_correction_data[slot][127:96] > 16 ?
+                                    event_correction_data[slot][127:96] - 16 : 0;
+                                correction_active[slot] <= !event_correction_last[slot];
                             end else begin
                                 response_header_valid = correction_header_valid[slot] &&
                                     correction_continuation_valid(correction_remaining[slot],
-                                        correction_keep[slot], correction_last_accept[slot]);
+                                        event_correction_keep[slot], event_correction_last[slot]);
                                 response_context_id = correction_context[slot];
                                 response_round_id = correction_round[slot];
                                 response_capability_id = correction_capability[slot];
@@ -322,7 +338,7 @@ module qshell_slot_boundary_trace_fifo #(
                                 correction_header_valid[slot] <= response_header_valid;
                                 correction_remaining[slot] <= correction_remaining[slot] > 64 ?
                                     correction_remaining[slot] - 64 : 0;
-                                if (correction_last_accept[slot]) correction_active[slot] <= 1'b0;
+                                if (event_correction_last[slot]) correction_active[slot] <= 1'b0;
                             end
                         end
 
@@ -332,15 +348,15 @@ module qshell_slot_boundary_trace_fifo #(
                                     (response_matches_head || response_matches_new);
                                 pair_from_new = response_matches_new && fifo_count[slot] == 0;
                                 if (pair_from_new) begin
-                                    pair_start = telemetry_cycle;
-                                    pair_endpoint = endpoint_id[slot];
-                                    pair_generation = owner_generation[slot];
-                                    pair_context = request_data[slot][16*8 +: 32];
-                                    pair_round = request_data[slot][20*8 +: 32];
-                                    pair_schema = request_data[slot][24*8 +: 32];
-                                    pair_capability = request_data[slot][36*8 +: 32];
-                                    pair_version = request_data[slot][40*8 +: 32];
-                                    pair_sequence = request_data[slot][44*8 +: 32];
+                                    pair_start = event_cycle;
+                                    pair_endpoint = event_endpoint[slot];
+                                    pair_generation = event_generation[slot];
+                                    pair_context = event_request_data[slot][16*8 +: 32];
+                                    pair_round = event_request_data[slot][20*8 +: 32];
+                                    pair_schema = event_request_data[slot][24*8 +: 32];
+                                    pair_capability = event_request_data[slot][36*8 +: 32];
+                                    pair_version = event_request_data[slot][40*8 +: 32];
+                                    pair_sequence = event_request_data[slot][44*8 +: 32];
                                 end else if (fifo_count[slot] != 0) begin
                                     pair_valid = pair_valid &&
                                         fifo_context[slot][head_index] == response_context_id &&
@@ -362,8 +378,8 @@ module qshell_slot_boundary_trace_fifo #(
                                 end
                             end else begin
                                 pair_valid = response_header_valid && correction_matches_head[slot] &&
-                                    response_owner_endpoint == endpoint_id[slot] &&
-                                    response_owner_generation == owner_generation[slot];
+                                    response_owner_endpoint == event_endpoint[slot] &&
+                                    response_owner_generation == event_generation[slot];
                                 if (fifo_count[slot] != 0) begin
                                     pair_valid = pair_valid &&
                                         fifo_context[slot][head_index] == response_context_id &&
@@ -392,10 +408,10 @@ module qshell_slot_boundary_trace_fifo #(
                                     overflow <= 1'b1;
                                 end else begin
                                     records[int'(count) + completed_this_cycle] <= {
-                                        telemetry_cycle, pair_start, pair_sequence,
+                                        event_cycle, pair_start, pair_sequence,
                                         pair_generation, pair_version, pair_capability,
                                         pair_schema, pair_round, pair_context,
-                                        pair_endpoint, 32'(slot)
+                                        pair_endpoint, 32'(event_slot[slot])
                                     };
                                     completed_this_cycle++;
                                 end
@@ -417,15 +433,15 @@ module qshell_slot_boundary_trace_fifo #(
                                 invalid <= 1'b1;
                                 overflow <= 1'b1;
                             end else begin
-                                fifo_start[slot][fifo_write[slot]] <= telemetry_cycle;
-                                fifo_endpoint[slot][fifo_write[slot]] <= endpoint_id[slot];
-                                fifo_generation[slot][fifo_write[slot]] <= owner_generation[slot];
-                                fifo_context[slot][fifo_write[slot]] <= request_data[slot][16*8 +: 32];
-                                fifo_round[slot][fifo_write[slot]] <= request_data[slot][20*8 +: 32];
-                                fifo_schema[slot][fifo_write[slot]] <= request_data[slot][24*8 +: 32];
-                                fifo_capability[slot][fifo_write[slot]] <= request_data[slot][36*8 +: 32];
-                                fifo_version[slot][fifo_write[slot]] <= request_data[slot][40*8 +: 32];
-                                fifo_sequence[slot][fifo_write[slot]] <= request_data[slot][44*8 +: 32];
+                                fifo_start[slot][fifo_write[slot]] <= event_cycle;
+                                fifo_endpoint[slot][fifo_write[slot]] <= event_endpoint[slot];
+                                fifo_generation[slot][fifo_write[slot]] <= event_generation[slot];
+                                fifo_context[slot][fifo_write[slot]] <= event_request_data[slot][16*8 +: 32];
+                                fifo_round[slot][fifo_write[slot]] <= event_request_data[slot][20*8 +: 32];
+                                fifo_schema[slot][fifo_write[slot]] <= event_request_data[slot][24*8 +: 32];
+                                fifo_capability[slot][fifo_write[slot]] <= event_request_data[slot][36*8 +: 32];
+                                fifo_version[slot][fifo_write[slot]] <= event_request_data[slot][40*8 +: 32];
+                                fifo_sequence[slot][fifo_write[slot]] <= event_request_data[slot][44*8 +: 32];
                                 fifo_write[slot] <= (fifo_write[slot] == INDEX_BITS'(CAPACITY - 1)) ?
                                     '0 : fifo_write[slot] + 1'b1;
                                 if (do_pop)
@@ -447,6 +463,32 @@ module qshell_slot_boundary_trace_fifo #(
                     if (completed_this_cycle != 0)
                         count <= (INDEX_BITS+1)'(int'(count) + completed_this_cycle);
                 end
+            end
+            if (enabled && !frozen && !clear && !freeze) begin
+                event_request_valid <= request_accept;
+                event_correction_valid <= correction_accept;
+                if (|request_accept || |correction_accept) begin
+                    event_endpoint <= endpoint_id;
+                    event_generation <= owner_generation;
+                    event_cycle <= telemetry_cycle;
+                    for (int slot = 0; slot < SLOT_COUNT; slot++) begin
+                        if (request_accept[slot]) begin
+                            event_slot[slot] <= SLOT_BITS'(slot);
+                            event_request_last[slot] <= request_last[slot];
+                            event_request_data[slot] <= request_data[slot][383:0];
+                            event_request_keep[slot] <= request_keep[slot][47:0];
+                        end
+                        if (correction_accept[slot]) begin
+                            event_slot[slot] <= SLOT_BITS'(slot);
+                            event_correction_last[slot] <= correction_last_accept[slot];
+                            event_correction_data[slot] <= correction_data[slot][383:0];
+                            event_correction_keep[slot] <= correction_keep[slot];
+                        end
+                    end
+                end
+            end else begin
+                event_request_valid <= '0;
+                event_correction_valid <= '0;
             end
         end
     end

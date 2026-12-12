@@ -298,6 +298,30 @@ module tb;
         if (!fifo_invalid || fifo_count != 0)
             $fatal(1, "freeze did not cancel a correction accepted on the boundary");
         pulse_clear(); pulse_arm();
+        send_request(1, 510, 610, 710);
+        correction_header(1, 510, 610, 710, 0);
+        correction_accept[1] = 1; correction_last_accept[1] = 1;
+        tick(); correction_accept[1] = 0; correction_last_accept[1] = 0;
+        freeze = 1; tick(); freeze = 0; tick();
+        if (!fifo_invalid || fifo_count != 0)
+            $fatal(1, "freeze did not discard a staged correction before commit");
+        pulse_clear(); pulse_arm();
+        send_request(1, 511, 611, 711);
+        correction_header(1, 511, 611, 711, 0);
+        correction_accept[1] = 1; correction_last_accept[1] = 1;
+        tick(); correction_accept[1] = 0; correction_last_accept[1] = 0;
+        clear = 1; tick(); clear = 0; tick();
+        if (fifo_invalid || fifo_count != 0 || fifo_overflow)
+            $fatal(1, "clear did not discard a staged correction cleanly");
+        pulse_arm();
+        send_request(1, 512, 612, 712);
+        correction_header(1, 512, 612, 712, 0);
+        correction_accept[1] = 1; correction_last_accept[1] = 1;
+        tick(); correction_accept[1] = 0; correction_last_accept[1] = 0;
+        resetn = 0; tick(); resetn = 1; tick();
+        if (fifo_invalid || fifo_count != 0 || fifo_overflow)
+            $fatal(1, "reset did not discard a staged correction cleanly");
+        pulse_clear(); pulse_arm();
         correction_header(1, 503, 603, 703, 0);
         correction_accept[1] = 1; correction_last_accept[1] = 1;
         tick(); correction_accept[1] = 0; correction_last_accept[1] = 0;
@@ -317,6 +341,7 @@ module tb;
         request_data[2][63:48] = 16'd0; // unsupported non-END_OF_ROUND record
         request_accept[2] = 1; request_last[2] = 1;
         tick(); request_accept[2] = 0; request_last[2] = 0;
+        tick();
         if (!fifo_invalid || fifo_count != 0)
             $fatal(1, "unsupported non-EOR request was not invalidated");
 

@@ -16,7 +16,9 @@ From QShell:
 nix build .#qshell-v80-regions-packed-shell -o result-shell
 ```
 
-The default production image has no hardware trace observer. Timing, partition
+The default production image has no hardware trace observer. The optional
+slot-trace FIFO is experimental and unsupported: its known 250 MHz timing result
+is −1.743 ns WNS, so it is not suitable for production builds. Timing, partition
 layout and PR compatibility findings are reports/warnings unless explicitly
 made strict; they are not a guarantee of correct operation. Native tool errors,
 unrouted nets and bitstream DRC/write failures remain fatal.

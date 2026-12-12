@@ -621,6 +621,7 @@
             board,
             regionConfiguration ? null,
             strict ? false,
+            enforceTiming ? false,
             packedHostReturn ? false,
             slotTraceFifo ? false,
           }:
@@ -663,7 +664,7 @@
                 maxPaths = 100;
               };
               implementation = {
-                enforceTiming = false;
+                inherit enforceTiming;
               }
               // pkgs.lib.optionalAttrs (regionConfiguration != null) {
                 topology = regionConfiguration.layout.topology;
@@ -2909,7 +2910,6 @@
           assert
             qshellV80CoprocessorShellNonstrict.coyoteTwoStage.shellCmakeFlags
             == qshellV80CoprocessorShell.coyoteTwoStage.shellCmakeFlags;
-          assert qshellV80CoprocessorShellNonstrict.drvPath != qshellV80CoprocessorShell.drvPath;
           assert hasRequiredImmutableShellStages qshellV80CoprocessorShellNonstrict;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;

@@ -90,14 +90,16 @@ int mixed_replay_records(int argc, char **argv) {
   std::size_t limit = 0;
   std::uint32_t queue_limit = 4, service_interval = 1, timeout_ms = 1000;
   std::uint32_t device = 0;
-  bool setup = false, packed_return = false, slot_trace = false;
+  bool setup = false, setup_only = false, packed_return = false;
+  bool slot_trace = false;
 
   po::options_description options("qshell mixed-replay options");
   options.add_options()("help,h", "show help")(
       "manifest", po::value<std::string>(&manifest_path)->required(),
       "TSV stream manifest")("output",
-                             po::value<std::string>(&output_path)->required(),
-                             "JSON-lines result path")(
+                             po::value<std::string>(&output_path),
+                             "JSON-lines result path (not needed with "
+                             "--setup-only)")(
       "limit", po::value<std::size_t>(&limit)->default_value(0),
       "maximum rounds per stream (0: all)")(
       "queue-limit", po::value<std::uint32_t>(&queue_limit)->default_value(4),
@@ -107,6 +109,8 @@ int mixed_replay_records(int argc, char **argv) {
       "service interval in shell cycles")(
       "setup", po::bool_switch(&setup),
       "reset and install all manifest routes")(
+      "setup-only", po::bool_switch(&setup_only),
+      "with --setup, configure owners/routes and exit without DMA")(
       "packed-return", po::bool_switch(&packed_return),
       "explicitly use the packed host-return transport (required)")(
       "slot-trace", po::bool_switch(&slot_trace),
@@ -123,6 +127,12 @@ int mixed_replay_records(int argc, char **argv) {
     return 0;
   }
   po::notify(vm);
+  if (!setup_only && !vm.count("output")) {
+    throw std::runtime_error("--output is required unless using --setup-only");
+  }
+  if (setup_only && !setup) {
+    throw std::runtime_error("--setup-only requires --setup");
+  }
   if (!packed_return) {
     throw std::runtime_error(
         "mixed replay requires explicit --packed-return for its packed image");
@@ -272,6 +282,11 @@ int mixed_replay_records(int argc, char **argv) {
   }
   for (std::size_t i = 0; i < streams.size(); ++i) {
     require_binding(client, streams[i], bindings[i], route_versions[i]);
+  }
+  if (setup_only) {
+    std::cout << "configured " << streams.size()
+              << " manifest streams; setup-only mode, no DMA performed\n";
+    return 0;
   }
 
   std::ofstream output(output_path);

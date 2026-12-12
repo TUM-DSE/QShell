@@ -50,6 +50,16 @@ preserves legacy wire behavior.
 `--setup` resets the epoch and binds services in ascending physical-region
 order. The manifest must include a real service stream for every region from
 zero through the highest requested region; setup verifies each reported slot.
+`--setup-only` requires `--setup`, performs that same owner/scheduler/route
+configuration, and returns before constructing the DMA transport or sending
+traffic. It is useful for preparing a live swap; the explicit `--packed-return`
+opt-in is still required. The current public control API allocates each new
+endpoint to the first unbound physical slot and has no requested-slot field.
+Thus the manifest's `region` is verified after allocation, not honored as an
+allocation request: setup-only does not fix that limitation. Supply all regions
+from zero through the highest requested region in ascending order, and setup
+fails if allocation does not match the manifest; an explicit sparse-slot
+request requires an ABI/RTL/driver change and is not supported.
 Without `--setup`, sparse regions are allowed only after active binding, route
 owner, route version, and service generation checks. Optional `--slot-trace`
 enables bounded passive boundary tracing (capacity is checked before each

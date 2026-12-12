@@ -96,8 +96,7 @@ int mixed_replay_records(int argc, char **argv) {
   po::options_description options("qshell mixed-replay options");
   options.add_options()("help,h", "show help")(
       "manifest", po::value<std::string>(&manifest_path)->required(),
-      "TSV stream manifest")("output",
-                             po::value<std::string>(&output_path),
+      "TSV stream manifest")("output", po::value<std::string>(&output_path),
                              "JSON-lines result path (not needed with "
                              "--setup-only)")(
       "limit", po::value<std::size_t>(&limit)->default_value(0),

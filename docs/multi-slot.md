@@ -1,0 +1,79 @@
+# Multi-slot V80
+
+QShell's slot layout is a deployment choice, not a decoder-specific Coyote feature.
+See [`nix/v80-region-layout.nix`](../nix/v80-region-layout.nix) for the three-slot
+example. The number of entries determines the region count; each entry declares
+site `ranges`, optional `clockRanges`, and `nocHighIds`. Labels are descriptive.
+Other Coyote consumers use `coyote-nix.lib.mkCoyoteRegionLayout` directly; see
+Coyote-Nix's `docs/region-layouts.md`. Site ranges must fit the target device.
+
+## Build
+
+Use the repositories' Nix environments and matching, pinned dependencies.
+From QShell:
+
+```sh
+nix build .#qshell-v80-regions-packed-shell -o result-shell
+```
+
+The default production image has no hardware trace observer. Timing, partition
+layout and PR compatibility findings are reports/warnings unless explicitly
+made strict; they are not a guarantee of correct operation. Native tool errors,
+unrouted nets and bitstream DRC/write failures remain fatal.
+
+From Helios-Coyote, build the matching three-slot application configurations:
+
+```sh
+nix build .#helios-mixed-qshell-v80-app -o result-apps
+nix build .#helios-mixed-decoders-qshell-v80-app -o result-decoders
+```
+
+These supply d3/loopback/d13 and d3/d9/d13 respectively. A configuration builds
+all its RMs, but emits independent physical-region images under
+`bitstreams/config_0/vfpga_c0_REGION.pdi`. Use the app package's artifact metadata
+for the exact paths. An image is tied to its shell and physical region: do not
+load a region1 PDI into region0, or mix independently built shell revisions.
+
+**Current limitation:** app construction declares all regions, as upstream
+Coyote does. There is no target-slot-only build or generic empty-region shorthand;
+changing one app can rebuild a complete configuration. This does not require
+loading all of its partial images together.
+
+For a custom consumer, pass the same shell derivation to
+`qshell.lib.<system>.mkQshellAppPackage { shellPackage = shell; ...; }`, with
+application source directories for each region. The shell's topology and layout
+must match the app configuration. Keep Coyote code generic.
+
+## Deploy and swap
+
+Claim the board, program the shell through the project's `xdb program` workflow,
+and load its matching driver. Do not program another user's board. Preserve the
+shell and its locked export for every subsequent app build. With `FPGA_BDF`
+set to the claimed board's PCI address:
+
+```sh
+nix develop .#versal --command env FDEV_NAME=v80 FPGA_BDF="$FPGA_BDF" \
+  FPGA_BITSTREAM="$PWD/result-shell/bitstreams/cyt_top.pdi" xdb program
+```
+
+Coyote's existing API loads a single physical region:
+
+```cpp
+#include <coyote/cRcnfg.hpp>
+
+coyote::cRcnfg reconfigure(0); // device index
+reconfigure.reconfigureApp(region1_pdi_path, 1); // physical region index
+```
+
+Quiesce and drain the **target** app before replacing it. Load d3 into region0
+and d13 into region2, then load only region1's loopback or d9 image to swap the
+middle slot. Do not reset/reprogram the whole shell or reload other slots.
+Rebind QShell's target-slot ownership/routes as required before submitting work
+to the new app. Device-wide PR operations are serialized; other-slot continuity
+must be checked on hardware, not inferred from that mutex.
+
+Use `qshell mixed-replay` for byte-exact mixed-stream functional tests; see
+[`mixed-replay.md`](mixed-replay.md). During a swap, keep traffic on an unaffected
+slot running and check every correction against its RTL oracle. A short d9
+p50/p99 comparison with a single-slot shell is a sanity check, not a paper study.
+Release the board when finished.

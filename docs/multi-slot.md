@@ -18,7 +18,9 @@ nix build .#qshell-v80-regions-packed-shell -o result-shell
 
 The default production image has no hardware trace observer. The optional
 slot-trace FIFO is experimental and unsupported: its known 250 MHz timing result
-is −1.743 ns WNS, so it is not suitable for production builds. Timing, partition
+is −1.743 ns WNS, so it is not suitable for production builds. The observer is
+retained in the [archive branch](https://github.com/TUM-DSE/QShell/tree/archive/slot-boundary-trace)
+and tracked in [issue #16](https://github.com/TUM-DSE/QShell/issues/16). Timing, partition
 layout and PR compatibility findings are reports/warnings unless explicitly
 made strict; they are not a guarantee of correct operation. Native tool errors,
 unrouted nets and bitstream DRC/write failures remain fatal.

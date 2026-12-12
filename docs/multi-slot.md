@@ -10,6 +10,8 @@ Coyote-Nix's `docs/region-layouts.md`. Site ranges must fit the target device.
 ## Build
 
 Use the repositories' Nix environments and matching, pinned dependencies.
+Network-service builds additionally need access to the private
+`TUM-DSE/fpga-network-stack`; the V80 configurations here do not use it.
 From QShell:
 
 ```sh

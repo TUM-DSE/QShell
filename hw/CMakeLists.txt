@@ -22,6 +22,11 @@ option(
     "Build the opt-in aligned QShell host-replay return image"
     OFF
 )
+option(
+    QSHELL_SLOT_TRACE_FIFO
+    "Use the lightweight in-order per-slot FIFO trace backend"
+    OFF
+)
 if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
 endif()
@@ -109,8 +114,14 @@ endif()
 # sources; a static-only provider build deliberately excludes resident QShell.
 if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
     set(QSHELL_SERVICE_TOP qshell_dynamic_service)
+    if(QSHELL_SLOT_TRACE_FIFO)
+        set(QSHELL_SERVICE_TOP qshell_dynamic_service_fifo)
+    endif()
     if(QSHELL_PACKED_HOST_RETURN)
         set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed)
+        if(QSHELL_SLOT_TRACE_FIFO)
+            set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed_fifo)
+        endif()
     endif()
     set(QSHELL_DYNAMIC_SERVICE_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
@@ -126,6 +137,7 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
     )
     if(QSHELL_PACKED_HOST_RETURN)

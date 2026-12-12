@@ -622,6 +622,7 @@
             regionConfiguration ? null,
             strict ? false,
             packedHostReturn ? false,
+            slotTraceFifo ? false,
           }:
           if packedHostReturn && board != "v80" then
             throw "QShell packed host return is supported only for V80"
@@ -639,15 +640,13 @@
               hwSource = qshellShellHwSource;
               pname = "qshell-${board}${
                 if regionConfiguration == null then "" else "-regions"
-              }${pkgs.lib.optionalString packedHostReturn "-packed"}-shell";
+              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}-shell";
               version = "0.1.0";
               inherit strict;
               cmakeFlags =
                 (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
-                ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON";
-              implementation = pkgs.lib.optionalAttrs (regionConfiguration != null) {
-                topology = regionConfiguration.layout.topology;
-              };
+                ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON"
+                ++ pkgs.lib.optional slotTraceFifo "-DQSHELL_SLOT_TRACE_FIFO:BOOL=ON";
               synthesisAnalysis = {
                 enable = true;
                 enforce = false;
@@ -663,8 +662,15 @@
                 passRqaAtLeast = 4;
                 maxPaths = 100;
               };
+              implementation =
+                (pkgs.lib.optionalAttrs (regionConfiguration != null) {
+                  topology = regionConfiguration.layout.topology;
+                })
+                // {
+                  slotTraceBackend = if slotTraceFifo then "in-order-per-slot-fifo-v1" else "identity-cam-v1";
+                };
               provenance = {
-                inherit qshellRevision packedHostReturn;
+                inherit qshellRevision packedHostReturn slotTraceFifo;
                 service = "qshell";
                 serviceAbi = "2";
                 seedApplication = "qshell-loopback";
@@ -715,6 +721,13 @@
           board = "v80";
           regionConfiguration = qshellV80RegionConfiguration;
           packedHostReturn = true;
+          strict = true;
+        };
+        qshellV80RegionPackedTraceFifoShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          packedHostReturn = true;
+          slotTraceFifo = true;
           strict = true;
         };
 
@@ -2334,15 +2347,23 @@
                 root = ./.;
                 fileset = lib.fileset.unions [
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                   ./hw/tests/qshell_slot_boundary_trace_tb.sv
+                  ./hw/tests/qshell_slot_boundary_trace_fifo_tb.sv
                 ];
               };
             }
             ''
               verilator --binary --timing --top-module tb -Wno-fatal \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
                 "$src/hw/tests/qshell_slot_boundary_trace_tb.sv"
               ./obj_dir/Vtb
+              verilator --binary --timing --top-module tb -Wno-fatal --Mdir fifo_obj_dir \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/tests/qshell_slot_boundary_trace_fifo_tb.sv"
+              ./fifo_obj_dir/Vtb
               touch "$out"
             '';
 
@@ -2413,6 +2434,7 @@
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                    ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                     ./hw/src/app/service/hdl/qshell_loopback_service.sv
                     ./hw/tests/qshell_slot_test_pkg.sv
                     testbench
@@ -2446,6 +2468,7 @@
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                  "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
                   "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                   "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
                   "$src/hw/tests/${builtins.baseNameOf testbench}"
@@ -2546,6 +2569,7 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
                 ];
@@ -2700,6 +2724,7 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -3458,6 +3483,7 @@
             qshell-v80-regions-shell = qshellV80RegionShell;
             qshell-v80-packed-shell = qshellV80PackedShell;
             qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
+            qshell-v80-regions-packed-trace-fifo-shell = qshellV80RegionPackedTraceFifoShell;
             qshell-v80-regions-static-synth = qshellV80RegionShell.coyoteTwoStage.stages.staticSynth;
             qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
             qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
@@ -3687,6 +3713,7 @@
               v80-regions = qshellV80RegionShell;
               v80-packed = qshellV80PackedShell;
               v80-regions-packed = qshellV80RegionPackedShell;
+              v80-regions-packed-trace-fifo = qshellV80RegionPackedTraceFifoShell;
             };
             regionConfigurations.v80 = qshellV80RegionConfiguration;
           };

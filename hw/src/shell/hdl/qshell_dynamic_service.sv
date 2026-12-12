@@ -133,7 +133,8 @@ module qshell_route_config_pipeline (
 endmodule
 
 module qshell_dynamic_service #(
-    parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0
+    parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
+    parameter bit SLOT_TRACE_FIFO = 1'b0
 ) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
@@ -832,7 +833,8 @@ module qshell_dynamic_service #(
 
     qshell_slot_boundary_trace #(
         .SLOT_COUNT(N_REGIONS),
-        .CAPACITY(16)
+        .CAPACITY(16),
+        .FIFO_MODE(SLOT_TRACE_FIFO)
     ) inst_slot_boundary_trace (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -1013,4 +1015,26 @@ module qshell_dynamic_service #(
         if (AXI_DATA_BITS != 512)
             $fatal(1, "QShell requires a 512-bit stream");
     end
+endmodule
+
+module qshell_dynamic_service_fifo (
+    AXI4L.s     s_axi_ctrl,
+    AXI4S.s     s_axis_host_in  [N_REGIONS],
+    AXI4S.m     m_axis_host_in  [N_REGIONS],
+    AXI4S.s     s_axis_host_out [N_REGIONS],
+    AXI4S.m     m_axis_host_out [N_REGIONS],
+    input logic [N_REGIONS-1:0] s_slot_decoupled,
+    input logic aclk,
+    input logic aresetn
+);
+    qshell_dynamic_service #(.SLOT_TRACE_FIFO(1'b1)) inst_dynamic_service (
+        .s_axi_ctrl(s_axi_ctrl),
+        .s_axis_host_in(s_axis_host_in),
+        .m_axis_host_in(m_axis_host_in),
+        .s_axis_host_out(s_axis_host_out),
+        .m_axis_host_out(m_axis_host_out),
+        .s_slot_decoupled(s_slot_decoupled),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
 endmodule

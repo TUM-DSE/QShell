@@ -31,6 +31,18 @@ with tempfile.TemporaryDirectory() as tmp:
             True,
             1,
         ),
+        (
+            "slot-trace-fifo",
+            ["-DQSHELL_SLOT_TRACE_FIFO=ON"],
+            True,
+            1,
+        ),
+        (
+            "packed-slot-trace-fifo",
+            ["-DQSHELL_PACKED_HOST_RETURN=ON", "-DQSHELL_SLOT_TRACE_FIFO=ON"],
+            True,
+            1,
+        ),
     ]
     cases.extend(
         (
@@ -96,13 +108,19 @@ with tempfile.TemporaryDirectory() as tmp:
                 f"Unexpected configuration result for {name}:\n{result.stdout}"
             )
         if success:
-            if name in {"default", "packed-host-return"}:
+            if name in {
+                "default",
+                "packed-host-return",
+                "slot-trace-fifo",
+                "packed-slot-trace-fifo",
+            }:
                 base_tcl = (build / "base.tcl").read_text()
-                expected_top = (
-                    "qshell_dynamic_service_packed"
-                    if name == "packed-host-return"
-                    else "qshell_dynamic_service"
-                )
+                expected_top = {
+                    "default": "qshell_dynamic_service",
+                    "packed-host-return": "qshell_dynamic_service_packed",
+                    "slot-trace-fifo": "qshell_dynamic_service_fifo",
+                    "packed-slot-trace-fifo": "qshell_dynamic_service_packed_fifo",
+                }[name]
                 if (
                     f"set cfg(external_dynamic_service_top) {expected_top}"
                     not in base_tcl

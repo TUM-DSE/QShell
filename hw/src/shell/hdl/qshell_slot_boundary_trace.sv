@@ -2,7 +2,7 @@
 
 // Passive trace of accepted slot-boundary requests and correction TLASTs.
 // Evidence is published only after an unambiguous identity-qualified match.
-module qshell_slot_boundary_trace #(
+module qshell_slot_boundary_trace_cam #(
     parameter int SLOT_COUNT = 1,
     parameter int CAPACITY = 16,
     parameter int SLOT_BITS = (SLOT_COUNT <= 1) ? 1 : $clog2(SLOT_COUNT),
@@ -371,5 +371,52 @@ module qshell_slot_boundary_trace #(
                 event_correction_valid <= '0;
             end
         end
+    end
+endmodule
+
+module qshell_slot_boundary_trace #(
+    parameter int SLOT_COUNT = 1,
+    parameter int CAPACITY = 16,
+    parameter int SLOT_BITS = (SLOT_COUNT <= 1) ? 1 : $clog2(SLOT_COUNT),
+    parameter int INDEX_BITS = (CAPACITY <= 1) ? 1 : $clog2(CAPACITY),
+    parameter bit FIFO_MODE = 1'b0
+) (
+    input logic aclk,
+    input logic aresetn,
+    input logic [SLOT_COUNT-1:0] request_accept,
+    input logic [SLOT_COUNT-1:0] request_last,
+    input logic [SLOT_COUNT-1:0][511:0] request_data,
+    input logic [SLOT_COUNT-1:0][63:0] request_keep,
+    input logic [SLOT_COUNT-1:0] correction_accept,
+    input logic [SLOT_COUNT-1:0] correction_last_accept,
+    input logic [SLOT_COUNT-1:0][511:0] correction_data,
+    input logic [SLOT_COUNT-1:0][63:0] correction_keep,
+    input logic [SLOT_COUNT-1:0][31:0] endpoint_id,
+    input logic [SLOT_COUNT-1:0][31:0] owner_generation,
+    input logic [63:0] telemetry_cycle,
+    input logic clear,
+    input logic arm,
+    input logic freeze,
+    input logic read_request,
+    input logic [INDEX_BITS-1:0] read_index,
+    output logic enabled,
+    output logic frozen,
+    output logic [31:0] epoch,
+    output logic [INDEX_BITS:0] count,
+    output logic overflow,
+    output logic invalid,
+    output logic read_valid,
+    output logic [415:0] read_record
+);
+    if (FIFO_MODE) begin : lightweight_fifo
+        qshell_slot_boundary_trace_fifo #(
+            .SLOT_COUNT(SLOT_COUNT), .CAPACITY(CAPACITY),
+            .SLOT_BITS(SLOT_BITS), .INDEX_BITS(INDEX_BITS)
+        ) backend (.*);
+    end else begin : identity_cam
+        qshell_slot_boundary_trace_cam #(
+            .SLOT_COUNT(SLOT_COUNT), .CAPACITY(CAPACITY),
+            .SLOT_BITS(SLOT_BITS), .INDEX_BITS(INDEX_BITS)
+        ) backend (.*);
     end
 endmodule

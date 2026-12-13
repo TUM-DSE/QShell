@@ -5,7 +5,7 @@ See [`nix/v80-region-layout.nix`](../nix/v80-region-layout.nix) for the three-sl
 example. The number of entries determines the region count; each entry declares
 site `ranges`, optional `clockRanges`, and `nocHighIds`. Labels are descriptive.
 The V80 example keeps small and medium in SLR1 (about 5.4k and 26k slice sites)
-and places large in SLR2 (about 69k slice sites plus its BRAM, URAM, and DSP
+and places large in SLR2 (about 74k slice sites plus its BRAM, URAM, and DSP
 columns). These are envelope sizes from the device inventory, not application-fit
 guarantees; the populated shell still requires native placement and routing
 qualification. Other Coyote consumers use `coyote-nix.lib.mkCoyoteRegionLayout`

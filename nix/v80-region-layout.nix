@@ -32,7 +32,7 @@ let
     {
       label = "large";
       ranges = [
-        "SLICE_X0Y620:SLICE_X259Y903"
+        "SLICE_X0Y716:SLICE_X391Y903"
         "DSP58_CPLX_X0Y310:DSP58_CPLX_X11Y451"
         "DSP_X0Y310:DSP_X23Y451"
         "RAMB18_X0Y312:RAMB18_X16Y454"

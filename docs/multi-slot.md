@@ -18,6 +18,12 @@ From QShell:
 nix build .#qshell-v80-regions-packed-shell -o result-shell
 ```
 
+V80 shell construction reuses Coyote's shipped static checkpoint; the dynamic
+region count does not require regenerating static IP. The shell constructor's
+`staticPath` option can select another compatible checkpoint directory through
+Coyote-Nix's generic interface. A different static checkpoint creates a different
+shell parent: rebuild applications against that exact parent.
+
 The default production image has no hardware trace observer. The optional
 slot-trace FIFO is experimental and unsupported: its known 250 MHz timing result
 is −1.743 ns WNS, so it is not suitable for production builds. The observer is

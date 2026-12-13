@@ -624,6 +624,7 @@
             enforceTiming ? false,
             packedHostReturn ? false,
             slotTraceFifo ? false,
+            staticPath ? (if board == "v80" then "${coyoteRoot}/hw/checkpoints" else null),
           }:
           if packedHostReturn && board != "v80" then
             throw "QShell packed host return is supported only for V80"
@@ -643,7 +644,9 @@
                 if regionConfiguration == null then "" else "-regions"
               }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}-shell";
               version = "0.1.0";
-              inherit strict;
+              # Region count does not require regenerating the V80 static IP.
+              # Callers can select another compatible checkpoint directory.
+              inherit strict staticPath;
               cmakeFlags =
                 (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
                 ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON"
@@ -3485,7 +3488,6 @@
             qshell-v80-packed-shell = qshellV80PackedShell;
             qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
             qshell-v80-regions-packed-trace-fifo-shell = qshellV80RegionPackedTraceFifoShell;
-            qshell-v80-regions-static-synth = qshellV80RegionShell.coyoteTwoStage.stages.staticSynth;
             qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
             qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
             qshell-v80-regions-shell-timing-check = qshellV80RegionShell.coyoteTwoStage.stages.timingGate;

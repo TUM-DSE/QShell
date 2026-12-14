@@ -2887,6 +2887,23 @@
           assert !qshellShells.v80.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert !qshellShells.v80.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert hasRequiredImmutableShellStages qshellShells.v80;
+          assert
+            qshellV80RegionConfiguration.layout.topology == {
+              configurations = 1;
+              regions = 3;
+            };
+          assert
+            map (region: region.clockRanges) qshellV80RegionConfiguration.layout.description.regions == [
+              [ ]
+              [ ]
+              [ ]
+            ];
+          assert
+            map (region: region.clockRegionRanges) qshellV80RegionConfiguration.layout.description.regions == [
+              [ "CLOCKREGION_X0Y6:CLOCKREGION_X1Y7" ]
+              [ "CLOCKREGION_X2Y5:CLOCKREGION_X5Y7" ]
+              [ "CLOCKREGION_X0Y8:CLOCKREGION_X9Y10" ]
+            ];
           assert qshellLoopbackApps.u280.coyoteTwoStage.kind == "app";
           assert qshellLoopbackApps.u280.coyoteTwoStage.shellPackage == qshellShells.u280;
           assert qshellLoopbackApps.v80.coyoteTwoStage.kind == "app";

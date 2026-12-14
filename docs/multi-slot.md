@@ -3,11 +3,16 @@
 QShell's slot layout is a deployment choice, not a decoder-specific Coyote feature.
 See [`nix/v80-region-layout.nix`](../nix/v80-region-layout.nix) for the three-slot
 example. The number of entries determines the region count; each entry declares
-site `ranges`, optional `clockRanges`, and `nocHighIds`. Labels are descriptive.
-The V80 example keeps small and medium in SLR1 (about 5.4k and 26k slice sites)
-and places large in SLR2 (about 74k slice sites plus its BRAM, URAM, and DSP
-columns). These are envelope sizes from the device inventory, not application-fit
-guarantees; the populated shell still requires native placement and routing
+site `ranges`, optional `clockRegionRanges` or divider `clockRanges`, and
+`nocHighIds`. Labels are descriptive.
+The V80 example opts into Coyote's SLR0-only shell floorplan so the shell leaves
+the application area available. Small and medium's declared site envelopes are
+in SLR1; large's is in SLR2, with BRAM/URAM/DSP resources. Each slot also uses
+full `CLOCKREGION` rectangles in that same SLR to include complete PU and NoC
+tap columns. Those clock-region pblocks are larger than the declared workload
+site envelopes (5,376 / 27,072 / 69,232 estimated slice sites), so they reserve
+additional fabric. These declarations are not application-fit guarantees; the
+populated shell still requires native DFX validation and placement/routing
 qualification. Other Coyote consumers use `coyote-nix.lib.mkCoyoteRegionLayout`
 directly; see Coyote-Nix's `docs/region-layouts.md`. Site ranges must fit the
 target device.

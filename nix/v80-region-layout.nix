@@ -10,7 +10,7 @@ let
         "RAMB36_X0Y108:RAMB36_X0Y155"
         "RAMB18_X0Y216:RAMB18_X0Y311"
       ];
-      clockRanges = [ "BUFGCE_DIV_X2Y0:BUFGCE_DIV_X2Y3" ];
+      clockRegionRanges = [ "CLOCKREGION_X0Y6:CLOCKREGION_X1Y7" ];
       nocHighIds = {
         min = 6;
         max = 7;
@@ -19,11 +19,11 @@ let
     {
       label = "medium";
       ranges = [
-        "SLICE_X84Y332:SLICE_X173Y619"
+        "SLICE_X84Y332:SLICE_X177Y619"
         "RAMB36_X2Y84:RAMB36_X5Y155"
         "RAMB18_X2Y168:RAMB18_X5Y311"
       ];
-      clockRanges = [ "BUFGCE_DIV_X5Y0:BUFGCE_DIV_X5Y3" ];
+      clockRegionRanges = [ "CLOCKREGION_X2Y5:CLOCKREGION_X5Y7" ];
       nocHighIds = {
         min = 8;
         max = 15;
@@ -40,7 +40,7 @@ let
         "URAM288_X0Y156:URAM288_X8Y227"
         "URAM_CAS_DLY_X0Y7:URAM_CAS_DLY_X8Y9"
       ];
-      clockRanges = [ "BUFGCE_DIV_X6Y0:BUFGCE_DIV_X6Y3" ];
+      clockRegionRanges = [ "CLOCKREGION_X0Y8:CLOCKREGION_X9Y10" ];
       nocHighIds = {
         min = 16;
         max = 63;
@@ -50,6 +50,7 @@ let
   layout = mkCoyoteRegionLayout {
     inherit pkgs;
     board = "v80";
+    staticFloorplanStrategy = "slr0-only";
     regions = map (region: builtins.removeAttrs region [ "label" ]) declarations;
   };
 in

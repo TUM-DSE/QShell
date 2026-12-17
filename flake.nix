@@ -296,8 +296,16 @@
                   '.rounds.offered == (.rounds.completed + .rounds.rejected)' \
                   "$result" >/dev/null
               done
-              jq -e '.fallback_activations == 1' \
-                "$out/results/qshell-fallback.json" >/dev/null
+              # This unchanged tight toy profile now rejects admission:
+              # primary/fallback bounds 460/410 ns exceed its 200 ns deadline.
+              jq -e '
+                .requests.admitted == 0 and .requests.rejected == .requests.total and
+                .requests.rejection_reasons == ["deadline_not_met"] and
+                .rounds.completed == 0 and .rounds.rejected == .rounds.offered and
+                .rounds.deadline_misses == .rounds.rejected and
+                .rounds.completed_deadline_misses == 0 and
+                .fallback_activations == 0 and (.latency_ns.samples | length) == 0
+              ' "$out/results/qshell-fallback.json" >/dev/null
               jq -s --arg qshell_revision '${qshellRevision}' \
                 '{format: 1, qshell_revision: $qshell_revision, results: .}' \
                 "$out"/results/*.json > "$out/results.json"
@@ -491,16 +499,28 @@
                   select(.rounds.offered != (.rounds.completed + .rounds.rejected))] |
                   length) == 0 and
                 ([.results[].slots] | all(. == 10)) and
-                ([.results[] | select(.experiment == "with-fallback") |
-                  .fallback_activations] | all(. > 0)) and
-                ([.results[] | select(.experiment == "with-fallback") |
-                  (.rounds.deadline_misses -
-                   (.requests.rejected *
-                    (.rounds.offered / .requests.total)))] | all(. == 0)) and
-                ([.results[] | select(.experiment == "without-fallback") |
-                  (.rounds.deadline_misses -
-                   (.requests.rejected *
-                    (.rounds.offered / .requests.total)))] | all(. > 0))
+                ([.results[] |
+                  (.requests.total == (.requests.admitted + .requests.rejected)) and
+                  ((.requests.rejection_reasons | length) == .requests.rejected) and
+                  ((.latency_ns.samples | length) == .rounds.completed) and
+                  (.rounds.deadline_misses ==
+                    (.rounds.rejected + .rounds.completed_deadline_misses)) and
+                  (.rounds.completed_deadline_misses ==
+                    ([.latency_ns.samples[] | select(. >= 1000)] | length)) and
+                  (if .requests.admitted == 0 then
+                    .rounds.completed == 0 and .rounds.rejected == .rounds.offered and
+                    .fallback_activations == 0 and
+                    (.requests.rejection_reasons | all(. == "deadline_not_met"))
+                   else .fallback_activations <= .requests.admitted end)
+                ] | all) and
+                # The new L/gap bound admits at most five streams per service:
+                # n=6 costs (5*80+7)*2 + 190 = 1004 ns > 1000 ns.
+                # Five streams at 800 ns rounds do not overload a 160 ns service;
+                # neither variant needs activation or misses a completed round.
+                ([.results[] | select(.experiment == "with-fallback" or
+                                         .experiment == "without-fallback") |
+                  .fallback_activations == 0 and
+                  .rounds.completed_deadline_misses == 0] | all)
               ' "$out/plot-data/routing.json" >/dev/null
               jq -e '(.results | length) == 5' \
                 "$out/plot-data/backlog.json" >/dev/null

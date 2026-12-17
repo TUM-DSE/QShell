@@ -323,7 +323,22 @@ int main() {
   }
 
   assert(queue_delay_cycles(2, 3, 4, 10, shared_scheduler_latency_cycles) ==
-         52);
+         57);
+  // At p=1 the issue gap, not just fixed startup, bounds every queued record.
+  assert(queue_delay_cycles(
+             2, 3, 1, 1, shared_scheduler_latency_cycles,
+             qshell::model::shared_scheduler_record_gap_cycles) == 27);
+  assert(queue_delay_cycles(
+             1, 3, 1, 1, qshell::model::exclusive_scheduler_latency_cycles,
+             qshell::model::exclusive_scheduler_record_gap_cycles) == 6);
+  bool gap_overflow = false;
+  try {
+    (void)queue_delay_cycles(1, 1, std::numeric_limits<std::uint64_t>::max(), 1,
+                             7, 3);
+  } catch (const std::overflow_error &) {
+    gap_overflow = true;
+  }
+  assert(gap_overflow);
   bool invalid_bound = false;
   try {
     (void)queue_delay_cycles(0, 1, 1, 1, 0);

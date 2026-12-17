@@ -181,7 +181,7 @@ std::vector<std::string> replay_admission_trace() {
   const auto shared = planner.plan(fleet, request);
   assert(shared.accepted());
   assert(shared.plan->primary.kind == candidate_kind::loaded_shared);
-  assert(shared.plan->primary.timing.queue_ns == 68);
+  assert(shared.plan->primary.timing.queue_ns == 88);
   record(shared, request.deadline_ns);
 
   fleet.services[0].health = service_health::faulted;
@@ -218,11 +218,11 @@ int main() {
     assert(result.plan->primary.endpoint_id == 100);
     assert(result.plan->primary.timing.peer_ns == 20);
     assert(result.plan->primary.timing.dispatch_ns == 12);
-    assert(result.plan->primary.timing.queue_ns == 0);
+    assert(result.plan->primary.timing.queue_ns == 28);
     assert(result.plan->primary.timing.decoder_ns == 100);
     assert(result.plan->primary.timing.return_ns == 30);
-    assert(result.plan->primary.timing.total_ns == 162);
-    assert(result.plan->primary.timing.slack_ns == 838);
+    assert(result.plan->primary.timing.total_ns == 190);
+    assert(result.plan->primary.timing.slack_ns == 810);
   }
 
   {
@@ -244,9 +244,9 @@ int main() {
     const auto result = planner.plan(fleet, request);
     assert(result.accepted());
     assert(result.plan->primary.kind == candidate_kind::loaded_shared);
-    // (2 streams * 2 records - 1) * max(2 beats, 5 cycles) + 2 = 17.
-    assert(result.plan->primary.timing.queue_ns == 68);
-    assert(result.plan->primary.timing.total_ns == 230);
+    // (2*2 - 1) * max(2 beats + 3 gap, 5 cycles) + 7 = 22 cycles.
+    assert(result.plan->primary.timing.queue_ns == 88);
+    assert(result.plan->primary.timing.total_ns == 250);
   }
 
   {
@@ -261,13 +261,13 @@ int main() {
     // Sharing would violate the old route's deadline, so place a new service.
     assert(result.plan->primary.kind == candidate_kind::cached_placement);
     assert(result.plan->primary.slot_id == "slot-b");
-    assert(result.plan->primary.timing.queue_ns == 28);
+    assert(result.plan->primary.timing.queue_ns == 48);
   }
 
   {
     auto fleet = make_fleet();
     auto request = make_request();
-    request.deadline_ns = 162;
+    request.deadline_ns = 190;
     expect_failure(planner.plan(fleet, request),
                    rejection_reason::deadline_not_met);
   }

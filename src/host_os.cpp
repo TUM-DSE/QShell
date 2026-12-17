@@ -335,12 +335,18 @@ bool compose_timing(const fleet_snapshot &fleet,
   }
 
   std::uint64_t queue_cycles = 0;
-  if (scheduler.kind == queue_kind::bounded) {
+  {
+    const bool shared = scheduler.kind == queue_kind::bounded;
     try {
+      // Dedicated execution still has its own admitted backlog and registered
+      // request path. It is not a zero-cycle, zero-queue bypass.
       queue_cycles = model::queue_delay_cycles(
           stream_count, queue_records, scheduler.maximum_record_beats,
           scheduler.service_interval_cycles,
-          model::shared_scheduler_latency_cycles);
+          shared ? model::shared_scheduler_latency_cycles
+                 : model::exclusive_scheduler_latency_cycles,
+          shared ? model::shared_scheduler_record_gap_cycles
+                 : model::exclusive_scheduler_record_gap_cycles);
     } catch (const std::overflow_error &) {
       failure = {rejection_reason::timing_overflow, "queue"};
       return false;

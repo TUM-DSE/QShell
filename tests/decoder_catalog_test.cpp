@@ -141,7 +141,14 @@ int main() {
   const auto admitted = admission_planner().plan(fleet, request);
   assert(admitted.accepted());
   assert(admitted.plan->primary.artifact_id == synthetic.artifact_id);
-  assert(admitted.plan->primary.timing.total_ns == 1062);
+  // 20 peer + 3*4 dispatch + 2*4 exclusive startup + 1000 decoder
+  // + (5*4 shell return + 10 transport) = 1070 ns; q=1 has no backlog.
+  assert(admitted.plan->primary.timing.peer_ns == 20);
+  assert(admitted.plan->primary.timing.dispatch_ns == 12);
+  assert(admitted.plan->primary.timing.queue_ns == 8);
+  assert(admitted.plan->primary.timing.decoder_ns == 1000);
+  assert(admitted.plan->primary.timing.return_ns == 30);
+  assert(admitted.plan->primary.timing.total_ns == 1070);
 
   auto future_family = read_file(fixture_path("loopback.json"));
   const auto family_position = future_family.find("\"family\": \"loopback\"");

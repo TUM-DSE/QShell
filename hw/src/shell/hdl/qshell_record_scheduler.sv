@@ -190,6 +190,7 @@ module qshell_record_scheduler #(
     output logic [SERVICE_SLOTS-1:0][KEEP_W-1:0]      m_tkeep,
     output logic [SERVICE_SLOTS-1:0]                  m_tlast,
     output logic [SERVICE_SLOTS-1:0]                  m_tvalid,
+    output logic [SERVICE_SLOTS-1:0][(ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS))-1:0] m_route_slot,
     input  logic [SERVICE_SLOTS-1:0]                  m_tready
 );
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
@@ -208,6 +209,7 @@ module qshell_record_scheduler #(
     localparam logic [QUEUE_INDEX_W-1:0] LAST_QUEUE = QUEUE_INDEX_W'(QUEUE_DEPTH - 1);
     localparam logic [BEAT_INDEX_W-1:0] LAST_BEAT = BEAT_INDEX_W'(MAX_RECORD_BEATS - 1);
 
+    assign m_route_slot = output_queue_completed_route;
     logic [SERVICE_SLOTS-1:0][DATA_W-1:0] scheduler_tdata;
     logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] scheduler_tkeep;
     logic [SERVICE_SLOTS-1:0] scheduler_tlast;
@@ -268,6 +270,12 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] candidate_route;
     logic [SERVICE_SLOTS-1:0] candidate_pending;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] pending_candidate_route;
+    logic [SERVICE_SLOTS-1:0][QUEUE_INDEX_W-1:0] pending_candidate_head;
+    logic [SERVICE_SLOTS-1:0][31:0] pending_candidate_generation;
+    logic [ROUTE_SLOTS-1:0] eligible_head;
+    logic [ROUTE_SLOTS-1:0][QUEUE_INDEX_W-1:0] eligible_head_index;
+    logic [ROUTE_SLOTS-1:0][SERVICE_INDEX_W-1:0] eligible_service;
+    logic [ROUTE_SLOTS-1:0][31:0] eligible_generation;
     logic [SERVICE_SLOTS-1:0] output_queue_record_complete;
     logic [SERVICE_SLOTS-1:0] output_queue_record_delivered;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_queue_completed_route;
@@ -382,6 +390,17 @@ module qshell_record_scheduler #(
         input_shared = input_service_valid && service_shared[input_service];
     end
 
+    // Bank-local eligibility ends before record-round-robin selection. The
+    // head identity travels with the decision and is revalidated at activation.
+    always_ff @(posedge aclk) begin
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            eligible_head[route] <= aresetn && !flush && occupancy[route] != 0;
+            eligible_head_index[route] <= queue_head[route];
+            eligible_service[route] <= queue_service[route][queue_head[route]];
+            eligible_generation[route] <= queue_generation[route][queue_head[route]];
+        end
+    end
+
     always_comb begin : select_candidates
         candidate_valid = '0;
         candidate_route = '0;
@@ -398,10 +417,8 @@ module qshell_record_scheduler #(
                 route = int'(round_robin_cursor[service]) + offset;
                 if (route >= ROUTE_SLOTS)
                     route = route - ROUTE_SLOTS;
-                if (!candidate_valid[service] && occupancy[route] != 0 &&
-                    !stale_head[route] &&
-                    queue_service[route][queue_head[route]] ==
-                        SERVICE_INDEX_W'(service)) begin
+                if (!candidate_valid[service] && eligible_head[route] &&
+                    eligible_service[route] == SERVICE_INDEX_W'(service)) begin
                     candidate_valid[service] = 1'b1;
                     candidate_route[service] = route[ROUTE_INDEX_W-1:0];
                 end
@@ -863,7 +880,17 @@ module qshell_record_scheduler #(
                 end else if (candidate_pending[service] &&
                              service_available[service] &&
                              output_queue_idle[service]) begin
-                    output_active[service] <= 1'b1;
+                    // Generation/head can change after selection, including
+                    // stale-head retirement in this very pipeline window.
+                    output_active[service] <=
+                        occupancy[pending_candidate_route[service]] != 0 &&
+                        queue_head[pending_candidate_route[service]] ==
+                            pending_candidate_head[service] &&
+                        pending_candidate_generation[service] == service_generation[service] &&
+                        queue_generation[pending_candidate_route[service]][
+                            pending_candidate_head[service]] == pending_candidate_generation[service] &&
+                        queue_service[pending_candidate_route[service]][
+                            pending_candidate_head[service]] == SERVICE_INDEX_W'(service);
                     candidate_pending[service] <= 1'b0;
                     output_route[service] <= pending_candidate_route[service];
                     output_generation[service] <= queue_generation[
@@ -878,8 +905,9 @@ module qshell_record_scheduler #(
                              output_queue_idle[service] &&
                              candidate_valid[service]) begin
                     candidate_pending[service] <= 1'b1;
-                    pending_candidate_route[service] <=
-                        candidate_route[service];
+                    pending_candidate_route[service] <= candidate_route[service];
+                    pending_candidate_head[service] <= eligible_head_index[candidate_route[service]];
+                    pending_candidate_generation[service] <= eligible_generation[candidate_route[service]];
                 end
             end
         end

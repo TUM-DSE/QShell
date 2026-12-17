@@ -1927,10 +1927,7 @@
               grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_ROUTE_SCAN;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_SERVICE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'ingress_route_scan_index <= ingress_route_scan_index + 1' \
-                "$route_dispatcher" >/dev/null
-              grep -F 'ingress_service_scan_index + 1' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
@@ -2432,6 +2429,8 @@
             testbench,
             supportFiles ? [ ],
             regionCounts ? [ 2 ],
+            testParameters ? "",
+            extraRuns ? [ ],
           }:
           pkgs.runCommand name
             {
@@ -2458,6 +2457,7 @@
                     ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                    ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                     ./hw/src/app/service/hdl/qshell_loopback_service.sv
@@ -2472,7 +2472,7 @@
               for regions in ${lib.concatMapStringsSep " " toString regionCounts}; do
                 rm -rf obj_dir
                 verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
-                  -DN_REGIONS=$regions \
+                  -j "$NIX_BUILD_CORES" -DN_REGIONS=$regions ${testParameters} \
                   $(if [ "$regions" = 3 ]; then echo -DTEST_REGIONS_3; fi) \
                   $(if [ "$regions" = 5 ]; then echo -DTEST_REGIONS_5; fi) \
                   -I${coyoteRoot}/hw/hdl/pkg \
@@ -2494,10 +2494,33 @@
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                  "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                   "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                   "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
                   "$src/hw/tests/${builtins.baseNameOf testbench}"
                 ./obj_dir/Vtb
+                ${lib.concatMapStringsSep "\n" (plusarg: "./obj_dir/Vtb ${plusarg}") extraRuns}
+              done
+              touch "$out"
+            '';
+
+        streamSkidStageCheck =
+          pkgs.runCommand "qshell-stream-skid-stage-check"
+            {
+              nativeBuildInputs = [
+                pkgs.verilator
+                pkgs.stdenv.cc
+                pkgs.python3
+              ];
+            }
+            ''
+              for record_lock in 0 1; do
+                verilator --binary --timing --top-module tb -Wno-fatal \
+                  -j "$NIX_BUILD_CORES" -GRECORD_LOCK=$record_lock \
+                  --Mdir obj_$record_lock \
+                  ${./hw/src/shell/hdl/qshell_stream_skid_stage.sv} \
+                  ${./hw/tests/qshell_stream_skid_stage_tb.sv}
+                ./obj_$record_lock/Vtb
               done
               touch "$out"
             '';
@@ -2510,11 +2533,28 @@
             3
             5
           ];
+          extraRuns = [ "+STALE_TAIL_ONLY" ];
         };
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
           testbench = ./hw/tests/qshell_record_latency_tb.sv;
           supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
+          regionCounts = [
+            2
+            3
+            5
+          ];
+        };
+        recordLatencySharedSystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-record-latency-shared-systemverilog-check";
+          testbench = ./hw/tests/qshell_record_latency_tb.sv;
+          supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
+          regionCounts = [
+            2
+            3
+            5
+          ];
+          testParameters = "-GSHARED_SCHEDULER=1";
         };
 
         packedCoyotePathCheck =
@@ -2593,6 +2633,7 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                   ./hw/tests/qshell_control_test_pkg.sv
@@ -2750,6 +2791,7 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -3683,9 +3725,11 @@
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
+            qshell-stream-skid-stage = streamSkidStageCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
+            qshell-record-latency-shared = recordLatencySharedSystemVerilogCheck;
             qshell-packed-coyote-path = packedCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;

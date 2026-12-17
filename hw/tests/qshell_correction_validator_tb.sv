@@ -983,6 +983,33 @@ module tb;
             send_sized_correction(sweep_round, 731);
         end
 
+        // Revoke a producer after validation but before ownership commit.
+        // A pre-revocation decision must not close ownership or expose payload.
+        sweep_round++;
+        send_sized_syndrome(32'h200, 32'h11, sweep_round, 3, 0, 1'b0);
+        value = make_first_beat(QSHELL_CLASS_CORRECTION, 32'h200, 32'h11,
+            32'h30, 32'h50, 32'h10002, sweep_round, 3, 0,
+            QSHELL_FLAG_END_OF_ROUND, 4);
+        force correction_ownership.accept_ready = 1'b0;
+        send_correction_first(value);
+        while (!correction_ownership.accept_valid) @(negedge aclk);
+        service_generation = 2;
+        #1;
+        if (correction_ownership.accept_valid || correction_m_valid)
+            $fatal(1, "revoked producer reached trusted commit");
+        while (!correction_error_valid) @(negedge aclk);
+        if (correction_error_code != QSHELL_ERROR_SERVICE_UNAVAILABLE ||
+            correction_error_capability != 32'h200 || correction_m_valid)
+            $fatal(1, "commit-time revocation did not reject atomically");
+        correction_error_ready = 1;
+        @(posedge aclk);
+        @(negedge aclk);
+        correction_error_ready = 0;
+        release correction_ownership.accept_ready;
+        service_generation = 1;
+        send_correction_first(value);
+        expect_correction_output(value);
+
         $display("qshell_correction_validator_tb: PASS");
         $finish;
     end

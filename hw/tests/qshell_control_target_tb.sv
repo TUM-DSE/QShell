@@ -193,7 +193,11 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
             axis_host_in_shell[0].tlast = beat == 15;
             axis_host_in_shell[0].tvalid = 1'b1;
             axis_host_in_user[0].tready = 1'b0;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
             repeat (beat % 3) @(negedge aclk);
+            while (!axis_host_in_user[0].tvalid) @(negedge aclk);
             axis_host_in_user[0].tready = 1'b1;
             #1;
             if (axis_host_in_user[0].tdata !== 512'h1000 + beat ||
@@ -215,7 +219,11 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
             axis_host_out_user[0].tlast = beat == 15;
             axis_host_out_user[0].tvalid = 1'b1;
             axis_host_out_shell[0].tready = 1'b0;
+            do @(posedge aclk); while (!axis_host_out_user[0].tready);
+            @(negedge aclk);
+            axis_host_out_user[0].tvalid = 1'b0;
             repeat ((beat + 1) % 3) @(negedge aclk);
+            while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
             axis_host_out_shell[0].tready = 1'b1;
             #1;
             if (axis_host_out_shell[0].tdata !== 512'h2000 + beat ||
@@ -810,6 +818,8 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
     endtask
 
     initial begin
+        logic [576:0] quiesced_output;
+        logic quiesced_output_valid;
         logic [511:0] shared_a0;
         logic [511:0] shared_b0;
         logic [511:0] shared_a1;
@@ -901,13 +911,17 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         axis_host_in_shell[0].tkeep = '1;
         axis_host_in_shell[0].tlast = 1'b0;
         axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_user[0].tready = 1'b0;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk); axis_host_in_shell[0].tvalid = 1'b0;
+        while (!axis_host_in_user[0].tvalid) @(negedge aclk);
         axis_host_in_user[0].tready = 1'b1;
         #1;
         if (!axis_host_in_user[0].tvalid ||
             axis_host_in_user[0].tdata != 512'h1122 ||
             axis_host_in_user[0].tlast)
             $fatal(1, "partial pass-through first beat mismatch");
-        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(posedge aclk);
         @(negedge aclk);
         axis_host_in_shell[0].tvalid = 1'b0;
         axis_host_in_user[0].tready = 1'b0;
@@ -924,13 +938,17 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         axis_host_in_shell[0].tkeep = 64'hff;
         axis_host_in_shell[0].tlast = 1'b1;
         axis_host_in_shell[0].tvalid = 1'b1;
+        axis_host_in_user[0].tready = 1'b0;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk); axis_host_in_shell[0].tvalid = 1'b0;
+        while (!axis_host_in_user[0].tvalid) @(negedge aclk);
         axis_host_in_user[0].tready = 1'b1;
         #1;
         if (!axis_host_in_user[0].tvalid ||
             axis_host_in_user[0].tdata != 512'h3344 ||
             !axis_host_in_user[0].tlast)
             $fatal(1, "partial pass-through final beat mismatch");
-        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(posedge aclk);
         @(negedge aclk);
         axis_host_in_shell[0].tvalid = 1'b0;
         axis_host_in_user[0].tready = 1'b0;
@@ -1810,8 +1828,8 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         // supplies the occupied queue used by the lifecycle/reset regression.
         enqueue_partial_routed_record_with_binding_read();
 
-        // Quiesce blocks an occupied scheduler without releasing its record;
-        // epoch reset below must flush the retained occupancy.
+        // Quiesce blocks new scheduling without erasing a record already in
+        // the local boundary. Epoch reset must flush all retained occupancy.
         for (int timeout = 0; dut.scheduler_route_occupancy[1] != 1; timeout++) begin
             if (timeout > 32)
                 $fatal(1, "quiesce fixture did not reach scheduler");
@@ -1825,10 +1843,13 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         submit_command(16 + QSHELL_SET_QUIESCE_BYTES);
         acknowledge(32'h17, 2'b00);
         read64(64'h010, 2'b00, value);
-        if (!value[3] || axis_host_in_user[0].tvalid ||
+        if (!value[3] ||
             dut.scheduler_route_occupancy[1] != 1 ||
             dut.inst_control_target.quiesce_changes != 1)
             $fatal(1, "quiesce did not hold occupied scheduler state");
+        quiesced_output_valid = axis_host_in_user[0].tvalid;
+        quiesced_output = {axis_host_in_user[0].tlast, axis_host_in_user[0].tkeep,
+                           axis_host_in_user[0].tdata};
 
         initialize_command(16'd33, 32'h18, 16'd0);
         stage_command(command);
@@ -1840,6 +1861,11 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
             response[128 + 64 +: 32] != 32'd1)
             $fatal(1, "typed control status was not coherent");
         acknowledge(32'h18, 2'b00);
+        if (quiesced_output_valid &&
+            (!axis_host_in_user[0].tvalid ||
+             {axis_host_in_user[0].tlast, axis_host_in_user[0].tkeep,
+              axis_host_in_user[0].tdata} != quiesced_output))
+            $fatal(1, "quiesce changed or hid an already held boundary beat");
 
         // Framing and unsupported-opcode errors leave all live objects intact.
         initialize_command(16'd33, 32'h19, 16'd0);
@@ -2014,6 +2040,9 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
         axis_host_in_shell[0].tlast = 1'b1;
         axis_host_in_shell[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+        @(negedge aclk); axis_host_in_shell[0].tvalid = 1'b0;
+        while (!axis_host_in_user[0].tvalid) @(negedge aclk);
         #1;
         if (!axis_host_in_user[0].tvalid ||
             axis_host_in_user[0].tdata != 512'hfeed_1234)
@@ -2056,16 +2085,27 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         @(posedge aclk);
         @(negedge aclk);
         axis_host_out_user[0].tvalid = 1'b0;
-        repeat (2) @(posedge aclk);
-        if (!dut.correction_router_idle || dut.correction_source_active ||
-            axis_host_out_shell[0].tvalid)
-            $fatal(1, "return discard tail did not release its source lock");
+        begin
+            int timeout;
+            timeout = 0;
+            while ((!dut.correction_router_idle || dut.correction_source_active) && timeout < 64) begin
+                @(negedge aclk); timeout++;
+                if (axis_host_out_shell[0].tvalid)
+                    $fatal(1, "discarded correction tail became a late output beat");
+            end
+            if (!dut.correction_router_idle || dut.correction_source_active ||
+                axis_host_out_shell[0].tvalid)
+                $fatal(1, "return discard tail did not release its source lock");
+        end
 
         @(negedge aclk);
         axis_host_out_user[0].tdata = 512'hbeef_5678;
         axis_host_out_user[0].tkeep = 64'h0000_ffff_ffff_ffff;
         axis_host_out_user[0].tlast = 1'b1;
         axis_host_out_user[0].tvalid = 1'b1;
+        do @(posedge aclk); while (!axis_host_out_user[0].tready);
+        @(negedge aclk); axis_host_out_user[0].tvalid = 1'b0;
+        while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
         #1;
         if (!axis_host_out_shell[0].tvalid ||
             axis_host_out_shell[0].tdata != 512'hbeef_5678)

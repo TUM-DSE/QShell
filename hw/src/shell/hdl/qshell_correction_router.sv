@@ -6,6 +6,8 @@ module qshell_correction_router #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
     parameter bit PACKED_HOST_RETURN = 1'b0,
+    parameter bit BUFFERED_PRODUCER_METADATA = 1'b0,
+    parameter bit EXTERNAL_PACKET_DRAIN = 1'b0,
     parameter int MAX_RECORD_BEATS = 65,
     parameter int ROUTE_SLOTS = 4,
     parameter int SERVICE_SLOTS = 1,
@@ -18,6 +20,8 @@ module qshell_correction_router #(
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
     input  logic [31:0]       service_generation,
+    input  logic [31:0]       physical_producer_generation,
+    input  logic              physical_producer_invalidated,
     input  logic [63:0]       telemetry_cycle,
 
     input  logic [DATA_W-1:0] s_tdata,
@@ -220,6 +224,8 @@ module qshell_correction_router #(
     logic [63:0] lookup_request_start_cycle;
     logic [31:0] lookup_expected_sequence;
     logic lookup_correction_closed;
+    logic [31:0] captured_producer_endpoint;
+    logic [31:0] captured_producer_generation;
 
     logic rejection_event_valid;
     logic [15:0] rejection_event_code;
@@ -414,17 +420,17 @@ module qshell_correction_router #(
             producer_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
             producer_error_observed = first_context_id;
             producer_error_expected = lookup_context_id;
-        end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
+        end else if (first_source_endpoint_id != captured_producer_endpoint) begin
             producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             producer_error_observed = first_source_endpoint_id;
-            producer_error_expected = physical_producer_endpoint_id;
+            producer_error_expected = captured_producer_endpoint;
         end else if (first_source_endpoint_id != lookup_producer_endpoint_id) begin
             producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             producer_error_observed = first_source_endpoint_id;
             producer_error_expected = lookup_producer_endpoint_id;
-        end else if (lookup_service_generation != service_generation) begin
+        end else if (lookup_service_generation != captured_producer_generation) begin
             producer_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            producer_error_observed = service_generation;
+            producer_error_observed = captured_producer_generation;
             producer_error_expected = lookup_service_generation;
         end
 
@@ -461,11 +467,13 @@ module qshell_correction_router #(
                                   checked_producer_error_expected :
                                   checked_delivery_error_expected;
 
-        correction_ownership.accept_valid = state == ST_ACCEPT &&
+        correction_ownership.accept_valid = aresetn && !flush && state == ST_ACCEPT &&
                                             capture_complete &&
                                             !capture_framing_error_valid &&
                                             header_phase == HDR_DONE &&
                                             final_error_code == 0 &&
+                                            captured_producer_generation == service_generation &&
+                                            !(BUFFERED_PRODUCER_METADATA && physical_producer_invalidated) &&
                                             !error_valid;
         correction_ownership.accept_route_slot = final_accept_route_slot;
         correction_ownership.accept_owner_slot = final_accept_owner_slot;
@@ -478,8 +486,9 @@ module qshell_correction_router #(
         s_tready = ((state == ST_IDLE && header_phase == HDR_IDLE) ||
                     state == ST_DISCARD ||
                     (state != ST_REJECT && correction_packet_open)) &&
+                   aresetn && (!EXTERNAL_PACKET_DRAIN || !flush) &&
                    (!error_valid || error_ready);
-        m_tvalid = state == ST_OUTPUT;
+        m_tvalid = aresetn && !flush && state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = PACKED_HOST_RETURN ? {KEEP_W{1'b1}} : output_beat[575:512];
         m_tlast = output_beat[576];
@@ -553,15 +562,19 @@ module qshell_correction_router #(
         if (!aresetn) begin
             header_phase <= HDR_IDLE;
         end else if (flush) begin
-            header_phase <= header_phase == HDR_QUERY ||
-                            header_phase == HDR_DRAIN ? HDR_DRAIN : HDR_IDLE;
+            header_phase <= !EXTERNAL_PACKET_DRAIN &&
+                            (header_phase == HDR_QUERY || header_phase == HDR_DRAIN) ?
+                            HDR_DRAIN : HDR_IDLE;
         end
         if (!aresetn || flush) begin
             header_query_capability_id <= '0;
             header_query_round_id <= '0;
-            correction_packet_open <= aresetn && flush &&
+            // With registered upstream buffers, flush may have destroyed an
+            // already acknowledged terminal. Physical suffix draining is then
+            // owned outside this parser, not inferred from parser packet_open.
+            correction_packet_open <= aresetn && flush && !EXTERNAL_PACKET_DRAIN &&
                 (s_tvalid && s_tready ? !s_tlast : correction_packet_open);
-            state <= aresetn && flush &&
+            state <= aresetn && flush && !EXTERNAL_PACKET_DRAIN &&
                 (s_tvalid && s_tready ? !s_tlast : correction_packet_open) ?
                 ST_DISCARD : ST_IDLE;
             record_beats <= '0;
@@ -750,6 +763,9 @@ module qshell_correction_router #(
                 case (state)
                     ST_IDLE: begin
                         captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
+                        captured_producer_endpoint <= physical_producer_endpoint_id;
+                        captured_producer_generation <= BUFFERED_PRODUCER_METADATA ?
+                            physical_producer_generation : service_generation;
                         captured_stream_cycle <= telemetry_cycle;
                         header_query_capability_id <=
                             s_tdata[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32];
@@ -847,6 +863,14 @@ module qshell_correction_router #(
                                     first_route_capability_id,
                                     final_error_observed,
                                     final_error_expected, 1'b1);
+                end else if (captured_producer_generation != service_generation ||
+                             (BUFFERED_PRODUCER_METADATA && physical_producer_invalidated)) begin
+                    // Authority can change while a complete record waits for
+                    // ownership commit. Never publish a pre-change decision.
+                    queue_rejection(QSHELL_ERROR_SERVICE_UNAVAILABLE,
+                                    first_route_capability_id,
+                                    service_generation,
+                                    captured_producer_generation, 1'b1);
                 end else if (correction_ownership.accept_valid &&
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);

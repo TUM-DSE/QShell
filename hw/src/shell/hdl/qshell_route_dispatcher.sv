@@ -130,7 +130,8 @@ module qshell_route_dispatcher #(
     localparam int MAX_PAYLOAD_BYTES = 16 + (MAX_RECORD_BEATS - 1) * 64;
 
     typedef enum logic [3:0] {
-        ST_IDLE, ST_VALIDATE, ST_ROUTE_SCAN, ST_SERVICE_SCAN, ST_CLASSIFY,
+        ST_IDLE, ST_VALIDATE, ST_ROUTE_SCAN, ST_SERVICE_MATCH, ST_SERVICE_SELECT,
+        ST_SERVICE_CHECK, ST_CLASSIFY,
         ST_DECIDE, ST_CAPTURE, ST_REJECT, ST_DISCARD, ST_COMMIT,
         ST_OUTPUT
     } state_t;
@@ -198,6 +199,14 @@ module qshell_route_dispatcher #(
     logic [31:0] route_correction_schema[ROUTE_SLOTS];
     logic [31:0] route_expected_round[ROUTE_SLOTS];
     logic [31:0] route_active_version[ROUTE_SLOTS];
+    (* keep = "true", dont_touch = "true" *)
+    logic [31:0] route_incremented_version[ROUTE_SLOTS];
+    logic [31:0] route_increment_base[ROUTE_SLOTS];
+    logic [ROUTE_SLOTS-1:0] route_version_ready;
+    for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : version_readiness
+        assign route_version_ready[route] =
+            route_increment_base[route] == route_active_version[route];
+    end
     logic [31:0] route_output_window[ROUTE_SLOTS];
     logic [31:0] route_queue_limit[ROUTE_SLOTS];
     logic [31:0] route_expected_sequence[ROUTE_SLOTS];
@@ -216,6 +225,16 @@ module qshell_route_dispatcher #(
     logic route_automatic_trigger_seen[ROUTE_SLOTS];
     logic [ROUTE_SLOTS-1:0] automatic_fallback_condition;
     logic [ROUTE_SLOTS-1:0][7:0] automatic_fallback_reason;
+    logic [SERVICE_INDEX_W-1:0] fallback_scan_slot;
+    integer fallback_scan_active[ROUTE_SLOTS], fallback_scan_target[ROUTE_SLOTS];
+    integer fallback_active_slot[ROUTE_SLOTS], fallback_target_slot[ROUTE_SLOTS];
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_scan_active_endpoint;
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_scan_target_endpoint;
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_lookup_active_endpoint;
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_lookup_target_endpoint;
+    logic fallback_lookup_valid;
+    logic [SERVICE_SLOTS-1:0] fallback_scan_directory_valid, fallback_lookup_directory_valid;
+    logic [SERVICE_SLOTS-1:0][31:0] fallback_scan_directory_endpoint, fallback_lookup_directory_endpoint;
     logic route_threshold_enabled[ROUTE_SLOTS];
     logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
 
@@ -416,7 +435,23 @@ module qshell_route_dispatcher #(
     logic [31:0] framing_error_observed;
     logic [31:0] framing_error_expected;
     logic [ROUTE_INDEX_W-1:0] ingress_route_scan_index;
-    logic [SERVICE_INDEX_W-1:0] ingress_service_scan_index;
+    // Endpoint-to-slot lookup: one registered parallel compare, then a
+    // balanced lowest-index tree. Two cycles independent of slot count.
+    localparam int SERVICE_LEAVES = 2 ** SERVICE_INDEX_W;
+    logic [SERVICE_SLOTS-1:0] service_match;
+    logic [2*SERVICE_LEAVES-1:1][SERVICE_INDEX_W:0] service_match_tree;
+    for (genvar leaf = 0; leaf < SERVICE_LEAVES; leaf++) begin : service_match_leaves
+        if (leaf < SERVICE_SLOTS)
+            assign service_match_tree[SERVICE_LEAVES + leaf] =
+                {service_match[leaf], SERVICE_INDEX_W'(leaf)};
+        else
+            assign service_match_tree[SERVICE_LEAVES + leaf] = '0;
+    end
+    for (genvar node = 1; node < SERVICE_LEAVES; node++) begin : service_match_nodes
+        assign service_match_tree[node] =
+            service_match_tree[2*node][SERVICE_INDEX_W] ?
+                service_match_tree[2*node] : service_match_tree[2*node+1];
+    end
     logic [15:0] checked_framing_error_code;
     logic [31:0] checked_framing_error_observed;
     logic [31:0] checked_framing_error_expected;
@@ -668,6 +703,16 @@ module qshell_route_dispatcher #(
         end
     endtask
 
+    // Version arithmetic is independent of fallback/eligibility priority and
+    // management fences. The configuration lookup and record-validation state
+    // machines separate consecutive commits by more than this one-cycle stage.
+    always_ff @(posedge aclk) begin
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            route_increment_base[route] <= route_active_version[route];
+            route_incremented_version[route] <= route_active_version[route] + 1'b1;
+        end
+    end
+
     task automatic commit_route_change(
         input logic [ROUTE_INDEX_W-1:0] index,
         input logic [31:0] endpoint,
@@ -676,11 +721,14 @@ module qshell_route_dispatcher #(
     );
         begin
             route_active_endpoint[index] <= endpoint;
-            route_active_version[index] <= route_active_version[index] + 1'b1;
+            route_active_version[index] <= route_incremented_version[index];
+`ifndef SYNTHESIS
+            if (route_increment_base[index] != route_active_version[index])
+                $fatal(1, "route version commit before increment pipeline settled");
+`endif
             route_service_generation[index] <= generation;
             route_last_commit_reason[index] <= reason;
-            route_last_commit_route_version[index] <=
-                route_active_version[index] + 1'b1;
+            route_last_commit_route_version[index] <= route_incremented_version[index];
             route_last_commit_endpoint[index] <= endpoint;
             if (reason != QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND) begin
                 route_fallback_valid[index] <= 1'b0;
@@ -775,28 +823,93 @@ module qshell_route_dispatcher #(
 
     end
 
+    // Background endpoint discovery is a bounded scan, not a combinational
+    // directory search feeding eligibility and route-version commit. Publish
+    // indices together with the exact endpoint identities searched. Eligibility
+    // below rechecks all mutable availability/generation/policy state.
+    always_ff @(posedge aclk) begin : scan_fallback_endpoints
+        if (!aresetn) begin
+            fallback_scan_slot <= '0;
+            fallback_lookup_valid <= 1'b0;
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                fallback_scan_active[route] <= -1;
+                fallback_scan_target[route] <= -1;
+                fallback_active_slot[route] <= -1;
+                fallback_target_slot[route] <= -1;
+            end
+        end else begin
+            if (fallback_scan_slot == 0) begin
+                fallback_scan_directory_valid <= service_state_valid;
+                fallback_scan_directory_endpoint <= service_endpoint_id;
+            end
+            if (fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                fallback_lookup_directory_valid <= fallback_scan_slot == 0 ?
+                    service_state_valid : fallback_scan_directory_valid;
+                fallback_lookup_directory_endpoint <= fallback_scan_slot == 0 ?
+                    service_endpoint_id : fallback_scan_directory_endpoint;
+            end
+            fallback_scan_slot <= fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1) ?
+                                  '0 : fallback_scan_slot + 1'b1;
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin : route_scan
+                integer active_found, target_found;
+                logic [31:0] active_endpoint, target_endpoint;
+                active_found = fallback_scan_slot == 0 ? -1 : fallback_scan_active[route];
+                target_found = fallback_scan_slot == 0 ? -1 : fallback_scan_target[route];
+                active_endpoint = fallback_scan_slot == 0 ? route_active_endpoint[route] :
+                                  fallback_scan_active_endpoint[route];
+                target_endpoint = fallback_scan_slot == 0 ? route_fallback_endpoint[route] :
+                                  fallback_scan_target_endpoint[route];
+                if (fallback_scan_slot == 0) begin
+                    fallback_scan_active_endpoint[route] <= active_endpoint;
+                    fallback_scan_target_endpoint[route] <= target_endpoint;
+                end
+                if (fallback_scan_slot == 0 ? service_state_valid[0] :
+                    fallback_scan_directory_valid[fallback_scan_slot]) begin
+                    if ((fallback_scan_slot == 0 ? service_endpoint_id[0] :
+                         fallback_scan_directory_endpoint[fallback_scan_slot]) == active_endpoint && active_found < 0)
+                        active_found = int'(fallback_scan_slot);
+                    if ((fallback_scan_slot == 0 ? service_endpoint_id[0] :
+                         fallback_scan_directory_endpoint[fallback_scan_slot]) == target_endpoint && target_found < 0)
+                        target_found = int'(fallback_scan_slot);
+                end
+                fallback_scan_active[route] <= active_found;
+                fallback_scan_target[route] <= target_found;
+                if (fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                    fallback_active_slot[route] <= active_found;
+                    fallback_target_slot[route] <= target_found;
+                    fallback_lookup_active_endpoint[route] <= active_endpoint;
+                    fallback_lookup_target_endpoint[route] <= target_endpoint;
+                    fallback_lookup_valid <= 1'b1;
+                end
+            end
+        end
+    end
+
     always_comb begin : qualify_automatic_fallback
         automatic_fallback_condition = '0;
         automatic_fallback_reason = '0;
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
             int active_slot;
             int fallback_slot;
-            active_slot = -1;
-            fallback_slot = -1;
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == route_active_endpoint[index] &&
-                    active_slot < 0)
-                    active_slot = slot;
-                if (service_state_valid[slot] &&
-                    service_endpoint_id[slot] == route_fallback_endpoint[index] &&
-                    fallback_slot < 0)
-                    fallback_slot = slot;
-            end
-            if (route_valid[index] && route_enabled[index] &&
+            active_slot = fallback_active_slot[index];
+            fallback_slot = fallback_target_slot[index];
+            // An index is never authority: reject stale discovery after a
+            // route rewrite or a slot endpoint mutation.
+            if (active_slot >= 0 &&
+                (!service_state_valid[active_slot] ||
+                 service_endpoint_id[active_slot] != route_active_endpoint[index]))
+                active_slot = -1;
+            if (fallback_lookup_valid &&
+                fallback_lookup_directory_valid == service_state_valid &&
+                fallback_lookup_directory_endpoint == service_endpoint_id &&
+                fallback_lookup_active_endpoint[index] == route_active_endpoint[index] &&
+                fallback_lookup_target_endpoint[index] == route_fallback_endpoint[index] &&
+                route_valid[index] && route_enabled[index] &&
                 route_fallback_valid[index] &&
                 route_active_version[index] != 32'hffff_ffff &&
                 fallback_slot >= 0 &&
+                service_state_valid[fallback_slot] &&
+                service_endpoint_id[fallback_slot] == route_fallback_endpoint[index] &&
                 service_available[fallback_slot] &&
                 !service_quarantined[fallback_slot] &&
                 service_generation[fallback_slot] ==
@@ -1201,7 +1314,8 @@ module qshell_route_dispatcher #(
         ingress_packet_active = ingress_packet_open;
         configuration_reserved = configuration_grant;
         m_tvalid = state == ST_OUTPUT ||
-                   (state == ST_COMMIT && record_beats != 0);
+                   (state == ST_COMMIT && record_beats != 0 &&
+                    route_version_ready[captured_route_index]);
         m_tdata = output_index == 0 ? decision_stored_beat[511:0] :
                   output_beat[511:0];
         m_tkeep = output_index == 0 ? decision_stored_beat[575:512] :
@@ -1315,7 +1429,7 @@ module qshell_route_dispatcher #(
             checked_service_error_observed <= '0;
             checked_service_error_expected <= '0;
             ingress_route_scan_index <= '0;
-            ingress_service_scan_index <= '0;
+            service_match <= '0;
             captured_route_index <= '0;
             captured_service_slot <= '0;
             captured_service_generation <= '0;
@@ -1574,6 +1688,7 @@ module qshell_route_dispatcher #(
                     !(s_tvalid && s_tready) &&
                     !(route_config.valid && route_config.ready) &&
                     automatic_fallback_condition[index] &&
+                    route_version_ready[index] &&
                     !route_pending_valid[index] &&
                     !route_automatic_trigger_seen[index]) begin
                     route_automatic_trigger_seen[index] <= 1'b1;
@@ -1630,7 +1745,9 @@ module qshell_route_dispatcher #(
                 end
             end
 
-            if (config_phase == CONFIG_EXECUTE) begin : configure
+            if (config_phase == CONFIG_EXECUTE &&
+                (config_request_op != CFG_TRIGGER_FALLBACK || config_found_index < 0 ||
+                 route_version_ready[config_found_index])) begin : configure
                 int found_index;
                 int free_index;
                 int config_service_index;
@@ -2362,8 +2479,7 @@ module qshell_route_dispatcher #(
                             route_expected_sequence[route_slot];
                     end
 
-                    ingress_service_scan_index <= '0;
-                    state <= ST_SERVICE_SCAN;
+                    state <= ST_SERVICE_MATCH;
                 end else if (route_slot == ROUTE_INDEX_W'(ROUTE_SLOTS - 1)) begin
                     checked_identity_error_code <=
                         first_record_class != QSHELL_CLASS_SYNDROME ?
@@ -2382,14 +2498,38 @@ module qshell_route_dispatcher #(
                 end
             end
 
-            if (state == ST_SERVICE_SCAN) begin : scan_ingress_service
+            if (state == ST_SERVICE_MATCH) begin : match_ingress_service
+                for (int slot = 0; slot < SERVICE_SLOTS; slot++)
+                    service_match[slot] <= service_state_valid[slot] &&
+                        service_endpoint_id[slot] == decision_route_endpoint;
+                state <= ST_SERVICE_SELECT;
+            end
+
+            if (state == ST_SERVICE_SELECT) begin : select_ingress_service
+                // Lowest matching slot, as the former serial scan chose. The
+                // check state revalidates every mutable field of that slot.
+                if (service_match_tree[1][SERVICE_INDEX_W]) begin
+                    decision_service_slot <=
+                        32'(service_match_tree[1][SERVICE_INDEX_W-1:0]);
+                    decision_service_generation <= service_generation[
+                        service_match_tree[1][SERVICE_INDEX_W-1:0]];
+                    state <= ST_SERVICE_CHECK;
+                end else begin
+                    checked_service_error_code <=
+                        QSHELL_ERROR_SERVICE_UNAVAILABLE;
+                    checked_service_error_observed <= decision_route_endpoint;
+                    decision_service_slot <= '0;
+                    decision_service_generation <= '0;
+                    state <= ST_CLASSIFY;
+                end
+            end
+
+            if (state == ST_SERVICE_CHECK) begin : check_selected_service
                 logic [SERVICE_INDEX_W-1:0] service_slot;
-                service_slot = ingress_service_scan_index;
-                if (service_state_valid[service_slot] &&
-                    service_endpoint_id[service_slot] == decision_route_endpoint) begin
-                    decision_service_slot <= 32'(service_slot);
-                    decision_service_generation <= service_generation[service_slot];
-                    if (!service_available[service_slot]) begin
+                service_slot = SERVICE_INDEX_W'(decision_service_slot);
+                    if (!service_state_valid[service_slot] ||
+                        service_endpoint_id[service_slot] != decision_route_endpoint ||
+                        !service_available[service_slot]) begin
                         checked_service_error_code <=
                             QSHELL_ERROR_SERVICE_UNAVAILABLE;
                         checked_service_error_observed <= decision_route_endpoint;
@@ -2425,18 +2565,6 @@ module qshell_route_dispatcher #(
                                 decision_route_queue_limit : QUEUE_DEPTH;
                     end
                     state <= ST_CLASSIFY;
-                end else if (service_slot ==
-                             SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
-                    checked_service_error_code <=
-                        QSHELL_ERROR_SERVICE_UNAVAILABLE;
-                    checked_service_error_observed <= decision_route_endpoint;
-                    decision_service_slot <= '0;
-                    decision_service_generation <= '0;
-                    state <= ST_CLASSIFY;
-                end else begin
-                    ingress_service_scan_index <=
-                        ingress_service_scan_index + 1'b1;
-                end
             end
 
             if (state == ST_CLASSIFY) begin
@@ -2520,7 +2648,7 @@ module qshell_route_dispatcher #(
                                          captured_end_of_round);
             end
 
-            if (state == ST_COMMIT) begin
+            if (state == ST_COMMIT && route_version_ready[captured_route_index]) begin
                 // Keep ownership writes, sequence mutation, and route rebinding
                 // out of the semantic acceptance cycle.
                 retain_round_ownership(captured_route_index,
@@ -2532,7 +2660,8 @@ module qshell_route_dispatcher #(
                 route_round_open[captured_route_index] <= 1'b0;
                 if (route_pending_valid[captured_route_index]) begin
                     commit_pending_change(captured_route_index);
-                end else if (captured_commit_fallback) begin
+                end else if (captured_commit_fallback &&
+                             automatic_fallback_condition[captured_route_index]) begin
                     route_automatic_trigger_seen[captured_route_index] <= 1'b1;
                     commit_route_change(
                         captured_route_index,

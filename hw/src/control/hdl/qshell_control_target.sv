@@ -2078,6 +2078,19 @@ module qshell_control_target #(
         end
     end
 
+    // The command buffer is payload: it is interpreted only after a
+    // doorbell publishes its length, so reset does not reach its enables.
+    always_ff @(posedge aclk) begin
+        if (write_commit && write_allowed && is_command_word(write_addr[11:0])) begin
+            for (int byte_index = 0; byte_index < 8; byte_index++) begin
+                if (write_strb[byte_index])
+                    command_buffer[((write_addr[11:0] - COMMAND_BASE) * 8) +
+                                   byte_index * 8 +: 8] <=
+                        write_data[byte_index * 8 +: 8];
+            end
+        end
+    end
+
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             state <= STATE_IDLE;
@@ -2413,12 +2426,7 @@ module qshell_control_target #(
                 bresp <= write_allowed ? 2'b00 : 2'b10;
                 if (write_allowed) begin
                     if (is_command_word(write_addr[11:0])) begin
-                        for (int byte_index = 0; byte_index < 8; byte_index++) begin
-                            if (write_strb[byte_index])
-                                command_buffer[((write_addr[11:0] - COMMAND_BASE) * 8) +
-                                               byte_index * 8 +: 8] <=
-                                    write_data[byte_index * 8 +: 8];
-                        end
+                        // Command words are written by the payload block below.
                     end else if (write_addr[11:0] == REG_DOORBELL) begin
                         submitted_bytes <= write_data[15:0];
                         state <= STATE_CAPTURE;

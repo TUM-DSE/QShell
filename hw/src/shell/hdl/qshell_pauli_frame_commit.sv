@@ -201,6 +201,21 @@ module qshell_pauli_frame_commit #(
         endcase
     end
 
+    // Captured payload is read only after the complete record has been
+    // captured. Its enables depend on the capture state and input valid,
+    // never on reset or flush.
+    always_ff @(posedge aclk) begin
+        if (state == ST_IDLE) begin
+            beat_data[0] <= s_tdata;
+            beat_keep[0] <= s_tkeep;
+            payload_data[0 +: 128] <= s_tdata[384 +: 128];
+        end else if (state == ST_CAPTURE && s_tvalid) begin
+            beat_data[capture_index] <= s_tdata;
+            beat_keep[capture_index] <= s_tkeep;
+            payload_data[128 + (32'(capture_index)-1)*512 +: 512] <= s_tdata;
+        end
+    end
+
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             state <= ST_IDLE;
@@ -235,8 +250,6 @@ module qshell_pauli_frame_commit #(
                             else
                                 state <= ST_BYPASS;
                         end else begin
-                            beat_data[0] <= s_tdata;
-                            beat_keep[0] <= s_tkeep;
                             beat_last[0] <= s_tlast;
                             record_context_id <=
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
@@ -247,7 +260,6 @@ module qshell_pauli_frame_commit #(
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
                             expected_payload_bytes <=
                                 s_tdata[QSHELL_PAYLOAD_BYTES_LSB +: 32];
-                            payload_data[0 +: 128] <= s_tdata[384 +: 128];
                             if (s_tlast) begin
                                 state <= ST_VALIDATE;
                             end else begin
@@ -265,10 +277,7 @@ module qshell_pauli_frame_commit #(
                 end
                 ST_CAPTURE: begin
                     if (s_tvalid && s_tready) begin
-                        beat_data[capture_index] <= s_tdata;
-                        beat_keep[capture_index] <= s_tkeep;
                         beat_last[capture_index] <= s_tlast;
-                        payload_data[128 + (32'(capture_index)-1)*512 +: 512] <= s_tdata;
                         if (s_tlast) begin
                             state <= ST_VALIDATE;
                         end else if (32'(capture_index) == MAX_RECORD_BEATS-1) begin

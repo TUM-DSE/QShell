@@ -187,6 +187,7 @@ module tb;
         injected_query_capability_id;
     assign correction_ownership.query_round_id = injected_query_round_id;
     assign correction_ownership.accept_valid = injected_accept_valid;
+    assign correction_ownership.accept_offered = injected_accept_valid;
     assign correction_ownership.accept_route_slot = injected_accept_route_slot;
     assign correction_ownership.accept_owner_slot = injected_accept_owner_slot;
     assign correction_ownership.accept_end_of_round =

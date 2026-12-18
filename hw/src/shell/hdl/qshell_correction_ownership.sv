@@ -21,6 +21,9 @@ interface qshell_correction_ownership;
     logic correction_closed;
 
     logic accept_valid;
+    // Validator state alone, without its acceptance decision: a cheap
+    // superset of accept_valid for mutual exclusion with other table users.
+    logic accept_offered;
     logic accept_ready;
     logic [31:0] accept_route_slot;
     logic [31:0] accept_owner_slot;
@@ -49,6 +52,7 @@ interface qshell_correction_ownership;
         output expected_sequence,
         output correction_closed,
         input accept_valid,
+        input accept_offered,
         output accept_ready,
         input accept_route_slot,
         input accept_owner_slot,
@@ -77,6 +81,7 @@ interface qshell_correction_ownership;
         input expected_sequence,
         input correction_closed,
         output accept_valid,
+        output accept_offered,
         input accept_ready,
         output accept_route_slot,
         output accept_owner_slot,

@@ -225,6 +225,13 @@ module qshell_route_dispatcher #(
     logic route_automatic_trigger_seen[ROUTE_SLOTS];
     logic [ROUTE_SLOTS-1:0] automatic_fallback_condition;
     logic [ROUTE_SLOTS-1:0][7:0] automatic_fallback_reason;
+    // Registered fallback decision. It is acted on one cycle after it was
+    // qualified, and only if neither a configuration step nor a record commit
+    // could have rewritten the route table in between; acting then is the
+    // same as acting in the qualifying cycle before the next input change.
+    logic [ROUTE_SLOTS-1:0] fallback_decision;
+    logic [ROUTE_SLOTS-1:0][7:0] fallback_decision_reason;
+    logic fallback_decision_settled;
     logic [SERVICE_INDEX_W-1:0] fallback_scan_slot;
     integer fallback_scan_active[ROUTE_SLOTS], fallback_scan_target[ROUTE_SLOTS];
     integer fallback_active_slot[ROUTE_SLOTS], fallback_target_slot[ROUTE_SLOTS];
@@ -779,10 +786,10 @@ module qshell_route_dispatcher #(
             accept_complete_record(route_index, end_of_round);
             if (end_of_round) begin
                 captured_commit_fallback <=
-                    automatic_fallback_condition[route_index] &&
+                    fallback_decision[route_index] &&
                     !route_automatic_trigger_seen[route_index];
                 captured_commit_fallback_reason <=
-                    automatic_fallback_reason[route_index];
+                    fallback_decision_reason[route_index];
                 state <= ST_COMMIT;
             end else begin
                 state <= ST_OUTPUT;
@@ -946,6 +953,18 @@ module qshell_route_dispatcher #(
         end
     end
 
+    always_ff @(posedge aclk) begin : register_fallback_decision
+        if (!aresetn) begin
+            fallback_decision <= '0;
+            fallback_decision_reason <= '0;
+            fallback_decision_settled <= 1'b0;
+        end else begin
+            fallback_decision <= automatic_fallback_condition;
+            fallback_decision_reason <= automatic_fallback_reason;
+            fallback_decision_settled <= state == ST_IDLE && config_phase == CONFIG_IDLE;
+        end
+    end
+
     always_comb begin : route_configuration_lookup
         lookup_found_index = -1;
         lookup_free_index = -1;
@@ -1057,7 +1076,7 @@ module qshell_route_dispatcher #(
                     if (release_context_valid &&
                         !configuration_grant &&
                         !correction_ownership.query_valid &&
-                        !correction_ownership.accept_valid &&
+                        !correction_ownership.accept_offered &&
                         config_phase == CONFIG_IDLE &&
                         ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE) begin
                         release_lookup_context <= release_context_id;
@@ -1277,7 +1296,7 @@ module qshell_route_dispatcher #(
             correction_ownership.validator_idle &&
             !correction_ownership.query_valid &&
             !release_context_valid &&
-            !correction_ownership.accept_valid &&
+            !correction_ownership.accept_offered &&
             !route_config.response_valid && !error_valid &&
             (route_config.op == CFG_READ_BINDING ||
              (configuration_request_fence && state == ST_IDLE &&
@@ -1306,7 +1325,8 @@ module qshell_route_dispatcher #(
                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
                    !(configuration_request_fence && state == ST_IDLE) &&
                    !(route_config.valid && route_config.ready) &&
-                   !(correction_ownership.accept_valid &&
+                   // Superset of a same-cycle ownership acceptance.
+                   !(correction_ownership.accept_offered &&
                      correction_ownership.accept_ready) &&
                    (!error_valid || error_ready);
 
@@ -1681,13 +1701,14 @@ module qshell_route_dispatcher #(
             end
 
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
-                if (!automatic_fallback_condition[index])
+                if (!fallback_decision[index])
                     route_automatic_trigger_seen[index] <= 1'b0;
                 if (state == ST_IDLE && config_phase == CONFIG_IDLE &&
+                    fallback_decision_settled &&
                     !quiesced &&
                     !(s_tvalid && s_tready) &&
                     !(route_config.valid && route_config.ready) &&
-                    automatic_fallback_condition[index] &&
+                    fallback_decision[index] &&
                     route_version_ready[index] &&
                     !route_pending_valid[index] &&
                     !route_automatic_trigger_seen[index]) begin
@@ -1699,13 +1720,13 @@ module qshell_route_dispatcher #(
                         route_pending_service_generation[index] <=
                             route_fallback_service_generation[index];
                         route_pending_reason[index] <=
-                            automatic_fallback_reason[index];
+                            fallback_decision_reason[index];
                     end else begin
                         commit_route_change(
                             index[ROUTE_INDEX_W-1:0],
                             route_fallback_endpoint[index],
                             route_fallback_service_generation[index],
-                            automatic_fallback_reason[index]);
+                            fallback_decision_reason[index]);
                     end
                 end
             end

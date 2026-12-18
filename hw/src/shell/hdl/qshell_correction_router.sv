@@ -475,6 +475,7 @@ module qshell_correction_router #(
                                             captured_producer_generation == service_generation &&
                                             !(BUFFERED_PRODUCER_METADATA && physical_producer_invalidated) &&
                                             !error_valid;
+        correction_ownership.accept_offered = state == ST_ACCEPT;
         correction_ownership.accept_route_slot = final_accept_route_slot;
         correction_ownership.accept_owner_slot = final_accept_owner_slot;
         correction_ownership.accept_end_of_round = final_accept_end_of_round;

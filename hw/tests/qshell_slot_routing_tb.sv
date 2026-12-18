@@ -865,6 +865,107 @@ module tb;
         end
     endtask
 
+    // Directed regression for the reset lost-tail case. Slot 1 opens a
+    // correction return record (header accepted, no TLAST); an epoch reset
+    // then races the record's terminal beat. For every relative timing the
+    // reset must leave the return path usable: the terminal is either
+    // drained with its destroyed prefix or arrives after reset and is
+    // dropped, and a fresh record on a newly installed route is accepted.
+    // Only external ports and the public correction counters are observed.
+    task automatic check_reset_lost_tail;
+        logic [511:0] data;
+        logic [31:0] base;
+        logic tail_done, reset_done, recovered;
+        time fork_time;
+        int first_offset, last_offset;
+        // The reset command's epoch flush lands about 40 cycles after its
+        // first register write; sweep the terminal across that point.
+        first_offset = 24; last_offset = 56;
+        void'($value$plusargs("RESET_TAIL_FIRST=%d", first_offset));
+        void'($value$plusargs("RESET_TAIL_LAST=%d", last_offset));
+        for (int offset = first_offset; offset <= last_offset; offset++) begin
+            base = 32'h2000 + 32'(offset * 32);
+            initialize_command(16'd34, base, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b1;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, base, 16'd0);
+            initialize_command(16'd255, base + 1, 16'd0);
+            submit(16'd16, base + 1, 16'd0);
+            set_service(32'h30, base + 2);
+            set_service(32'h40, base + 3);
+            initialize_command(16'd34, base + 4, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b0;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, base + 4, 16'd0);
+            install_route(32'hc005, 32'h14, 32'h24, 32'h40, 32'h54, 0, base + 5);
+            send_syndrome(32'hc005, 32'h14, 32'h24, 0, 1, 1);
+            data = record_header(QSHELL_CLASS_CORRECTION, 32'hc005,
+                32'h14, 32'h40, 32'h54, 32'h10002, 0, 7);
+            data[QSHELL_PAYLOAD_BYTES_LSB +: 32] = 64;
+            @(negedge aclk);
+            axis_host_out_user[1].tdata = data;
+            axis_host_out_user[1].tkeep = '1;
+            axis_host_out_user[1].tlast = 0;
+            axis_host_out_user[1].tvalid = 1;
+            do @(posedge aclk); while (!axis_host_out_user[1].tready);
+            @(negedge aclk); axis_host_out_user[1].tvalid = 0;
+            repeat (24) @(negedge aclk);
+            initialize_command(16'd34, base + 6, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b1;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, base + 6, 16'd0);
+            tail_done = 0; reset_done = 0;
+            fork_time = $time;
+            fork
+                begin
+                    initialize_command(16'd255, base + 7, 16'd0);
+                    submit(16'd16, base + 7, 16'd0);
+                    reset_done = 1;
+                    $display("RESET_TAIL offset=%0d reset command returned after %0t", offset, $time - fork_time);
+                end
+                begin
+                    repeat (offset) @(negedge aclk);
+                    axis_host_out_user[1].tdata = 512'hf00d;
+                    axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
+                    axis_host_out_user[1].tlast = 1;
+                    axis_host_out_user[1].tvalid = 1;
+                    for (int wait_cycles = 0; wait_cycles < 4096; wait_cycles++) begin
+                        @(posedge aclk);
+                        if (axis_host_out_user[1].tready) begin
+                            tail_done = 1;
+                            $display("RESET_TAIL offset=%0d terminal accepted after %0t", offset, $time - fork_time);
+                            break;
+                        end
+                    end
+                    @(negedge aclk); axis_host_out_user[1].tvalid = 0;
+                    if (!tail_done)
+                        $fatal(1, "RESET_TAIL offset=%0d terminal beat never accepted", offset);
+                end
+            join
+            repeat (8) @(negedge aclk);
+            if (axis_host_out_shell[0].tvalid)
+                $fatal(1, "RESET_TAIL offset=%0d reset-aborted record reached the host", offset);
+            recovered = 0;
+            fork
+                begin
+                    set_service(32'h30, base + 11);
+                    set_service(32'h40, base + 8);
+                    initialize_command(16'd34, base + 9, QSHELL_SET_QUIESCE_BYTES);
+                    command[128] = 1'b0;
+                    submit(16 + QSHELL_SET_QUIESCE_BYTES, base + 9, 16'd0);
+                    install_route(32'hc005, 32'h14, 32'h24, 32'h40, 32'h54, 0, base + 10);
+                    send_syndrome(32'hc005, 32'h14, 32'h24, 0, 1, 1);
+                    send_correction(1, 32'hc005, 32'h14, 32'h40, 32'h54, 0, 7, 1);
+                    recovered = 1;
+                end
+                begin
+                    for (int cycles = 0; cycles < 20000 && !recovered; cycles++)
+                        @(negedge aclk);
+                    if (!recovered)
+                        $fatal(1, "RESET_TAIL offset=%0d return path stuck after reset (lost terminal)", offset);
+                end
+            join
+            $display("RESET_TAIL slots=%0d offset=%0d fresh-record-accepted PASS", N_REGIONS, offset);
+        end
+    endtask
+
     // Directed regression: a return packet opened by the previous image, whose
     // acknowledged prefix is destroyed before validation, must not have its
     // delayed header-shaped tail accepted under the reinstalled generation.
@@ -1089,6 +1190,11 @@ module tb;
         if ($test$plusargs("STALE_TAIL_ONLY")) begin
             check_stale_tail_after_reinstall();
             $display("qshell_slot_routing_tb stale-tail: PASS");
+            $finish;
+        end
+        if ($test$plusargs("RESET_TAIL_ONLY")) begin
+            check_reset_lost_tail();
+            $display("qshell_slot_routing_tb reset-tail: PASS");
             $finish;
         end
         if ($test$plusargs("RESET_BOUNDARY_ONLY")) begin
@@ -1769,6 +1875,7 @@ module tb;
     end
 
     initial begin
+        if ($test$plusargs("RESET_TAIL_ONLY")) #800000;
         #200000;
         $display("timeout test_phase=%0d ingress accepted/rejected=%0d/%0d corrections=%0d/%0d command=%h",
             test_phase, dut.ingress_accepted, dut.ingress_rejected,

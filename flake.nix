@@ -2533,7 +2533,10 @@
             3
             5
           ];
-          extraRuns = [ "+STALE_TAIL_ONLY" ];
+          extraRuns = [
+            "+STALE_TAIL_ONLY"
+            "+RESET_TAIL_ONLY"
+          ];
         };
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";

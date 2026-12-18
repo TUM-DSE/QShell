@@ -108,6 +108,34 @@ module qshell_stream_skid_stage #(
     assign push = s_valid && s_ready;
     assign pop = m_valid && m_ready;
 
+    // Payload banks carry no reset and their enables depend only on local
+    // occupancy: the free entry is rewritten every cycle and becomes visible
+    // only when a push advances the write pointer. Reset, invalidation and
+    // upstream gating therefore never reach the wide data enables.
+    logic fill0, fill1;
+    assign fill0 = count != 2 && !write_ptr;
+    assign fill1 = count != 2 && write_ptr;
+    always_ff @(posedge aclk) begin
+        if (fill1) begin
+            data_slot1 <= s_data;
+            keep_slot1 <= s_keep;
+            last_slot1 <= s_last;
+            route_slot1 <= s_route;
+            legacy_slot1 <= s_legacy;
+            generation_slot1 <= CAPTURE_METADATA ? s_generation : observed_generation;
+            endpoint_slot1 <= CAPTURE_METADATA ? s_endpoint : observed_endpoint;
+        end
+        if (fill0) begin
+            data_slot0 <= s_data;
+            keep_slot0 <= s_keep;
+            last_slot0 <= s_last;
+            route_slot0 <= s_route;
+            legacy_slot0 <= s_legacy;
+            generation_slot0 <= CAPTURE_METADATA ? s_generation : observed_generation;
+            endpoint_slot0 <= CAPTURE_METADATA ? s_endpoint : observed_endpoint;
+        end
+    end
+
     always_ff @(posedge aclk) begin
         observed_generation <= service_generation;
         observed_endpoint <= service_endpoint;
@@ -122,23 +150,6 @@ module qshell_stream_skid_stage #(
         end else begin
             if (push) begin
                 input_record_active <= !s_last;
-                if (write_ptr) begin
-                    data_slot1 <= s_data;
-                    keep_slot1 <= s_keep;
-                    last_slot1 <= s_last;
-                    route_slot1 <= s_route;
-                    legacy_slot1 <= s_legacy;
-                    generation_slot1 <= CAPTURE_METADATA ? s_generation : observed_generation;
-                    endpoint_slot1 <= CAPTURE_METADATA ? s_endpoint : observed_endpoint;
-                end else begin
-                    data_slot0 <= s_data;
-                    keep_slot0 <= s_keep;
-                    last_slot0 <= s_last;
-                    route_slot0 <= s_route;
-                    legacy_slot0 <= s_legacy;
-                    generation_slot0 <= CAPTURE_METADATA ? s_generation : observed_generation;
-                    endpoint_slot0 <= CAPTURE_METADATA ? s_endpoint : observed_endpoint;
-                end
                 write_ptr <= !write_ptr;
             end
             if (pop)

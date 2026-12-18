@@ -19,6 +19,20 @@ module qshell_snapshot_bank #(
     end
 endmodule
 
+// Private registered copy of a service-wide control (reset, epoch flush).
+// Every block reads its own copy, all copies have the same depth from the
+// common source, and none may be merged with another, so each copy is placed
+// with the block it serves and no control net spans the service.
+module qshell_control_copy (
+    input  logic aclk,
+    input  logic d,
+    output logic q
+);
+    (* dont_touch = "true" *) logic copy;
+    always_ff @(posedge aclk) copy <= d;
+    assign q = copy;
+endmodule
+
 module qshell_route_config_pipeline (
     input logic aclk,
     input logic aresetn,
@@ -157,6 +171,24 @@ module qshell_dynamic_service #(
         reset_stage_n <= aresetn;
         service_aresetn <= reset_stage_n;
     end
+    // The epoch flush is high in the cycle after reset_epoch_commit, and
+    // held low during reset; every block registers it from this source.
+    logic flush_source, flush_gate_n;
+    logic control_aresetn, dispatcher_aresetn, scheduler_aresetn, scheduler_block_flush;
+    logic return_aresetn, return_flush, validator_aresetn, validator_flush;
+    logic frame_aresetn, frame_flush;
+    qshell_control_copy inst_flush_gate (.aclk(aclk), .d(reset_stage_n), .q(flush_gate_n));
+    assign flush_source = flush_gate_n && reset_epoch_commit;
+    qshell_control_copy inst_control_reset (.aclk(aclk), .d(reset_stage_n), .q(control_aresetn));
+    qshell_control_copy inst_dispatcher_reset (.aclk(aclk), .d(reset_stage_n), .q(dispatcher_aresetn));
+    qshell_control_copy inst_scheduler_reset (.aclk(aclk), .d(reset_stage_n), .q(scheduler_aresetn));
+    qshell_control_copy inst_scheduler_flush (.aclk(aclk), .d(flush_source), .q(scheduler_block_flush));
+    qshell_control_copy inst_return_reset (.aclk(aclk), .d(reset_stage_n), .q(return_aresetn));
+    qshell_control_copy inst_return_flush (.aclk(aclk), .d(flush_source), .q(return_flush));
+    qshell_control_copy inst_validator_reset (.aclk(aclk), .d(reset_stage_n), .q(validator_aresetn));
+    qshell_control_copy inst_validator_flush (.aclk(aclk), .d(flush_source), .q(validator_flush));
+    qshell_control_copy inst_frame_reset (.aclk(aclk), .d(reset_stage_n), .q(frame_aresetn));
+    qshell_control_copy inst_frame_flush (.aclk(aclk), .d(flush_source), .q(frame_flush));
 
     qshell_route_config control_route_config();
     qshell_route_config dispatcher_route_config();
@@ -439,6 +471,9 @@ module qshell_dynamic_service #(
         assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
         assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
         assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+        logic slot_aresetn, slot_flush;
+        qshell_control_copy inst_reset_copy (.aclk(aclk), .d(reset_stage_n), .q(slot_aresetn));
+        qshell_control_copy inst_flush_copy (.aclk(aclk), .d(flush_source), .q(slot_flush));
         logic [511:0] request_cut_data;
         logic [63:0] request_cut_keep;
         logic request_cut_last, request_cut_valid, request_cut_ready;
@@ -477,8 +512,8 @@ module qshell_dynamic_service #(
             return_relay_out;
 
         qshell_stream_skid_stage #(.RECORD_LOCK(1'b1)) inst_request_cut (
-            .aclk(aclk), .aresetn(service_aresetn),
-            .invalidate(slot_decoupled_q[slot] || scheduler_flush),
+            .aclk(aclk), .aresetn(slot_aresetn),
+            .invalidate(slot_decoupled_q[slot] || slot_flush),
             .service_generation(service_generation[slot]),
             .service_endpoint(service_endpoint_id[slot]),
             .s_generation('0), .s_endpoint('0),
@@ -502,7 +537,7 @@ module qshell_dynamic_service #(
         qshell_slot_request_tx #(
             .RELAY_STAGES(SLOT_RELAY_STAGES), .DEPTH(REQUEST_LINK_DEPTH)
         ) inst_request_tx (
-            .aclk(aclk), .aresetn(service_aresetn),
+            .aclk(aclk), .aresetn(slot_aresetn),
             .invalidate(request_cut_dropping),
             .s_valid(request_cut_valid), .s_ready(request_cut_ready),
             .s_last(request_cut_last), .s_route(request_cut_route),
@@ -572,7 +607,7 @@ module qshell_dynamic_service #(
         qshell_slot_return_rx #(
             .RELAY_STAGES(SLOT_RELAY_STAGES), .DEPTH(RETURN_LINK_DEPTH)
         ) inst_return_rx (
-            .aclk(aclk), .aresetn(service_aresetn),
+            .aclk(aclk), .aresetn(slot_aresetn),
             .s_valid(rx_valid), .s_data(rx_data), .s_keep(rx_keep),
             .s_last(rx_last), .s_generation(rx_generation),
             .s_endpoint(rx_endpoint),
@@ -588,7 +623,7 @@ module qshell_dynamic_service #(
         );
 
         always_ff @(posedge aclk) begin
-            if (!service_aresetn || scheduler_flush)
+            if (!slot_aresetn || slot_flush)
                 service_backpressure_cycles[slot] <= '0;
             else if (slot_stall_event && service_backpressure_cycles[slot] != '1)
                 service_backpressure_cycles[slot] <= service_backpressure_cycles[slot] + 1'b1;
@@ -607,16 +642,16 @@ module qshell_dynamic_service #(
               !correction_source_record_ended)) &&
             (correction_ownership.validation_active || correction_return_drain_active ||
              (slot == 0 && service_zero_usable));
-        assign return_raw_ready[slot] = service_aresetn &&
+        assign return_raw_ready[slot] = slot_aresetn &&
             (return_raw_drain[slot] ||
              (return_cut_ready[slot] && return_capture_allowed[slot]));
         always_ff @(posedge aclk) begin
-            if (!service_aresetn) begin
+            if (!slot_aresetn) begin
                 return_packet_open[slot] <= 1'b0;
                 return_packet_legacy[slot] <= 1'b0;
                 return_raw_drain[slot] <= 1'b0;
                 return_drain_legacy[slot] <= 1'b0;
-            end else if (scheduler_flush) begin
+            end else if (slot_flush) begin
                 // Reset destroys all acknowledged local/shared beats. Only
                 // the physical producer's still-unacknowledged packet suffix
                 // remains a drain obligation. Repeated resets retain it.
@@ -657,8 +692,8 @@ module qshell_dynamic_service #(
         // cleared only by TLAST or by the common producer reset.
         qshell_stream_skid_stage #(.CAPTURE_METADATA(1'b1), .STALE_FLUSH(1'b0))
             inst_return_cut (
-            .aclk(aclk), .aresetn(service_aresetn),
-            .invalidate(scheduler_flush),
+            .aclk(aclk), .aresetn(slot_aresetn),
+            .invalidate(slot_flush),
             .service_generation(service_generation[slot]),
             .service_endpoint(service_endpoint_id[slot]),
             .s_generation(return_beat_generation[slot]),
@@ -785,7 +820,7 @@ module qshell_dynamic_service #(
             route_health_event_threshold_cycles),
         .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
-        .aresetn(service_aresetn)
+        .aresetn(control_aresetn)
     );
 
     always_ff @(posedge aclk) begin
@@ -887,7 +922,7 @@ module qshell_dynamic_service #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_route_dispatcher (
         .aclk(aclk),
-        .aresetn(service_aresetn),
+        .aresetn(dispatcher_aresetn),
         .route_config(dispatcher_route_config),
         .correction_ownership(correction_ownership),
         .service_state_valid(service_state_valid),
@@ -1028,12 +1063,8 @@ module qshell_dynamic_service #(
     assign legacy_boundary_busy = (|request_legacy_busy) || (|return_legacy_busy) ||
                                   (|return_drain_legacy);
     // High in the cycle in which reset_generation has advanced.
-    always_ff @(posedge aclk) begin
-        if (!service_aresetn)
-            scheduler_flush <= 1'b0;
-        else
-            scheduler_flush <= reset_epoch_commit;
-    end
+    always_ff @(posedge aclk)
+        scheduler_flush <= flush_source;
 
     qshell_record_scheduler #(
         .DATA_W(AXI_DATA_BITS),
@@ -1044,8 +1075,8 @@ module qshell_dynamic_service #(
         .MAX_RECORD_BEATS(65)
     ) inst_record_scheduler (
         .aclk(aclk),
-        .aresetn(service_aresetn),
-        .flush(scheduler_flush),
+        .aresetn(scheduler_aresetn),
+        .flush(scheduler_block_flush),
         .route_enabled(scheduler_route_enabled),
         .route_queue_limit(scheduler_route_queue_limit),
         .service_shared(service_scheduler_configured & service_scheduler_shared),
@@ -1132,8 +1163,8 @@ module qshell_dynamic_service #(
     qshell_stream_skid_stage #(.RECORD_LOCK(1'b1), .CAPTURE_METADATA(1'b1),
                                .STALE_FLUSH(1'b0), .ROUTE_SLOTS(N_REGIONS))
         inst_correction_merge_cut (
-        .aclk(aclk), .aresetn(service_aresetn),
-        .invalidate(scheduler_flush),
+        .aclk(aclk), .aresetn(return_aresetn),
+        .invalidate(return_flush),
         .service_generation(correction_input_generation),
         .service_endpoint(correction_merge_endpoint),
         .s_endpoint(return_endpoint[correction_selected_slot]),
@@ -1160,8 +1191,8 @@ module qshell_dynamic_service #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
         .aclk(aclk),
-        .aresetn(service_aresetn),
-        .flush(scheduler_flush),
+        .aresetn(validator_aresetn),
+        .flush(validator_flush),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .physical_producer_generation(correction_captured_generation),
@@ -1288,8 +1319,8 @@ module qshell_dynamic_service #(
 
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),
-        .aresetn(service_aresetn),
-        .flush(scheduler_flush),
+        .aresetn(frame_aresetn),
+        .flush(frame_flush),
         .frame_config(frame_config),
         .release_check_ready(frame_release_check_ready),
         .release_permitted(frame_release_permitted && frame_idle),

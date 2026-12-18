@@ -183,10 +183,15 @@ module qshell_slot_return_rx #(
         return ptr == PTR_W'(DEPTH - 1) ? '0 : ptr + 1'b1;
     endfunction
 
+    // The free entry at the write pointer is rewritten every cycle; a push
+    // only advances the pointer. Credits guarantee it is free whenever a
+    // beat can arrive, and reset never reaches the payload enables.
+    always_ff @(posedge aclk)
+        if (count != (PTR_W + 1)'(DEPTH))
+            entries[write_ptr] <= {s_data, s_keep, s_last, s_generation, s_endpoint};
+
     always_ff @(posedge aclk) begin
         credit <= pop;
-        if (push)
-            entries[write_ptr] <= {s_data, s_keep, s_last, s_generation, s_endpoint};
         if (!aresetn) begin
             read_ptr <= '0;
             write_ptr <= '0;
@@ -304,9 +309,11 @@ module qshell_slot_edge #(
     // cycles of it and are destroyed with the rest of the buffered request.
     assign req_push = req_valid && !invalidate && req_drop_window == 0;
 
-    always_ff @(posedge aclk) begin
-        if (req_push)
+    always_ff @(posedge aclk)
+        if (req_count != (REQ_PTR_W + 1)'(REQUEST_DEPTH))
             req_entries[req_write_ptr] <= {req_data, req_keep, req_last, req_route, req_legacy};
+
+    always_ff @(posedge aclk) begin
         ack_valid <= req_pop;
         ack_stall <= m_valid && !m_ready;
         ack_last <= head_last;

@@ -98,6 +98,29 @@ module qshell_scheduler_output_queue #(
         idle = count == 0;
     end
 
+    // Payload banks: no reset, local occupancy-only enables (see
+    // qshell_stream_skid_stage).
+    always_ff @(posedge aclk) begin
+        if (count != 2 && write_pointer) begin
+            data_slot1 <= s_tdata;
+            keep_slot1 <= s_tkeep;
+            last_slot1 <= s_tlast;
+            route_slot1 <= s_route;
+            generation_slot1 <= s_generation;
+            first_slot1 <= s_first;
+            enqueue_cycle_slot1 <= s_enqueue_cycle;
+        end
+        if (count != 2 && !write_pointer) begin
+            data_slot0 <= s_tdata;
+            keep_slot0 <= s_tkeep;
+            last_slot0 <= s_tlast;
+            route_slot0 <= s_route;
+            generation_slot0 <= s_generation;
+            first_slot0 <= s_first;
+            enqueue_cycle_slot0 <= s_enqueue_cycle;
+        end
+    end
+
     always_ff @(posedge aclk) begin
         if (!aresetn || flush) begin
             read_pointer <= 1'b0;
@@ -107,23 +130,6 @@ module qshell_scheduler_output_queue #(
             completed_record_pending <= 1'b0;
         end else begin
             if (push) begin
-                if (write_pointer) begin
-                    data_slot1 <= s_tdata;
-                    keep_slot1 <= s_tkeep;
-                    last_slot1 <= s_tlast;
-                    route_slot1 <= s_route;
-                    generation_slot1 <= s_generation;
-                    first_slot1 <= s_first;
-                    enqueue_cycle_slot1 <= s_enqueue_cycle;
-                end else begin
-                    data_slot0 <= s_tdata;
-                    keep_slot0 <= s_tkeep;
-                    last_slot0 <= s_tlast;
-                    route_slot0 <= s_route;
-                    generation_slot0 <= s_generation;
-                    first_slot0 <= s_first;
-                    enqueue_cycle_slot0 <= s_enqueue_cycle;
-                end
                 write_pointer <= !write_pointer;
                 input_record_active <= !s_tlast;
             end
@@ -512,12 +518,12 @@ module qshell_record_scheduler #(
             memory_write_enable <= 1'b0;
         end else begin
             memory_write_enable <= incoming_memory_write_valid;
-            if (incoming_memory_write_valid) begin
-                memory_write_route <= incoming_memory_write_route;
-                memory_write_address <= incoming_memory_write_address;
-                memory_write_data <= incoming_memory_write_data;
-            end
         end
+    end
+    always_ff @(posedge aclk) begin
+        memory_write_route <= incoming_memory_write_route;
+        memory_write_address <= incoming_memory_write_address;
+        memory_write_data <= incoming_memory_write_data;
     end
 
     always_comb begin : memory_controls
@@ -654,6 +660,35 @@ module qshell_record_scheduler #(
         end
     end
 
+    // Queue metadata and event payloads are only read while their valid
+    // state says so. They take no reset or flush, so neither reaches the
+    // enables of these wide registers.
+    always_ff @(posedge aclk) begin : scheduler_payload
+        if (s_tvalid && s_tready && !drop_active) begin
+            if (capture_active) begin
+                if (s_tlast)
+                    queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
+                        telemetry_cycle;
+            end else if (!bypass_active && input_shared) begin
+                queue_service[input_route][queue_tail[input_route]] <= input_service;
+                queue_generation[input_route][queue_tail[input_route]] <=
+                    s_service_generation;
+                if (s_tlast)
+                    queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
+                        telemetry_cycle;
+            end
+        end
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (output_queue_first_delivered[service]) begin
+                latency_command_route[service] <=
+                    output_queue_completed_route[service];
+                latency_command_start[service] <=
+                    output_queue_enqueue_cycle[service];
+                latency_command_finish[service] <= telemetry_cycle;
+            end
+        end
+    end
+
     always_ff @(posedge aclk) begin : scheduler_state
         if (!aresetn || flush) begin
             queue_head <= '0;
@@ -779,8 +814,6 @@ module qshell_record_scheduler #(
                         drop_active <= 1'b0;
                 end else if (capture_active) begin
                     if (s_tlast) begin
-                        queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
-                            telemetry_cycle;
                         enqueue_commit_valid <= 1'b1;
                         enqueue_commit_route <= capture_route;
                         enqueue_commit_service <= queue_service[capture_route][
@@ -807,12 +840,7 @@ module qshell_record_scheduler #(
                     if (!s_tlast)
                         drop_active <= 1'b1;
                 end else if (input_shared) begin
-                    queue_service[input_route][queue_tail[input_route]] <= input_service;
-                    queue_generation[input_route][queue_tail[input_route]] <=
-                        s_service_generation;
                     if (s_tlast) begin
-                        queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
-                            telemetry_cycle;
                         enqueue_commit_valid <= 1'b1;
                         enqueue_commit_route <= input_route;
                         enqueue_commit_service <= input_service;
@@ -851,14 +879,8 @@ module qshell_record_scheduler #(
                     service_invalidated_records[service] <= saturating_add(
                         service_invalidated_records[service],
                         counter_service_invalidation_delta[service]);
-                if (output_queue_first_delivered[service]) begin
+                if (output_queue_first_delivered[service])
                     latency_command_valid[service] <= 1'b1;
-                    latency_command_route[service] <=
-                        output_queue_completed_route[service];
-                    latency_command_start[service] <=
-                        output_queue_enqueue_cycle[service];
-                    latency_command_finish[service] <= telemetry_cycle;
-                end
                 if (output_active[service]) begin
                     if (output_generation[service] !=
                         service_generation[service]) begin

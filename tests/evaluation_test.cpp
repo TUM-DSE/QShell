@@ -20,8 +20,8 @@ int main() {
   assert(input.policy == deployment_policy::qshell);
 
   // Preserve the published input, but do not pretend its 200 ns deadline
-  // admits the new hardware queue contract: (4-1)*25+2 = 77 cycles = 308 ns
-  // queue, plus 152 ns fixed path = 460 ns. This is now a valid rejection.
+  // admits the new hardware queue contract: (4-1)*25+4 = 79 cycles = 316 ns
+  // queue, plus 152 ns fixed path = 468 ns. This is now a valid rejection.
   const auto tight = simulator{}.run(input);
   assert(tight.requests_admitted == 0);
   assert(tight.requests_rejected == 1);
@@ -32,7 +32,7 @@ int main() {
 
   auto admitted_burst = input;
   admitted_burst.name = "admitted-burst-with-queue-slack";
-  admitted_burst.contexts[0].request.deadline_ns = 500; // strictly above 460.
+  admitted_burst.contexts[0].request.deadline_ns = 500; // strictly above 468.
   const auto first = simulator{}.run(admitted_burst);
   const auto second = simulator{}.run(admitted_burst);
   assert(first.requests == 1);
@@ -100,7 +100,7 @@ int main() {
   assert(tight_fallback_result.requests_rejected == 1);
   auto admitted_fallback = fallback;
   admitted_fallback.name = "admitted-fallback-with-queue-slack";
-  // Primary/fallback bounds are 460/410 ns with four reserved records.
+  // Primary/fallback bounds are 468/418 ns with four reserved records.
   admitted_fallback.contexts[0].request.deadline_ns = 500;
   const auto fallback_result = simulator{}.run(admitted_fallback);
   assert(fallback_result.requests_admitted == 1);
@@ -154,7 +154,7 @@ int main() {
   assert(paper.contexts[0].fallback_trigger_rounds.empty());
 
   auto predicted_fallback = admitted_fallback;
-  // q=2 bounds primary/fallback by 260/210 ns. Three arrivals spaced by
+  // q=2 bounds primary/fallback by 268/218 ns. Three arrivals spaced by
   // 10 ns make the final predicted primary response exceed a 300 ns deadline,
   // while the first two primary responses (152/242 ns) still fit.
   predicted_fallback.contexts[0].request.queue_limit_records = 2;

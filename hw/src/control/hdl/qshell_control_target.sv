@@ -2035,9 +2035,12 @@ module qshell_control_target #(
                 effective_service_generation_changes[slot] =
                     saturating_increment(service_generation_changes[slot]);
 
+            // The decoupler output is registered once, like every other
+            // consumer of it in the service, so availability follows it by
+            // the same single cycle.
             service_available[slot] = service_state_valid[slot] &&
                                       service_lifecycle[slot] == SERVICE_HEALTHY &&
-                                      !slot_decoupled[slot];
+                                      !slot_decoupled_d[slot];
             service_quarantined[slot] = service_state_valid[slot] &&
                                         service_lifecycle[slot] == SERVICE_FAULTY;
         end

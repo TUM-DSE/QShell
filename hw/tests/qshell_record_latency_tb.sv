@@ -14,6 +14,7 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     // selection is a registered grant over a parallel request vector, and
     // each slot link adds a fixed number of cycles per direction.
     localparam int SLOT_RELAY_STAGES = 1;
+    localparam int HOST_INGRESS_CYCLES = qshell_slot_link_pkg::host_ingress_added_cycles();
     localparam int SLOT_PIPELINE_ALLOWANCE = 7 +
         qshell_slot_link_pkg::request_added_cycles(SLOT_RELAY_STAGES) +
         qshell_slot_link_pkg::return_added_cycles(SLOT_RELAY_STAGES);
@@ -306,8 +307,11 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
             $fatal(1, "missing or reversed raw record endpoints");
         // Preserve the measured telemetry endpoints, not just its numeric cap.
         // The original one-beat request timestamp is one edge after ingress.
+        // Telemetry starts at the dispatcher, behind the registered host
+        // ingress cut (HOST_INGRESS_CYCLES after the host handshake).
         if (owner_accept_cycle < 0 || event_latency !=
-            64'(owner_accept_cycle - ingress_last - (output_index == 1 ? 1 : 0)))
+            64'(owner_accept_cycle - ingress_last - HOST_INGRESS_CYCLES -
+                (output_index == 1 ? 1 : 0)))
             $fatal(1, "latency timestamp boundary changed: payload=%0d event=%0d ingress_last=%0d accept=%0d",
                    bytes, event_latency, ingress_last, owner_accept_cycle);
         if (!stall) begin

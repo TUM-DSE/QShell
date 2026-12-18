@@ -18,6 +18,10 @@
 // placer between the two ends.
 
 package qshell_slot_link_pkg;
+    // Registered host ingress cut in front of the dispatcher.
+    function automatic int host_ingress_added_cycles();
+        return 1;
+    endfunction
     // Request: relay stages plus the edge FIFO output register.
     function automatic int request_added_cycles(input int relay_stages);
         return relay_stages + 1;
@@ -47,13 +51,16 @@ module qshell_slot_pipe #(
     if (STAGES == 0) begin : passthrough
         assign q = d;
     end else begin : registers
-        (* shreg_extract = "no" *) logic [STAGES-1:0][WIDTH-1:0] stage;
-        always_ff @(posedge aclk) begin
-            stage[0] <= d;
-            for (int index = 1; index < STAGES; index++)
-                stage[index] <= stage[index - 1];
+        // One hierarchy level per stage so placement can pin each stage
+        // along the lane (stage[k] is the k-th register from the input).
+        logic [STAGES:0][WIDTH-1:0] lane;
+        assign lane[0] = d;
+        for (genvar index = 0; index < STAGES; index++) begin : stage
+            (* shreg_extract = "no" *) logic [WIDTH-1:0] q_reg;
+            always_ff @(posedge aclk) q_reg <= lane[index];
+            assign lane[index + 1] = q_reg;
         end
-        assign q = stage[STAGES-1];
+        assign q = lane[STAGES];
     end
 endmodule
 

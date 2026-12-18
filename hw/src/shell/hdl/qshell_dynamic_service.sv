@@ -466,11 +466,33 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] host_out_m_ready;
 
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : stream_array_adapter
-        assign host_in_s_data[slot] = s_axis_host_in[slot].tdata;
-        assign host_in_s_keep[slot] = s_axis_host_in[slot].tkeep;
-        assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
-        assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
-        assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+        if (slot == 0) begin : host_ingress
+            // Registered host ingress: the host stream sees a local
+            // occupancy credit, never dispatcher, fence or flush state.
+            logic ingress_aresetn;
+            qshell_control_copy inst_ingress_reset (
+                .aclk(aclk), .d(reset_stage_n), .q(ingress_aresetn));
+            qshell_stream_skid_stage #(.STALE_FLUSH(1'b0)) inst_ingress_cut (
+                .aclk(aclk), .aresetn(ingress_aresetn), .invalidate(1'b0),
+                .service_generation('0), .service_endpoint('0),
+                .s_generation('0), .s_endpoint('0),
+                .s_data(s_axis_host_in[slot].tdata), .s_keep(s_axis_host_in[slot].tkeep),
+                .s_last(s_axis_host_in[slot].tlast), .s_route('0), .s_legacy(1'b0),
+                .s_valid(s_axis_host_in[slot].tvalid), .s_ready(s_axis_host_in[slot].tready),
+                .m_data(host_in_s_data[slot]), .m_keep(host_in_s_keep[slot]),
+                .m_last(host_in_s_last[slot]), .m_route(), .m_legacy(),
+                .m_endpoint(), .m_generation(),
+                .m_valid(host_in_s_valid[slot]), .m_ready(host_in_s_ready[slot]),
+                .empty(), .busy_routes(), .complete_records(), .legacy_busy(),
+                .dropping()
+            );
+        end else begin : host_ingress_unused
+            assign host_in_s_data[slot] = s_axis_host_in[slot].tdata;
+            assign host_in_s_keep[slot] = s_axis_host_in[slot].tkeep;
+            assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
+            assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
+            assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+        end
         logic slot_aresetn, slot_flush;
         qshell_control_copy inst_reset_copy (.aclk(aclk), .d(reset_stage_n), .q(slot_aresetn));
         qshell_control_copy inst_flush_copy (.aclk(aclk), .d(flush_source), .q(slot_flush));
@@ -903,7 +925,7 @@ module qshell_dynamic_service #(
         (correction_ownership.validation_active ||
                                 (!passthrough_record_active &&
                                  (configuration_request_fence ||
-                                  !s_axis_host_in[0].tvalid) &&
+                                  !host_in_s_valid[0]) &&
                                  !passthrough_correction_active &&
                                  (configuration_request_fence ||
                                   !return_raw_valid[0])));
@@ -968,10 +990,10 @@ module qshell_dynamic_service #(
         .route_health_event_cycle(route_health_event_cycle),
         .quiesced(quiesced),
         .configuration_safe(configuration_safe_registered),
-        .s_tdata(s_axis_host_in[0].tdata),
-        .s_tkeep(s_axis_host_in[0].tkeep),
-        .s_tlast(s_axis_host_in[0].tlast),
-        .s_tvalid(s_axis_host_in[0].tvalid &&
+        .s_tdata(host_in_s_data[0]),
+        .s_tkeep(host_in_s_keep[0]),
+        .s_tlast(host_in_s_last[0]),
+        .s_tvalid(host_in_s_valid[0] &&
                   (correction_ownership.validation_active ||
                    dispatcher_ingress_drain_active) &&
                   (!configuration_request_fence ||
@@ -1153,8 +1175,8 @@ module qshell_dynamic_service #(
             passthrough_record_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
             passthrough_record_active <= 1'b0;
-        end else if (s_axis_host_in[0].tvalid && s_axis_host_in[0].tready) begin
-            passthrough_record_active <= !s_axis_host_in[0].tlast;
+        end else if (host_in_s_valid[0] && host_in_s_ready[0]) begin
+            passthrough_record_active <= !host_in_s_last[0];
         end
     end
 

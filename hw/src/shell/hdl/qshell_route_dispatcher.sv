@@ -232,16 +232,13 @@ module qshell_route_dispatcher #(
     logic [ROUTE_SLOTS-1:0] fallback_decision;
     logic [ROUTE_SLOTS-1:0][7:0] fallback_decision_reason;
     logic fallback_decision_settled;
-    logic [SERVICE_INDEX_W-1:0] fallback_scan_slot;
-    integer fallback_scan_active[ROUTE_SLOTS], fallback_scan_target[ROUTE_SLOTS];
+    logic fallback_commit_settled;
     integer fallback_active_slot[ROUTE_SLOTS], fallback_target_slot[ROUTE_SLOTS];
-    logic [ROUTE_SLOTS-1:0][31:0] fallback_scan_active_endpoint;
-    logic [ROUTE_SLOTS-1:0][31:0] fallback_scan_target_endpoint;
     logic [ROUTE_SLOTS-1:0][31:0] fallback_lookup_active_endpoint;
     logic [ROUTE_SLOTS-1:0][31:0] fallback_lookup_target_endpoint;
     logic fallback_lookup_valid;
-    logic [SERVICE_SLOTS-1:0] fallback_scan_directory_valid, fallback_lookup_directory_valid;
-    logic [SERVICE_SLOTS-1:0][31:0] fallback_scan_directory_endpoint, fallback_lookup_directory_endpoint;
+    logic [SERVICE_SLOTS-1:0] fallback_lookup_directory_valid;
+    logic [SERVICE_SLOTS-1:0][31:0] fallback_lookup_directory_endpoint;
     logic route_threshold_enabled[ROUTE_SLOTS];
     logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
 
@@ -830,64 +827,67 @@ module qshell_route_dispatcher #(
 
     end
 
-    // Background endpoint discovery is a bounded scan, not a combinational
-    // directory search feeding eligibility and route-version commit. Publish
-    // indices together with the exact endpoint identities searched. Eligibility
-    // below rechecks all mutable availability/generation/policy state.
+    // Background endpoint discovery: a registered snapshot, a registered
+    // parallel compare and a registered lowest-index selection, three cycles
+    // independent of the slot count. Indices are published together with the
+    // exact endpoint identities searched; eligibility below rechecks all
+    // mutable availability/generation/policy state, so a result computed from
+    // an older snapshot is never authority.
+    logic fallback_snapshot_valid, fallback_match_valid;
+    logic [SERVICE_SLOTS-1:0] fallback_snapshot_directory_valid, fallback_match_directory_valid;
+    logic [SERVICE_SLOTS-1:0][31:0] fallback_snapshot_directory_endpoint;
+    logic [SERVICE_SLOTS-1:0][31:0] fallback_match_directory_endpoint;
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_active_endpoint, fallback_match_active_endpoint;
+    logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_target_endpoint, fallback_match_target_endpoint;
+    logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] fallback_match_active, fallback_match_target;
+
+    function automatic integer lowest_match(input logic [SERVICE_SLOTS-1:0] hits);
+        lowest_match = -1;
+        for (int slot = SERVICE_SLOTS - 1; slot >= 0; slot--)
+            if (hits[slot])
+                lowest_match = slot;
+    endfunction
+
     always_ff @(posedge aclk) begin : scan_fallback_endpoints
+        fallback_snapshot_directory_valid <= service_state_valid;
+        fallback_snapshot_directory_endpoint <= service_endpoint_id;
+        fallback_match_directory_valid <= fallback_snapshot_directory_valid;
+        fallback_match_directory_endpoint <= fallback_snapshot_directory_endpoint;
+        fallback_lookup_directory_valid <= fallback_match_directory_valid;
+        fallback_lookup_directory_endpoint <= fallback_match_directory_endpoint;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            fallback_snapshot_active_endpoint[route] <= route_active_endpoint[route];
+            fallback_snapshot_target_endpoint[route] <= route_fallback_endpoint[route];
+            fallback_match_active_endpoint[route] <= fallback_snapshot_active_endpoint[route];
+            fallback_match_target_endpoint[route] <= fallback_snapshot_target_endpoint[route];
+            fallback_lookup_active_endpoint[route] <= fallback_match_active_endpoint[route];
+            fallback_lookup_target_endpoint[route] <= fallback_match_target_endpoint[route];
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                fallback_match_active[route][slot] <=
+                    fallback_snapshot_directory_valid[slot] &&
+                    fallback_snapshot_directory_endpoint[slot] ==
+                        fallback_snapshot_active_endpoint[route];
+                fallback_match_target[route][slot] <=
+                    fallback_snapshot_directory_valid[slot] &&
+                    fallback_snapshot_directory_endpoint[slot] ==
+                        fallback_snapshot_target_endpoint[route];
+            end
+        end
         if (!aresetn) begin
-            fallback_scan_slot <= '0;
+            fallback_snapshot_valid <= 1'b0;
+            fallback_match_valid <= 1'b0;
             fallback_lookup_valid <= 1'b0;
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                fallback_scan_active[route] <= -1;
-                fallback_scan_target[route] <= -1;
                 fallback_active_slot[route] <= -1;
                 fallback_target_slot[route] <= -1;
             end
         end else begin
-            if (fallback_scan_slot == 0) begin
-                fallback_scan_directory_valid <= service_state_valid;
-                fallback_scan_directory_endpoint <= service_endpoint_id;
-            end
-            if (fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
-                fallback_lookup_directory_valid <= fallback_scan_slot == 0 ?
-                    service_state_valid : fallback_scan_directory_valid;
-                fallback_lookup_directory_endpoint <= fallback_scan_slot == 0 ?
-                    service_endpoint_id : fallback_scan_directory_endpoint;
-            end
-            fallback_scan_slot <= fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1) ?
-                                  '0 : fallback_scan_slot + 1'b1;
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin : route_scan
-                integer active_found, target_found;
-                logic [31:0] active_endpoint, target_endpoint;
-                active_found = fallback_scan_slot == 0 ? -1 : fallback_scan_active[route];
-                target_found = fallback_scan_slot == 0 ? -1 : fallback_scan_target[route];
-                active_endpoint = fallback_scan_slot == 0 ? route_active_endpoint[route] :
-                                  fallback_scan_active_endpoint[route];
-                target_endpoint = fallback_scan_slot == 0 ? route_fallback_endpoint[route] :
-                                  fallback_scan_target_endpoint[route];
-                if (fallback_scan_slot == 0) begin
-                    fallback_scan_active_endpoint[route] <= active_endpoint;
-                    fallback_scan_target_endpoint[route] <= target_endpoint;
-                end
-                if (fallback_scan_slot == 0 ? service_state_valid[0] :
-                    fallback_scan_directory_valid[fallback_scan_slot]) begin
-                    if ((fallback_scan_slot == 0 ? service_endpoint_id[0] :
-                         fallback_scan_directory_endpoint[fallback_scan_slot]) == active_endpoint && active_found < 0)
-                        active_found = int'(fallback_scan_slot);
-                    if ((fallback_scan_slot == 0 ? service_endpoint_id[0] :
-                         fallback_scan_directory_endpoint[fallback_scan_slot]) == target_endpoint && target_found < 0)
-                        target_found = int'(fallback_scan_slot);
-                end
-                fallback_scan_active[route] <= active_found;
-                fallback_scan_target[route] <= target_found;
-                if (fallback_scan_slot == SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
-                    fallback_active_slot[route] <= active_found;
-                    fallback_target_slot[route] <= target_found;
-                    fallback_lookup_active_endpoint[route] <= active_endpoint;
-                    fallback_lookup_target_endpoint[route] <= target_endpoint;
-                    fallback_lookup_valid <= 1'b1;
-                end
+            fallback_snapshot_valid <= 1'b1;
+            fallback_match_valid <= fallback_snapshot_valid;
+            fallback_lookup_valid <= fallback_match_valid;
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                fallback_active_slot[route] <= lowest_match(fallback_match_active[route]);
+                fallback_target_slot[route] <= lowest_match(fallback_match_target[route]);
             end
         end
     end
@@ -958,10 +958,15 @@ module qshell_route_dispatcher #(
             fallback_decision <= '0;
             fallback_decision_reason <= '0;
             fallback_decision_settled <= 1'b0;
+            fallback_commit_settled <= 1'b0;
         end else begin
             fallback_decision <= automatic_fallback_condition;
             fallback_decision_reason <= automatic_fallback_reason;
             fallback_decision_settled <= state == ST_IDLE && config_phase == CONFIG_IDLE;
+            // A round-end commit acts on the decision registered in the
+            // previous cycle, when the record path itself does not write the
+            // fields it depends on; require that configuration did not either.
+            fallback_commit_settled <= config_phase == CONFIG_IDLE;
         end
     end
 
@@ -1357,11 +1362,12 @@ module qshell_route_dispatcher #(
             memory_write_command_valid <= 1'b0;
         end else begin
             memory_write_command_valid <= incoming_tail_write;
-            if (incoming_tail_write) begin
-                memory_write_command_address <= BEAT_INDEX_W'(capture_record_beats);
-                memory_write_command_data <= {s_tlast, s_tkeep, s_tdata};
-            end
         end
+    end
+    // Command payload is only used with its valid bit; no reset.
+    always_ff @(posedge aclk) begin
+        memory_write_command_address <= BEAT_INDEX_W'(capture_record_beats);
+        memory_write_command_data <= {s_tlast, s_tkeep, s_tdata};
     end
 
     // Payload capture and semantic acceptance are separated from RAM pins.
@@ -2682,7 +2688,9 @@ module qshell_route_dispatcher #(
                 if (route_pending_valid[captured_route_index]) begin
                     commit_pending_change(captured_route_index);
                 end else if (captured_commit_fallback &&
-                             automatic_fallback_condition[captured_route_index]) begin
+                             fallback_decision[captured_route_index] &&
+                             fallback_commit_settled &&
+                             !route_automatic_trigger_seen[captured_route_index]) begin
                     route_automatic_trigger_seen[captured_route_index] <= 1'b1;
                     commit_route_change(
                         captured_route_index,

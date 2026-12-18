@@ -13,6 +13,8 @@
   # matches the generate-array brackets, which are glob syntax otherwise.
   edgeCell ? index: "*/stream_array_adapter?${toString index}?.inst_slot_edge/*",
   edgeExclusion ? "*.inst_slot_edge/*",
+  # Lane relay registers are placed freely between the two ends.
+  relayExclusion ? "*.inst_slot_relay_*",
 }:
 let
   sliceRectangle =
@@ -67,7 +69,7 @@ in
     create_pblock pblock_qshell_service
     resize_pblock [get_pblocks pblock_qshell_service] -add {${lib.concatStringsSep " " serviceRanges}}
     set_property IS_SOFT FALSE [get_pblocks pblock_qshell_service]
-    add_cells_to_pblock [get_pblocks pblock_qshell_service] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/*" && NAME !~ "${edgeExclusion}" && ${placeable}}]
+    add_cells_to_pblock [get_pblocks pblock_qshell_service] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/*" && NAME !~ "${edgeExclusion}" && NAME !~ "${relayExclusion}" && ${placeable}}]
   ''
   + lib.concatMapStrings bandXdc bands;
 }

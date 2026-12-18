@@ -533,11 +533,12 @@ module qshell_correction_router #(
             memory_write_command_valid <= 1'b0;
         end else begin
             memory_write_command_valid <= incoming_stream_write;
-            if (incoming_stream_write) begin
-                memory_write_command_address <= incoming_stream_write_address;
-                memory_write_command_data <= incoming_stream_write_data;
-            end
         end
+    end
+    // Command payload is only used with its valid bit; no reset or flush.
+    always_ff @(posedge aclk) begin
+        memory_write_command_address <= incoming_stream_write_address;
+        memory_write_command_data <= incoming_stream_write_data;
     end
 
     always_comb begin : record_memory_control

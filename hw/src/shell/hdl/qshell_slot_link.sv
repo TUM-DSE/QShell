@@ -260,9 +260,13 @@ module qshell_slot_edge #(
     localparam int RET_COUNT_W = $clog2(RETURN_DEPTH + 1);
     localparam int RET_WINDOW_W = $clog2(RELAY_STAGES + 3);
 
-    logic reset_n, decoupled, flushing;
-    logic [31:0] observed_generation, observed_endpoint;
-    logic [31:0] previous_generation, previous_endpoint;
+    // These registers have the same inputs as copies on the shared side.
+    // Without DONT_TOUCH, synthesis merges them, and shared logic then reads
+    // a register placed next to the slot (or the edge reads one placed with
+    // the shared logic), which re-creates the long hop the link removes.
+    (* dont_touch = "true" *) logic reset_n, decoupled, flushing;
+    (* dont_touch = "true" *) logic [31:0] observed_generation, observed_endpoint;
+    (* dont_touch = "true" *) logic [31:0] previous_generation, previous_endpoint;
     always_ff @(posedge aclk) begin
         reset_n <= reset_source_n;
         decoupled <= decouple_source;

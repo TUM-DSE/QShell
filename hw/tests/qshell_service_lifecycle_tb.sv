@@ -71,6 +71,7 @@ module tb;
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .reset_epoch_commit(),
         .datapath_shell_cycles(),
         .datapath_ingress_accepted(64'd0),
         .datapath_ingress_rejected(64'd0),

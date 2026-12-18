@@ -7,7 +7,7 @@ module tb #(parameter bit RECORD_LOCK = 1'b0);
     logic [63:0] s_keep = '0, m_keep;
     logic s_last = 0, s_legacy = 0, s_valid = 0, s_ready;
     logic [1:0] s_route = 0, m_route;
-    logic m_last, m_legacy, m_valid, m_ready = 0, empty, legacy_busy;
+    logic m_last, m_legacy, m_valid, m_ready = 0, empty, legacy_busy, dropping;
     logic [31:0] m_endpoint, m_generation;
     logic [3:0] busy_routes;
     logic [3:0][1:0] complete_records;

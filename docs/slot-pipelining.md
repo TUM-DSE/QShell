@@ -27,10 +27,42 @@ cycle later: Coyote's AXIS decoupler still masks the physical handshake
 combinationally while decoupled, and management generation changes are
 multi-cycle commands. Reset and scheduler flush act in the same cycle.
 
+## Slot edge and link
+
+The slot cuts above stay with the shared service. Each slot is reached through
+a fixed-latency, credit-controlled link (`qshell_slot_link.sv`) whose slot end
+(`inst_slot_edge`) is placed in a static band directly below the slot:
+
+```
+request: request cut -> credit TX -> S relay registers -> edge FIFO -> slot
+return:  slot -> edge register -> S relay registers -> RX FIFO -> return cut
+```
+
+No ready signal crosses the link; the slot sees only local credit, and both
+ends see each invalidation in the same cycle because each registers it from
+the same source (reset, decouple, epoch flush, generation/endpoint change).
+Beats or acknowledgements already inside the relay when an invalidation occurs
+arrive within S cycles and are discarded, so relay registers need no reset.
+Forwarded request beats stay in the slot's occupancy until the edge reports
+their delivery. The return edge stamps each beat with the generation and
+endpoint captured with its packet's first beat from local copies; a stamp can
+only be older than the live value, so a delayed beat from a previous image is
+still attributed to it. Credits cover one round trip, so each direction
+sustains one beat per cycle. Service backpressure telemetry counts cycles in
+which the slot holds off a beat presented by its edge.
+
+The whole service runs on one registered reset (two stages from `aresetn`);
+the epoch flush is a register driven by the control target's one-cycle
+`reset_epoch_commit`, and the edges register both from the same sources.
+
+Placement (`nix/service-placement.nix`) is derived from the region layout: one
+pblock for the shared service and one boundary band per region. Relay
+registers are left to the placer between the two.
+
 The return path is:
 
 ```
-physical slot -> local return cut -> registered round-robin grant over the
+physical slot -> slot edge -> relay -> RX FIFO -> local return cut -> registered round-robin grant over the
               parallel slot request vector (balanced preferred/wrap trees)
               -> shared two-entry payload/metadata cut -> correction validator
               -> complete-record ownership acceptance -> frame commit -> host
@@ -103,11 +135,13 @@ combinational depth inside one cycle, not cycles.
 | Return slot cut | +1 | |
 | Return grant | +1 | registered RR grant, trees of depth log2 N |
 | Shared return cut | +1 | |
+| Request slot link | S + 1 | S relay stages plus the edge FIFO; S = 1 |
+| Return slot link | S + 2 | edge register, S relay stages, RX FIFO; S = 1 |
 
-Request direction: 5 − k cycles, i.e. a fixed 5 cycles for lookup, check,
-scheduler eligibility and slot cut, replacing the base 1..N-cycle scan.
-Return direction: +3 cycles, independent of N. The previous serial return scan
-cost N+3 (minimum 4).
+Request direction: 5 − k + (S + 1) cycles, i.e. a fixed 7 cycles for lookup,
+check, scheduler eligibility, slot cut and slot link, replacing the base
+1..N-cycle scan. Return direction: +3 + (S + 2) = +6 cycles, independent of N.
+The previous serial return scan cost N+3 (minimum 4).
 
 The standalone scheduler test measures:
 
@@ -116,8 +150,8 @@ The standalone scheduler test measures:
 | Exclusive | 1 | 2 |
 | Shared | 6 | 4 |
 
-Including the local request cut, admission uses startup L=2/7 and per-record
-gap g=1/3 for exclusive/shared respectively:
+Including the local request cut and the request link, admission uses startup
+L=4/9 and per-record gap g=1/3 for exclusive/shared respectively:
 
 ```
 T_queue_cycles = (streams * records_per_stream - 1)
@@ -140,9 +174,9 @@ No-stall request-start-to-ownership-acceptance telemetry, in shell cycles:
 
 | Slots | Exclusive | Shared |
 |---|---:|---:|
-| 2 | 17..22 | 27..39 |
-| 3 | 17..22 | 27..39 |
-| 5 | 17..22 | 27..39 |
+| 2 | 22..27 | 32..44 |
+| 3 | 22..27 | 32..44 |
+| 5 | 22..27 | 32..44 |
 
 The ranges are identical across slot counts. The test enforces a constant
 pipeline allowance (not one that grows with N) against the recorded baseline,

@@ -38,7 +38,9 @@ module qshell_stream_skid_stage #(
     output logic empty,
     output logic [ROUTE_SLOTS-1:0] busy_routes,
     output logic [ROUTE_SLOTS-1:0][1:0] complete_records,
-    output logic legacy_busy
+    output logic legacy_busy,
+    // High in every cycle in which the stage discards its contents.
+    output logic dropping
 );
     // Explicit FF banks: no inferred LUTRAM at the physical boundary.
     logic [DATA_W-1:0] data_slot0, data_slot1;
@@ -52,7 +54,8 @@ module qshell_stream_skid_stage #(
     // A change is therefore observed one cycle after it is published, which
     // is equivalent to publishing it one cycle later.
     logic [31:0] observed_generation, observed_endpoint;
-    logic [31:0] previous_generation, previous_endpoint;
+    // Registered "observed authority differs from the previous cycle".
+    logic authority_changed;
     logic read_ptr, write_ptr;
     logic [1:0] count;
     logic push, pop, stale;
@@ -69,14 +72,18 @@ module qshell_stream_skid_stage #(
         m_generation = read_ptr ? generation_slot1 : generation_slot0;
         // An empty FIFO can still own an open record. Observe epochs even
         // without payload so an old tail cannot inherit a replacement image.
+        // Without per-beat metadata every stored beat carries the observed
+        // authority of its push, and any change flushes in the cycle it is
+        // observed, so only captured metadata needs a content comparison.
         stale = STALE_FLUSH &&
-                (observed_generation != previous_generation ||
-                 observed_endpoint != previous_endpoint ||
-                 (!empty && (m_generation != observed_generation ||
-                             m_endpoint != observed_endpoint)));
+                (authority_changed ||
+                 (CAPTURE_METADATA && !empty &&
+                  (m_generation != observed_generation ||
+                   m_endpoint != observed_endpoint)));
         s_ready = count != 2 && aresetn && !invalidate && !stale &&
                   (!RECORD_LOCK || input_record_active || !completed_record_pending);
         m_valid = !empty && aresetn && !invalidate && !stale;
+        dropping = !aresetn || invalidate || stale;
         busy_routes = '0;
         complete_records = '0;
         legacy_busy = 1'b0;
@@ -104,8 +111,8 @@ module qshell_stream_skid_stage #(
     always_ff @(posedge aclk) begin
         observed_generation <= service_generation;
         observed_endpoint <= service_endpoint;
-        previous_generation <= observed_generation;
-        previous_endpoint <= observed_endpoint;
+        authority_changed <= service_generation != observed_generation ||
+                             service_endpoint != observed_endpoint;
         if (!aresetn || invalidate || stale) begin
             read_ptr <= 1'b0;
             write_ptr <= 1'b0;

@@ -19,6 +19,10 @@ module tb;
     logic [63:0] value;
     logic first_install_done;
     int test_phase = 0;
+    // Slot 0's raw return handshake: where configuration fences hold a new
+    // correction start. The slot edge in front of it is a credit buffer, so
+    // a slot hands its beat over once and the fence holds it behind the link.
+    wire slot0_raw_accept = dut.return_raw_valid[0] && dut.return_raw_ready[0];
     logic epoch_probe_active = 0, epoch_probe_seen = 0, epoch_terminal_seen = 0;
     logic lifecycle_probe = 0;
     always @(posedge aclk) begin
@@ -379,16 +383,16 @@ module tb;
                     axis_host_out_user[0].tkeep = '0;
                     axis_host_out_user[0].tlast = 1'b1;
                     axis_host_out_user[0].tvalid = 1'b1;
-                    #1;
-                    if (axis_host_out_user[0].tready)
-                        $fatal(1, "READ_BINDING did not reserve a new correction start");
+                    do @(posedge aclk); while (!axis_host_out_user[0].tready);
+                    @(negedge aclk);
+                    axis_host_out_user[0].tvalid = 1'b0;
 
                     timeout = 0;
                     while (!(dut.dispatcher_route_config.valid &&
                              dut.dispatcher_route_config.ready) &&
                            timeout < 64) begin
                         @(posedge aclk);
-                        if (axis_host_out_user[0].tready)
+                        if (slot0_raw_accept)
                             $fatal(1, "correction start handshook before READ_BINDING capture");
                         @(negedge aclk);
                         timeout++;
@@ -398,20 +402,19 @@ module tb;
                         $fatal(1, "READ_BINDING request capture timed out");
 
                     // The config request is captured first; afterward the
-                    // held AXI source completes its real handshake and the
+                    // held start completes its raw handshake and the
                     // malformed correction is rejected without output.
                     @(posedge aclk);
-                    if (axis_host_out_user[0].tready)
+                    if (slot0_raw_accept)
                         $fatal(1, "correction start handshook on READ_BINDING capture edge");
                     timeout = 0;
-                    while (!axis_host_out_user[0].tready && timeout < 64) begin
+                    while (!slot0_raw_accept && timeout < 64) begin
                         @(posedge aclk);
                         timeout++;
                     end
-                    if (!axis_host_out_user[0].tready)
+                    if (!slot0_raw_accept)
                         $fatal(1, "held correction start did not resume after READ_BINDING capture");
                     @(negedge aclk);
-                    axis_host_out_user[0].tvalid = 1'b0;
                     timeout = 0;
                     while (dut.corrections_rejected == rejected_before &&
                            timeout < 64) begin
@@ -1236,6 +1239,9 @@ module tb;
         axis_host_out_user[0].tlast = 1'b1;
         axis_host_out_user[0].tdata = '0;
         axis_host_out_shell[0].tready = 1'b1;
+        do @(posedge aclk); while (!axis_host_out_user[0].tready);
+        @(negedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
         first_install_done = 1'b0;
         fork
             begin
@@ -1260,13 +1266,12 @@ module tb;
         @(posedge aclk);
         do begin
             @(negedge aclk);
-            if (axis_host_out_user[0].tready ||
+            if (slot0_raw_accept ||
                 axis_host_out_shell[0].tvalid)
                 $fatal(1, "held return start escaped before config response");
         end while (!(dut.control_route_config.response_valid &&
                      dut.control_route_config.response_ready));
         @(posedge aclk);
-        axis_host_out_user[0].tvalid = 1'b0;
         wait (first_install_done);
         test_phase = 1;
         axis_host_out_shell[0].tready = 1'b0;
@@ -1314,19 +1319,20 @@ module tb;
         axis_host_out_user[0].tvalid = 1'b1;
         axis_host_out_user[0].tlast = 1'b1;
         axis_host_out_user[0].tdata = '0;
-        if (axis_host_out_user[0].tready ||
+        if (slot0_raw_accept ||
             axis_host_out_shell[0].tvalid)
             $fatal(1, "reserved config grant did not fence a new correction start");
         @(posedge aclk);
+        @(negedge aclk);
+        axis_host_out_user[0].tvalid = 1'b0;
         do begin
             @(negedge aclk);
-            if (axis_host_out_user[0].tready ||
+            if (slot0_raw_accept ||
                 axis_host_out_shell[0].tvalid)
                 $fatal(1, "reserved-grant correction start escaped before response");
         end while (!(dut.control_route_config.response_valid &&
                      dut.control_route_config.response_ready));
         @(posedge aclk);
-        axis_host_out_user[0].tvalid = 1'b0;
         wait (first_install_done);
         axis_host_in_user[0].tready = 1'b0;
         remove_fallback(32'hcafe, 32'h12b);

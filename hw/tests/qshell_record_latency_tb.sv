@@ -11,8 +11,12 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     always #5 aclk = ~aclk;
     AXI4L control(aclk, aresetn);
     // Added shell pipeline cycles are a constant, independent of slot count:
-    // selection is a registered grant over a parallel request vector.
-    localparam int SLOT_PIPELINE_ALLOWANCE = 7;
+    // selection is a registered grant over a parallel request vector, and
+    // each slot link adds a fixed number of cycles per direction.
+    localparam int SLOT_RELAY_STAGES = 1;
+    localparam int SLOT_PIPELINE_ALLOWANCE = 7 +
+        qshell_slot_link_pkg::request_added_cycles(SLOT_RELAY_STAGES) +
+        qshell_slot_link_pkg::return_added_cycles(SLOT_RELAY_STAGES);
     AXI4S ingress[N_REGIONS](aclk, aresetn);
     AXI4S to_slot[N_REGIONS](aclk, aresetn);
     AXI4S from_slot[N_REGIONS](aclk, aresetn);
@@ -39,7 +43,8 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     logic [63:0] handshake_hash;
 
     qshell_dynamic_service #(
-        .PACKED_HOST_RETURN_CAPABLE(PACKED_RETURN)
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_RETURN),
+        .SLOT_RELAY_STAGES(SLOT_RELAY_STAGES)
     ) dut (
         .s_axi_ctrl(control), .s_axis_host_in(ingress),
         .m_axis_host_in(to_slot), .s_axis_host_out(from_slot),

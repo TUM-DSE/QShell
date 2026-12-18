@@ -47,14 +47,33 @@ let
       };
     }
   ];
-  layout = mkCoyoteRegionLayout {
+  regionLayout = mkCoyoteRegionLayout {
     inherit pkgs;
     board = "v80";
     regions = map (region: builtins.removeAttrs region [ "label" ]) declarations;
   };
+  servicePlacement = import ./service-placement.nix {
+    inherit (pkgs) lib;
+    regions = regionLayout.description.regions;
+    # Shared service logic stays in one compact static area south of the
+    # application regions. Each slot's boundary stage is placed in a band
+    # of static rows directly below that slot.
+    serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y315" ];
+    edgeRows = 16;
+  };
+  floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [
+    regionLayout.floorplan
+    (pkgs.writeText "qshell-v80-service-placement.xdc" servicePlacement.xdc)
+  ];
+  layout = regionLayout // {
+    inherit floorplan;
+    cmakeFlags = map (
+      flag: if pkgs.lib.hasPrefix "-DFPLAN_PATH:" flag then "-DFPLAN_PATH:FILEPATH=${floorplan}" else flag
+    ) regionLayout.cmakeFlags;
+  };
 in
 {
-  inherit layout;
+  inherit layout servicePlacement;
   slotDescriptors = pkgs.lib.imap0 (index: region: {
     region = index;
     targetBoard = "v80";

@@ -135,7 +135,9 @@ endmodule
 module qshell_dynamic_service #(
     parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
     parameter bit SLOT_TRACE_ENABLE = 1'b0,
-    parameter bit SLOT_TRACE_FIFO = 1'b0
+    parameter bit SLOT_TRACE_FIFO = 1'b0,
+    // Register stages between each slot's edge and the shared service.
+    parameter int SLOT_RELAY_STAGES = 1
 ) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
@@ -146,6 +148,16 @@ module qshell_dynamic_service #(
     input logic aclk,
     input logic aresetn
 );
+    // The whole service uses one registered reset. Slot edges register the
+    // same first stage, so every part of the service leaves and enters reset
+    // in the same cycle.
+    logic reset_stage_n;
+    (* max_fanout = 64 *) logic service_aresetn;
+    always_ff @(posedge aclk) begin
+        reset_stage_n <= aresetn;
+        service_aresetn <= reset_stage_n;
+    end
+
     qshell_route_config control_route_config();
     qshell_route_config dispatcher_route_config();
     qshell_frame_config frame_config();
@@ -211,13 +223,25 @@ module qshell_dynamic_service #(
     logic [3:0][31:0] scheduler_route_occupancy;
     logic [3:0][31:0] scheduler_route_occupancy_raw;
     logic [3:0][31:0] admission_route_occupancy;
-    localparam int OCC_W = $clog2(9 + 2 * N_REGIONS);
+    localparam int REQUEST_LINK_DEPTH =
+        qshell_slot_link_pkg::request_depth(SLOT_RELAY_STAGES);
+    localparam int RETURN_LINK_DEPTH =
+        qshell_slot_link_pkg::return_depth(SLOT_RELAY_STAGES);
+    localparam int REQUEST_LINK_COUNT_W = $clog2(REQUEST_LINK_DEPTH + 1);
+    // Per slot and route: two cut entries plus the link's undelivered beats.
+    localparam int SLOT_RECORDS_W = $clog2(2 + REQUEST_LINK_DEPTH + 1);
+    localparam int OCC_W = $clog2(9 + (2 + REQUEST_LINK_DEPTH) * N_REGIONS + 1);
     localparam int OCC_LEAVES = 2 ** $clog2(N_REGIONS + 1);
     logic [3:0][2*OCC_LEAVES-1:1][OCC_W-1:0] occupancy_tree;
     logic [3:0] occupancy_reservation, occupancy_settle, route_idle_reservation;
     logic [3:0][N_REGIONS-1:0] request_busy_by_route, request_capture_by_route;
     logic [3:0] request_route_clear;
-    logic [N_REGIONS-1:0][3:0][1:0] request_complete_records;
+    logic [N_REGIONS-1:0][3:0][SLOT_RECORDS_W-1:0] request_complete_records;
+    logic [N_REGIONS-1:0][3:0][1:0] request_cut_complete_records;
+    logic [N_REGIONS-1:0][3:0][REQUEST_LINK_COUNT_W-1:0] request_link_complete_records;
+    logic [N_REGIONS-1:0][3:0] request_cut_busy_routes, request_link_busy_routes;
+    logic [N_REGIONS-1:0] request_cut_legacy_busy, request_link_legacy_busy;
+    logic [N_REGIONS-1:0] return_rx_empty;
     logic [3:0] scheduler_route_idle;
     logic [3:0] scheduler_route_idle_raw;
     logic [N_REGIONS-1:0][3:0] request_busy_routes;
@@ -241,7 +265,6 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] return_cut_ready, return_capture_allowed;
     logic [N_REGIONS-1:0] return_packet_open, return_packet_legacy;
     logic [N_REGIONS-1:0] return_raw_drain, return_drain_legacy;
-    logic [N_REGIONS-1:0][31:0] return_packet_generation, return_packet_endpoint;
     logic [N_REGIONS-1:0][31:0] return_beat_generation, return_beat_endpoint;
     logic legacy_boundary_busy;
     // Per-slot registered isolation: the decoupler output reaches only a
@@ -255,6 +278,9 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0][63:0] scheduler_service_request_records;
     logic [N_REGIONS-1:0][63:0] scheduler_service_output_beats;
     logic [N_REGIONS-1:0][63:0] scheduler_service_backpressure_cycles;
+    // Service backpressure is measured where the slot holds off a presented
+    // beat, at its edge; boundary buffering hides it from the scheduler.
+    logic [N_REGIONS-1:0][63:0] service_backpressure_cycles;
     logic [N_REGIONS-1:0][63:0] scheduler_service_invalidated_records;
     logic [3:0][31:0] telemetry_route_capability_id;
     logic [3:0][63:0] telemetry_route_overflow_attempts;
@@ -318,8 +344,8 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] scheduler_m_last;
     logic [N_REGIONS-1:0] scheduler_m_valid;
     logic [N_REGIONS-1:0] scheduler_m_ready;
-    logic [31:0] scheduler_reset_generation;
-    logic scheduler_flush;
+    logic reset_epoch_commit;
+    (* max_fanout = 64 *) logic scheduler_flush;
     logic dispatcher_error_valid;
     logic [15:0] dispatcher_error_code;
     logic [31:0] dispatcher_error_capability;
@@ -413,8 +439,45 @@ module qshell_dynamic_service #(
         assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
         assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
         assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+        logic [511:0] request_cut_data;
+        logic [63:0] request_cut_keep;
+        logic request_cut_last, request_cut_valid, request_cut_ready;
+        logic [1:0] request_cut_route;
+        logic request_cut_legacy, request_cut_dropping, request_send;
+        logic [1+512+64+1+2+1-1:0] request_relay_in, request_relay_out;
+        logic [1+1+1+2+1-1:0] ack_relay_in, ack_relay_out;
+        logic [1+512+64+1+32+32-1:0] return_relay_in, return_relay_out;
+        logic credit_relay_in, credit_relay_out;
+        logic edge_request_valid, edge_request_last, edge_request_legacy;
+        logic [511:0] edge_request_data;
+        logic [63:0] edge_request_keep;
+        logic [1:0] edge_request_route;
+        logic edge_ack_valid, edge_ack_last, edge_ack_legacy, edge_ack_stall;
+        logic [1:0] edge_ack_route;
+        logic tx_ack_valid, tx_ack_last, tx_ack_legacy, tx_ack_stall, slot_stall_event;
+        logic [1:0] tx_ack_route;
+        logic edge_return_valid, edge_return_last;
+        logic [511:0] edge_return_data;
+        logic [63:0] edge_return_keep;
+        logic [31:0] edge_return_generation, edge_return_endpoint;
+        logic rx_valid, rx_last;
+        logic [511:0] rx_data;
+        logic [63:0] rx_keep;
+        logic [31:0] rx_generation, rx_endpoint;
+        assign {edge_request_valid, edge_request_data, edge_request_keep, edge_request_last,
+                edge_request_route, edge_request_legacy} = request_relay_out;
+        assign ack_relay_in = {edge_ack_stall, edge_ack_valid, edge_ack_last, edge_ack_route,
+                               edge_ack_legacy};
+        assign {tx_ack_stall, tx_ack_valid, tx_ack_last, tx_ack_route, tx_ack_legacy} =
+            ack_relay_out;
+        assign return_relay_in = {edge_return_valid, edge_return_data, edge_return_keep,
+                                  edge_return_last, edge_return_generation,
+                                  edge_return_endpoint};
+        assign {rx_valid, rx_data, rx_keep, rx_last, rx_generation, rx_endpoint} =
+            return_relay_out;
+
         qshell_stream_skid_stage #(.RECORD_LOCK(1'b1)) inst_request_cut (
-            .aclk(aclk), .aresetn(aresetn),
+            .aclk(aclk), .aresetn(service_aresetn),
             .invalidate(slot_decoupled_q[slot] || scheduler_flush),
             .service_generation(service_generation[slot]),
             .service_endpoint(service_endpoint_id[slot]),
@@ -423,33 +486,132 @@ module qshell_dynamic_service #(
             .s_last(host_in_m_last[slot]), .s_route(request_route[slot]),
             .s_legacy(request_legacy[slot]), .s_valid(host_in_m_valid[slot]),
             .s_ready(host_in_m_ready[slot]),
+            .m_data(request_cut_data), .m_keep(request_cut_keep),
+            .m_last(request_cut_last), .m_valid(request_cut_valid),
+            .m_ready(request_cut_ready),
+            .m_route(request_cut_route), .m_legacy(request_cut_legacy),
+            .m_endpoint(), .m_generation(),
+            .empty(), .busy_routes(request_cut_busy_routes[slot]),
+            .complete_records(request_cut_complete_records[slot]),
+            .legacy_busy(request_cut_legacy_busy[slot]),
+            .dropping(request_cut_dropping)
+        );
+
+        // Forwarded beats stay in the slot's accounting until the edge
+        // reports their physical delivery.
+        qshell_slot_request_tx #(
+            .RELAY_STAGES(SLOT_RELAY_STAGES), .DEPTH(REQUEST_LINK_DEPTH)
+        ) inst_request_tx (
+            .aclk(aclk), .aresetn(service_aresetn),
+            .invalidate(request_cut_dropping),
+            .s_valid(request_cut_valid), .s_ready(request_cut_ready),
+            .s_last(request_cut_last), .s_route(request_cut_route),
+            .s_legacy(request_cut_legacy), .send(request_send),
+            .ack_valid(tx_ack_valid), .ack_last(tx_ack_last),
+            .ack_route(tx_ack_route), .ack_legacy(tx_ack_legacy),
+            .ack_stall(tx_ack_stall), .stall_event(slot_stall_event),
+            .busy_routes(request_link_busy_routes[slot]),
+            .complete_records(request_link_complete_records[slot]),
+            .legacy_busy(request_link_legacy_busy[slot])
+        );
+        assign request_relay_in = {request_send, request_cut_data, request_cut_keep,
+                                   request_cut_last, request_cut_route, request_cut_legacy};
+        for (genvar route = 0; route < 4; route++) begin : request_accounting
+            assign request_busy_routes[slot][route] =
+                request_cut_busy_routes[slot][route] || request_link_busy_routes[slot][route];
+            assign request_complete_records[slot][route] =
+                SLOT_RECORDS_W'(request_cut_complete_records[slot][route]) +
+                SLOT_RECORDS_W'(request_link_complete_records[slot][route]);
+        end
+        assign request_legacy_busy[slot] =
+            request_cut_legacy_busy[slot] || request_link_legacy_busy[slot];
+
+        qshell_slot_pipe #(.WIDTH($bits(request_relay_in)), .STAGES(SLOT_RELAY_STAGES))
+            inst_slot_relay_request (.aclk(aclk), .d(request_relay_in), .q(request_relay_out));
+        qshell_slot_pipe #(.WIDTH($bits(ack_relay_in)), .STAGES(SLOT_RELAY_STAGES))
+            inst_slot_relay_ack (.aclk(aclk), .d(ack_relay_in), .q(ack_relay_out));
+        qshell_slot_pipe #(.WIDTH($bits(return_relay_in)), .STAGES(SLOT_RELAY_STAGES))
+            inst_slot_relay_return (.aclk(aclk), .d(return_relay_in), .q(return_relay_out));
+        qshell_slot_pipe #(.WIDTH(1), .STAGES(SLOT_RELAY_STAGES))
+            inst_slot_relay_credit (.aclk(aclk), .d(credit_relay_in), .q(credit_relay_out));
+
+        qshell_slot_edge #(
+            .RELAY_STAGES(SLOT_RELAY_STAGES),
+            .REQUEST_DEPTH(REQUEST_LINK_DEPTH),
+            .RETURN_DEPTH(RETURN_LINK_DEPTH)
+        ) inst_slot_edge (
+            .aclk(aclk),
+            .reset_source_n(reset_stage_n),
+            .decouple_source(s_slot_decoupled[slot]),
+            .flush_source(reset_epoch_commit),
+            .service_generation(service_generation[slot]),
+            .service_endpoint(service_endpoint_id[slot]),
+            .req_valid(edge_request_valid), .req_data(edge_request_data),
+            .req_keep(edge_request_keep), .req_last(edge_request_last),
+            .req_route(edge_request_route), .req_legacy(edge_request_legacy),
+            .m_valid(m_axis_host_in[slot].tvalid),
+            .m_ready(m_axis_host_in[slot].tready),
             .m_data(m_axis_host_in[slot].tdata),
             .m_keep(m_axis_host_in[slot].tkeep),
             .m_last(m_axis_host_in[slot].tlast),
-            .m_valid(m_axis_host_in[slot].tvalid),
-            .m_ready(m_axis_host_in[slot].tready),
-            .m_route(), .m_legacy(), .m_endpoint(), .m_generation(),
-            .empty(), .busy_routes(request_busy_routes[slot]),
-            .complete_records(request_complete_records[slot]),
-            .legacy_busy(request_legacy_busy[slot])
+            .ack_valid(edge_ack_valid), .ack_last(edge_ack_last),
+            .ack_route(edge_ack_route), .ack_legacy(edge_ack_legacy),
+            .ack_stall(edge_ack_stall),
+            .s_valid(s_axis_host_out[slot].tvalid),
+            .s_ready(s_axis_host_out[slot].tready),
+            .s_data(s_axis_host_out[slot].tdata),
+            .s_keep(s_axis_host_out[slot].tkeep),
+            .s_last(s_axis_host_out[slot].tlast),
+            .ret_valid(edge_return_valid), .ret_data(edge_return_data),
+            .ret_keep(edge_return_keep), .ret_last(edge_return_last),
+            .ret_generation(edge_return_generation),
+            .ret_endpoint(edge_return_endpoint),
+            .ret_credit(credit_relay_out)
         );
 
-        assign return_raw_data[slot] = s_axis_host_out[slot].tdata;
-        assign return_raw_keep[slot] = s_axis_host_out[slot].tkeep;
-        assign return_raw_last[slot] = s_axis_host_out[slot].tlast;
-        assign return_raw_valid[slot] = s_axis_host_out[slot].tvalid;
+        qshell_slot_return_rx #(
+            .RELAY_STAGES(SLOT_RELAY_STAGES), .DEPTH(RETURN_LINK_DEPTH)
+        ) inst_return_rx (
+            .aclk(aclk), .aresetn(service_aresetn),
+            .s_valid(rx_valid), .s_data(rx_data), .s_keep(rx_keep),
+            .s_last(rx_last), .s_generation(rx_generation),
+            .s_endpoint(rx_endpoint),
+            .m_valid(return_raw_valid[slot]),
+            .m_ready(return_raw_ready[slot]),
+            .m_data(return_raw_data[slot]),
+            .m_keep(return_raw_keep[slot]),
+            .m_last(return_raw_last[slot]),
+            .m_generation(return_beat_generation[slot]),
+            .m_endpoint(return_beat_endpoint[slot]),
+            .empty(return_rx_empty[slot]),
+            .credit(credit_relay_in)
+        );
+
+        always_ff @(posedge aclk) begin
+            if (!service_aresetn || scheduler_flush)
+                service_backpressure_cycles[slot] <= '0;
+            else if (slot_stall_event && service_backpressure_cycles[slot] != '1)
+                service_backpressure_cycles[slot] <= service_backpressure_cycles[slot] + 1'b1;
+        end
+
+`ifndef SYNTHESIS
+        // Both link ends must discard in exactly the same cycles.
+        always @(posedge aclk)
+            if (request_cut_dropping !== inst_slot_edge.invalidate)
+                $fatal(1, "slot %0d link invalidation diverged", slot);
+`endif
+
         assign return_capture_allowed[slot] =
             (!correction_start_fence || return_packet_open[slot] ||
              (correction_source_active && correction_source_slot == slot &&
               !correction_source_record_ended)) &&
             (correction_ownership.validation_active || correction_return_drain_active ||
              (slot == 0 && service_zero_usable));
-        assign return_raw_ready[slot] = aresetn &&
+        assign return_raw_ready[slot] = service_aresetn &&
             (return_raw_drain[slot] ||
              (return_cut_ready[slot] && return_capture_allowed[slot]));
-        assign s_axis_host_out[slot].tready = return_raw_ready[slot];
         always_ff @(posedge aclk) begin
-            if (!aresetn) begin
+            if (!service_aresetn) begin
                 return_packet_open[slot] <= 1'b0;
                 return_packet_legacy[slot] <= 1'b0;
                 return_raw_drain[slot] <= 1'b0;
@@ -488,25 +650,14 @@ module qshell_dynamic_service #(
             end
         end
         // Authority belongs to the physical packet, not to the cycle a beat
-        // arrives in: continuation beats inherit the generation/endpoint
-        // captured with the packet's first beat. A delayed tail that outlives
-        // a reinstall therefore still names the old generation and is
-        // rejected, whatever its payload looks like. Raw framing is cleared
-        // only by TLAST or by aresetn (the common producer reset).
-        assign return_beat_generation[slot] = return_packet_open[slot] ?
-            return_packet_generation[slot] : service_generation[slot];
-        assign return_beat_endpoint[slot] = return_packet_open[slot] ?
-            return_packet_endpoint[slot] : service_endpoint_id[slot];
-        always_ff @(posedge aclk) begin
-            if (return_raw_valid[slot] && return_raw_ready[slot] &&
-                !return_packet_open[slot]) begin
-                return_packet_generation[slot] <= service_generation[slot];
-                return_packet_endpoint[slot] <= service_endpoint_id[slot];
-            end
-        end
+        // arrives in: the slot edge stamps each beat with the generation and
+        // endpoint captured with its packet's first beat. A delayed tail that
+        // outlives a reinstall therefore still names the old generation and
+        // is rejected, whatever its payload looks like. Raw framing is
+        // cleared only by TLAST or by the common producer reset.
         qshell_stream_skid_stage #(.CAPTURE_METADATA(1'b1), .STALE_FLUSH(1'b0))
             inst_return_cut (
-            .aclk(aclk), .aresetn(aresetn),
+            .aclk(aclk), .aresetn(service_aresetn),
             .invalidate(scheduler_flush),
             .service_generation(service_generation[slot]),
             .service_endpoint(service_endpoint_id[slot]),
@@ -537,7 +688,7 @@ module qshell_dynamic_service #(
 
     qshell_route_config_pipeline inst_route_config_pipeline (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(service_aresetn),
         .upstream(control_route_config),
         .downstream(dispatcher_route_config),
         .configuration_fence(registered_configuration_fence)
@@ -566,6 +717,7 @@ module qshell_dynamic_service #(
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .reset_epoch_commit(reset_epoch_commit),
         .datapath_shell_cycles(telemetry_cycle),
         .telemetry_snapshot_capture(telemetry_snapshot_capture),
         .telemetry_snapshot_ready(telemetry_snapshot_ready),
@@ -605,7 +757,7 @@ module qshell_dynamic_service #(
         .datapath_route_backpressure_cycles(scheduler_route_backpressure_cycles),
         .datapath_service_request_records(scheduler_service_request_records),
         .datapath_service_output_beats(scheduler_service_output_beats),
-        .datapath_service_backpressure_cycles(scheduler_service_backpressure_cycles),
+        .datapath_service_backpressure_cycles(service_backpressure_cycles),
         .datapath_service_invalidated_records(scheduler_service_invalidated_records),
         .datapath_route_dispatch_latency_samples(dispatcher_route_latency_samples),
         .datapath_route_dispatch_latency_minimum(dispatcher_route_latency_minimum),
@@ -633,7 +785,7 @@ module qshell_dynamic_service #(
             route_health_event_threshold_cycles),
         .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
-        .aresetn(aresetn)
+        .aresetn(service_aresetn)
     );
 
     always_ff @(posedge aclk) begin
@@ -719,13 +871,13 @@ module qshell_dynamic_service #(
                                   !s_axis_host_in[0].tvalid) &&
                                  !passthrough_correction_active &&
                                  (configuration_request_fence ||
-                                  !s_axis_host_out[0].tvalid)));
+                                  !return_raw_valid[0])));
 
     // Mutating requests already fence new record starts. Sample the complete
     // legacy/buffer fence before the dispatcher's independent grant stage;
     // keep the wide slot-accounting reduction off management register enables.
     always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush || !configuration_request_fence)
+        if (!service_aresetn || scheduler_flush || !configuration_request_fence)
             configuration_safe_registered <= 1'b0;
         else
             configuration_safe_registered <= configuration_safe;
@@ -735,7 +887,7 @@ module qshell_dynamic_service #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_route_dispatcher (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(service_aresetn),
         .route_config(dispatcher_route_config),
         .correction_ownership(correction_ownership),
         .service_state_valid(service_state_valid),
@@ -751,7 +903,8 @@ module qshell_dynamic_service #(
         .route_occupancy(admission_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
         .retirement_safe(correction_router_idle && frame_idle &&
-                         correction_merge_empty && (&return_empty) && !(|return_raw_drain)),
+                         correction_merge_empty && (&return_empty) && (&return_rx_empty) &&
+                         !(|return_raw_drain)),
         .release_context_valid(frame_config.valid && frame_config.op == 3'd4),
         .release_context_id(frame_config.context_id),
         .release_context_ready(frame_release_check_ready),
@@ -846,13 +999,13 @@ module qshell_dynamic_service #(
                 host_in_m_ready[slot] && !request_legacy[slot] && request_route[slot] == route;
         end
         always_ff @(posedge aclk) begin
-            if (!aresetn || scheduler_flush || (|request_capture_by_route[route]))
+            if (!service_aresetn || scheduler_flush || (|request_capture_by_route[route]))
                 request_route_clear[route] <= 1'b0;
             else
                 request_route_clear[route] <= !(|request_busy_by_route[route]);
         end
         always_ff @(posedge aclk) begin
-            if (!aresetn || scheduler_flush) begin
+            if (!service_aresetn || scheduler_flush) begin
                 scheduler_route_occupancy[route] <= '0;
                 occupancy_reservation[route] <= 1'b0;
                 occupancy_settle[route] <= 1'b0;
@@ -874,13 +1027,12 @@ module qshell_dynamic_service #(
     end
     assign legacy_boundary_busy = (|request_legacy_busy) || (|return_legacy_busy) ||
                                   (|return_drain_legacy);
-    assign scheduler_flush = reset_generation != scheduler_reset_generation;
-
+    // High in the cycle in which reset_generation has advanced.
     always_ff @(posedge aclk) begin
-        if (!aresetn)
-            scheduler_reset_generation <= '0;
+        if (!service_aresetn)
+            scheduler_flush <= 1'b0;
         else
-            scheduler_reset_generation <= reset_generation;
+            scheduler_flush <= reset_epoch_commit;
     end
 
     qshell_record_scheduler #(
@@ -892,7 +1044,7 @@ module qshell_dynamic_service #(
         .MAX_RECORD_BEATS(65)
     ) inst_record_scheduler (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(service_aresetn),
         .flush(scheduler_flush),
         .route_enabled(scheduler_route_enabled),
         .route_queue_limit(scheduler_route_queue_limit),
@@ -966,7 +1118,7 @@ module qshell_dynamic_service #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (!service_aresetn) begin
             passthrough_record_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
             passthrough_record_active <= 1'b0;
@@ -980,7 +1132,7 @@ module qshell_dynamic_service #(
     qshell_stream_skid_stage #(.RECORD_LOCK(1'b1), .CAPTURE_METADATA(1'b1),
                                .STALE_FLUSH(1'b0), .ROUTE_SLOTS(N_REGIONS))
         inst_correction_merge_cut (
-        .aclk(aclk), .aresetn(aresetn),
+        .aclk(aclk), .aresetn(service_aresetn),
         .invalidate(scheduler_flush),
         .service_generation(correction_input_generation),
         .service_endpoint(correction_merge_endpoint),
@@ -1008,7 +1160,7 @@ module qshell_dynamic_service #(
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(service_aresetn),
         .flush(scheduler_flush),
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
@@ -1065,22 +1217,25 @@ module qshell_dynamic_service #(
 
     if (SLOT_TRACE_ENABLE) begin : slot_trace_observer_gen
         for (genvar trace_slot = 0; trace_slot < N_REGIONS; trace_slot++) begin : inputs
+            // Observed where the shared service hands a request to the
+            // slot link and takes a raw return beat from it.
             assign slot_trace_request_accept[trace_slot] =
-                m_axis_host_in[trace_slot].tvalid && m_axis_host_in[trace_slot].tready;
-            assign slot_trace_request_last[trace_slot] = m_axis_host_in[trace_slot].tlast;
+                stream_array_adapter[trace_slot].request_send;
+            assign slot_trace_request_last[trace_slot] =
+                stream_array_adapter[trace_slot].request_cut_last;
             assign slot_trace_correction_accept[trace_slot] =
-                s_axis_host_out[trace_slot].tvalid &&
-                s_axis_host_out[trace_slot].tready;
-            assign slot_trace_request_data[trace_slot] = m_axis_host_in[trace_slot].tdata;
-            assign slot_trace_request_keep[trace_slot] = m_axis_host_in[trace_slot].tkeep;
+                return_raw_valid[trace_slot] && return_raw_ready[trace_slot];
+            assign slot_trace_request_data[trace_slot] =
+                stream_array_adapter[trace_slot].request_cut_data;
+            assign slot_trace_request_keep[trace_slot] =
+                stream_array_adapter[trace_slot].request_cut_keep;
             assign slot_trace_correction_last_accept[trace_slot] =
-                s_axis_host_out[trace_slot].tvalid &&
-                s_axis_host_out[trace_slot].tready &&
-                s_axis_host_out[trace_slot].tlast;
+                return_raw_valid[trace_slot] && return_raw_ready[trace_slot] &&
+                return_raw_last[trace_slot];
         end
 
         always_ff @(posedge aclk) begin
-            if (!aresetn)
+            if (!service_aresetn)
                 slot_trace_reset_generation <= reset_generation;
             else
                 slot_trace_reset_generation <= reset_generation;
@@ -1094,7 +1249,7 @@ module qshell_dynamic_service #(
             .FIFO_MODE(SLOT_TRACE_FIFO)
         ) inst_slot_boundary_trace (
             .aclk(aclk),
-            .aresetn(aresetn),
+            .aresetn(service_aresetn),
             .request_accept(slot_trace_request_accept),
             .request_last(slot_trace_request_last),
             .request_data(slot_trace_request_data),
@@ -1133,7 +1288,7 @@ module qshell_dynamic_service #(
 
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(service_aresetn),
         .flush(scheduler_flush),
         .frame_config(frame_config),
         .release_check_ready(frame_release_check_ready),
@@ -1256,13 +1411,13 @@ module qshell_dynamic_service #(
     assign correction_candidate_slot = 32'(return_priority_tree[1][RETURN_INDEX_W] ?
         return_priority_tree[1][RETURN_INDEX_W-1:0] : return_wrap_tree[1][RETURN_INDEX_W-1:0]);
     always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush)
+        if (!service_aresetn || scheduler_flush)
             correction_rr_cursor <= RETURN_INDEX_W'(N_REGIONS - 1);
         else if (!correction_source_active && !correction_selection_pending && correction_candidate_valid)
             correction_rr_cursor <= RETURN_INDEX_W'(correction_candidate_slot);
     end
     always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush) begin
+        if (!service_aresetn || scheduler_flush) begin
             correction_selection_pending <= 1'b0;
             correction_pending_slot <= '0;
         end else if (!correction_ownership.validation_active &&
@@ -1279,7 +1434,7 @@ module qshell_dynamic_service #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush) begin
+        if (!service_aresetn || scheduler_flush) begin
             correction_source_active <= 1'b0;
             correction_source_record_ended <= 1'b0;
             correction_source_slot <= '0;
@@ -1313,13 +1468,13 @@ module qshell_dynamic_service #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn || scheduler_flush) begin
+        if (!service_aresetn || scheduler_flush) begin
             passthrough_correction_active <= 1'b0;
         end else if (correction_ownership.validation_active) begin
             passthrough_correction_active <= 1'b0;
-        end else if (s_axis_host_out[0].tvalid &&
-                     s_axis_host_out[0].tready && !return_raw_drain[0]) begin
-            passthrough_correction_active <= !s_axis_host_out[0].tlast;
+        end else if (return_raw_valid[0] &&
+                     return_raw_ready[0] && !return_raw_drain[0]) begin
+            passthrough_correction_active <= !return_raw_last[0];
         end
     end
 

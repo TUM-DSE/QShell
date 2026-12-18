@@ -27,6 +27,10 @@ module qshell_control_target #(
     output logic [SERVICE_SLOTS-1:0][31:0] service_scheduler_interval_cycles,
     output logic quiesced,
     output logic [31:0] reset_generation,
+    // One-cycle register, high in the cycle before reset_generation
+    // advances. Consumers register it to obtain an epoch flush that is
+    // aligned with the published generation without a wide compare.
+    output logic reset_epoch_commit,
     output logic [63:0] datapath_shell_cycles,
     output logic telemetry_snapshot_capture,
     input logic telemetry_snapshot_ready,
@@ -128,6 +132,7 @@ module qshell_control_target #(
     localparam logic [4:0] STATE_SERVICE_APPLY = 5'd16;
     localparam logic [4:0] STATE_SERVICE_SCHEDULER_POLICY = 5'd17;
     localparam logic [4:0] STATE_SLOT_TRACE_READ = 5'd18;
+    localparam logic [4:0] STATE_RESET_COMMIT = 5'd19;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -558,46 +563,67 @@ module qshell_control_target #(
                         count_readback = 1'b1;
                     end
                     ROUTE_RESET: begin
-                        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                            service_state_valid[slot] <= 1'b0;
-                            service_endpoint_id[slot] <= '0;
-                            service_desired_available[slot] <= 1'b0;
-                            service_desired_quarantined[slot] <= 1'b0;
-                            service_generation[slot] <= 32'd1;
-                            service_lifecycle[slot] <= SERVICE_EMPTY;
-                            service_scheduler_configured[slot] <= 1'b0;
-                            service_scheduler_shared[slot] <= 1'b0;
-                            service_scheduler_max_streams[slot] <= 32'd1;
-                            service_scheduler_max_records[slot] <= 32'd1;
-                            service_scheduler_max_record_beats[slot] <= 32'd1;
-                            service_scheduler_interval_cycles[slot] <= 32'd1;
-                            service_init_count[slot] <= '0;
-                        end
-                        quiesced <= 1'b0;
-                        shell_cycles <= '0;
-                        quiesce_changes <= '0;
-                        datapath_snapshot_generation <= '0;
-                        datapath_snapshot_capture <= 1'b0;
-                        // Snapshot payload becomes inaccessible when generation
-                        // zero is published; do not reset the wide payload bank.
-                        observed_service_lifecycle <= '0;
-                        observed_service_generation <= {SERVICE_SLOTS{32'd1}};
-                        service_lifecycle_changes <= '0;
-                        service_generation_changes <= '0;
-                        service_healthy_entries <= '0;
-                        service_fault_entries <= '0;
-                        // Submitted length invalidates the command payload.
-                        submitted_bytes <= '0;
-                        reset_generation <= reset_generation + 1'b1;
-                        response_body_bytes = QSHELL_RESET_EPOCH_RESPONSE_BYTES;
-                        response_body[0 +: 32] = reset_generation + 1'b1;
+                        // Applied in the next cycle by commit_epoch_reset.
                     end
                     default: begin end
                 endcase
             end
 
-            finish_response(opcode, request_id, route_config.result,
-                            response_body_bytes, response_body, count_readback);
+            if (route_config.result == RESULT_SUCCESS && route_operation == ROUTE_RESET) begin
+                reset_epoch_commit <= 1'b1;
+                state <= STATE_RESET_COMMIT;
+            end else begin
+                finish_response(opcode, request_id, route_config.result,
+                                response_body_bytes, response_body, count_readback);
+            end
+        end
+    endtask
+
+    // Successful epoch reset. Runs one cycle after the dispatcher's reset
+    // response, so reset_epoch_commit is a plain register that leads the
+    // reset_generation update by exactly one cycle.
+    task automatic commit_epoch_reset;
+        logic [15:0] response_body_bytes;
+        logic [383:0] response_body;
+        begin
+            response_body_bytes = 16'd0;
+            response_body = '0;
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                service_state_valid[slot] <= 1'b0;
+                service_endpoint_id[slot] <= '0;
+                service_desired_available[slot] <= 1'b0;
+                service_desired_quarantined[slot] <= 1'b0;
+                service_generation[slot] <= 32'd1;
+                service_lifecycle[slot] <= SERVICE_EMPTY;
+                service_scheduler_configured[slot] <= 1'b0;
+                service_scheduler_shared[slot] <= 1'b0;
+                service_scheduler_max_streams[slot] <= 32'd1;
+                service_scheduler_max_records[slot] <= 32'd1;
+                service_scheduler_max_record_beats[slot] <= 32'd1;
+                service_scheduler_interval_cycles[slot] <= 32'd1;
+                service_init_count[slot] <= '0;
+            end
+            quiesced <= 1'b0;
+            shell_cycles <= '0;
+            quiesce_changes <= '0;
+            datapath_snapshot_generation <= '0;
+            datapath_snapshot_capture <= 1'b0;
+            // Snapshot payload becomes inaccessible when generation
+            // zero is published; do not reset the wide payload bank.
+            observed_service_lifecycle <= '0;
+            observed_service_generation <= {SERVICE_SLOTS{32'd1}};
+            service_lifecycle_changes <= '0;
+            service_generation_changes <= '0;
+            service_healthy_entries <= '0;
+            service_fault_entries <= '0;
+            // Submitted length invalidates the command payload.
+            submitted_bytes <= '0;
+            reset_generation <= reset_generation + 1'b1;
+            response_body_bytes = QSHELL_RESET_EPOCH_RESPONSE_BYTES;
+            response_body[0 +: 32] = reset_generation + 1'b1;
+            finish_response(execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16],
+                            execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                            RESULT_SUCCESS, response_body_bytes, response_body, 1'b0);
         end
     endtask
 
@@ -2017,11 +2043,12 @@ module qshell_control_target #(
         end
         faulted = |service_quarantined;
 
-        s_axi_ctrl.awready = !aw_held && !bvalid;
-        s_axi_ctrl.wready = !w_held && !bvalid;
+        // No handshake completes while the target is held in reset.
+        s_axi_ctrl.awready = aresetn && !aw_held && !bvalid;
+        s_axi_ctrl.wready = aresetn && !w_held && !bvalid;
         s_axi_ctrl.bvalid = bvalid;
         s_axi_ctrl.bresp = bresp;
-        s_axi_ctrl.arready = !rvalid;
+        s_axi_ctrl.arready = aresetn && !rvalid;
         s_axi_ctrl.rvalid = rvalid;
         s_axi_ctrl.rresp = rresp;
         s_axi_ctrl.rdata = rdata;
@@ -2099,6 +2126,7 @@ module qshell_control_target #(
             service_init_count <= '0;
             quiesced <= 1'b0;
             reset_generation <= '0;
+            reset_epoch_commit <= 1'b0;
             snapshot_generation <= '0;
             accepted_commands <= '0;
             rejected_commands <= '0;
@@ -2134,6 +2162,7 @@ module qshell_control_target #(
             rresp <= 2'b00;
             rdata <= '0;
         end else begin
+            reset_epoch_commit <= 1'b0;
             slot_trace_clear <= 1'b0;
             slot_trace_arm <= 1'b0;
             slot_trace_freeze <= 1'b0;
@@ -2356,6 +2385,8 @@ module qshell_control_target #(
                 state <= STATE_ROUTE_RESPONSE;
             if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
                 finish_route_response();
+            if (state == STATE_RESET_COMMIT)
+                commit_epoch_reset();
             if (state == STATE_FRAME_REQUEST && frame_config.ready)
                 state <= STATE_FRAME_RESPONSE;
             if (state == STATE_FRAME_RESPONSE && frame_config.response_valid)

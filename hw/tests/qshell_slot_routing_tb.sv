@@ -45,8 +45,8 @@ module tb;
         if (epoch_probe_active) begin
             if (dut.scheduler_flush && !epoch_probe_seen) begin
                 epoch_probe_seen = 1;
-                $display("EPOCH_FLUSH offset=%0d terminal_seen=%b local_empty=%b shared_empty=%b validator_idle=%b",
-                    epoch_probe_offset, epoch_terminal_seen, dut.return_empty[1],
+                $display("EPOCH_FLUSH t=%0t offset=%0d terminal_seen=%b local_empty=%b shared_empty=%b validator_idle=%b",
+                    $time, epoch_probe_offset, epoch_terminal_seen, dut.return_empty[1],
                     dut.correction_merge_empty, dut.correction_router_idle);
                 if (!epoch_terminal_seen) epoch_raw_tails++;
                 else if (!dut.return_empty[1]) epoch_local_terminals++;
@@ -1041,11 +1041,21 @@ module tb;
 
     task automatic exercise_epoch_return_boundaries;
         logic [511:0] data;
-        int first_offset, last_offset;
-        first_offset = 0; last_offset = 5;
+        // Tails are sent RESET_LEAD cycles before the reset command's route
+        // handshake up to after it, so they cover every holding boundary of
+        // the return path, whose length grows with the relay stages. The
+        // no-tail case (RESET_NO_TAIL) runs first and measures the handshake
+        // time from the command's start; the sequence is deterministic.
+        int RESET_LEAD = 3;
+        int RESET_NO_TAIL = 6;
+        int handshake_cycles = -1;
+        int first_offset, last_offset, offset;
+        first_offset = 0; last_offset = RESET_NO_TAIL;
         if ($value$plusargs("RESET_CASE_OFFSET=%d", first_offset))
             last_offset = first_offset;
-        for (int offset = first_offset; offset <= last_offset; offset++) begin
+        for (int step = first_offset - 1; step <= last_offset; step++) begin
+            if (step == last_offset && last_offset == RESET_NO_TAIL) break;
+            offset = step < first_offset ? RESET_NO_TAIL : step;
             set_quiesce(1, 32'h800 + 32'(offset * 16));
             initialize_command(16'd255, 32'h801 + 32'(offset * 16), 16'd0);
             submit(16'd16, 32'h801 + 32'(offset * 16), 16'd0);
@@ -1080,10 +1090,16 @@ module tb;
                     first_install_done = 1;
                 end
             join_none
-            wait (dut.dispatcher_route_config.valid && dut.dispatcher_route_config.ready);
-            @(negedge aclk);
-            if (offset < 5) begin
-                repeat (offset) @(negedge aclk);
+            if (offset == RESET_NO_TAIL) begin
+                handshake_cycles = 0;
+                @(negedge aclk);
+                while (!(dut.dispatcher_route_config.valid &&
+                         dut.dispatcher_route_config.ready)) begin
+                    @(negedge aclk);
+                    handshake_cycles++;
+                end
+            end else begin
+                repeat (handshake_cycles + 1 + offset - RESET_LEAD) @(negedge aclk);
                 axis_host_out_user[1].tdata = 512'hf00d;
                 axis_host_out_user[1].tkeep = 64'h0000_ffff_ffff_ffff;
                 axis_host_out_user[1].tlast = 1;
@@ -1097,7 +1113,7 @@ module tb;
                 $fatal(1, "acknowledged terminal lost at reset: offset=%0d idle=%b source=%b",
                        offset, dut.correction_router_idle, dut.correction_source_active);
             epoch_probe_active = 0;
-            if (offset == 5) begin
+            if (offset == RESET_NO_TAIL) begin
                 // No physical tail yet: repeat reset, then prove another slot
                 // works before the old suffix finally arrives and is dropped.
                 set_quiesce(1, 32'h808 + 32'(offset * 16));
@@ -1119,7 +1135,7 @@ module tb;
                 repeat (16) @(negedge aclk);
                 epoch_probe_active = 0;
             end
-            if (offset < 5)
+            if (offset < RESET_NO_TAIL)
                 set_service(32'h30, 32'h80e + 32'(offset * 16));
             set_service(32'h40, 32'h80c + 32'(offset * 16));
             install_route(32'hc005, 32'h14, 32'h24, 32'h40, 32'h54,
@@ -1128,7 +1144,7 @@ module tb;
             send_correction(1, 32'hc005, 32'h14, 32'h40, 32'h54, 0, 7, 1);
             $display("EPOCH_RETURN slots=%0d offset=%0d fresh-replacement PASS", N_REGIONS, offset);
         end
-        if (first_offset == 0 && last_offset == 5 &&
+        if (first_offset == 0 && last_offset == RESET_NO_TAIL &&
             (epoch_local_terminals == 0 || epoch_shared_terminals == 0 || epoch_raw_tails == 0))
             $fatal(1, "reset sweep missed a holding boundary: local=%0d shared=%0d raw=%0d",
                    epoch_local_terminals, epoch_shared_terminals, epoch_raw_tails);

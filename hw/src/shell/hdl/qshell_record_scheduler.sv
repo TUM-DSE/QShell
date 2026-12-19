@@ -332,7 +332,12 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] counter_service_output_beat;
     logic [SERVICE_SLOTS-1:0] counter_service_backpressure_cycle;
     logic [SERVICE_SLOTS-1:0][63:0] counter_service_invalidation_delta;
+    // Stale queue heads are detected from registers and dropped one cycle
+    // later. A head that is being dequeued in the detecting cycle is not
+    // flagged, so each stale record is dropped exactly once; activation
+    // revalidates the generation independently.
     logic [ROUTE_SLOTS-1:0] stale_head;
+    logic [ROUTE_SLOTS-1:0][SERVICE_INDEX_W-1:0] stale_head_service;
     // Preserve the local telemetry command boundary; otherwise retiming can
     // absorb occupancy and timestamp arithmetic into these registers' control
     // pins and couple it back into scheduler state.
@@ -429,13 +434,6 @@ module qshell_record_scheduler #(
     always_comb begin : select_candidates
         candidate_valid = '0;
         candidate_route = '0;
-        stale_head = '0;
-        for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (occupancy[route] != 0 &&
-                queue_generation[route][queue_head[route]] !=
-                    local_service_generation[queue_service[route][queue_head[route]]])
-                stale_head[route] = 1'b1;
-        end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             for (int offset = 1; offset <= ROUTE_SLOTS; offset++) begin
                 int route;
@@ -531,6 +529,16 @@ module qshell_record_scheduler #(
         end
     end
 
+    always_ff @(posedge aclk) begin : stale_head_detection
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            stale_head[route] <= aresetn && !flush && occupancy[route] != 0 &&
+                !dequeue_record[route] &&
+                queue_generation[route][queue_head[route]] !=
+                    local_service_generation[queue_service[route][queue_head[route]]];
+            stale_head_service[route] <= queue_service[route][queue_head[route]];
+        end
+    end
+
     always_ff @(posedge aclk) begin : register_memory_write_command
         if (!aresetn || flush) begin
             memory_write_enable <= 1'b0;
@@ -616,10 +624,9 @@ module qshell_record_scheduler #(
         telemetry_service_invalidation_delta = '0;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             if (stale_head[route])
-                telemetry_service_invalidation_delta[
-                    queue_service[route][queue_head[route]]] =
+                telemetry_service_invalidation_delta[stale_head_service[route]] =
                     telemetry_service_invalidation_delta[
-                        queue_service[route][queue_head[route]]] + 1'b1;
+                        stale_head_service[route]] + 1'b1;
         end
         if (bypass_active &&
             bypass_generation != local_service_generation[bypass_service])

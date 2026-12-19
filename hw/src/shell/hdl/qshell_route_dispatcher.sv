@@ -157,6 +157,7 @@ module qshell_route_dispatcher #(
         CONFIG_LOOKUP,
         CONFIG_OWNERSHIP_READ,
         CONFIG_OWNERSHIP_CHECK,
+        CONFIG_SELECT,
         CONFIG_EXECUTE
     } config_phase_t;
     config_phase_t config_phase;
@@ -861,6 +862,31 @@ module qshell_route_dispatcher #(
     logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_active_endpoint, fallback_match_active_endpoint;
     logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_target_endpoint, fallback_match_target_endpoint;
     logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] fallback_match_active, fallback_match_target;
+
+    // Selected route/service state for configuration decisions, registered
+    // from the registered lookup indices (stable from CONFIG_LOOKUP until
+    // CONFIG_EXECUTE, at least one cycle). Route enable and limits change
+    // only through configuration; service state is published one cycle
+    // later, like the other per-slot authority copies.
+    logic config_sel_route_enabled;
+    logic config_sel_limit_over_depth;
+    logic config_sel_limit_over_service;
+    logic config_sel_service_available;
+    logic config_sel_service_quarantined;
+    logic [31:0] config_sel_service_generation;
+    always_ff @(posedge aclk) begin : config_selection
+        logic [ROUTE_INDEX_W-1:0] route;
+        logic [SERVICE_INDEX_W-1:0] service;
+        route = config_found_index[ROUTE_INDEX_W-1:0];
+        service = config_matched_service_index[SERVICE_INDEX_W-1:0];
+        config_sel_route_enabled <= route_enabled[route];
+        config_sel_limit_over_depth <= route_queue_limit[route] > QUEUE_DEPTH;
+        config_sel_limit_over_service <= service_scheduler_configured[service] &&
+            route_queue_limit[route] > service_scheduler_max_records[service];
+        config_sel_service_available <= service_available[service];
+        config_sel_service_quarantined <= service_quarantined[service];
+        config_sel_service_generation <= service_generation[service];
+    end
 
     always_ff @(posedge aclk) begin : health_event_stage
         health_event_valid <= local_aresetn && round_trip_event_valid;
@@ -1669,8 +1695,11 @@ module qshell_route_dispatcher #(
                     config_ownership_owner <= '0;
                     config_phase <= CONFIG_OWNERSHIP_READ;
                 end else begin
-                    config_phase <= CONFIG_EXECUTE;
+                    // One cycle for the registered selection (config_sel_*).
+                    config_phase <= CONFIG_SELECT;
                 end
+            end else if (config_phase == CONFIG_SELECT) begin
+                config_phase <= CONFIG_EXECUTE;
             end else if (config_phase == CONFIG_OWNERSHIP_READ) begin
                 config_phase <= CONFIG_OWNERSHIP_CHECK;
             end else if (config_phase == CONFIG_OWNERSHIP_CHECK) begin
@@ -1870,8 +1899,8 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         end else if (config_service_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
-                        end else if (!service_available[config_service_index] ||
-                                     service_quarantined[config_service_index] || quiesced) begin
+                        end else if (!config_sel_service_available ||
+                                     config_sel_service_quarantined || quiesced) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else if (config_request_queue_limit_records > QUEUE_DEPTH ||
                                      (service_scheduler_configured[config_service_index] &&
@@ -1903,7 +1932,7 @@ module qshell_route_dispatcher #(
                             route_queue_limit[install_index] <= config_request_queue_limit_records;
                             route_expected_sequence[install_index] <= '0;
                             route_service_generation[install_index] <=
-                                service_generation[config_service_index];
+                                config_sel_service_generation;
                             route_round_open[install_index] <= 1'b0;
                             route_pending_valid[install_index] <= 1'b0;
                             route_pending_endpoint[install_index] <= '0;
@@ -1941,17 +1970,15 @@ module qshell_route_dispatcher #(
                     CFG_STAGE: begin
                         if (config_request_capability_id == 0 || config_request_decoder_endpoint_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (config_service_index < 0)
                             route_config.result <= RESULT_CONFLICT;
-                        else if (!service_available[config_service_index] ||
-                                 service_quarantined[config_service_index] || quiesced ||
+                        else if (!config_sel_service_available ||
+                                 config_sel_service_quarantined || quiesced ||
                                  route_active_version[found_index] == 32'hffff_ffff ||
-                                 route_queue_limit[found_index] > QUEUE_DEPTH ||
-                                 (service_scheduler_configured[config_service_index] &&
-                                  route_queue_limit[found_index] >
-                                      service_scheduler_max_records[config_service_index]) ||
+                                 config_sel_limit_over_depth ||
+                                 config_sel_limit_over_service ||
                                  admitted_routes >= policy_max_streams)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
@@ -1959,7 +1986,7 @@ module qshell_route_dispatcher #(
                             route_pending_endpoint[found_index] <=
                                 config_request_decoder_endpoint_id;
                             route_pending_service_generation[found_index] <=
-                                service_generation[config_service_index];
+                                config_sel_service_generation;
                             route_pending_reason[found_index] <=
                                 QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND;
                         end
@@ -1968,7 +1995,7 @@ module qshell_route_dispatcher #(
                     CFG_REMOVE: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (route_round_open[found_index])
                             route_config.result <= RESULT_CONFLICT;
@@ -1998,7 +2025,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (route_enabled[found_index] ||
+                        else if (config_sel_route_enabled ||
                                  !scheduler_route_idle[found_index] ||
                                  open_corrections != 0 || !retirement_safe ||
                                  ((state == ST_CAPTURE || state == ST_OUTPUT) &&
@@ -2048,7 +2075,7 @@ module qshell_route_dispatcher #(
                     CFG_READ: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_config.read_context_id <= route_context[found_index];
@@ -2082,7 +2109,7 @@ module qshell_route_dispatcher #(
                             (!config_request_threshold_enabled &&
                              config_request_maximum_round_trip_cycles != 0))
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (route_round_open[found_index] ||
                                  open_corrections != 0)
@@ -2109,7 +2136,7 @@ module qshell_route_dispatcher #(
                     CFG_READ_THRESHOLD: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_config.read_threshold_enabled <=
@@ -2138,7 +2165,7 @@ module qshell_route_dispatcher #(
                         if (config_request_capability_id == 0 ||
                             config_request_decoder_endpoint_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (config_request_decoder_endpoint_id ==
                                      route_active_endpoint[found_index] ||
@@ -2147,10 +2174,10 @@ module qshell_route_dispatcher #(
                                       route_pending_endpoint[found_index]))
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_service_index < 0 ||
-                                 !service_available[config_service_index] ||
-                                 service_quarantined[config_service_index] ||
+                                 !config_sel_service_available ||
+                                 config_sel_service_quarantined ||
                                  quiesced ||
-                                 route_queue_limit[found_index] > QUEUE_DEPTH ||
+                                 config_sel_limit_over_depth ||
                                  (service_scheduler_configured[
                                       config_service_index] &&
                                   route_queue_limit[found_index] >
@@ -2167,7 +2194,7 @@ module qshell_route_dispatcher #(
                             route_fallback_endpoint[found_index] <=
                                 config_request_decoder_endpoint_id;
                             route_fallback_service_generation[found_index] <=
-                                service_generation[config_service_index];
+                                config_sel_service_generation;
                             route_automatic_trigger_seen[found_index] <= 1'b0;
                         end
                     end
@@ -2175,7 +2202,7 @@ module qshell_route_dispatcher #(
                     CFG_REMOVE_FALLBACK: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (route_pending_valid[found_index] &&
                                  route_pending_reason[found_index] !=
@@ -2192,7 +2219,7 @@ module qshell_route_dispatcher #(
                     CFG_TRIGGER_FALLBACK: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (!route_fallback_valid[found_index] ||
                                  fallback_service_index < 0 ||
@@ -2236,7 +2263,7 @@ module qshell_route_dispatcher #(
                     CFG_CANCEL_CHANGE: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_pending_valid[found_index] <= 1'b0;
@@ -2250,7 +2277,7 @@ module qshell_route_dispatcher #(
                     CFG_READ_BINDING: begin
                         if (config_request_capability_id == 0)
                             route_config.result <= RESULT_INVALID_BODY;
-                        else if (found_index < 0 || !route_enabled[found_index])
+                        else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_config.read_decoder_endpoint_id <=

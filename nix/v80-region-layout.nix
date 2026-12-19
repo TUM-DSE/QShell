@@ -57,8 +57,9 @@ let
     regions = regionLayout.description.regions;
     # Shared service logic stays in one compact static area south of the
     # application regions. Each slot's boundary stage is placed in a band
-    # of static rows directly below that slot.
-    serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y315" ];
+    # of static rows directly below that slot. Rows 156–187 were added after
+    # the 2026-12-19 probes showed 92% slice use in the original area.
+    serviceRanges = [ "SLICE_X48Y156:SLICE_X203Y315" ];
     edgeRows = 16;
   };
   floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [

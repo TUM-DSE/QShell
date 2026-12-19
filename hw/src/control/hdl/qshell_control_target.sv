@@ -1369,84 +1369,6 @@ module qshell_control_target #(
     task automatic finish_datapath_snapshot;
         begin
             datapath_snapshot_generation <= datapath_snapshot_generation + 1'b1;
-            snapshot_shell_cycles <= shell_cycles;
-            snapshot_ingress_accepted <= datapath_ingress_accepted;
-            snapshot_ingress_rejected <= datapath_ingress_rejected;
-            snapshot_corrections_accepted <= datapath_corrections_accepted;
-            snapshot_corrections_rejected <= datapath_corrections_rejected;
-            snapshot_route_capability_id <= datapath_route_capability_id;
-            snapshot_route_occupancy <= datapath_route_occupancy;
-            snapshot_route_high_water_occupancy <=
-                datapath_route_high_water_occupancy;
-            snapshot_route_enqueued_records <= datapath_route_enqueued_records;
-            snapshot_route_dequeued_records <= datapath_route_dequeued_records;
-            snapshot_route_overflow_attempts <=
-                datapath_route_overflow_attempts;
-            snapshot_route_backpressure_cycles <=
-                datapath_route_backpressure_cycles;
-            snapshot_service_endpoint_id <= service_endpoint_id;
-            snapshot_service_generation <= service_generation;
-            snapshot_service_lifecycle <= service_lifecycle;
-            snapshot_service_request_records <= datapath_service_request_records;
-            snapshot_service_output_beats <= datapath_service_output_beats;
-            snapshot_service_backpressure_cycles <=
-                datapath_service_backpressure_cycles;
-            snapshot_service_invalidated_records <=
-                datapath_service_invalidated_records;
-            snapshot_service_lifecycle_changes <=
-                effective_service_lifecycle_changes;
-            snapshot_service_generation_changes <=
-                effective_service_generation_changes;
-            snapshot_service_healthy_entries <= effective_service_healthy_entries;
-            snapshot_service_fault_entries <= effective_service_fault_entries;
-            snapshot_route_dispatch_latency_samples <=
-                datapath_route_dispatch_latency_samples;
-            snapshot_route_dispatch_latency_minimum <=
-                datapath_route_dispatch_latency_minimum;
-            snapshot_route_dispatch_latency_maximum <=
-                datapath_route_dispatch_latency_maximum;
-            snapshot_route_dispatch_latency_total <=
-                datapath_route_dispatch_latency_total;
-            snapshot_route_queue_latency_samples <=
-                datapath_route_queue_latency_samples;
-            snapshot_route_queue_latency_minimum <=
-                datapath_route_queue_latency_minimum;
-            snapshot_route_queue_latency_maximum <=
-                datapath_route_queue_latency_maximum;
-            snapshot_route_queue_latency_total <= datapath_route_queue_latency_total;
-            snapshot_route_return_latency_samples <=
-                datapath_route_return_latency_samples;
-            snapshot_route_return_latency_minimum <=
-                datapath_route_return_latency_minimum;
-            snapshot_route_return_latency_maximum <=
-                datapath_route_return_latency_maximum;
-            snapshot_route_return_latency_total <=
-                datapath_route_return_latency_total;
-            snapshot_service_round_trip_latency_samples <=
-                datapath_service_round_trip_latency_samples;
-            snapshot_service_round_trip_latency_minimum <=
-                datapath_service_round_trip_latency_minimum;
-            snapshot_service_round_trip_latency_maximum <=
-                datapath_service_round_trip_latency_maximum;
-            snapshot_service_round_trip_latency_total <=
-                datapath_service_round_trip_latency_total;
-            snapshot_route_health_event_valid <= datapath_route_health_event_valid;
-            snapshot_route_health_event_route_version <=
-                datapath_route_health_event_route_version;
-            snapshot_route_health_event_service_generation <=
-                datapath_route_health_event_service_generation;
-            snapshot_route_health_event_observed_cycles <=
-                datapath_route_health_event_observed_cycles;
-            snapshot_route_health_event_threshold_cycles <=
-                datapath_route_health_event_threshold_cycles;
-            snapshot_route_health_event_cycle <= datapath_route_health_event_cycle;
-            snapshot_route_installs <= datapath_route_installs;
-            snapshot_route_commits <= datapath_route_commits;
-            snapshot_route_removals <= datapath_route_removals;
-            snapshot_quiesce_changes <= quiesce_changes;
-            snapshot_threshold_crossings <= datapath_threshold_crossings;
-            snapshot_route_change_reason_commits <=
-                datapath_route_change_reason_commits;
 
             finish_response(execution_command[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16],
                             execution_command[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
@@ -1454,6 +1376,113 @@ module qshell_control_target #(
                             BODY_DATAPATH_SNAPSHOT, 1'b1);
         end
     endtask
+
+    // Registered per-bank snapshot strobes: high exactly in the
+    // STATE_SNAPSHOT_FINISH cycle, set on the transition into it, so the
+    // wide snapshot banks are enabled by a local register each instead of
+    // the command-state decode.
+    // max_fanout lets synthesis replicate each strobe next to its bank.
+    (* max_fanout = 128 *) logic [3:0] snapshot_bank_capture;
+    always_ff @(posedge aclk) begin
+        snapshot_bank_capture <= {4{command_aresetn && !datapath_snapshot_capture &&
+                                    state == STATE_SNAPSHOT_WAIT &&
+                                    telemetry_snapshot_ready}};
+    end
+    // Snapshot payload: no reset; read only under a published generation.
+    always_ff @(posedge aclk) begin : capture_snapshot_banks
+        if (snapshot_bank_capture[0]) begin
+                snapshot_shell_cycles <= shell_cycles;
+                snapshot_ingress_accepted <= datapath_ingress_accepted;
+                snapshot_ingress_rejected <= datapath_ingress_rejected;
+                snapshot_corrections_accepted <= datapath_corrections_accepted;
+                snapshot_corrections_rejected <= datapath_corrections_rejected;
+                snapshot_route_capability_id <= datapath_route_capability_id;
+                snapshot_route_occupancy <= datapath_route_occupancy;
+                snapshot_route_high_water_occupancy <=
+                    datapath_route_high_water_occupancy;
+                snapshot_route_enqueued_records <= datapath_route_enqueued_records;
+                snapshot_route_dequeued_records <= datapath_route_dequeued_records;
+                snapshot_route_overflow_attempts <=
+                    datapath_route_overflow_attempts;
+                snapshot_route_backpressure_cycles <=
+                    datapath_route_backpressure_cycles;
+                snapshot_service_endpoint_id <= service_endpoint_id;
+                snapshot_service_generation <= service_generation;
+                snapshot_service_lifecycle <= service_lifecycle;
+                snapshot_service_request_records <= datapath_service_request_records;
+                snapshot_service_output_beats <= datapath_service_output_beats;
+                snapshot_service_backpressure_cycles <=
+                    datapath_service_backpressure_cycles;
+                snapshot_service_invalidated_records <=
+                    datapath_service_invalidated_records;
+                snapshot_service_lifecycle_changes <=
+                    effective_service_lifecycle_changes;
+                snapshot_service_generation_changes <=
+                    effective_service_generation_changes;
+                snapshot_service_healthy_entries <= effective_service_healthy_entries;
+                snapshot_service_fault_entries <= effective_service_fault_entries;
+        end
+        if (snapshot_bank_capture[1]) begin
+                snapshot_route_dispatch_latency_samples <=
+                    datapath_route_dispatch_latency_samples;
+                snapshot_route_dispatch_latency_minimum <=
+                    datapath_route_dispatch_latency_minimum;
+                snapshot_route_dispatch_latency_maximum <=
+                    datapath_route_dispatch_latency_maximum;
+                snapshot_route_dispatch_latency_total <=
+                    datapath_route_dispatch_latency_total;
+                snapshot_route_queue_latency_samples <=
+                    datapath_route_queue_latency_samples;
+                snapshot_route_queue_latency_minimum <=
+                    datapath_route_queue_latency_minimum;
+                snapshot_route_queue_latency_maximum <=
+                    datapath_route_queue_latency_maximum;
+                snapshot_route_queue_latency_total <= datapath_route_queue_latency_total;
+        end
+        if (snapshot_bank_capture[2]) begin
+                snapshot_route_return_latency_samples <=
+                    datapath_route_return_latency_samples;
+                snapshot_route_return_latency_minimum <=
+                    datapath_route_return_latency_minimum;
+                snapshot_route_return_latency_maximum <=
+                    datapath_route_return_latency_maximum;
+                snapshot_route_return_latency_total <=
+                    datapath_route_return_latency_total;
+                snapshot_service_round_trip_latency_samples <=
+                    datapath_service_round_trip_latency_samples;
+                snapshot_service_round_trip_latency_minimum <=
+                    datapath_service_round_trip_latency_minimum;
+                snapshot_service_round_trip_latency_maximum <=
+                    datapath_service_round_trip_latency_maximum;
+                snapshot_service_round_trip_latency_total <=
+                    datapath_service_round_trip_latency_total;
+        end
+        if (snapshot_bank_capture[3]) begin
+                snapshot_route_health_event_valid <= datapath_route_health_event_valid;
+                snapshot_route_health_event_route_version <=
+                    datapath_route_health_event_route_version;
+                snapshot_route_health_event_service_generation <=
+                    datapath_route_health_event_service_generation;
+                snapshot_route_health_event_observed_cycles <=
+                    datapath_route_health_event_observed_cycles;
+                snapshot_route_health_event_threshold_cycles <=
+                    datapath_route_health_event_threshold_cycles;
+                snapshot_route_health_event_cycle <= datapath_route_health_event_cycle;
+                snapshot_route_installs <= datapath_route_installs;
+                snapshot_route_commits <= datapath_route_commits;
+                snapshot_route_removals <= datapath_route_removals;
+                snapshot_quiesce_changes <= quiesce_changes;
+                snapshot_threshold_crossings <= datapath_threshold_crossings;
+                snapshot_route_change_reason_commits <=
+                    datapath_route_change_reason_commits;
+        end
+    end
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk)
+        if (command_aresetn)
+            assert (snapshot_bank_capture[0] == (state == STATE_SNAPSHOT_FINISH))
+            else $fatal(1, "snapshot strobe diverged from STATE_SNAPSHOT_FINISH");
+`endif
 
     task automatic capture_service_request(
         input logic [15:0] opcode,

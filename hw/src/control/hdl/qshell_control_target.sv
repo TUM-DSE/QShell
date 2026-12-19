@@ -405,6 +405,10 @@ module qshell_control_target #(
     logic [2:0] held_awprot;
     logic [AXIL_DATA_BITS-1:0] held_wdata;
     logic [AXIL_DATA_BITS/8-1:0] held_wstrb;
+    // Decoded with the held beat: the commit decision reads only these
+    // registers, never the splitter's address/data outputs.
+    logic held_is_command, held_is_doorbell, held_is_ack;
+    logic held_doorbell_ok, held_ack_shape_ok;
     logic bvalid;
     logic [1:0] bresp;
     logic rvalid;
@@ -2021,22 +2025,23 @@ module qshell_control_target #(
 
         aw_accept = s_axi_ctrl.awvalid && s_axi_ctrl.awready;
         w_accept = s_axi_ctrl.wvalid && s_axi_ctrl.wready;
-        write_commit = !bvalid && (aw_held || aw_accept) && (w_held || w_accept);
-        write_addr = aw_held ? held_awaddr : s_axi_ctrl.awaddr;
-        write_data = w_held ? held_wdata : s_axi_ctrl.wdata;
-        write_strb = w_held ? held_wstrb : s_axi_ctrl.wstrb;
+        // A write commits only from the held (registered) address and data
+        // beats, one cycle after the later of the two is accepted (+1
+        // AXI-Lite write cycle, control path only).
+        write_commit = !bvalid && aw_held && w_held;
+        write_addr = held_awaddr;
+        write_data = held_wdata;
+        write_strb = held_wstrb;
 
         write_allowed = 1'b0;
-        if (is_command_word(write_addr[11:0])) begin
+        if (held_is_command) begin
             write_allowed = state == STATE_IDLE;
-        end else if (write_addr[11:0] == REG_DOORBELL) begin
-            write_allowed = state == STATE_IDLE && write_strb == 8'hff &&
-                            write_data[63] && write_data[62:16] == 47'd0 &&
-                            write_data[15:0] >= QSHELL_CONTROL_HEADER_BYTES &&
-                            write_data[15:0] <= COMMAND_BYTES;
-        end else if (write_addr[11:0] == REG_ACK) begin
-            write_allowed = state == STATE_DONE && write_strb == 8'hff &&
-                            write_data[63] && write_data[62:32] == 31'd0 &&
+        end else if (held_is_doorbell) begin
+            write_allowed = state == STATE_IDLE && held_doorbell_ok;
+        end else if (held_is_ack) begin
+            // The request id is compared at commit: it can change while
+            // the beat is held.
+            write_allowed = state == STATE_DONE && held_ack_shape_ok &&
                             write_data[31:0] == response_request_id;
         end
     end
@@ -2118,7 +2123,7 @@ module qshell_control_target #(
     logic [7:0] command_write_strb;
     always_ff @(posedge aclk) begin
         command_write_word <= '0;
-        if (axi_aresetn && write_commit && write_allowed && is_command_word(write_addr[11:0]))
+        if (axi_aresetn && write_commit && write_allowed && held_is_command)
             command_write_word[(write_addr[11:0] - COMMAND_BASE) >> 3] <= 1'b1;
         command_write_data <= write_data;
         command_write_strb <= write_strb;
@@ -2487,11 +2492,20 @@ module qshell_control_target #(
             aw_held <= 1'b1;
             held_awaddr <= s_axi_ctrl.awaddr;
             held_awprot <= s_axi_ctrl.awprot;
+            held_is_command <= is_command_word(s_axi_ctrl.awaddr[11:0]);
+            held_is_doorbell <= s_axi_ctrl.awaddr[11:0] == REG_DOORBELL;
+            held_is_ack <= s_axi_ctrl.awaddr[11:0] == REG_ACK;
         end
         if (w_accept) begin
             w_held <= 1'b1;
             held_wdata <= s_axi_ctrl.wdata;
             held_wstrb <= s_axi_ctrl.wstrb;
+            held_doorbell_ok <= s_axi_ctrl.wstrb == 8'hff &&
+                s_axi_ctrl.wdata[63] && s_axi_ctrl.wdata[62:16] == 47'd0 &&
+                s_axi_ctrl.wdata[15:0] >= QSHELL_CONTROL_HEADER_BYTES &&
+                s_axi_ctrl.wdata[15:0] <= COMMAND_BYTES;
+            held_ack_shape_ok <= s_axi_ctrl.wstrb == 8'hff &&
+                s_axi_ctrl.wdata[63] && s_axi_ctrl.wdata[62:32] == 31'd0;
         end
 
         if (write_commit) begin
@@ -2500,12 +2514,12 @@ module qshell_control_target #(
             bvalid <= 1'b1;
             bresp <= write_allowed ? 2'b00 : 2'b10;
             if (write_allowed) begin
-                if (is_command_word(write_addr[11:0])) begin
+                if (held_is_command) begin
                     // Command words are written by the payload block below.
-                end else if (write_addr[11:0] == REG_DOORBELL) begin
+                end else if (held_is_doorbell) begin
                     submitted_bytes <= write_data[15:0];
                     state <= STATE_CAPTURE;
-                end else if (write_addr[11:0] == REG_ACK) begin
+                end else if (held_is_ack) begin
                     state <= STATE_IDLE;
                     response_bytes <= '0;
                     response_result <= '0;

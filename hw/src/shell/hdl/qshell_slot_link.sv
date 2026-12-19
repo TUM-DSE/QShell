@@ -113,12 +113,22 @@ module qshell_slot_request_tx #(
     assign ack = ack_valid && ignore_window == 0;
     assign stall_event = ack_stall && ignore_window == 0;
 
+    // Per-route accounting updates from registered send/ack events so the
+    // route-decoded counters do not sit behind the upstream valid/route
+    // cone. A send in flight to the counters is added back for the outputs
+    // (no undercount); a pending ack only delays the decrement (conservative).
+    logic send_q, send_last_q, send_legacy_q, ack_q, ack_last_q, ack_legacy_q;
+    logic [ROUTE_W-1:0] send_route_q, ack_route_q;
+
     always_comb begin
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            busy_routes[route] = route_beats[route] != 0;
-            complete_records[route] = route_terminals[route];
+            busy_routes[route] = route_beats[route] != 0 ||
+                (send_q && !send_legacy_q && send_route_q == ROUTE_W'(route));
+            complete_records[route] = route_terminals[route] +
+                COUNT_W'(send_q && !send_legacy_q && send_last_q &&
+                         send_route_q == ROUTE_W'(route));
         end
-        legacy_busy = legacy_beats != 0;
+        legacy_busy = legacy_beats != 0 || (send_q && send_legacy_q);
     end
 
     always_ff @(posedge aclk) begin
@@ -128,22 +138,38 @@ module qshell_slot_request_tx #(
             route_terminals <= '0;
             legacy_beats <= '0;
             ignore_window <= WINDOW_W'(RELAY_STAGES);
+            send_q <= 1'b0;
+            ack_q <= 1'b0;
         end else begin
             if (ignore_window != 0)
                 ignore_window <= ignore_window - 1'b1;
             credits <= credits - COUNT_W'(send) + COUNT_W'(ack);
-            legacy_beats <= legacy_beats + COUNT_W'(send && s_legacy) -
-                            COUNT_W'(ack && ack_legacy);
+            send_q <= send;
+            ack_q <= ack;
+            legacy_beats <= legacy_beats + COUNT_W'(send_q && send_legacy_q) -
+                            COUNT_W'(ack_q && ack_legacy_q);
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 route_beats[route] <= route_beats[route] +
-                    COUNT_W'(send && !s_legacy && s_route == ROUTE_W'(route)) -
-                    COUNT_W'(ack && !ack_legacy && ack_route == ROUTE_W'(route));
+                    COUNT_W'(send_q && !send_legacy_q &&
+                             send_route_q == ROUTE_W'(route)) -
+                    COUNT_W'(ack_q && !ack_legacy_q &&
+                             ack_route_q == ROUTE_W'(route));
                 route_terminals[route] <= route_terminals[route] +
-                    COUNT_W'(send && !s_legacy && s_last && s_route == ROUTE_W'(route)) -
-                    COUNT_W'(ack && !ack_legacy && ack_last &&
-                             ack_route == ROUTE_W'(route));
+                    COUNT_W'(send_q && !send_legacy_q && send_last_q &&
+                             send_route_q == ROUTE_W'(route)) -
+                    COUNT_W'(ack_q && !ack_legacy_q && ack_last_q &&
+                             ack_route_q == ROUTE_W'(route));
             end
         end
+    end
+
+    always_ff @(posedge aclk) begin
+        send_last_q <= s_last;
+        send_legacy_q <= s_legacy;
+        send_route_q <= s_route;
+        ack_last_q <= ack_last;
+        ack_legacy_q <= ack_legacy;
+        ack_route_q <= ack_route;
     end
 endmodule
 

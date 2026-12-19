@@ -96,6 +96,10 @@ module qshell_route_dispatcher #(
     output logic [63:0]  threshold_crossings,
     output logic [6:0][63:0] route_change_reason_commits
 );
+    // Local registered reset, replicated by synthesis so the route tables do
+    // not share one high-fanout reset net with the rest of the service.
+    (* max_fanout = 64 *) logic local_aresetn = 1'b0;
+    always_ff @(posedge aclk) local_aresetn <= aresetn;
     `include "qshell_abi_generated.svh"
 
     localparam logic [3:0] CFG_INSTALL = 4'd0;
@@ -532,7 +536,7 @@ module qshell_route_dispatcher #(
         .COUNTER_W(64)
     ) inst_ingress_rejection_counters (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(local_aresetn),
         .clear(telemetry_clear),
         .event_valid(rejection_event_valid),
         .event_index(rejection_event_code[6:0]),
@@ -549,7 +553,7 @@ module qshell_route_dispatcher #(
         .COUNTER_W(64)
     ) inst_route_change_counters (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(local_aresetn),
         .clear(telemetry_clear),
         .event_valid(route_change_event_valid),
         .event_index(route_change_event_reason),
@@ -562,7 +566,7 @@ module qshell_route_dispatcher #(
         .VALUE_W(64)
     ) inst_dispatch_latency_statistics (
         .aclk(aclk),
-        .aresetn(aresetn),
+        .aresetn(local_aresetn),
         .clear(telemetry_clear),
         .event_valid(dispatch_latency_event_valid),
         .event_index(dispatch_latency_event_route),
@@ -853,7 +857,7 @@ module qshell_route_dispatcher #(
     logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] fallback_match_active, fallback_match_target;
 
     always_ff @(posedge aclk) begin : health_event_stage
-        health_event_valid <= aresetn && round_trip_event_valid;
+        health_event_valid <= local_aresetn && round_trip_event_valid;
         health_event_route_version <= round_trip_event_route_version;
         health_event_service_generation <= round_trip_event_service_generation;
         health_event_latency <= round_trip_event_latency;
@@ -896,7 +900,7 @@ module qshell_route_dispatcher #(
                         fallback_snapshot_target_endpoint[route];
             end
         end
-        if (!aresetn) begin
+        if (!local_aresetn) begin
             fallback_snapshot_valid <= 1'b0;
             fallback_match_valid <= 1'b0;
             fallback_lookup_valid <= 1'b0;
@@ -977,7 +981,7 @@ module qshell_route_dispatcher #(
     end
 
     always_ff @(posedge aclk) begin : register_fallback_decision
-        if (!aresetn) begin
+        if (!local_aresetn) begin
             fallback_decision <= '0;
             fallback_decision_reason <= '0;
             fallback_decision_settled <= 1'b0;
@@ -1086,7 +1090,7 @@ module qshell_route_dispatcher #(
     end
 
     always_ff @(posedge aclk) begin : scan_release_context
-        if (!aresetn) begin
+        if (!local_aresetn) begin
             release_lookup_state <= RELEASE_LOOKUP_IDLE;
             release_lookup_context <= '0;
             release_lookup_route <= '0;
@@ -1174,7 +1178,7 @@ module qshell_route_dispatcher #(
     end
 
     always_ff @(posedge aclk) begin : scan_correction_ownership
-        if (!aresetn || !enforcement_active) begin
+        if (!local_aresetn || !enforcement_active) begin
             ownership_lookup_state <= OWNERSHIP_LOOKUP_IDLE;
             ownership_lookup_route <= '0;
             ownership_lookup_owner <= '0;
@@ -1381,7 +1385,7 @@ module qshell_route_dispatcher #(
                                  capture_record_beats <
                                      BEAT_COUNT_W'(MAX_RECORD_BEATS);
     always_ff @(posedge aclk) begin : register_record_write_command
-        if (!aresetn) begin
+        if (!local_aresetn) begin
             memory_write_command_valid <= 1'b0;
         end else begin
             memory_write_command_valid <= incoming_tail_write;
@@ -1395,20 +1399,20 @@ module qshell_route_dispatcher #(
 
     // Payload capture and semantic acceptance are separated from RAM pins.
     always_comb begin : record_memory_control
-        memory_write_enable = aresetn && memory_write_command_valid;
+        memory_write_enable = local_aresetn && memory_write_command_valid;
         memory_write_address = memory_write_command_address;
         memory_write_data = memory_write_command_data;
         memory_read_enable = 1'b0;
         memory_read_address = '0;
 
-        if (aresetn && state == ST_COMMIT &&
+        if (local_aresetn && state == ST_COMMIT &&
             record_beats > 1 && output_index == 0) begin
             // The first beat remains in the accepted-header register; prefetch
             // the first stored continuation while semantic acceptance commits.
             memory_read_enable = 1'b1;
             memory_read_address = output_index == 0 ? BEAT_INDEX_W'(1) :
                                   output_index;
-        end else if (aresetn && m_tvalid && m_tready &&
+        end else if (local_aresetn && m_tvalid && m_tready &&
                      BEAT_COUNT_W'(output_index) + 1'b1 != record_beats) begin
             memory_read_enable = 1'b1;
             memory_read_address = output_index + 1'b1;
@@ -1416,7 +1420,7 @@ module qshell_route_dispatcher #(
     end
 
     always_ff @(posedge aclk) begin : state_and_configuration
-        if (!aresetn) begin
+        if (!local_aresetn) begin
             enforcement_active <= 1'b0;
             state <= ST_IDLE;
             config_phase <= CONFIG_IDLE;
@@ -2759,12 +2763,12 @@ module qshell_route_dispatcher #(
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk) begin
-        if (aresetn && m_tvalid && !m_tready) begin
+        if (local_aresetn && m_tvalid && !m_tready) begin
             assert ($stable(m_tdata));
             assert ($stable(m_tkeep));
             assert ($stable(m_tlast));
         end
-        if (aresetn && m_tvalid)
+        if (local_aresetn && m_tvalid)
             assert (!s_tready);
     end
 `endif

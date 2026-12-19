@@ -154,7 +154,7 @@ module qshell_dynamic_service #(
     parameter bit SLOT_TRACE_ENABLE = 1'b0,
     parameter bit SLOT_TRACE_FIFO = 1'b0,
     // Register stages between each slot's edge and the shared service.
-    parameter int SLOT_RELAY_STAGES = 1
+    parameter int SLOT_RELAY_STAGES = 2
 ) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],

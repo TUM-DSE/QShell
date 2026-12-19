@@ -65,11 +65,19 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | request (host → slot): host ingress cut + dispatch token | +2 | no |
 | return (slot → host) | 0 | no |
 | control: command-word write token, service-lookup select state | +1 each | no |
+| control: command decode state, response body stage | +1 each | no |
+| correction acceptance grant (dispatcher → validator, registered) | 0 steady state, +1 after a dispatcher transition | no |
+| correction ownership update (validator → dispatcher token) | +1, off the record path | no |
 | telemetry: round-trip health event stage | +1 | no |
+| telemetry: split 64-bit latency subtraction (route return +2, service round trip and health event +1) | +1/+2 | no |
 
 Request total over the pre-pipelining design: (S+1) + 2; return: S+2.
 With S = 1: 4 request, 3 return; with S = 2: 5 and 4. Both are at most 6 and
-constant in N. The constants live in `qshell_slot_link_pkg`
+constant in N. The ownership-interface and telemetry changes add no cycles
+to the request path; on the return path the registered acceptance grant
+adds no cycle while the dispatcher is idle and at most one cycle when the
+dispatcher left a busy state (record, configuration, lookup) in the cycle
+before acceptance. The constants live in `qshell_slot_link_pkg`
 (`host_ingress_added_cycles`, `dispatch_token_added_cycles`).
 
 Admission: the dispatch token sits in front of the scheduler. The service's
@@ -87,10 +95,34 @@ and retirement never see a record in flight as absent.
   registered `selected_*` slot state;
 * dispatcher: narrow signed config indices, registered health-event stage;
 * reset/flush copies kept in their own hierarchy (`keep_hierarchy`), because
-  synthesis merged all `qshell_control_copy` registers into one (fanout 6767).
+  synthesis merged all `qshell_control_copy` registers into one (fanout 6767);
+* control target: `STATE_DECODE` registers header, body and snapshot-request
+  checks; `finish_response` registers the header and a one-hot body source,
+  and `STATE_RESPONSE_STAGE` assembles `response_staging` from registers
+  (responder data is captured every cycle). Service state is written from
+  registered per-slot apply strobes and an epoch-reset strobe, with exact
+  registered generation-exhausted and init-pending flags;
+* correction-ownership interface: `accept_ready` is a dispatcher register,
+  computed from the previous cycle's idle conditions minus any transition
+  that could end them, and the acceptance handshake reaches the dispatcher as
+  a registered token (route, owner, end of round) applied one cycle later;
+* validator latency events: two-stage split subtraction, payloads without
+  enable or reset, valid bits from the handshake;
+* control target: one kept reset copy per register group (AXI-Lite, command,
+  service state) made from the first reset stage; resets applied last, so
+  payload registers (requests, snapshot banks, response buffer) have no
+  reset. The validator applies reset and flush last and only to control
+  state.
 
-Not yet split: dispatcher ↔ validator correction-ownership interface, response
-header assembly in the control target, and the validator's latency events.
+Acceptance grant safety: the grant is registered only if the dispatcher's
+ingress state is idle, no ingress beat, configuration grant or request, or
+ownership query happens in that cycle, and the lookup, configuration
+response and error each idle next cycle. While the validator offers a
+record, ingress and configuration grants are blocked, so the conditions hold
+when the grant is used (checked by a simulation assertion). The ownership
+memory write and open-owner update land one cycle after the handshake; the
+next ownership-memory access (a new query, a release or configuration
+lookup, or a round retention) is at least two cycles after the handshake.
 
 Safety properties are unchanged: generation and endpoint checks use registered
 copies that update one cycle after publication (as with the existing decouple

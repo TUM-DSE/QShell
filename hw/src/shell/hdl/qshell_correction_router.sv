@@ -80,6 +80,7 @@ module qshell_correction_router #(
 
     typedef enum logic [3:0] {
         ST_IDLE,
+        ST_DECODE_FIRST,
         ST_CHECK_FIRST,
         ST_CAPTURE,
         ST_REJECT,
@@ -181,6 +182,28 @@ module qshell_correction_router #(
     logic [31:0] first_route_capability_id;
     logic [31:0] first_route_version;
     logic [31:0] first_record_sequence;
+    // Registered first-beat decision. The checker reads the registered
+    // first beat; its results are registered once more (ST_DECODE_FIRST)
+    // so the first-beat decision and the framing of the first tail beat
+    // start from registers. The header lookup runs at least four cycles,
+    // so the extra stage is hidden behind it.
+    logic first_valid_q;
+    logic [15:0] first_error_code_q;
+    logic first_too_long_q;
+    logic first_record_complete_q;
+    logic [31:0] first_remaining_q;
+    logic first_tail_final_q;
+    logic [KEEP_W-1:0] final_keep_mask_q;
+    // Tail framing is checked one cycle after the beat is accepted, from
+    // registered keep/last and registered expectations: the stream cut's
+    // output never reaches the framing decision in its accept cycle.
+    logic tail_check_valid;
+    logic [KEEP_W-1:0] tail_keep_q;
+    logic tail_last_q;
+    logic tail_first_q;
+    logic tail_over_q;
+    logic [31:0] tail_observed_count_q;
+    logic capture_tail_final;
 
     logic [15:0] identity_error_code;
     logic [31:0] identity_error_observed;
@@ -343,46 +366,29 @@ module qshell_correction_router #(
         .total(service_round_trip_latency_total)
     );
 
-    function automatic logic [3:0] keep_octet_bytes(input logic [7:0] keep);
+    // Byte count of a contiguous keep: the position of its first zero.
+    // One-hot encoding, no adder; only used for contiguous keeps.
+    function automatic logic [6:0] contiguous_keep_bytes(
+        input logic [63:0] keep_value
+    );
+        logic [5:0] position;
         begin
-            case (keep)
-                8'h00: keep_octet_bytes = 4'd0;
-                8'h01: keep_octet_bytes = 4'd1;
-                8'h03: keep_octet_bytes = 4'd2;
-                8'h07: keep_octet_bytes = 4'd3;
-                8'h0f: keep_octet_bytes = 4'd4;
-                8'h1f: keep_octet_bytes = 4'd5;
-                8'h3f: keep_octet_bytes = 4'd6;
-                8'h7f: keep_octet_bytes = 4'd7;
-                8'hff: keep_octet_bytes = 4'd8;
-                default: keep_octet_bytes = 4'd0;
-            endcase
+            position = '0;
+            for (int index = 1; index < 64; index++)
+                if (keep_value[index - 1] && !keep_value[index])
+                    position |= 6'(index);
+            contiguous_keep_bytes = keep_value[63] ? 7'd64 : {1'b0, position};
         end
+    endfunction
+
+    function automatic logic [63:0] low_byte_mask(input logic [5:0] bytes);
+        // bytes == 0 stands for 64.
+        low_byte_mask = bytes == 0 ? '1 : (64'd1 << bytes) - 64'd1;
     endfunction
 
     function automatic logic keep_is_contiguous(input logic [63:0] keep_value);
         keep_is_contiguous =
             !(|(keep_value[63:1] & ~keep_value[62:0]));
-    endfunction
-
-    function automatic logic [6:0] low_valid_bytes(
-        input logic [63:0] keep_value
-    );
-        logic [5:0] lower_half;
-        logic [5:0] upper_half;
-        begin
-            lower_half =
-                (6'(keep_octet_bytes(keep_value[7:0])) +
-                 6'(keep_octet_bytes(keep_value[15:8]))) +
-                (6'(keep_octet_bytes(keep_value[23:16])) +
-                 6'(keep_octet_bytes(keep_value[31:24])));
-            upper_half =
-                (6'(keep_octet_bytes(keep_value[39:32])) +
-                 6'(keep_octet_bytes(keep_value[47:40]))) +
-                (6'(keep_octet_bytes(keep_value[55:48])) +
-                 6'(keep_octet_bytes(keep_value[63:56])));
-            low_valid_bytes = 7'(lower_half) + 7'(upper_half);
-        end
     endfunction
 
     task automatic queue_rejection(
@@ -639,6 +645,63 @@ module qshell_correction_router #(
         if (error_valid && error_ready)
             error_valid <= 1'b0;
 
+        // Delayed tail framing check (the beat was accepted last cycle).
+        // Same rules and error details as checking the beat in its accept
+        // cycle; only the first error of a record is kept.
+        if (tail_check_valid && !capture_framing_error_valid) begin : check_tail
+            logic [31:0] remaining_before;
+            logic tail_final;
+            logic keep_valid;
+            logic [6:0] valid_bytes;
+            remaining_before = tail_first_q ? first_remaining_q :
+                                              capture_remaining_payload;
+            tail_final = tail_first_q ? first_tail_final_q : capture_tail_final;
+            keep_valid = keep_is_contiguous(tail_keep_q);
+            valid_bytes = contiguous_keep_bytes(tail_keep_q);
+            if (tail_over_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                capture_framing_error_observed <= tail_observed_count_q;
+                capture_framing_error_expected <= MAX_RECORD_BEATS;
+            end else if (!keep_valid || tail_keep_q == '0) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                capture_framing_error_observed <= keep_valid ?
+                    32'(valid_bytes) : 32'hffff_ffff;
+                capture_framing_error_expected <= remaining_before;
+            end else if (tail_final) begin
+                // A final beat of 1..64 bytes: its keep must be exactly
+                // the low mask of the remaining payload.
+                if (tail_keep_q != final_keep_mask_q) begin
+                    capture_framing_error_valid <= 1'b1;
+                    capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                    capture_framing_error_observed <= 32'(valid_bytes);
+                    capture_framing_error_expected <= remaining_before;
+                end else if (!tail_last_q) begin
+                    capture_framing_error_valid <= 1'b1;
+                    capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                    capture_framing_error_expected <= 1;
+                end else begin
+                    capture_remaining_payload <= '0;
+                end
+            end else if (!(&tail_keep_q)) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                capture_framing_error_observed <= 32'(valid_bytes);
+                capture_framing_error_expected <= 64;
+            end else if (tail_last_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                capture_framing_error_observed <= 1;
+            end else begin
+                capture_remaining_payload <= remaining_before - 64;
+                capture_tail_final <= remaining_before <= 128;
+            end
+        end
+
+        if (state == ST_DECODE_FIRST)
+            state <= ST_CHECK_FIRST;
+
         if (s_tvalid && s_tready) begin : consume_stream
             if (state == ST_IDLE) begin
                 capture_complete <= s_tlast;
@@ -649,59 +712,12 @@ module qshell_correction_router #(
                 capture_record_beats <= 1;
                 capture_last_cycle <= telemetry_cycle;
             end else if (state != ST_DISCARD) begin : capture_tail
-                logic [6:0] valid_bytes;
-                logic keep_valid;
-                logic [31:0] remaining_before;
-                valid_bytes = low_valid_bytes(s_tkeep);
-                keep_valid = keep_is_contiguous(s_tkeep);
-                remaining_before = capture_record_beats == 1 ?
-                    first_remaining_payload : capture_remaining_payload;
                 if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))
                     capture_record_beats <= capture_record_beats + 1'b1;
                 if (s_tlast) begin
                     capture_complete <= 1'b1;
                     capture_last_cycle <= telemetry_cycle;
                     correction_input_complete_cycle <= telemetry_cycle;
-                end
-                if (!capture_framing_error_valid) begin
-                    if (capture_record_beats >=
-                        BEAT_COUNT_W'(MAX_RECORD_BEATS)) begin
-                        capture_framing_error_valid <= 1'b1;
-                        capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
-                        capture_framing_error_observed <=
-                            32'(capture_record_beats) + 1'b1;
-                        capture_framing_error_expected <= MAX_RECORD_BEATS;
-                    end else if (!keep_valid || valid_bytes == 0) begin
-                        capture_framing_error_valid <= 1'b1;
-                        capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
-                        capture_framing_error_observed <= keep_valid ?
-                            32'(valid_bytes) : 32'hffff_ffff;
-                        capture_framing_error_expected <= remaining_before;
-                    end else if (remaining_before <= 64) begin
-                        if (valid_bytes != remaining_before[6:0]) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
-                            capture_framing_error_observed <= 32'(valid_bytes);
-                            capture_framing_error_expected <= remaining_before;
-                        end else if (!s_tlast) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
-                            capture_framing_error_expected <= 1;
-                        end else begin
-                            capture_remaining_payload <= '0;
-                        end
-                    end else if (valid_bytes != 7'd64) begin
-                        capture_framing_error_valid <= 1'b1;
-                        capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
-                        capture_framing_error_observed <= 32'(valid_bytes);
-                        capture_framing_error_expected <= 64;
-                    end else if (s_tlast) begin
-                        capture_framing_error_valid <= 1'b1;
-                        capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
-                        capture_framing_error_observed <= 1;
-                    end else begin
-                        capture_remaining_payload <= remaining_before - 64;
-                    end
                 end
             end
             case (state)
@@ -716,7 +732,7 @@ module qshell_correction_router #(
                     header_query_round_id <=
                         s_tdata[QSHELL_ROUND_ID_LSB +: 32];
                     header_phase <= HDR_QUERY;
-                    state <= ST_CHECK_FIRST;
+                    state <= ST_DECODE_FIRST;
                 end
                 ST_CAPTURE: begin end
                 ST_DISCARD: begin
@@ -728,18 +744,18 @@ module qshell_correction_router #(
         end
 
         if (state == ST_CHECK_FIRST) begin
-            if (!first_valid) begin
-                queue_rejection(first_error_code,
+            if (!first_valid_q) begin
+                queue_rejection(first_error_code_q,
                                 first_route_capability_id, 0, 0,
                                 captured_first_beat[576]);
-            end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
+            end else if (first_too_long_q) begin
                 queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
                                 first_route_capability_id,
                                 first_payload_bytes,
                                 MAX_PAYLOAD_BYTES,
                                 captured_first_beat[576]);
             end else begin
-                if (first_record_complete) begin
+                if (first_record_complete_q) begin
                     record_beats <= 1;
                     correction_input_complete_cycle <= captured_stream_cycle;
                     state <= ST_ACCEPT;
@@ -801,7 +817,17 @@ module qshell_correction_router #(
             state <= ST_ACCEPT;
         end
 
-        if (state == ST_ACCEPT && header_phase == HDR_DONE) begin
+        // The last beat's framing is checked one cycle after it was
+        // accepted, which can be the first ST_ACCEPT cycle; the framing
+        // error keeps its priority over the header decision.
+        if (state == ST_ACCEPT && capture_framing_error_valid) begin
+            queue_rejection(capture_framing_error_code,
+                            captured_first_beat[
+                                QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            capture_framing_error_observed,
+                            capture_framing_error_expected,
+                            !correction_packet_open);
+        end else if (state == ST_ACCEPT && header_phase == HDR_DONE) begin
             if (final_error_code != 0) begin
                 queue_rejection(final_error_code,
                                 first_route_capability_id,
@@ -892,6 +918,35 @@ module qshell_correction_router #(
         end
     end
 
+    // First-beat decision and tail-beat framing inputs: payload registers
+    // without reset or enable. The first-beat registers are read from
+    // ST_CHECK_FIRST (two cycles after capture) and by the first tail
+    // beat's check (at least two cycles after capture).
+    always_ff @(posedge aclk) begin : framing_payload
+        first_valid_q <= first_valid;
+        first_error_code_q <= first_error_code;
+        first_too_long_q <= first_payload_bytes > MAX_PAYLOAD_BYTES;
+        first_record_complete_q <= first_record_complete;
+        first_remaining_q <= first_remaining_payload;
+        // Only read when the first beat is valid and not complete, i.e.
+        // payload_bytes > 16 and remaining = payload_bytes - 16.
+        first_tail_final_q <= first_payload_bytes <= 32'd80;
+        final_keep_mask_q <= low_byte_mask(6'(first_payload_bytes[5:0] - 6'd16));
+        tail_keep_q <= s_tkeep;
+        tail_last_q <= s_tlast;
+        tail_first_q <= capture_record_beats == 1;
+        tail_over_q <= capture_record_beats >= BEAT_COUNT_W'(MAX_RECORD_BEATS);
+        tail_observed_count_q <= 32'(capture_record_beats) + 1'b1;
+    end
+
+    always_ff @(posedge aclk) begin : tail_check_control
+        if (!aresetn || flush)
+            tail_check_valid <= 1'b0;
+        else
+            tail_check_valid <= s_tvalid && s_tready &&
+                                state != ST_IDLE && state != ST_DISCARD;
+    end
+
     // Latency event payloads: no reset, no enable.
     always_ff @(posedge aclk) begin : latency_event_payload
         latency_lookup_eligible <= lookup_service_slot < SERVICE_SLOTS &&
@@ -954,6 +1009,9 @@ module qshell_correction_router #(
         end
         if (aresetn && m_tvalid)
             assert (!s_tready);
+        // Acceptance never waits on an unchecked tail beat.
+        if (aresetn && !flush && state == ST_ACCEPT)
+            assert (!tail_check_valid);
     end
 `endif
 endmodule

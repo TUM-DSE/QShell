@@ -235,6 +235,28 @@ module qshell_correction_router #(
     logic service_latency_event_valid;
     logic [SERVICE_INDEX_W-1:0] service_latency_event_slot;
     logic [63:0] service_latency_event_value;
+    // Latency events are telemetry. Each is a two-stage pipeline: the first
+    // stage registers the low 32-bit difference and its borrow together with
+    // the high operands, the second finishes the high half. Payloads load
+    // every cycle without an enable or reset; only the valid bits follow the
+    // ownership commit handshake (or the frame-stage presentation) and the
+    // reset/flush. Nothing on the record path waits for them.
+    logic return_presented_stage_valid;
+    logic [ROUTE_INDEX_W-1:0] return_presented_stage_slot;
+    logic [63:0] return_presented_stage_input_cycle;
+    logic [63:0] return_presented_stage_cycle;
+    logic route_latency_low_valid;
+    logic [ROUTE_INDEX_W-1:0] route_latency_low_slot;
+    logic [32:0] route_latency_low;
+    logic [31:0] route_latency_high_minuend, route_latency_high_subtrahend;
+    logic latency_lookup_eligible;
+    logic accept_latency_low_valid;
+    logic [32:0] accept_latency_low;
+    logic [31:0] accept_latency_high_minuend, accept_latency_high_subtrahend;
+    logic [SERVICE_INDEX_W-1:0] accept_latency_service_slot;
+    logic [31:0] accept_latency_route_slot;
+    logic [31:0] accept_latency_route_version;
+    logic [31:0] accept_latency_service_generation;
 
     // Parsing is intentionally confined to the registered first beat.  No
     // host-stream data or keep bit can reach ownership, telemetry, or counter
@@ -630,34 +652,24 @@ module qshell_correction_router #(
             rejection_event_valid <= 1'b0;
             rejection_event_code <= '0;
             route_latency_event_valid <= 1'b0;
-            route_latency_event_slot <= '0;
-            route_latency_event_value <= '0;
             service_latency_event_valid <= 1'b0;
-            service_latency_event_slot <= '0;
-            service_latency_event_value <= '0;
             round_trip_event_valid <= 1'b0;
-            round_trip_event_route_slot <= '0;
-            round_trip_event_route_version <= '0;
-            round_trip_event_service_generation <= '0;
-            round_trip_event_latency <= '0;
+            return_presented_stage_valid <= 1'b0;
+            route_latency_low_valid <= 1'b0;
+            accept_latency_low_valid <= 1'b0;
         end else begin
             if (s_tvalid && s_tready)
                 correction_packet_open <= !s_tlast;
             rejection_event_valid <= 1'b0;
-            route_latency_event_valid <= 1'b0;
-            service_latency_event_valid <= 1'b0;
-            round_trip_event_valid <= 1'b0;
-
-            if (return_presented_valid &&
+            accept_latency_low_valid <= 1'b0;
+            return_presented_stage_valid <= return_presented_valid &&
                 return_presented_route_slot < ROUTE_SLOTS &&
                 telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff) begin
-                route_latency_event_valid <= 1'b1;
-                route_latency_event_slot <=
-                    return_presented_route_slot[ROUTE_INDEX_W-1:0];
-                route_latency_event_value <=
-                    telemetry_cycle - return_presented_input_cycle;
-            end
+                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff;
+            route_latency_low_valid <= return_presented_stage_valid;
+            route_latency_event_valid <= route_latency_low_valid;
+            service_latency_event_valid <= accept_latency_low_valid;
+            round_trip_event_valid <= accept_latency_low_valid;
 
             if (header_phase == HDR_DRAIN &&
                 correction_ownership.response_valid) begin
@@ -877,24 +889,12 @@ module qshell_correction_router #(
                              correction_ownership.accept_ready) begin
                     corrections_accepted <= saturating_increment(corrections_accepted);
                     return_latency_route <= lookup_route_slot;
-                    if (correction_ownership.accept_end_of_round &&
-                        lookup_service_slot < SERVICE_SLOTS &&
-                        telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                        lookup_request_start_cycle !=
-                            64'hffff_ffff_ffff_ffff) begin
-                        service_latency_event_valid <= 1'b1;
-                        service_latency_event_slot <=
-                            lookup_service_slot[SERVICE_INDEX_W-1:0];
-                        service_latency_event_value <=
-                            telemetry_cycle - lookup_request_start_cycle;
-                        round_trip_event_valid <= 1'b1;
-                        round_trip_event_route_slot <= lookup_route_slot;
-                        round_trip_event_route_version <= lookup_route_version;
-                        round_trip_event_service_generation <=
-                            lookup_service_generation;
-                        round_trip_event_latency <=
-                            telemetry_cycle - lookup_request_start_cycle;
-                    end
+                    // The eligibility register is computed from the
+                    // lookup registers, which are stable in ST_ACCEPT.
+                    accept_latency_low_valid <=
+                        correction_ownership.accept_end_of_round &&
+                        latency_lookup_eligible &&
+                        telemetry_cycle != 64'hffff_ffff_ffff_ffff;
                     output_index <= '0;
                     header_phase <= HDR_IDLE;
                     state <= ST_OUTPUT;
@@ -922,6 +922,48 @@ module qshell_correction_router #(
                     header_phase <= HDR_IDLE;
             end
         end
+    end
+
+    // Latency event payloads: no reset, no enable.
+    always_ff @(posedge aclk) begin : latency_event_payload
+        latency_lookup_eligible <= lookup_service_slot < SERVICE_SLOTS &&
+            lookup_request_start_cycle != 64'hffff_ffff_ffff_ffff;
+
+        return_presented_stage_slot <=
+            return_presented_route_slot[ROUTE_INDEX_W-1:0];
+        return_presented_stage_input_cycle <= return_presented_input_cycle;
+        return_presented_stage_cycle <= telemetry_cycle;
+        route_latency_low_slot <= return_presented_stage_slot;
+        route_latency_low <= {1'b0, return_presented_stage_cycle[31:0]} -
+                             {1'b0, return_presented_stage_input_cycle[31:0]};
+        route_latency_high_minuend <= return_presented_stage_cycle[63:32];
+        route_latency_high_subtrahend <= return_presented_stage_input_cycle[63:32];
+        route_latency_event_slot <= route_latency_low_slot;
+        route_latency_event_value <= {
+            route_latency_high_minuend - route_latency_high_subtrahend -
+                32'(route_latency_low[32]),
+            route_latency_low[31:0]};
+
+        accept_latency_low <= {1'b0, telemetry_cycle[31:0]} -
+                              {1'b0, lookup_request_start_cycle[31:0]};
+        accept_latency_high_minuend <= telemetry_cycle[63:32];
+        accept_latency_high_subtrahend <= lookup_request_start_cycle[63:32];
+        accept_latency_service_slot <= lookup_service_slot[SERVICE_INDEX_W-1:0];
+        accept_latency_route_slot <= lookup_route_slot;
+        accept_latency_route_version <= lookup_route_version;
+        accept_latency_service_generation <= lookup_service_generation;
+        service_latency_event_slot <= accept_latency_service_slot;
+        service_latency_event_value <= {
+            accept_latency_high_minuend - accept_latency_high_subtrahend -
+                32'(accept_latency_low[32]),
+            accept_latency_low[31:0]};
+        round_trip_event_route_slot <= accept_latency_route_slot;
+        round_trip_event_route_version <= accept_latency_route_version;
+        round_trip_event_service_generation <= accept_latency_service_generation;
+        round_trip_event_latency <= {
+            accept_latency_high_minuend - accept_latency_high_subtrahend -
+                32'(accept_latency_low[32]),
+            accept_latency_low[31:0]};
     end
 
     initial begin

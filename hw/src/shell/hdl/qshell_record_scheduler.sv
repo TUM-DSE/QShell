@@ -259,7 +259,15 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0]
                                                total_occupancy;
 
+    // Registered, already clamped admission limits: route tables change
+    // only through configuration, never in the cycle a record is admitted.
     logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0] admission_limit;
+    always_ff @(posedge aclk) begin
+        for (int route = 0; route < ROUTE_SLOTS; route++)
+            admission_limit[route] <= route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
+                TOTAL_OCCUPANCY_W'(QUEUE_DEPTH) :
+                TOTAL_OCCUPANCY_W'(route_queue_limit[route]);
+    end
     logic [ROUTE_SLOTS-1:0] route_has_capacity;
 
     logic capture_active;
@@ -459,9 +467,6 @@ module qshell_record_scheduler #(
                 TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
             route_occupancy[route] = 32'(total_occupancy[route]);
             // Clamp before narrowing, then compare occupancy within each bank.
-            admission_limit[route] = route_queue_limit[route] >= 32'(QUEUE_DEPTH) ?
-                TOTAL_OCCUPANCY_W'(QUEUE_DEPTH) :
-                TOTAL_OCCUPANCY_W'(route_queue_limit[route]);
             route_has_capacity[route] =
                 total_occupancy[route] < admission_limit[route];
             if (total_occupancy[route] != 0 ||

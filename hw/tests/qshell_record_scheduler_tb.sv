@@ -382,6 +382,8 @@ module tb;
         route_enabled[0] = 1'b1;
         route_queue_limit[0] = 0;
         s_service_generation = 32'd2;
+        // Admission limits are registered in the scheduler.
+        @(posedge aclk);
         #1;
         s_tvalid = 1'b1;
         if (s_tready)

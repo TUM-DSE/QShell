@@ -22,6 +22,10 @@ package qshell_slot_link_pkg;
     function automatic int host_ingress_added_cycles();
         return 1;
     endfunction
+    // Registered host egress cut after the frame stage / passthrough return.
+    function automatic int host_egress_added_cycles();
+        return 1;
+    endfunction
     // Registered dispatch token between dispatcher and scheduler.
     function automatic int dispatch_token_added_cycles();
         return 1;

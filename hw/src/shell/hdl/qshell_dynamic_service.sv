@@ -752,11 +752,36 @@ module qshell_dynamic_service #(
             .complete_records(),
             .legacy_busy(return_legacy_busy[slot])
         );
-        assign m_axis_host_out[slot].tdata = host_out_m_data[slot];
-        assign m_axis_host_out[slot].tkeep = host_out_m_keep[slot];
-        assign m_axis_host_out[slot].tlast = host_out_m_last[slot];
-        assign m_axis_host_out[slot].tvalid = host_out_m_valid[slot];
-        assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
+        if (slot == 0) begin : host_egress
+            // Registered host egress: the Coyote-facing valid, data and
+            // keep come straight from this cut's registers, never from the
+            // enforcement/legacy selection between the frame stage and the
+            // passthrough return (+1 return cycle, independent of N).
+            // The epoch flush empties it like the frame stage and return
+            // cuts it follows: no pre-epoch beat reaches the host afterwards.
+            logic egress_aresetn, egress_flush;
+            qshell_control_copy inst_egress_reset (
+                .aclk(aclk), .d(reset_stage_n), .q(egress_aresetn));
+            qshell_control_copy inst_egress_flush (
+                .aclk(aclk), .d(flush_source), .q(egress_flush));
+            qshell_token_cut #(.W(512 + 64 + 1)) inst_egress_cut (
+                .aclk(aclk), .aresetn(egress_aresetn), .flush(egress_flush),
+                .s_data({host_out_m_last[slot], host_out_m_keep[slot],
+                         host_out_m_data[slot]}),
+                .s_valid(host_out_m_valid[slot]), .s_ready(host_out_m_ready[slot]),
+                .m_data({m_axis_host_out[slot].tlast, m_axis_host_out[slot].tkeep,
+                         m_axis_host_out[slot].tdata}),
+                .m_valid(m_axis_host_out[slot].tvalid),
+                .m_ready(m_axis_host_out[slot].tready),
+                .entry_valid(), .entry_data()
+            );
+        end else begin : host_egress_unused
+            assign m_axis_host_out[slot].tdata = host_out_m_data[slot];
+            assign m_axis_host_out[slot].tkeep = host_out_m_keep[slot];
+            assign m_axis_host_out[slot].tlast = host_out_m_last[slot];
+            assign m_axis_host_out[slot].tvalid = host_out_m_valid[slot];
+            assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
+        end
     end
 
     qshell_route_config_pipeline inst_route_config_pipeline (
@@ -1425,7 +1450,7 @@ module qshell_dynamic_service #(
         .m_tkeep(frame_m_keep),
         .m_tlast(frame_m_last),
         .m_tvalid(frame_m_valid),
-        .m_tready(m_axis_host_out[0].tready),
+        .m_tready(host_out_m_ready[0]),
         .s_return_route_slot(correction_return_route_slot),
         .s_input_complete_cycle(correction_input_complete_cycle),
         .return_presented_valid(frame_return_presented_valid),

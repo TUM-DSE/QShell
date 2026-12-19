@@ -63,22 +63,29 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | path | added cycles | depends on N |
 |---|---|---|
 | request (host → slot): host ingress cut + dispatch token | +2 | no |
-| return (slot → host) | 0 | no |
+| return (slot → host): host egress cut | +1 | no |
 | control: command-word write token, service-lookup select state | +1 each | no |
 | control: command decode state, response body stage | +1 each | no |
+| control: AXI-Lite write commits from the held beat | +1 per write | no |
+| control: route request announced before acceptance (fence registers) | +1 per request | no |
+| authority copies (directory, quiesce, slot-0 usability) to consumers | +1 publication delay, no record cycle | no |
 | correction acceptance grant (dispatcher → validator, registered) | 0 steady state, +1 after a dispatcher transition | no |
 | correction ownership update (validator → dispatcher token) | +1, off the record path | no |
 | telemetry: round-trip health event stage | +1 | no |
 | telemetry: split 64-bit latency subtraction (route return +2, service round trip and health event +1) | +1/+2 | no |
 
-Request total over the pre-pipelining design: (S+1) + 2; return: S+2.
-With S = 1: 4 request, 3 return; with S = 2: 5 and 4. Both are at most 6 and
-constant in N. The ownership-interface and telemetry changes add no cycles
+Request total over the pre-pipelining design: (S+1) + 2; return: (S+2) + 1.
+With S = 1: 4 request, 4 return; with S = 2: 5 and 5. Both are at most 6 and
+constant in N (return stays within 6 for S ≤ 3). The ownership-interface and telemetry changes add no cycles
 to the request path; on the return path the registered acceptance grant
 adds no cycle while the dispatcher is idle and at most one cycle when the
 dispatcher left a busy state (record, configuration, lookup) in the cycle
 before acceptance. The constants live in `qshell_slot_link_pkg`
-(`host_ingress_added_cycles`, `dispatch_token_added_cycles`).
+(`host_ingress_added_cycles`, `host_egress_added_cycles`,
+`dispatch_token_added_cycles`). The correction validator's registered
+first-beat decode and delayed tail framing check add no return cycle: the
+decode stage is hidden behind the header lookup (at least four cycles), and
+the last beat's framing result is ready in the first `ST_ACCEPT` cycle.
 
 Admission: the dispatch token sits in front of the scheduler. The service's
 occupancy and route-idle reservations are set at the dispatcher handshake and
@@ -114,6 +121,40 @@ and retirement never see a record in flight as absent.
   reset. The validator applies reset and flush last and only to control
   state.
 
+* correction validator (ctl02): `ST_DECODE_FIRST` registers the first-beat
+  checker results; each tail beat's framing is checked one cycle after
+  acceptance from registered keep/last, a registered final keep mask, a
+  final-beat flag and the remaining payload (no popcount: a contiguous
+  keep's byte count is its first-zero position). A framing error found in
+  the first `ST_ACCEPT` cycle is rejected there, before the header decision,
+  as it was in `ST_CAPTURE`;
+* host egress cut (`qshell_token_cut`) on host stream 0: Coyote's register
+  slice sees registered valid/data/keep/last, never the frame/passthrough
+  selection (`enforcement_active`, `service_state_valid`);
+* control authority copies (`qshell_authority_copy`, kept hierarchy, one per
+  consuming block): slot-0 usability for ingress steering, return capture
+  and egress selection; the dispatcher's service directory and quiesce
+  state. Route-config fences are registers in the config pipeline: a
+  request is announced one cycle before acceptance, so the fences rise before
+  the dispatcher sees it, as before;
+* control target: AXI-Lite writes commit from the held beat with the address
+  class and static data checks decoded at accept; snapshot banks load on
+  registered per-bank strobes (`snapshot_bank_capture`) that equal
+  `STATE_SNAPSHOT_FINISH`.
+
+Logic levels (ctl01 routed probe → structure after ctl02, by inspection):
+
+| family | ctl01 | now |
+|---|---|---|
+| merge cut `read_ptr` → validator framing code / remaining payload | 8 | 1 into registered keep/last; check from registers ≈ 5 |
+| validator `captured_first_beat` → `correction_input_complete_cycle` | 8 | checker → registers ≈ 5; `ST_CHECK_FIRST` decision 2 |
+| `service_state_valid` / `enforcement_active` → Coyote host_axis | 6 / 2 | 1 (egress cut registers); selection ends at the cut ≈ 3 |
+| `service_state_valid` → request cut data, ingress cut `read_ptr` | 4–5 | from a local copy, 2–3 |
+| control `state` → dispatcher capture, return RX `read_ptr` | 5 | fence registers, 2–3 |
+| control `service_state_valid`/`service_endpoint_id` → dispatcher fallback decision | 7 / 10 | source is a local copy; the dispatcher's own compare logic is unchanged (owned by the distributed worker) |
+| splitter → control `state` / response registers | 6–10 | decode into held flags 2–3; commit ≈ 4 |
+| control `state` → snapshot banks | 2, high fanout | 1 from a replicated strobe register |
+
 Acceptance grant safety: the grant is registered only if the dispatcher's
 ingress state is idle, no ingress beat, configuration grant or request, or
 ownership query happens in that cycle, and the lookup, configuration
@@ -126,5 +167,11 @@ lookup, or a round retention) is at least two cycles after the handshake.
 
 Safety properties are unchanged: generation and endpoint checks use registered
 copies that update one cycle after publication (as with the existing decouple
-register); stale-tail rejection, reset lost-tail handling, quiesce and epoch
+register); the dispatcher's directory and the slot-0 usability copies follow
+the same rule, so every consumer sees a publication at the same depth, which
+is equivalent to the control target publishing one cycle later (its own
+responses leave several cycles after the state change). The dispatcher's
+`service_available` copy therefore follows a decouple change after two
+cycles; a record dispatched in that window is dropped at the slot's request
+cut, which invalidates on its own one-cycle decouple copy; stale-tail rejection, reset lost-tail handling, quiesce and epoch
 draining act at the same boundaries as before.

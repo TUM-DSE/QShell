@@ -56,6 +56,11 @@ module qshell_stream_skid_stage #(
     logic [31:0] observed_generation, observed_endpoint;
     // Registered "observed authority differs from the previous cycle".
     logic authority_changed;
+    // Registered per-slot "captured authority differs from observed
+    // authority", computed from the next-state values of both, so it equals
+    // the direct compare exactly while keeping the 32-bit compares off the
+    // valid/ready path.
+    logic slot0_mismatch, slot1_mismatch;
     (* max_fanout = 32 *) logic read_ptr;
     (* max_fanout = 32 *) logic write_ptr;
     logic [1:0] count;
@@ -79,8 +84,7 @@ module qshell_stream_skid_stage #(
         stale = STALE_FLUSH &&
                 (authority_changed ||
                  (CAPTURE_METADATA && !empty &&
-                  (m_generation != observed_generation ||
-                   m_endpoint != observed_endpoint)));
+                  (read_ptr ? slot1_mismatch : slot0_mismatch)));
         s_ready = count != 2 && aresetn && !invalidate && !stale &&
                   (!RECORD_LOCK || input_record_active || !completed_record_pending);
         m_valid = !empty && aresetn && !invalidate && !stale;
@@ -140,6 +144,12 @@ module qshell_stream_skid_stage #(
     always_ff @(posedge aclk) begin
         observed_generation <= service_generation;
         observed_endpoint <= service_endpoint;
+        slot0_mismatch <=
+            (fill0 ? s_generation : generation_slot0) != service_generation ||
+            (fill0 ? s_endpoint : endpoint_slot0) != service_endpoint;
+        slot1_mismatch <=
+            (fill1 ? s_generation : generation_slot1) != service_generation ||
+            (fill1 ? s_endpoint : endpoint_slot1) != service_endpoint;
         authority_changed <= service_generation != observed_generation ||
                              service_endpoint != observed_endpoint;
         if (!aresetn || invalidate || stale) begin

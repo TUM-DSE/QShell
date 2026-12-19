@@ -868,6 +868,33 @@ module qshell_route_dispatcher #(
     // CONFIG_EXECUTE, at least one cycle). Route enable and limits change
     // only through configuration; service state is published one cycle
     // later, like the other per-slot authority copies.
+    // Selected route entry fields. Mutating configuration runs only while
+    // the record path is idle and other table writers are fenced by
+    // config_phase, so these copies equal the live entry at CONFIG_EXECUTE.
+    logic config_sel_route_pending_valid;
+    logic [31:0] config_sel_route_fallback_endpoint;
+    logic config_sel_route_round_open;
+    logic [7:0] config_sel_route_pending_reason;
+    logic [31:0] config_sel_route_pending_endpoint;
+    logic [31:0] config_sel_route_active_endpoint;
+    logic config_sel_route_fallback_valid;
+    logic [31:0] config_sel_route_fallback_service_generation;
+    logic [31:0] config_sel_route_active_version;
+    logic config_sel_route_threshold_enabled;
+    logic [31:0] config_sel_route_syndrome_schema;
+    logic [31:0] config_sel_route_source_endpoint;
+    logic [31:0] config_sel_route_service_generation;
+    logic [31:0] config_sel_route_pending_service_generation;
+    logic [31:0] config_sel_route_output_window;
+    logic [63:0] config_sel_route_maximum_round_trip_cycles;
+    logic [31:0] config_sel_route_last_commit_route_version;
+    logic [7:0] config_sel_route_last_commit_reason;
+    logic [31:0] config_sel_route_last_commit_endpoint;
+    logic [31:0] config_sel_route_expected_round;
+    logic [31:0] config_sel_route_correction_schema;
+    logic [31:0] config_sel_route_correction_endpoint;
+    logic [31:0] config_sel_route_context;
+    logic [31:0] config_sel_route_queue_limit;
     logic config_sel_route_enabled;
     logic config_sel_limit_over_depth;
     logic config_sel_limit_over_service;
@@ -880,6 +907,30 @@ module qshell_route_dispatcher #(
         route = config_found_index[ROUTE_INDEX_W-1:0];
         service = config_matched_service_index[SERVICE_INDEX_W-1:0];
         config_sel_route_enabled <= route_enabled[route];
+        config_sel_route_pending_valid <= route_pending_valid[route];
+        config_sel_route_fallback_endpoint <= route_fallback_endpoint[route];
+        config_sel_route_round_open <= route_round_open[route];
+        config_sel_route_pending_reason <= route_pending_reason[route];
+        config_sel_route_pending_endpoint <= route_pending_endpoint[route];
+        config_sel_route_active_endpoint <= route_active_endpoint[route];
+        config_sel_route_fallback_valid <= route_fallback_valid[route];
+        config_sel_route_fallback_service_generation <= route_fallback_service_generation[route];
+        config_sel_route_active_version <= route_active_version[route];
+        config_sel_route_threshold_enabled <= route_threshold_enabled[route];
+        config_sel_route_syndrome_schema <= route_syndrome_schema[route];
+        config_sel_route_source_endpoint <= route_source_endpoint[route];
+        config_sel_route_service_generation <= route_service_generation[route];
+        config_sel_route_pending_service_generation <= route_pending_service_generation[route];
+        config_sel_route_output_window <= route_output_window[route];
+        config_sel_route_maximum_round_trip_cycles <= route_maximum_round_trip_cycles[route];
+        config_sel_route_last_commit_route_version <= route_last_commit_route_version[route];
+        config_sel_route_last_commit_reason <= route_last_commit_reason[route];
+        config_sel_route_last_commit_endpoint <= route_last_commit_endpoint[route];
+        config_sel_route_expected_round <= route_expected_round[route];
+        config_sel_route_correction_schema <= route_correction_schema[route];
+        config_sel_route_correction_endpoint <= route_correction_endpoint[route];
+        config_sel_route_context <= route_context[route];
+        config_sel_route_queue_limit <= route_queue_limit[route];
         config_sel_limit_over_depth <= route_queue_limit[route] > QUEUE_DEPTH;
         config_sel_limit_over_service <= service_scheduler_configured[service] &&
             route_queue_limit[route] > service_scheduler_max_records[service];
@@ -1976,7 +2027,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_CONFLICT;
                         else if (!config_sel_service_available ||
                                  config_sel_service_quarantined || quiesced ||
-                                 route_active_version[found_index] == 32'hffff_ffff ||
+                                 config_sel_route_active_version == 32'hffff_ffff ||
                                  config_sel_limit_over_depth ||
                                  config_sel_limit_over_service ||
                                  admitted_routes >= policy_max_streams)
@@ -1997,7 +2048,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (route_round_open[found_index])
+                        else if (config_sel_route_round_open)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_removal_counter_event <= 1'b1;
@@ -2078,27 +2129,27 @@ module qshell_route_dispatcher #(
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
-                            route_config.read_context_id <= route_context[found_index];
+                            route_config.read_context_id <= config_sel_route_context;
                             route_config.read_source_endpoint_id <=
-                                route_source_endpoint[found_index];
+                                config_sel_route_source_endpoint;
                             route_config.read_decoder_endpoint_id <=
-                                route_active_endpoint[found_index];
+                                config_sel_route_active_endpoint;
                             route_config.read_correction_endpoint_id <=
-                                route_correction_endpoint[found_index];
+                                config_sel_route_correction_endpoint;
                             route_config.read_syndrome_schema_id <=
-                                route_syndrome_schema[found_index];
+                                config_sel_route_syndrome_schema;
                             route_config.read_correction_schema_id <=
-                                route_correction_schema[found_index];
+                                config_sel_route_correction_schema;
                             route_config.read_expected_round_id <=
-                                route_expected_round[found_index];
+                                config_sel_route_expected_round;
                             route_config.read_active_route_version <=
-                                route_active_version[found_index];
+                                config_sel_route_active_version;
                             route_config.read_output_window_rounds <=
-                                route_output_window[found_index];
-                            route_config.read_queue_limit_records <= route_queue_limit[found_index];
-                            route_config.read_pending_valid <= route_pending_valid[found_index];
+                                config_sel_route_output_window;
+                            route_config.read_queue_limit_records <= config_sel_route_queue_limit;
+                            route_config.read_pending_valid <= config_sel_route_pending_valid;
                             route_config.read_pending_endpoint_id <=
-                                route_pending_endpoint[found_index];
+                                config_sel_route_pending_endpoint;
                         end
                     end
 
@@ -2111,7 +2162,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (route_round_open[found_index] ||
+                        else if (config_sel_route_round_open ||
                                  open_corrections != 0)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
@@ -2119,9 +2170,9 @@ module qshell_route_dispatcher #(
                                 config_request_threshold_enabled;
                             route_maximum_round_trip_cycles[found_index] <=
                                 config_request_maximum_round_trip_cycles;
-                            if (route_threshold_enabled[found_index] !=
+                            if (config_sel_route_threshold_enabled !=
                                     config_request_threshold_enabled ||
-                                route_maximum_round_trip_cycles[found_index] !=
+                                config_sel_route_maximum_round_trip_cycles !=
                                     config_request_maximum_round_trip_cycles) begin
                                 route_health_event_valid[found_index] <= 1'b0;
                                 route_health_event_route_version[found_index] <= '0;
@@ -2140,9 +2191,9 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_config.read_threshold_enabled <=
-                                route_threshold_enabled[found_index];
+                                config_sel_route_threshold_enabled;
                             route_config.read_maximum_round_trip_cycles <=
-                                route_maximum_round_trip_cycles[found_index];
+                                config_sel_route_maximum_round_trip_cycles;
                         end
                     end
 
@@ -2168,10 +2219,10 @@ module qshell_route_dispatcher #(
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (config_request_decoder_endpoint_id ==
-                                     route_active_endpoint[found_index] ||
-                                 (route_pending_valid[found_index] &&
+                                     config_sel_route_active_endpoint ||
+                                 (config_sel_route_pending_valid &&
                                   config_request_decoder_endpoint_id ==
-                                      route_pending_endpoint[found_index]))
+                                      config_sel_route_pending_endpoint))
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_service_index < 0 ||
                                  !config_sel_service_available ||
@@ -2180,13 +2231,13 @@ module qshell_route_dispatcher #(
                                  config_sel_limit_over_depth ||
                                  (service_scheduler_configured[
                                       config_service_index] &&
-                                  route_queue_limit[found_index] >
+                                  config_sel_route_queue_limit >
                                       service_scheduler_max_records[
                                           config_service_index]) ||
                                  admitted_routes >= policy_max_streams)
                             route_config.result <= RESULT_CONFLICT;
-                        else if (route_pending_valid[found_index] &&
-                                 route_pending_reason[found_index] !=
+                        else if (config_sel_route_pending_valid &&
+                                 config_sel_route_pending_reason !=
                                      QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
@@ -2204,8 +2255,8 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (route_pending_valid[found_index] &&
-                                 route_pending_reason[found_index] !=
+                        else if (config_sel_route_pending_valid &&
+                                 config_sel_route_pending_reason !=
                                      QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
@@ -2221,38 +2272,38 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (!route_fallback_valid[found_index] ||
+                        else if (!config_sel_route_fallback_valid ||
                                  fallback_service_index < 0 ||
                                  !service_available[fallback_service_index] ||
                                  service_quarantined[fallback_service_index] ||
                                  service_generation[fallback_service_index] !=
                                      route_fallback_service_generation[
                                          found_index] ||
-                                 route_active_version[found_index] ==
+                                 config_sel_route_active_version ==
                                      32'hffff_ffff)
                             route_config.result <= RESULT_CONFLICT;
-                        else if (route_pending_valid[found_index] &&
-                                 (route_pending_endpoint[found_index] !=
-                                      route_fallback_endpoint[found_index] ||
-                                  route_pending_service_generation[found_index] !=
+                        else if (config_sel_route_pending_valid &&
+                                 (config_sel_route_pending_endpoint !=
+                                      config_sel_route_fallback_endpoint ||
+                                  config_sel_route_pending_service_generation !=
                                       route_fallback_service_generation[
                                           found_index] ||
-                                  route_pending_reason[found_index] !=
+                                  config_sel_route_pending_reason !=
                                       QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK))
                             route_config.result <= RESULT_CONFLICT;
-                        else if (!route_pending_valid[found_index]) begin
-                            if (route_round_open[found_index]) begin
+                        else if (!config_sel_route_pending_valid) begin
+                            if (config_sel_route_round_open) begin
                                 route_pending_valid[found_index] <= 1'b1;
                                 route_pending_endpoint[found_index] <=
-                                    route_fallback_endpoint[found_index];
+                                    config_sel_route_fallback_endpoint;
                                 route_pending_service_generation[found_index] <=
-                                    route_fallback_service_generation[found_index];
+                                    config_sel_route_fallback_service_generation;
                                 route_pending_reason[found_index] <=
                                     QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK;
                             end else begin
                                 commit_route_change(
                                     found_index[ROUTE_INDEX_W-1:0],
-                                    route_fallback_endpoint[found_index],
+                                    config_sel_route_fallback_endpoint,
                                     route_fallback_service_generation[
                                         found_index],
                                     QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK);
@@ -2281,31 +2332,31 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_config.read_decoder_endpoint_id <=
-                                route_active_endpoint[found_index];
+                                config_sel_route_active_endpoint;
                             route_config.read_active_route_version <=
-                                route_active_version[found_index];
+                                config_sel_route_active_version;
                             route_config.read_active_service_generation <=
-                                route_service_generation[found_index];
+                                config_sel_route_service_generation;
                             route_config.read_pending_valid <=
-                                route_pending_valid[found_index];
+                                config_sel_route_pending_valid;
                             route_config.read_pending_endpoint_id <=
-                                route_pending_endpoint[found_index];
+                                config_sel_route_pending_endpoint;
                             route_config.read_pending_service_generation <=
-                                route_pending_service_generation[found_index];
+                                config_sel_route_pending_service_generation;
                             route_config.read_pending_reason <=
-                                route_pending_reason[found_index];
+                                config_sel_route_pending_reason;
                             route_config.read_fallback_valid <=
-                                route_fallback_valid[found_index];
+                                config_sel_route_fallback_valid;
                             route_config.read_fallback_endpoint_id <=
-                                route_fallback_endpoint[found_index];
+                                config_sel_route_fallback_endpoint;
                             route_config.read_fallback_service_generation <=
-                                route_fallback_service_generation[found_index];
+                                config_sel_route_fallback_service_generation;
                             route_config.read_last_commit_reason <=
-                                route_last_commit_reason[found_index];
+                                config_sel_route_last_commit_reason;
                             route_config.read_last_commit_route_version <=
-                                route_last_commit_route_version[found_index];
+                                config_sel_route_last_commit_route_version;
                             route_config.read_last_commit_endpoint_id <=
-                                route_last_commit_endpoint[found_index];
+                                config_sel_route_last_commit_endpoint;
                         end
                     end
 

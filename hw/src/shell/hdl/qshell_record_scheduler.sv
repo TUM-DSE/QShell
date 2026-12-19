@@ -199,6 +199,15 @@ module qshell_record_scheduler #(
     output logic [SERVICE_SLOTS-1:0][(ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS))-1:0] m_route_slot,
     input  logic [SERVICE_SLOTS-1:0]                  m_tready
 );
+    // Scheduler-local registered copies of service authority. Generation and
+    // availability changes reach the scheduler and its per-slot output queues
+    // one cycle after publication, like the slot cuts.
+    logic [SERVICE_SLOTS-1:0]       local_service_available;
+    logic [SERVICE_SLOTS-1:0][31:0] local_service_generation;
+    always_ff @(posedge aclk) begin
+        local_service_available <= aresetn ? service_available : '0;
+        local_service_generation <= service_generation;
+    end
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
     localparam int SERVICE_INDEX_W = SERVICE_SLOTS <= 1 ? 1 : $clog2(SERVICE_SLOTS);
     localparam int QUEUE_INDEX_W = QUEUE_DEPTH <= 1 ? 1 : $clog2(QUEUE_DEPTH);
@@ -414,7 +423,7 @@ module qshell_record_scheduler #(
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             if (occupancy[route] != 0 &&
                 queue_generation[route][queue_head[route]] !=
-                    service_generation[queue_service[route][queue_head[route]]])
+                    local_service_generation[queue_service[route][queue_head[route]]])
                 stale_head[route] = 1'b1;
         end
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
@@ -465,8 +474,8 @@ module qshell_record_scheduler #(
         end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            if (output_active[service] && service_available[service] &&
-                output_generation[service] == service_generation[service]) begin
+            if (output_active[service] && local_service_available[service] &&
+                output_generation[service] == local_service_generation[service]) begin
                 scheduler_tdata[service] = memory_read_data[output_route[service]]
                     [DATA_W-1:0];
                 scheduler_tkeep[service] = memory_read_data[output_route[service]]
@@ -486,18 +495,18 @@ module qshell_record_scheduler #(
             scheduler_tkeep[bypass_service] = s_tkeep;
             scheduler_tlast[bypass_service] = s_tlast;
             scheduler_tvalid[bypass_service] = s_tvalid &&
-                                       service_available[bypass_service] &&
+                                       local_service_available[bypass_service] &&
                                        bypass_generation ==
-                                           service_generation[bypass_service];
+                                           local_service_generation[bypass_service];
             scheduler_route[bypass_service] = bypass_route;
             scheduler_generation[bypass_service] = bypass_generation;
             s_tready = scheduler_tready[bypass_service] &&
-                       service_available[bypass_service] &&
-                       bypass_generation == service_generation[bypass_service];
+                       local_service_available[bypass_service] &&
+                       bypass_generation == local_service_generation[bypass_service];
         end else if (input_route_valid && input_service_valid &&
                      route_enabled[input_route] &&
-                     service_available[input_service]) begin
-            if (s_service_generation != service_generation[input_service]) begin
+                     local_service_available[input_service]) begin
+            if (s_service_generation != local_service_generation[input_service]) begin
                 s_tready = 1'b1;
             end else if (input_shared) begin
                 s_tready = route_has_capacity[input_route];
@@ -543,7 +552,7 @@ module qshell_record_scheduler #(
             end else if (!bypass_active && input_route_valid &&
                          input_service_valid && input_shared &&
                          s_service_generation ==
-                             service_generation[input_service]) begin
+                             local_service_generation[input_service]) begin
                 incoming_memory_write_valid = 1'b1;
                 incoming_memory_write_route = input_route;
                 incoming_memory_write_address = queue_address(
@@ -570,7 +579,7 @@ module qshell_record_scheduler #(
                         output_beat[service] + 1'b1);
                 end
             end else if (candidate_pending[service] &&
-                         service_available[service]) begin
+                         local_service_available[service]) begin
                 memory_read_enable[pending_candidate_route[service]] = 1'b1;
                 memory_read_address[pending_candidate_route[service]] =
                     queue_address(
@@ -604,7 +613,7 @@ module qshell_record_scheduler #(
                         queue_service[route][queue_head[route]]] + 1'b1;
         end
         if (bypass_active &&
-            bypass_generation != service_generation[bypass_service])
+            bypass_generation != local_service_generation[bypass_service])
             telemetry_service_invalidation_delta[bypass_service] =
                 telemetry_service_invalidation_delta[bypass_service] + 1'b1;
         if (s_tvalid && !s_tready) begin
@@ -623,7 +632,7 @@ module qshell_record_scheduler #(
                 telemetry_service_request_record[bypass_service] = 1'b1;
             end else if (!capture_active && input_route_valid &&
                          input_service_valid &&
-                         s_service_generation == service_generation[input_service] &&
+                         s_service_generation == local_service_generation[input_service] &&
                          !input_shared) begin
                 telemetry_enqueue_record[input_route] = 1'b1;
                 telemetry_service_request_record[input_service] = 1'b1;
@@ -805,7 +814,7 @@ module qshell_record_scheduler #(
             end
 
             if (bypass_active &&
-                bypass_generation != service_generation[bypass_service])
+                bypass_generation != local_service_generation[bypass_service])
                 bypass_active <= 1'b0;
 
             if (s_tvalid && s_tready) begin
@@ -836,7 +845,7 @@ module qshell_record_scheduler #(
                         round_robin_cursor[bypass_service] <= bypass_route;
                     end
                 end else if (s_service_generation !=
-                             service_generation[input_service]) begin
+                             local_service_generation[input_service]) begin
                     if (!s_tlast)
                         drop_active <= 1'b1;
                 end else if (input_shared) begin
@@ -883,7 +892,7 @@ module qshell_record_scheduler #(
                     latency_command_valid[service] <= 1'b1;
                 if (output_active[service]) begin
                     if (output_generation[service] !=
-                        service_generation[service]) begin
+                        local_service_generation[service]) begin
                         output_active[service] <= 1'b0;
                         output_beat[service] <= '0;
                         output_latency_sampled[service] <= 1'b0;
@@ -900,7 +909,7 @@ module qshell_record_scheduler #(
                         end
                     end
                 end else if (candidate_pending[service] &&
-                             service_available[service] &&
+                             local_service_available[service] &&
                              output_queue_idle[service]) begin
                     // Generation/head can change after selection, including
                     // stale-head retirement in this very pipeline window.
@@ -908,7 +917,7 @@ module qshell_record_scheduler #(
                         occupancy[pending_candidate_route[service]] != 0 &&
                         queue_head[pending_candidate_route[service]] ==
                             pending_candidate_head[service] &&
-                        pending_candidate_generation[service] == service_generation[service] &&
+                        pending_candidate_generation[service] == local_service_generation[service] &&
                         queue_generation[pending_candidate_route[service]][
                             pending_candidate_head[service]] == pending_candidate_generation[service] &&
                         queue_service[pending_candidate_route[service]][
@@ -923,7 +932,7 @@ module qshell_record_scheduler #(
                         pending_candidate_route[service]][
                             queue_head[pending_candidate_route[service]]];
                     output_latency_sampled[service] <= 1'b0;
-                end else if (service_available[service] &&
+                end else if (local_service_available[service] &&
                              output_queue_idle[service] &&
                              candidate_valid[service]) begin
                     candidate_pending[service] <= 1'b1;
@@ -975,8 +984,8 @@ module qshell_record_scheduler #(
             .s_generation(scheduler_generation[service]),
             .s_first(output_active[service] && !output_latency_sampled[service]),
             .s_enqueue_cycle(output_enqueue_cycle[service]),
-            .service_available(service_available[service]),
-            .service_generation(service_generation[service]),
+            .service_available(local_service_available[service]),
+            .service_generation(local_service_generation[service]),
             .m_tdata(m_tdata[service]),
             .m_tkeep(m_tkeep[service]),
             .m_tlast(m_tlast[service]),

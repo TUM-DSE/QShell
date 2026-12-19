@@ -22,6 +22,10 @@ package qshell_slot_link_pkg;
     function automatic int host_ingress_added_cycles();
         return 1;
     endfunction
+    // Registered dispatch token between dispatcher and scheduler.
+    function automatic int dispatch_token_added_cycles();
+        return 1;
+    endfunction
     // Request: relay stages plus the edge FIFO output register.
     function automatic int request_added_cycles(input int relay_stages);
         return relay_stages + 1;

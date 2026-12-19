@@ -339,6 +339,8 @@ void run_fallback_trials(simulation &sim, std::uint32_t &random_state) {
         sim.cycle();
         sim.cycle();
         sim.top.health_event_valid = 0;
+        // The dispatcher registers the event once before applying it.
+        sim.cycle();
       } else {
         if (!model.trigger_fallback(route.capability_id)) {
           throw std::runtime_error("model explicit trigger failed");

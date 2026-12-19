@@ -167,11 +167,22 @@ module qshell_route_dispatcher #(
     logic [31:0] config_request_queue_limit_records;
     logic config_request_threshold_enabled;
     logic [63:0] config_request_maximum_round_trip_cycles;
-    integer config_found_index;
-    integer config_free_index;
-    integer config_matched_service_index;
-    integer config_fallback_service_index;
-    integer config_install_index;
+    // Round-trip health events are registered once with their per-route
+    // 64-bit threshold compare; route identity, version and generation are
+    // checked against the live tables in the next cycle.
+    logic health_event_valid;
+    logic [ROUTE_SLOTS-1:0] health_event_route;
+    logic [ROUTE_SLOTS-1:0] health_event_over;
+    logic [31:0] health_event_route_version;
+    logic [31:0] health_event_service_generation;
+    logic [63:0] health_event_latency;
+    // Table indices are -1 (none) or a slot. Narrow signed registers keep that
+    // meaning while bounding the index decoders to a few bits.
+    logic signed [ROUTE_INDEX_W:0] config_found_index;
+    logic signed [ROUTE_INDEX_W:0] config_free_index;
+    logic signed [SERVICE_INDEX_W:0] config_matched_service_index;
+    logic signed [SERVICE_INDEX_W:0] config_fallback_service_index;
+    logic signed [ROUTE_INDEX_W:0] config_install_index;
     integer config_admitted_routes;
     integer config_policy_max_streams;
     integer config_open_corrections;
@@ -840,6 +851,18 @@ module qshell_route_dispatcher #(
     logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_active_endpoint, fallback_match_active_endpoint;
     logic [ROUTE_SLOTS-1:0][31:0] fallback_snapshot_target_endpoint, fallback_match_target_endpoint;
     logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] fallback_match_active, fallback_match_target;
+
+    always_ff @(posedge aclk) begin : health_event_stage
+        health_event_valid <= aresetn && round_trip_event_valid;
+        health_event_route_version <= round_trip_event_route_version;
+        health_event_service_generation <= round_trip_event_service_generation;
+        health_event_latency <= round_trip_event_latency;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            health_event_route[route] <= round_trip_event_route_slot == route;
+            health_event_over[route] <=
+                round_trip_event_latency > route_maximum_round_trip_cycles[route];
+        end
+    end
 
     function automatic integer lowest_match(input logic [SERVICE_SLOTS-1:0] hits);
         lowest_match = -1;
@@ -1622,11 +1645,11 @@ module qshell_route_dispatcher #(
                     route_config.maximum_round_trip_cycles;
                 config_phase <= CONFIG_LOOKUP;
             end else if (config_phase == CONFIG_LOOKUP) begin
-                config_found_index <= lookup_found_index;
-                config_free_index <= lookup_free_index;
-                config_matched_service_index <= lookup_service_index;
-                config_fallback_service_index <= lookup_fallback_service_index;
-                config_install_index <= lookup_install_index;
+                config_found_index <= (ROUTE_INDEX_W+1)'(lookup_found_index);
+                config_free_index <= (ROUTE_INDEX_W+1)'(lookup_free_index);
+                config_matched_service_index <= (SERVICE_INDEX_W+1)'(lookup_service_index);
+                config_fallback_service_index <= (SERVICE_INDEX_W+1)'(lookup_fallback_service_index);
+                config_install_index <= (ROUTE_INDEX_W+1)'(lookup_install_index);
                 config_admitted_routes <= lookup_admitted_routes;
                 config_policy_max_streams <= lookup_policy_max_streams;
                 config_open_corrections <= 0;
@@ -1679,26 +1702,25 @@ module qshell_route_dispatcher #(
 
             for (int event_route = 0; event_route < ROUTE_SLOTS;
                  event_route++) begin
-                if (round_trip_event_valid &&
-                    round_trip_event_route_slot == event_route &&
+                if (health_event_valid &&
+                    health_event_route[event_route] &&
                     route_valid[event_route] && route_enabled[event_route] &&
                     route_threshold_enabled[event_route] &&
-                    round_trip_event_route_version ==
+                    health_event_route_version ==
                         route_active_version[event_route] &&
-                    round_trip_event_service_generation ==
+                    health_event_service_generation ==
                         route_service_generation[event_route] &&
-                    round_trip_event_latency >
-                        route_maximum_round_trip_cycles[event_route]) begin
+                    health_event_over[event_route]) begin
                     threshold_crossings <=
                         saturating_increment(threshold_crossings);
                     if (!route_health_event_valid[event_route]) begin
                         route_health_event_valid[event_route] <= 1'b1;
                         route_health_event_route_version[event_route] <=
-                            round_trip_event_route_version;
+                            health_event_route_version;
                         route_health_event_service_generation[event_route] <=
-                            round_trip_event_service_generation;
+                            health_event_service_generation;
                         route_health_event_observed_cycles[event_route] <=
-                            round_trip_event_latency;
+                            health_event_latency;
                         route_health_event_threshold_cycles[event_route] <=
                             route_maximum_round_trip_cycles[event_route];
                         route_health_event_cycle[event_route] <= telemetry_cycle;

@@ -2715,7 +2715,7 @@
                 "$scheduler" >/dev/null
               grep -F 'logic [SERVICE_SLOTS-1:0][31:0] output_generation;' \
                 "$scheduler" >/dev/null
-              grep -F 'output_generation[service] == service_generation[service]' \
+              grep -F 'output_generation[service] == local_service_generation[service]' \
                 "$scheduler" >/dev/null
               grep -F 'logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;' \
                 "$scheduler" >/dev/null

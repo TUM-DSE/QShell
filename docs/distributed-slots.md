@@ -1,0 +1,98 @@
+# Distributed service structure (250 MHz on the V80 three-slot layout)
+
+Clocks (4 ns QShell, 3.003 ns static), slot layout and floorplan ranges are
+unchanged. This note extends `slot-pipelining.md`.
+
+## Why
+
+Routed probes of the slot-pipelining design (`distributed-slots` v01, 2026-12-18)
+show that QShell's failing 250 MHz paths are not slot-crossing paths. They are
+7–11 logic-level cones between the shared blocks, with 80–90 % of the delay in
+routing:
+
+| family (worst slack, v01) | cone |
+|---|---|
+| control splitter write → `command_buffer` (−2.46) | AXI-Lite address/strobe decode straight into a 512-bit buffer |
+| dispatcher `route_active_version` → scheduler enqueue, latency, occupancy (−2.42) | dispatcher output valid/route is combinational from route tables into scheduler enables |
+| `service_lookup_match_slot`, `execution_command` → `response_staging` (−2.37) | response assembly muxes every service and route table |
+| dispatcher `config_found_index`/`config_matched_service_index` → per-route tables (−2.2) | indexed write into every route table entry |
+| `route_active_version` → route health, removals, round-trip maxima (−2.19) | event compare and update in the same cycle |
+| dispatcher `enforcement_active` → validator event registers (−2.09) | cross-block event decode |
+| one reset copy, fanout 6767 (−2.08) | all `qshell_control_copy` instances merged into one register |
+| scheduler `output_route` → dispatcher route tables (−1.97) | feedback event decode |
+| control `service_generation` → scheduler output-queue head (−1.93) | central generation compare at every slot's queue |
+
+## Structure
+
+Every block boundary carries a narrow registered token, and every per-slot
+decision uses per-slot copies of the state it needs.
+
+```
+host ─ ingress cut ─ dispatcher ─ dispatch token ─ scheduler (central arbiter)
+                                                     │ grant per slot
+             per slot s: output queue[s] ─ request cut ─ link ─ slot edge ─ slot
+             per slot s: slot ─ edge ─ link ─ return rx ─ return cut ─┐
+                                    correction validator ◄─ return token ┘
+control target ─ registered config tokens ─► dispatcher / scheduler / per-slot copies
+```
+
+* **Per-slot dispatch.** Each slot owns its output queue, request cut and a
+  registered copy of its service state (available, generation, endpoint). The
+  head-of-queue generation check reads only that local copy.
+* **Central arbiter.** The scheduler keeps the per-service registered grant over
+  a parallel request vector (depth about log2(routes)), unchanged in cycles.
+* **Dispatch token.** The dispatcher's output (record beat, route, service slot,
+  generation) is registered before the scheduler. The scheduler never sees
+  dispatcher route tables combinationally.
+* **Per-slot return.** Each slot's return RX and return cut stay next to the
+  slot; the return cut already carries endpoint, generation and route
+  registered into the validator. (A further return token is reserved for later,
+  +1 cycle.)
+* **Control as tokens.** Control-plane updates reach blocks as registered
+  (one-hot target, value) tokens: AXI-Lite command-word writes, route-table
+  writes, telemetry/health events and responses. Each is one registered cycle
+  on the control path, never on the record path.
+* **Reset and flush.** One source register; each block and slot gets its own
+  copy, kept apart from the others in synthesis (each copy in its own preserved
+  hierarchy). Wide payload banks take no reset or flush.
+
+## Added cycles (N = number of slots, S = relay stages)
+
+Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
+
+| path | added cycles | depends on N |
+|---|---|---|
+| request (host → slot): host ingress cut + dispatch token | +2 | no |
+| return (slot → host) | 0 | no |
+| control: command-word write token, service-lookup select state | +1 each | no |
+| telemetry: round-trip health event stage | +1 | no |
+
+Request total over the pre-pipelining design: (S+1) + 2; return: S+2.
+With S = 1: 4 request, 3 return; with S = 2: 5 and 4. Both are at most 6 and
+constant in N. The constants live in `qshell_slot_link_pkg`
+(`host_ingress_added_cycles`, `dispatch_token_added_cycles`).
+
+Admission: the dispatch token sits in front of the scheduler. The service's
+occupancy and route-idle reservations are set at the dispatcher handshake and
+released only when the token cut holds no beat of that route, so admission
+and retirement never see a record in flight as absent.
+
+## Implemented so far (2026-12-19)
+
+* host ingress cut; dispatch token cut (`qshell_token_cut`) with
+  reservation hand-off;
+* scheduler-local registered copies of service generation/availability,
+  feeding the per-slot output queues;
+* control target: command-word write token, `STATE_SERVICE_SELECT` with
+  registered `selected_*` slot state;
+* dispatcher: narrow signed config indices, registered health-event stage;
+* reset/flush copies kept in their own hierarchy (`keep_hierarchy`), because
+  synthesis merged all `qshell_control_copy` registers into one (fanout 6767).
+
+Not yet split: dispatcher ↔ validator correction-ownership interface, response
+header assembly in the control target, and the validator's latency events.
+
+Safety properties are unchanged: generation and endpoint checks use registered
+copies that update one cycle after publication (as with the existing decouple
+register); stale-tail rejection, reset lost-tail handling, quiesce and epoch
+draining act at the same boundaries as before.

@@ -167,3 +167,59 @@ module qshell_stream_skid_stage #(
         end
     end
 endmodule
+
+// Registered two-entry token cut between shared blocks. Upstream ready is a
+// registered local credit; downstream sees only registered payload. Payload
+// banks take no reset or flush: pointers and count make them inaccessible.
+// Adds one cycle of latency, sustains one token per cycle.
+module qshell_token_cut #(
+    parameter int W = 8
+) (
+    input  logic         aclk,
+    input  logic         aresetn,
+    input  logic         flush,
+    input  logic [W-1:0] s_data,
+    input  logic         s_valid,
+    output logic         s_ready,
+    output logic [W-1:0] m_data,
+    output logic         m_valid,
+    input  logic         m_ready,
+    // Stored entries, for callers that account for in-flight tokens.
+    output logic [1:0]   entry_valid,
+    output logic [1:0][W-1:0] entry_data
+);
+    logic [W-1:0] bank0, bank1;
+    logic read_pointer, write_pointer;
+    logic [1:0] count;
+    logic push, pop;
+
+    assign s_ready = count != 2'd2;
+    assign m_valid = count != 2'd0;
+    assign m_data = read_pointer ? bank1 : bank0;
+    assign push = s_valid && s_ready;
+    assign pop = m_valid && m_ready;
+    assign entry_data[0] = bank0;
+    assign entry_data[1] = bank1;
+    always_comb begin
+        entry_valid = '0;
+        if (count == 2'd2) entry_valid = 2'b11;
+        else if (count == 2'd1) entry_valid[read_pointer] = 1'b1;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (push && !write_pointer) bank0 <= s_data;
+        if (push && write_pointer) bank1 <= s_data;
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            read_pointer <= 1'b0;
+            write_pointer <= 1'b0;
+            count <= '0;
+        end else begin
+            if (push) write_pointer <= !write_pointer;
+            if (pop) read_pointer <= !read_pointer;
+            count <= count + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0);
+        end
+    end
+endmodule

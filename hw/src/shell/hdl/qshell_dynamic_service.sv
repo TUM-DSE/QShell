@@ -23,12 +23,15 @@ endmodule
 // Every block reads its own copy, all copies have the same depth from the
 // common source, and none may be merged with another, so each copy is placed
 // with the block it serves and no control net spans the service.
+// Synthesis merged identical copies across instances despite dont_touch on
+// the register (2026-12-18 probe); a kept hierarchy prevents that.
+(* keep_hierarchy = "yes" *)
 module qshell_control_copy (
     input  logic aclk,
     input  logic d,
     output logic q
 );
-    (* dont_touch = "true" *) logic copy;
+    (* dont_touch = "true", keep = "true" *) logic copy;
     always_ff @(posedge aclk) copy <= d;
     assign q = copy;
 endmodule
@@ -1069,11 +1072,14 @@ module qshell_dynamic_service #(
                 route_idle_reservation[route] <= 1'b0;
             end else begin
                 scheduler_route_occupancy[route] <= 32'(occupancy_tree[route][1]);
-                occupancy_settle[route] <= dispatcher_m_valid && dispatcher_m_ready &&
-                    dispatcher_route_slot == route && dispatcher_m_last;
-                if (occupancy_settle[route])
+                occupancy_settle[route] <= dispatch_token_valid && dispatch_token_ready &&
+                    dispatch_token_out.route == route && dispatch_token_out.last;
+                // Every record in the dispatch token cut ends with a last
+                // beat that settles again, so a busy cut only defers release.
+                if (occupancy_settle[route] && !dispatch_token_route_busy[route])
                     occupancy_reservation[route] <= 1'b0;
-                if (scheduler_route_idle_raw[route] && request_route_clear[route])
+                if (scheduler_route_idle_raw[route] && request_route_clear[route] &&
+                    !dispatch_token_route_busy[route])
                     route_idle_reservation[route] <= 1'b0;
                 if (dispatcher_m_valid && dispatcher_m_ready && dispatcher_route_slot == route) begin
                     occupancy_reservation[route] <= 1'b1;
@@ -1087,6 +1093,41 @@ module qshell_dynamic_service #(
     // High in the cycle in which reset_generation has advanced.
     always_ff @(posedge aclk)
         scheduler_flush <= flush_source;
+
+    // Dispatch token: the dispatcher's output is registered before the
+    // scheduler, so scheduler enables never see dispatcher route tables
+    // combinationally (+1 request cycle, independent of N_REGIONS).
+    typedef struct packed {
+        logic [AXI_DATA_BITS-1:0] data;
+        logic [AXI_DATA_BITS/8-1:0] keep;
+        logic last;
+        logic [31:0] route;
+        logic [31:0] service;
+        logic [31:0] generation;
+    } dispatch_token_t;
+    dispatch_token_t dispatch_token_in, dispatch_token_out;
+    dispatch_token_t [1:0] dispatch_token_entries;
+    logic [1:0] dispatch_token_entry_valid;
+    logic dispatch_token_valid, dispatch_token_ready;
+    logic [3:0] dispatch_token_route_busy;
+    always_comb begin
+        dispatch_token_in.data = dispatcher_m_data;
+        dispatch_token_in.keep = dispatcher_m_keep;
+        dispatch_token_in.last = dispatcher_m_last;
+        dispatch_token_in.route = dispatcher_route_slot;
+        dispatch_token_in.service = dispatcher_service_slot;
+        dispatch_token_in.generation = dispatcher_service_generation;
+        dispatch_token_route_busy = '0;
+        for (int entry = 0; entry < 2; entry++)
+            if (dispatch_token_entry_valid[entry] && dispatch_token_entries[entry].route < 4)
+                dispatch_token_route_busy[dispatch_token_entries[entry].route[1:0]] = 1'b1;
+    end
+    qshell_token_cut #(.W($bits(dispatch_token_t))) inst_dispatch_token (
+        .aclk(aclk), .aresetn(scheduler_aresetn), .flush(scheduler_block_flush),
+        .s_data(dispatch_token_in), .s_valid(dispatcher_m_valid), .s_ready(dispatcher_m_ready),
+        .m_data(dispatch_token_out), .m_valid(dispatch_token_valid), .m_ready(dispatch_token_ready),
+        .entry_valid(dispatch_token_entry_valid), .entry_data(dispatch_token_entries)
+    );
 
     qshell_record_scheduler #(
         .DATA_W(AXI_DATA_BITS),
@@ -1119,14 +1160,14 @@ module qshell_dynamic_service #(
         .route_queue_latency_minimum(scheduler_route_latency_minimum_live),
         .route_queue_latency_maximum(scheduler_route_latency_maximum_live),
         .route_queue_latency_total(scheduler_route_latency_total_live),
-        .s_route_slot(dispatcher_route_slot),
-        .s_service_slot(dispatcher_service_slot),
-        .s_service_generation(dispatcher_service_generation),
-        .s_tdata(dispatcher_m_data),
-        .s_tkeep(dispatcher_m_keep),
-        .s_tlast(dispatcher_m_last),
-        .s_tvalid(dispatcher_m_valid),
-        .s_tready(dispatcher_m_ready),
+        .s_route_slot(dispatch_token_out.route),
+        .s_service_slot(dispatch_token_out.service),
+        .s_service_generation(dispatch_token_out.generation),
+        .s_tdata(dispatch_token_out.data),
+        .s_tkeep(dispatch_token_out.keep),
+        .s_tlast(dispatch_token_out.last),
+        .s_tvalid(dispatch_token_valid),
+        .s_tready(dispatch_token_ready),
         .m_tdata(scheduler_m_data),
         .m_tkeep(scheduler_m_keep),
         .m_tlast(scheduler_m_last),

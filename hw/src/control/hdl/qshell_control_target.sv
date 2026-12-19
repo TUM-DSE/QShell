@@ -133,6 +133,7 @@ module qshell_control_target #(
     localparam logic [4:0] STATE_SERVICE_SCHEDULER_POLICY = 5'd17;
     localparam logic [4:0] STATE_SLOT_TRACE_READ = 5'd18;
     localparam logic [4:0] STATE_RESET_COMMIT = 5'd19;
+    localparam logic [4:0] STATE_SERVICE_SELECT = 5'd20;
 
     localparam logic [3:0] ROUTE_INSTALL = 4'd0;
     localparam logic [3:0] ROUTE_STAGE = 4'd1;
@@ -214,6 +215,17 @@ module qshell_control_target #(
     logic [2:0] frame_operation;
     logic [SERVICE_SLOTS-1:0] service_desired_available;
     logic [SERVICE_SLOTS-1:0] service_desired_quarantined;
+    // Registered copy of the looked-up slot's state, taken in
+    // STATE_SERVICE_SELECT. Policy and responses read these registers, never
+    // a per-slot mux, so the response path does not depend on SERVICE_SLOTS.
+    logic selected_service_desired_available, selected_service_desired_quarantined;
+    logic [31:0] selected_service_generation, selected_service_endpoint_id;
+    logic selected_service_scheduler_shared, selected_service_scheduler_configured;
+    logic [31:0] selected_service_scheduler_max_streams, selected_service_scheduler_max_records;
+    logic [31:0] selected_service_scheduler_max_record_beats;
+    logic [31:0] selected_service_scheduler_interval_cycles;
+    logic [2:0] selected_service_lifecycle;
+    logic selected_slot_decoupled;
     logic [SERVICE_SLOTS-1:0] slot_decoupled_d;
     logic [SERVICE_SLOTS-1:0][15:0] service_init_count;
     logic faulted;
@@ -865,11 +877,11 @@ module qshell_control_target #(
                                int'(service_lookup_match_slot) :
                                int'(service_lookup_free_slot);
                         if (service_lookup_match_valid &&
-                            (service_desired_available[slot] !=
+                            (selected_service_desired_available !=
                                  service_request_available[0] ||
-                             service_desired_quarantined[slot] !=
+                             selected_service_desired_quarantined !=
                                  service_request_quarantined[0]) &&
-                            service_generation[slot] == 32'hffff_ffff) begin
+                            selected_service_generation == 32'hffff_ffff) begin
                             finish_response(service_request_opcode,
                                             service_request_id,
                                             RESULT_CONFLICT, 16'd0, '0, 1'b0);
@@ -880,23 +892,23 @@ module qshell_control_target #(
                                 !service_lookup_match_valid;
                             service_update_increment_generation <=
                                 service_lookup_match_valid &&
-                                (service_desired_available[slot] !=
+                                (selected_service_desired_available !=
                                      service_request_available[0] ||
-                                 service_desired_quarantined[slot] !=
+                                 selected_service_desired_quarantined !=
                                      service_request_quarantined[0]);
                             service_update_next_generation <=
                                 !service_lookup_match_valid ? 32'd1 :
-                                ((service_desired_available[slot] !=
+                                ((selected_service_desired_available !=
                                       service_request_available[0] ||
-                                  service_desired_quarantined[slot] !=
+                                  selected_service_desired_quarantined !=
                                       service_request_quarantined[0]) ?
-                                     service_generation[slot] + 1'b1 :
-                                     service_generation[slot]);
+                                     selected_service_generation + 1'b1 :
+                                     selected_service_generation);
                             if (service_request_quarantined[0])
                                 service_update_lifecycle <= SERVICE_FAULTY;
                             else if (!service_request_available[0])
                                 service_update_lifecycle <= SERVICE_EMPTY;
-                            else if (slot_decoupled[slot])
+                            else if (selected_slot_decoupled)
                                 service_update_lifecycle <= SERVICE_LOADING;
                             else
                                 service_update_lifecycle <= SERVICE_RESETTING;
@@ -918,11 +930,11 @@ module qshell_control_target #(
                                         RESULT_NOT_FOUND, 16'd0, '0, 1'b1);
                     end else begin
                         slot = int'(service_lookup_match_slot);
-                        response_body[0 +: 32] = service_endpoint_id[slot];
+                        response_body[0 +: 32] = selected_service_endpoint_id;
                         response_body[32 +: 8] =
-                            {7'd0, service_desired_available[slot]};
+                            {7'd0, selected_service_desired_available};
                         response_body[40 +: 8] =
-                            {7'd0, service_desired_quarantined[slot]};
+                            {7'd0, selected_service_desired_quarantined};
                         finish_response(service_request_opcode,
                                         service_request_id, RESULT_SUCCESS,
                                         QSHELL_SET_SERVICE_STATE_BYTES,
@@ -952,13 +964,13 @@ module qshell_control_target #(
                         finish_response(service_request_opcode,
                                         service_request_id,
                                         RESULT_NOT_FOUND, 16'd0, '0, 1'b0);
-                    end else if (service_desired_available[slot] ||
+                    end else if (selected_service_desired_available ||
                                  route_config.table_nonempty) begin
                         finish_response(service_request_opcode,
                                         service_request_id,
                                         RESULT_CONFLICT, 16'd0, '0, 1'b0);
                     end else if (scheduler_changed &&
-                                 service_generation[slot] ==
+                                 selected_service_generation ==
                                      32'hffff_ffff) begin
                         finish_response(service_request_opcode,
                                         service_request_id,
@@ -969,8 +981,8 @@ module qshell_control_target #(
                         service_update_increment_generation <=
                             scheduler_changed;
                         service_update_next_generation <= scheduler_changed ?
-                            service_generation[slot] + 1'b1 :
-                            service_generation[slot];
+                            selected_service_generation + 1'b1 :
+                            selected_service_generation;
                         state <= STATE_SERVICE_APPLY;
                     end
                 end
@@ -990,22 +1002,22 @@ module qshell_control_target #(
                         slot = int'(service_lookup_match_slot);
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] =
-                            service_endpoint_id[slot];
+                            selected_service_endpoint_id;
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] =
-                            {7'd0, service_scheduler_shared[slot]};
+                            {7'd0, selected_service_scheduler_shared};
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] =
-                            service_scheduler_max_streams[slot];
+                            selected_service_scheduler_max_streams;
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] =
-                            service_scheduler_max_records[slot];
+                            selected_service_scheduler_max_records;
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] =
-                            service_scheduler_max_record_beats[slot];
+                            selected_service_scheduler_max_record_beats;
                         response_body[
                             QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] =
-                            service_scheduler_interval_cycles[slot];
+                            selected_service_scheduler_interval_cycles;
                         finish_response(service_request_opcode,
                                         service_request_id, RESULT_SUCCESS,
                                         QSHELL_SERVICE_SCHEDULER_POLICY_BYTES,
@@ -1027,21 +1039,21 @@ module qshell_control_target #(
                     end else begin
                         slot = int'(service_lookup_match_slot);
                         response_body[QSHELL_SERVICE_BINDING_ENDPOINT_ID_LSB +: 32] =
-                            service_endpoint_id[slot];
+                            selected_service_endpoint_id;
                         response_body[QSHELL_SERVICE_BINDING_SERVICE_GENERATION_LSB +: 32] =
-                            service_generation[slot];
+                            selected_service_generation;
                         response_body[QSHELL_SERVICE_BINDING_PHYSICAL_SLOT_LSB +: 16] =
                             16'(slot);
                         response_body[QSHELL_SERVICE_BINDING_LIFECYCLE_LSB +: 8] =
-                            service_lifecycle[slot];
+                            selected_service_lifecycle;
                         response_body[QSHELL_SERVICE_BINDING_AVAILABLE_LSB +: 8] =
-                            {7'd0, service_desired_available[slot]};
+                            {7'd0, selected_service_desired_available};
                         response_body[QSHELL_SERVICE_BINDING_QUARANTINED_LSB +: 8] =
-                            {7'd0, service_desired_quarantined[slot]};
+                            {7'd0, selected_service_desired_quarantined};
                         response_body[QSHELL_SERVICE_BINDING_SCHEDULER_CONFIGURED_LSB +: 8] =
-                            {7'd0, service_scheduler_configured[slot]};
+                            {7'd0, selected_service_scheduler_configured};
                         response_body[QSHELL_SERVICE_BINDING_DECOUPLED_LSB +: 8] =
-                            {7'd0, slot_decoupled[slot]};
+                            {7'd0, selected_slot_decoupled};
                         finish_response(service_request_opcode,
                                         service_request_id, RESULT_SUCCESS,
                                         QSHELL_SERVICE_BINDING_BYTES,
@@ -2078,17 +2090,47 @@ module qshell_control_target #(
         end
     end
 
+    always_ff @(posedge aclk) begin : select_service
+        int slot;
+        slot = service_lookup_match_valid ? int'(service_lookup_match_slot) :
+                                            int'(service_lookup_free_slot);
+        selected_service_desired_available <= service_desired_available[slot];
+        selected_service_desired_quarantined <= service_desired_quarantined[slot];
+        selected_service_generation <= service_generation[slot];
+        selected_service_endpoint_id <= service_endpoint_id[slot];
+        selected_service_scheduler_shared <= service_scheduler_shared[slot];
+        selected_service_scheduler_max_streams <= service_scheduler_max_streams[slot];
+        selected_service_scheduler_max_records <= service_scheduler_max_records[slot];
+        selected_service_scheduler_max_record_beats <= service_scheduler_max_record_beats[slot];
+        selected_service_scheduler_interval_cycles <= service_scheduler_interval_cycles[slot];
+        selected_service_lifecycle <= service_lifecycle[slot];
+        selected_service_scheduler_configured <= service_scheduler_configured[slot];
+        selected_slot_decoupled <= slot_decoupled[slot];
+    end
+
     // The command buffer is payload: it is interpreted only after a
     // doorbell publishes its length, so reset does not reach its enables.
+    // Command-word writes travel as a registered token (word one-hot, data,
+    // strobes) and land one cycle later. A doorbell is a separate AXI-Lite
+    // transaction that commits at least one cycle after this write's commit,
+    // and capture reads the buffer one cycle after the doorbell, so the
+    // command is complete when captured.
+    logic [7:0] command_write_word;
+    logic [63:0] command_write_data;
+    logic [7:0] command_write_strb;
     always_ff @(posedge aclk) begin
-        if (write_commit && write_allowed && is_command_word(write_addr[11:0])) begin
-            for (int byte_index = 0; byte_index < 8; byte_index++) begin
-                if (write_strb[byte_index])
-                    command_buffer[((write_addr[11:0] - COMMAND_BASE) * 8) +
-                                   byte_index * 8 +: 8] <=
-                        write_data[byte_index * 8 +: 8];
-            end
-        end
+        command_write_word <= '0;
+        if (aresetn && write_commit && write_allowed && is_command_word(write_addr[11:0]))
+            command_write_word[(write_addr[11:0] - COMMAND_BASE) >> 3] <= 1'b1;
+        command_write_data <= write_data;
+        command_write_strb <= write_strb;
+    end
+    always_ff @(posedge aclk) begin
+        for (int word = 0; word < 8; word++)
+            for (int byte_index = 0; byte_index < 8; byte_index++)
+                if (command_write_word[word] && command_write_strb[byte_index])
+                    command_buffer[word * 64 + byte_index * 8 +: 8] <=
+                        command_write_data[byte_index * 8 +: 8];
     end
 
     always_ff @(posedge aclk) begin
@@ -2277,10 +2319,13 @@ module qshell_control_target #(
                 end
                 if (service_lookup_slot ==
                     SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
-                    state <= STATE_SERVICE_POLICY;
+                    state <= STATE_SERVICE_SELECT;
                 end else begin
                     service_lookup_slot <= service_lookup_slot + 1'b1;
                 end
+            end else if (state == STATE_SERVICE_SELECT) begin
+                // selected_* now hold the matched (or free) slot's state.
+                state <= STATE_SERVICE_POLICY;
             end else if (state == STATE_SERVICE_POLICY) begin
                 if (service_request_opcode == 16'd18) begin : capture_scheduler_change
                     int slot;
@@ -2288,16 +2333,16 @@ module qshell_control_target #(
                     if (service_lookup_match_valid) begin
                         slot = int'(service_lookup_match_slot);
                         service_scheduler_changed <=
-                            !service_scheduler_configured[slot] ||
-                            service_scheduler_shared[slot] !=
+                            !selected_service_scheduler_configured ||
+                            selected_service_scheduler_shared !=
                                 service_request_scheduler_mode[0] ||
-                            service_scheduler_max_streams[slot] !=
+                            selected_service_scheduler_max_streams !=
                                 service_request_max_streams ||
-                            service_scheduler_max_records[slot] !=
+                            selected_service_scheduler_max_records !=
                                 service_request_max_records ||
-                            service_scheduler_max_record_beats[slot] !=
+                            selected_service_scheduler_max_record_beats !=
                                 service_request_max_record_beats ||
-                            service_scheduler_interval_cycles[slot] !=
+                            selected_service_scheduler_interval_cycles !=
                                 service_request_interval_cycles;
                     end
                     state <= STATE_SERVICE_SCHEDULER_POLICY;

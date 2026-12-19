@@ -306,6 +306,9 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             round_trip_event_valid = 1'b0;
+            // The dispatcher registers the event once before applying it.
+            @(posedge aclk);
+            @(negedge aclk);
         end
     endtask
 

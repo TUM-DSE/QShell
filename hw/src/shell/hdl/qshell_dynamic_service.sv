@@ -36,14 +36,41 @@ module qshell_control_copy (
     assign q = copy;
 endmodule
 
+// Registered per-consumer copy of control-target authority. Each consuming
+// block reads its own copy, so it sees a local register instead of the
+// control target's decode; all copies have the same depth, which is the
+// same as the control target publishing one cycle later.
+(* keep_hierarchy = "yes" *)
+module qshell_authority_copy #(
+    parameter int W = 1
+) (
+    input  logic         aclk,
+    input  logic [W-1:0] d,
+    output logic [W-1:0] q
+);
+    (* dont_touch = "true", keep = "true" *) logic [W-1:0] copy;
+    always_ff @(posedge aclk) copy <= d;
+    assign q = copy;
+endmodule
+
+// A request is announced for one cycle before it is accepted: the fences
+// that stop new record starts are registers that rise in the announce
+// cycle, one cycle before the dispatcher can see the request (+1 control
+// cycle per route request, never on the record path).
 module qshell_route_config_pipeline (
     input logic aclk,
     input logic aresetn,
     qshell_route_config.responder upstream,
     qshell_route_config.requester downstream,
-    output logic configuration_fence
+    output logic configuration_fence,
+    // Any mutating request (op not 4/12) announced, held or in flight.
+    output logic request_fence,
+    // Any request other than op 4 announced or held.
+    output logic start_fence
 );
     logic pending;
+    logic announced;
+    logic announce_request_fence, announce_start_fence;
 
     logic [3:0] op_reg;
     logic [31:0] capability_id_reg, context_id_reg, source_endpoint_id_reg;
@@ -54,8 +81,25 @@ module qshell_route_config_pipeline (
     logic threshold_enabled_reg;
     logic [63:0] maximum_round_trip_cycles_reg;
 
+    assign request_fence = configuration_fence || announce_request_fence ||
+                           (pending && op_reg != 4'd4 && op_reg != 4'd12);
+    assign start_fence = announce_start_fence || (pending && op_reg != 4'd4);
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            announced <= 1'b0;
+            announce_request_fence <= 1'b0;
+            announce_start_fence <= 1'b0;
+        end else begin
+            announced <= upstream.valid && !(upstream.valid && upstream.ready);
+            announce_request_fence <= upstream.valid &&
+                upstream.op != 4'd4 && upstream.op != 4'd12;
+            announce_start_fence <= upstream.valid && upstream.op != 4'd4;
+        end
+    end
+
     always_comb begin
-        upstream.ready = !pending;
+        upstream.ready = !pending && announced;
         downstream.valid = pending;
         downstream.op = op_reg;
         downstream.capability_id = capability_id_reg;
@@ -177,12 +221,11 @@ module qshell_dynamic_service #(
     // The epoch flush is high in the cycle after reset_epoch_commit, and
     // held low during reset; every block registers it from this source.
     logic flush_source, flush_gate_n;
-    logic control_aresetn, dispatcher_aresetn, scheduler_aresetn, scheduler_block_flush;
+    logic dispatcher_aresetn, scheduler_aresetn, scheduler_block_flush;
     logic return_aresetn, return_flush, validator_aresetn, validator_flush;
     logic frame_aresetn, frame_flush;
     qshell_control_copy inst_flush_gate (.aclk(aclk), .d(reset_stage_n), .q(flush_gate_n));
     assign flush_source = flush_gate_n && reset_epoch_commit;
-    qshell_control_copy inst_control_reset (.aclk(aclk), .d(reset_stage_n), .q(control_aresetn));
     qshell_control_copy inst_dispatcher_reset (.aclk(aclk), .d(reset_stage_n), .q(dispatcher_aresetn));
     qshell_control_copy inst_scheduler_reset (.aclk(aclk), .d(reset_stage_n), .q(scheduler_aresetn));
     qshell_control_copy inst_scheduler_flush (.aclk(aclk), .d(flush_source), .q(scheduler_block_flush));
@@ -213,6 +256,7 @@ module qshell_dynamic_service #(
     logic quiesced;
     logic service_directory_nonempty;
     logic service_zero_usable;
+    logic zero_usable_ingress, zero_usable_return, zero_usable_egress;
     logic [31:0] reset_generation;
     logic [63:0] telemetry_cycle;
     logic slot_trace_clear;
@@ -244,6 +288,7 @@ module qshell_dynamic_service #(
     logic correction_start_fence;
     logic dispatcher_configuration_reserved;
     logic registered_configuration_fence;
+    logic pipeline_request_fence, pipeline_start_fence;
     logic dispatcher_s_ready;
     logic dispatcher_ingress_drain_active;
     logic dispatcher_ingress_packet_active;
@@ -680,7 +725,7 @@ module qshell_dynamic_service #(
              (correction_source_active && correction_source_slot == slot &&
               !correction_source_record_ended)) &&
             (correction_ownership.validation_active || correction_return_drain_active ||
-             (slot == 0 && service_zero_usable));
+             (slot == 0 && zero_usable_return));
         assign return_raw_ready[slot] = slot_aresetn &&
             (return_raw_drain[slot] ||
              (return_cut_ready[slot] && return_capture_allowed[slot]));
@@ -753,11 +798,36 @@ module qshell_dynamic_service #(
             .complete_records(),
             .legacy_busy(return_legacy_busy[slot])
         );
-        assign m_axis_host_out[slot].tdata = host_out_m_data[slot];
-        assign m_axis_host_out[slot].tkeep = host_out_m_keep[slot];
-        assign m_axis_host_out[slot].tlast = host_out_m_last[slot];
-        assign m_axis_host_out[slot].tvalid = host_out_m_valid[slot];
-        assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
+        if (slot == 0) begin : host_egress
+            // Registered host egress: the Coyote-facing valid, data and
+            // keep come straight from this cut's registers, never from the
+            // enforcement/legacy selection between the frame stage and the
+            // passthrough return (+1 return cycle, independent of N).
+            // The epoch flush empties it like the frame stage and return
+            // cuts it follows: no pre-epoch beat reaches the host afterwards.
+            logic egress_aresetn, egress_flush;
+            qshell_control_copy inst_egress_reset (
+                .aclk(aclk), .d(reset_stage_n), .q(egress_aresetn));
+            qshell_control_copy inst_egress_flush (
+                .aclk(aclk), .d(flush_source), .q(egress_flush));
+            qshell_token_cut #(.W(512 + 64 + 1)) inst_egress_cut (
+                .aclk(aclk), .aresetn(egress_aresetn), .flush(egress_flush),
+                .s_data({host_out_m_last[slot], host_out_m_keep[slot],
+                         host_out_m_data[slot]}),
+                .s_valid(host_out_m_valid[slot]), .s_ready(host_out_m_ready[slot]),
+                .m_data({m_axis_host_out[slot].tlast, m_axis_host_out[slot].tkeep,
+                         m_axis_host_out[slot].tdata}),
+                .m_valid(m_axis_host_out[slot].tvalid),
+                .m_ready(m_axis_host_out[slot].tready),
+                .entry_valid(), .entry_data()
+            );
+        end else begin : host_egress_unused
+            assign m_axis_host_out[slot].tdata = host_out_m_data[slot];
+            assign m_axis_host_out[slot].tkeep = host_out_m_keep[slot];
+            assign m_axis_host_out[slot].tlast = host_out_m_last[slot];
+            assign m_axis_host_out[slot].tvalid = host_out_m_valid[slot];
+            assign host_out_m_ready[slot] = m_axis_host_out[slot].tready;
+        end
     end
 
     qshell_route_config_pipeline inst_route_config_pipeline (
@@ -765,7 +835,9 @@ module qshell_dynamic_service #(
         .aresetn(service_aresetn),
         .upstream(control_route_config),
         .downstream(dispatcher_route_config),
-        .configuration_fence(registered_configuration_fence)
+        .configuration_fence(registered_configuration_fence),
+        .request_fence(pipeline_request_fence),
+        .start_fence(pipeline_start_fence)
     );
 
     qshell_control_target #(
@@ -859,7 +931,9 @@ module qshell_dynamic_service #(
             route_health_event_threshold_cycles),
         .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
-        .aresetn(control_aresetn)
+        // The control target makes its own per-group copies from the
+        // first stage, at the same depth as every other block's copy.
+        .aresetn(reset_stage_n)
     );
 
     always_ff @(posedge aclk) begin
@@ -928,14 +1002,50 @@ module qshell_dynamic_service #(
                                  (service_state_valid[0] &&
                                   service_available[0] &&
                                   !service_quarantined[0] && !quiesced);
-    assign configuration_request_fence = registered_configuration_fence ||
-        ((control_route_config.valid || dispatcher_route_config.valid) &&
-         control_route_config.op != 4'd4 &&
-         control_route_config.op != 4'd12);
+    // Legacy slot-0 usability, one registered copy per consumer: host
+    // ingress steering, raw return capture and the egress selection.
+    qshell_authority_copy inst_zero_usable_ingress (
+        .aclk(aclk), .d(service_zero_usable), .q(zero_usable_ingress));
+    qshell_authority_copy inst_zero_usable_return (
+        .aclk(aclk), .d(service_zero_usable), .q(zero_usable_return));
+    qshell_authority_copy inst_zero_usable_egress (
+        .aclk(aclk), .d(service_zero_usable), .q(zero_usable_egress));
+
+    // The dispatcher's copy of the published service directory and quiesce
+    // state, all at the same depth.
+    typedef struct packed {
+        logic [N_REGIONS-1:0] state_valid;
+        logic [N_REGIONS-1:0][31:0] endpoint_id;
+        logic [N_REGIONS-1:0] available;
+        logic [N_REGIONS-1:0] quarantined;
+        logic [N_REGIONS-1:0][31:0] generation;
+        logic [N_REGIONS-1:0] scheduler_configured;
+        logic [N_REGIONS-1:0] scheduler_shared;
+        logic [N_REGIONS-1:0][31:0] scheduler_max_streams;
+        logic [N_REGIONS-1:0][31:0] scheduler_max_records;
+        logic [N_REGIONS-1:0][31:0] scheduler_max_record_beats;
+        logic quiesced;
+    } dispatcher_authority_t;
+    dispatcher_authority_t dispatcher_authority_d, dispatcher_authority;
+    assign dispatcher_authority_d = '{
+        state_valid: service_state_valid,
+        endpoint_id: service_endpoint_id,
+        available: service_available,
+        quarantined: service_quarantined,
+        generation: service_generation,
+        scheduler_configured: service_scheduler_configured,
+        scheduler_shared: service_scheduler_shared,
+        scheduler_max_streams: service_scheduler_max_streams,
+        scheduler_max_records: service_scheduler_max_records,
+        scheduler_max_record_beats: service_scheduler_max_record_beats,
+        quiesced: quiesced};
+    qshell_authority_copy #(.W($bits(dispatcher_authority_t))) inst_dispatcher_authority (
+        .aclk(aclk), .d(dispatcher_authority_d), .q(dispatcher_authority));
+    // Fences are pipeline registers (announced one cycle before the
+    // request is accepted), never the control target's state decode.
+    assign configuration_request_fence = pipeline_request_fence;
     assign correction_start_fence = configuration_request_fence ||
-        dispatcher_configuration_reserved ||
-        ((control_route_config.valid || dispatcher_route_config.valid) &&
-         control_route_config.op != 4'd4);
+        dispatcher_configuration_reserved || pipeline_start_fence;
     assign configuration_safe =
         (dispatcher_route_config.op != 4'd0 ||
          dispatcher_route_config.table_nonempty || !legacy_boundary_busy) &&
@@ -965,16 +1075,17 @@ module qshell_dynamic_service #(
         .aresetn(dispatcher_aresetn),
         .route_config(dispatcher_route_config),
         .correction_ownership(correction_ownership),
-        .service_state_valid(service_state_valid),
-        .service_endpoint_id(service_endpoint_id),
-        .service_available(service_available),
-        .service_quarantined(service_quarantined),
-        .service_generation(service_generation),
-        .service_scheduler_configured(service_scheduler_configured),
-        .service_scheduler_shared(service_scheduler_shared),
-        .service_scheduler_max_streams(service_scheduler_max_streams),
-        .service_scheduler_max_records(service_scheduler_max_records),
-        .service_scheduler_max_record_beats(service_scheduler_max_record_beats),
+        .service_state_valid(dispatcher_authority.state_valid),
+        .service_endpoint_id(dispatcher_authority.endpoint_id),
+        .service_available(dispatcher_authority.available),
+        .service_quarantined(dispatcher_authority.quarantined),
+        .service_generation(dispatcher_authority.generation),
+        .service_scheduler_configured(dispatcher_authority.scheduler_configured),
+        .service_scheduler_shared(dispatcher_authority.scheduler_shared),
+        .service_scheduler_max_streams(dispatcher_authority.scheduler_max_streams),
+        .service_scheduler_max_records(dispatcher_authority.scheduler_max_records),
+        .service_scheduler_max_record_beats(
+            dispatcher_authority.scheduler_max_record_beats),
         .route_occupancy(admission_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
         .retirement_safe(correction_router_idle && frame_idle &&
@@ -1006,7 +1117,7 @@ module qshell_dynamic_service #(
         .route_health_event_observed_cycles(route_health_event_observed_cycles),
         .route_health_event_threshold_cycles(route_health_event_threshold_cycles),
         .route_health_event_cycle(route_health_event_cycle),
-        .quiesced(quiesced),
+        .quiesced(dispatcher_authority.quiesced),
         .configuration_safe(configuration_safe_registered),
         .s_tdata(host_in_s_data[0]),
         .s_tkeep(host_in_s_keep[0]),
@@ -1216,7 +1327,7 @@ module qshell_dynamic_service #(
                 request_route[slot] = scheduler_m_route_slot[slot];
                 scheduler_m_ready[slot] = host_in_m_ready[slot];
             end
-        end else if (service_zero_usable &&
+        end else if (zero_usable_ingress &&
                      (!configuration_request_fence ||
                       passthrough_record_active)) begin
             host_in_s_ready[0] = host_in_m_ready[0];
@@ -1424,7 +1535,7 @@ module qshell_dynamic_service #(
         .m_tkeep(frame_m_keep),
         .m_tlast(frame_m_last),
         .m_tvalid(frame_m_valid),
-        .m_tready(m_axis_host_out[0].tready),
+        .m_tready(host_out_m_ready[0]),
         .s_return_route_slot(correction_return_route_slot),
         .s_input_complete_cycle(correction_input_complete_cycle),
         .return_presented_valid(frame_return_presented_valid),
@@ -1493,7 +1604,7 @@ module qshell_dynamic_service #(
             host_out_m_keep[0] = frame_m_keep;
             host_out_m_last[0] = frame_m_last;
             host_out_m_valid[0] = frame_m_valid;
-        end else if (!correction_return_drain_active && service_zero_usable &&
+        end else if (!correction_return_drain_active && zero_usable_egress &&
                      return_legacy[0]) begin
             host_out_s_ready[0] = host_out_m_ready[0];
             host_out_m_data[0] = PACKED_HOST_RETURN_CAPABLE

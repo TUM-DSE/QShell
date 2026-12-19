@@ -300,6 +300,23 @@ module qshell_route_dispatcher #(
     logic [ROUTE_INDEX_W-1:0] ownership_memory_publish_route;
     logic [OWNER_INDEX_W-1:0] ownership_memory_publish_owner;
     logic [31:0] ownership_insert_slot[ROUTE_SLOTS];
+    // Correction-ownership interface tokens. Dispatcher to validator: the
+    // acceptance grant is a register, computed from the previous cycle's
+    // idle conditions and excluding any transition that could end them in
+    // that cycle (ingress acceptance, configuration grant or request, an
+    // ownership query); while the validator offers a record the dispatcher
+    // blocks ingress and configuration, so the conditions still hold when
+    // the grant is used. Validator to dispatcher: the acceptance handshake
+    // is registered (route, owner, end of round) and applied one cycle
+    // later. ownership_lookup_record is only rewritten by a new query, and
+    // the next ownership-memory access (query, release, configuration or
+    // round retention) is at least two cycles after the handshake, after
+    // this write.
+    logic ownership_accept_ready;
+    logic correction_update_valid;
+    logic [31:0] correction_update_route_slot;
+    logic [31:0] correction_update_owner_slot;
+    logic correction_update_end_of_round;
 
 
     typedef enum logic [2:0] {
@@ -1365,13 +1382,7 @@ module qshell_route_dispatcher #(
             (route_config.op == CFG_READ_BINDING ||
              (configuration_request_fence && state == ST_IDLE &&
               configuration_safe));
-        correction_ownership.accept_ready = state == ST_IDLE &&
-                                            !configuration_grant &&
-                                            config_phase == CONFIG_IDLE &&
-                                            ownership_lookup_state ==
-                                                OWNERSHIP_LOOKUP_IDLE &&
-                                            !route_config.response_valid &&
-                                            !error_valid;
+        correction_ownership.accept_ready = ownership_accept_ready;
         // Diagnostic reads may cross a stalled partial record; mutations
         // retain both the idle-state and complete-record fences.
         if (route_config.valid && route_config.op == CFG_RESET) begin
@@ -1454,6 +1465,8 @@ module qshell_route_dispatcher #(
     always_ff @(posedge aclk) begin : state_and_configuration
         if (!local_aresetn) begin
             enforcement_active <= 1'b0;
+            ownership_accept_ready <= 1'b0;
+            correction_update_valid <= 1'b0;
             state <= ST_IDLE;
             config_phase <= CONFIG_IDLE;
             configuration_grant <= 1'b0;
@@ -1803,28 +1816,46 @@ module qshell_route_dispatcher #(
             if (error_valid && error_ready)
                 error_valid <= 1'b0;
 
-            if (correction_ownership.accept_valid &&
-                correction_ownership.accept_ready &&
-                correction_ownership.accept_route_slot < ROUTE_SLOTS &&
-                correction_ownership.accept_owner_slot <
+            ownership_accept_ready <= state == ST_IDLE &&
+                !(s_tvalid && s_tready) &&
+                !configuration_grant && !configuration_grant_eligible &&
+                config_phase == CONFIG_IDLE &&
+                !(route_config.valid && route_config.ready) &&
+                // Lookup, configuration response and error each idle in
+                // the next cycle (a lookup without a query returns to idle
+                // from every state except ROUTE and CAPTURE).
+                !correction_ownership.query_valid &&
+                ownership_lookup_state != OWNERSHIP_LOOKUP_ROUTE &&
+                ownership_lookup_state != OWNERSHIP_LOOKUP_CAPTURE &&
+                !(route_config.response_valid && !route_config.response_ready) &&
+                !(error_valid && !error_ready);
+            // Register the acceptance handshake; decode and apply it next
+            // cycle.
+            correction_update_valid <= correction_ownership.accept_valid &&
+                                       correction_ownership.accept_ready;
+            correction_update_route_slot <= correction_ownership.accept_route_slot;
+            correction_update_owner_slot <= correction_ownership.accept_owner_slot;
+            correction_update_end_of_round <=
+                correction_ownership.accept_end_of_round;
+            if (correction_update_valid &&
+                correction_update_route_slot < ROUTE_SLOTS &&
+                correction_update_owner_slot <
                     OWNERSHIP_SLOTS_PER_ROUTE) begin : apply_correction_update
                 logic [ROUTE_INDEX_W-1:0] accept_route;
                 logic [OWNER_INDEX_W-1:0] accept_owner;
                 ownership_record_t updated_record;
-                accept_route = correction_ownership.accept_route_slot[
-                    ROUTE_INDEX_W-1:0];
-                accept_owner = correction_ownership.accept_owner_slot[
-                    OWNER_INDEX_W-1:0];
+                accept_route = correction_update_route_slot[ROUTE_INDEX_W-1:0];
+                accept_owner = correction_update_owner_slot[OWNER_INDEX_W-1:0];
                 updated_record = ownership_lookup_record;
                 updated_record.expected_sequence =
                     ownership_lookup_record.expected_sequence + 1'b1;
-                if (correction_ownership.accept_end_of_round)
+                if (correction_update_end_of_round)
                     updated_record.correction_closed = 1'b1;
                 ownership_memory_write_valid <= 1'b1;
                 ownership_memory_write_address <=
                     ownership_address(accept_route, accept_owner);
                 ownership_memory_write_data <= updated_record;
-                if (correction_ownership.accept_end_of_round &&
+                if (correction_update_end_of_round &&
                     ownership_open[accept_route][accept_owner]) begin
                     ownership_open[accept_route][accept_owner] <= 1'b0;
                     ownership_open_count[accept_route] <=
@@ -2805,6 +2836,12 @@ module qshell_route_dispatcher #(
         end
         if (local_aresetn && m_tvalid)
             assert (!s_tready);
+        // The registered acceptance grant implies the live idle conditions.
+        if (local_aresetn && ownership_accept_ready)
+            assert (state == ST_IDLE && !configuration_grant &&
+                    config_phase == CONFIG_IDLE &&
+                    ownership_lookup_state == OWNERSHIP_LOOKUP_IDLE &&
+                    !route_config.response_valid && !error_valid);
     end
 `endif
 endmodule

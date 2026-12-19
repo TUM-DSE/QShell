@@ -151,6 +151,8 @@ module qshell_correction_model_top (
         .configuration_safe(1'b1),
         .s_tdata(syndrome_s_data),
         .s_tkeep(syndrome_s_keep),
+        .s_tkeep_bytes('0),
+        .s_tkeep_contiguous(1'b0),
         .s_tlast(syndrome_s_last),
         .s_tvalid(syndrome_s_valid),
         .s_tready(syndrome_s_ready),

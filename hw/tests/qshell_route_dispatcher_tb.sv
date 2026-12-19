@@ -194,6 +194,10 @@ module tb;
         injected_accept_end_of_round;
     assign correction_ownership.validator_idle = injected_validator_idle;
 
+    // Keep summary input is unused (KEEP_SUMMARY_INPUT = 0).
+    logic [6:0] s_tkeep_bytes = '0;
+    logic s_tkeep_contiguous = 1'b0;
+
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
         .MAX_RECORD_BEATS(4)

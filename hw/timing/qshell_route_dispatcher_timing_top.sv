@@ -275,6 +275,8 @@ module qshell_route_dispatcher_timing_top #(
         .configuration_safe(configuration_safe),
         .s_tdata(s_tdata),
         .s_tkeep(s_tkeep),
+        .s_tkeep_bytes('0),
+        .s_tkeep_contiguous(1'b0),
         .s_tlast(s_tlast),
         .s_tvalid(s_tvalid),
         .s_tready(s_tready),

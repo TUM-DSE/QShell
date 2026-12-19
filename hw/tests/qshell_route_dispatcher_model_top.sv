@@ -175,6 +175,8 @@ module qshell_route_dispatcher_model_top (
         .configuration_safe(1'b1),
         .s_tdata(s_tdata),
         .s_tkeep(s_tkeep),
+        .s_tkeep_bytes('0),
+        .s_tkeep_contiguous(1'b0),
         .s_tlast(s_tlast),
         .s_tvalid(s_tvalid),
         .s_tready(s_tready),

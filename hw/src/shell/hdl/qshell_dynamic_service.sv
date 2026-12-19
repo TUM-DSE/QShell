@@ -449,6 +449,7 @@ module qshell_dynamic_service #(
 
     logic [N_REGIONS-1:0][511:0] host_in_s_data;
     logic [N_REGIONS-1:0][63:0] host_in_s_keep;
+    logic [N_REGIONS-1:0][31:0] host_in_s_keep_summary;
     logic [N_REGIONS-1:0] host_in_s_last;
     logic [N_REGIONS-1:0] host_in_s_valid;
     logic [N_REGIONS-1:0] host_in_s_ready;
@@ -475,16 +476,25 @@ module qshell_dynamic_service #(
             logic ingress_aresetn;
             qshell_control_copy inst_ingress_reset (
                 .aclk(aclk), .d(reset_stage_n), .q(ingress_aresetn));
-            qshell_stream_skid_stage #(.STALE_FLUSH(1'b0)) inst_ingress_cut (
+            // The keep summary rides in the cut's metadata field, so the
+            // dispatcher's framing checks start from a register.
+            logic [6:0] ingress_keep_bytes;
+            logic ingress_keep_contiguous;
+            assign ingress_keep_bytes = 7'($countones(s_axis_host_in[slot].tkeep));
+            assign ingress_keep_contiguous = !(|(s_axis_host_in[slot].tkeep[63:1] &
+                                                 ~s_axis_host_in[slot].tkeep[62:0]));
+            qshell_stream_skid_stage #(.STALE_FLUSH(1'b0), .CAPTURE_METADATA(1'b1))
+            inst_ingress_cut (
                 .aclk(aclk), .aresetn(ingress_aresetn), .invalidate(1'b0),
                 .service_generation('0), .service_endpoint('0),
-                .s_generation('0), .s_endpoint('0),
+                .s_generation({24'd0, ingress_keep_contiguous, ingress_keep_bytes}),
+                .s_endpoint('0),
                 .s_data(s_axis_host_in[slot].tdata), .s_keep(s_axis_host_in[slot].tkeep),
                 .s_last(s_axis_host_in[slot].tlast), .s_route('0), .s_legacy(1'b0),
                 .s_valid(s_axis_host_in[slot].tvalid), .s_ready(s_axis_host_in[slot].tready),
                 .m_data(host_in_s_data[slot]), .m_keep(host_in_s_keep[slot]),
                 .m_last(host_in_s_last[slot]), .m_route(), .m_legacy(),
-                .m_endpoint(), .m_generation(),
+                .m_endpoint(), .m_generation(host_in_s_keep_summary[slot]),
                 .m_valid(host_in_s_valid[slot]), .m_ready(host_in_s_ready[slot]),
                 .empty(), .busy_routes(), .complete_records(), .legacy_busy(),
                 .dropping()
@@ -495,6 +505,10 @@ module qshell_dynamic_service #(
             assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
             assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
             assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
+            assign host_in_s_keep_summary[slot] =
+                {24'd0, !(|(s_axis_host_in[slot].tkeep[63:1] &
+                            ~s_axis_host_in[slot].tkeep[62:0])),
+                 7'($countones(s_axis_host_in[slot].tkeep))};
         end
         logic slot_aresetn, slot_flush;
         qshell_control_copy inst_reset_copy (.aclk(aclk), .d(reset_stage_n), .q(slot_aresetn));
@@ -944,7 +958,8 @@ module qshell_dynamic_service #(
     end
 
     qshell_route_dispatcher #(
-        .SERVICE_SLOTS(N_REGIONS)
+        .SERVICE_SLOTS(N_REGIONS),
+        .KEEP_SUMMARY_INPUT(1'b1)
     ) inst_route_dispatcher (
         .aclk(aclk),
         .aresetn(dispatcher_aresetn),
@@ -995,6 +1010,8 @@ module qshell_dynamic_service #(
         .configuration_safe(configuration_safe_registered),
         .s_tdata(host_in_s_data[0]),
         .s_tkeep(host_in_s_keep[0]),
+        .s_tkeep_bytes(host_in_s_keep_summary[0][6:0]),
+        .s_tkeep_contiguous(host_in_s_keep_summary[0][7]),
         .s_tlast(host_in_s_last[0]),
         .s_tvalid(host_in_s_valid[0] &&
                   (correction_ownership.validation_active ||
@@ -1244,6 +1261,18 @@ module qshell_dynamic_service #(
         .complete_records(), .legacy_busy()
     );
 
+    // The validator sees the selected slot's authority through registers:
+    // a generation or decouple change reaches it one cycle after publication,
+    // like every other per-slot authority copy, instead of through the slot
+    // selection and the selected slot's live state in one cycle.
+    logic validator_producer_invalidated;
+    logic [31:0] validator_service_generation;
+    always_ff @(posedge aclk) begin
+        validator_producer_invalidated <= correction_selected_valid &&
+            slot_decoupled_q[correction_selected_slot];
+        validator_service_generation <= correction_input_generation;
+    end
+
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
@@ -1259,9 +1288,8 @@ module qshell_dynamic_service #(
         .correction_ownership(correction_ownership),
         .physical_producer_endpoint_id(correction_input_endpoint),
         .physical_producer_generation(correction_captured_generation),
-        .physical_producer_invalidated(correction_selected_valid &&
-                                      slot_decoupled_q[correction_selected_slot]),
-        .service_generation(correction_input_generation),
+        .physical_producer_invalidated(validator_producer_invalidated),
+        .service_generation(validator_service_generation),
         .telemetry_cycle(telemetry_cycle),
         .s_tdata(correction_input_data),
         .s_tkeep(correction_input_keep),

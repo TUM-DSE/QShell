@@ -9,7 +9,11 @@ module qshell_route_dispatcher #(
     parameter int OWNERSHIP_SLOTS_PER_ROUTE = 16,
     parameter int SERVICE_SLOTS = 1,
     parameter int QUEUE_DEPTH = 8,
-    parameter int ERROR_CODE_COUNT = 66
+    parameter int ERROR_CODE_COUNT = 66,
+    // When set, s_tkeep_bytes/s_tkeep_contiguous carry a keep summary that
+    // was registered with the beat upstream, so continuation framing checks
+    // do not count keep bits behind the ingress register.
+    parameter bit KEEP_SUMMARY_INPUT = 1'b0
 ) (
     input  logic         aclk,
     input  logic         aresetn,
@@ -60,6 +64,8 @@ module qshell_route_dispatcher #(
 
     input  logic [511:0] s_tdata,
     input  logic [63:0]  s_tkeep,
+    input  logic [6:0]   s_tkeep_bytes,
+    input  logic         s_tkeep_contiguous,
     input  logic         s_tlast,
     input  logic         s_tvalid,
     output logic         s_tready,
@@ -2362,8 +2368,10 @@ module qshell_route_dispatcher #(
                     logic [6:0] valid_bytes;
                     logic keep_valid;
                     logic [31:0] remaining_before;
-                    valid_bytes = low_valid_bytes(s_tkeep);
-                    keep_valid = keep_is_contiguous(s_tkeep);
+                    valid_bytes = KEEP_SUMMARY_INPUT ? s_tkeep_bytes :
+                                  low_valid_bytes(s_tkeep);
+                    keep_valid = KEEP_SUMMARY_INPUT ? s_tkeep_contiguous :
+                                 keep_is_contiguous(s_tkeep);
                     remaining_before = capture_record_beats == 1 ?
                         first_remaining_payload : capture_remaining_payload;
                     if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))

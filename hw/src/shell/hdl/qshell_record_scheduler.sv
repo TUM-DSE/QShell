@@ -53,9 +53,11 @@ module qshell_scheduler_output_queue #(
     logic first_slot1;
     logic [63:0] enqueue_cycle_slot0;
     logic [63:0] enqueue_cycle_slot1;
-    logic read_pointer;
-    logic write_pointer;
-    logic [1:0] count;
+    // The pointers select and enable 600-bit banks across the service area;
+    // let synthesis replicate them.
+    (* max_fanout = 32 *) logic read_pointer;
+    (* max_fanout = 32 *) logic write_pointer;
+    (* max_fanout = 64 *) logic [1:0] count;
     logic push;
     logic pop;
     logic drop;
@@ -474,14 +476,16 @@ module qshell_record_scheduler #(
         end
 
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            // Payload selection does not wait for the authority check: the
+            // output queue banks only become visible through a valid push.
+            scheduler_tdata[service] = memory_read_data[output_route[service]]
+                [DATA_W-1:0];
+            scheduler_tkeep[service] = memory_read_data[output_route[service]]
+                [DATA_W +: KEEP_W];
+            scheduler_tlast[service] = memory_read_data[output_route[service]]
+                [RECORD_BEAT_W-1];
             if (output_active[service] && local_service_available[service] &&
                 output_generation[service] == local_service_generation[service]) begin
-                scheduler_tdata[service] = memory_read_data[output_route[service]]
-                    [DATA_W-1:0];
-                scheduler_tkeep[service] = memory_read_data[output_route[service]]
-                    [DATA_W +: KEEP_W];
-                scheduler_tlast[service] = memory_read_data[output_route[service]]
-                    [RECORD_BEAT_W-1];
                 scheduler_tvalid[service] = 1'b1;
                 scheduler_route[service] = output_route[service];
                 scheduler_generation[service] = output_generation[service];

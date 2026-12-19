@@ -56,7 +56,8 @@ module qshell_stream_skid_stage #(
     logic [31:0] observed_generation, observed_endpoint;
     // Registered "observed authority differs from the previous cycle".
     logic authority_changed;
-    logic read_ptr, write_ptr;
+    (* max_fanout = 32 *) logic read_ptr;
+    (* max_fanout = 32 *) logic write_ptr;
     logic [1:0] count;
     logic push, pop, stale;
     logic input_record_active, completed_record_pending;

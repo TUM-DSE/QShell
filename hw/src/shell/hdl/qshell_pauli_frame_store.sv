@@ -116,6 +116,8 @@ module qshell_pauli_frame_store #(
     logic [31:0] lookup_frame_generation;
     logic [15:0] lookup_qubit_count;
     logic [2:0] update_check_entry;
+    logic [31:0] check_word_index;
+    logic [63:0] check_x_mask, check_z_mask;
     logic [31:0] update_previous_word;
     logic [31:0] update_word_count;
     logic [5:0] update_final_word_bits;
@@ -409,6 +411,9 @@ module qshell_pauli_frame_store #(
                             (32'(lookup_qubit_count) + 63) >> 6;
                         update_final_word_bits <= lookup_qubit_count[5:0];
                         update_check_entry <= '0;
+                        check_word_index <= pending_update_word_indices[0 +: 32];
+                        check_x_mask <= pending_update_x_masks[0 +: 64];
+                        check_z_mask <= pending_update_z_masks[0 +: 64];
                         update_previous_word <= '0;
                         update_phase <= UPDATE_CHECK_ENTRY;
                     end
@@ -430,12 +435,11 @@ module qshell_pauli_frame_store #(
                 logic [63:0] valid_mask;
                 logic entry_valid;
 
-                word_index = pending_update_word_indices[
-                    update_check_entry*32 +: 32];
-                x_mask = pending_update_x_masks[
-                    update_check_entry*64 +: 64];
-                z_mask = pending_update_z_masks[
-                    update_check_entry*64 +: 64];
+                // The checked entry's fields were selected into registers
+                // when this entry became current.
+                word_index = check_word_index;
+                x_mask = check_x_mask;
+                z_mask = check_z_mask;
                 valid_mask = {64{1'b1}};
                 if (update_final_word_bits != 0 &&
                     word_index == update_word_count - 1'b1)
@@ -461,6 +465,12 @@ module qshell_pauli_frame_store #(
                 end else begin
                     update_previous_word <= word_index;
                     update_check_entry <= update_check_entry + 1'b1;
+                    check_word_index <= pending_update_word_indices[
+                        (update_check_entry + 1'b1)*32 +: 32];
+                    check_x_mask <= pending_update_x_masks[
+                        (update_check_entry + 1'b1)*64 +: 64];
+                    check_z_mask <= pending_update_z_masks[
+                        (update_check_entry + 1'b1)*64 +: 64];
                 end
             end else if (update_phase == UPDATE_COMMIT_SELECT) begin
                 // Register the complete selected write command before frame

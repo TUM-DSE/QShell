@@ -177,12 +177,11 @@ module qshell_dynamic_service #(
     // The epoch flush is high in the cycle after reset_epoch_commit, and
     // held low during reset; every block registers it from this source.
     logic flush_source, flush_gate_n;
-    logic control_aresetn, dispatcher_aresetn, scheduler_aresetn, scheduler_block_flush;
+    logic dispatcher_aresetn, scheduler_aresetn, scheduler_block_flush;
     logic return_aresetn, return_flush, validator_aresetn, validator_flush;
     logic frame_aresetn, frame_flush;
     qshell_control_copy inst_flush_gate (.aclk(aclk), .d(reset_stage_n), .q(flush_gate_n));
     assign flush_source = flush_gate_n && reset_epoch_commit;
-    qshell_control_copy inst_control_reset (.aclk(aclk), .d(reset_stage_n), .q(control_aresetn));
     qshell_control_copy inst_dispatcher_reset (.aclk(aclk), .d(reset_stage_n), .q(dispatcher_aresetn));
     qshell_control_copy inst_scheduler_reset (.aclk(aclk), .d(reset_stage_n), .q(scheduler_aresetn));
     qshell_control_copy inst_scheduler_flush (.aclk(aclk), .d(flush_source), .q(scheduler_block_flush));
@@ -859,7 +858,9 @@ module qshell_dynamic_service #(
             route_health_event_threshold_cycles),
         .datapath_route_health_event_cycle(route_health_event_cycle),
         .aclk(aclk),
-        .aresetn(control_aresetn)
+        // The control target makes its own per-group copies from the
+        // first stage, at the same depth as every other block's copy.
+        .aresetn(reset_stage_n)
     );
 
     always_ff @(posedge aclk) begin

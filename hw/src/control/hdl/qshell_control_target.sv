@@ -422,6 +422,18 @@ module qshell_control_target #(
     logic [AXIL_DATA_BITS/8-1:0] write_strb;
     logic write_allowed;
 
+    // Private reset copies, one per register group, each in its own kept
+    // hierarchy so synthesis cannot merge them (the scheme of
+    // qshell_control_copy). The input is the service's first reset stage,
+    // so the copies have the same depth as every other block's copy.
+    logic axi_aresetn, command_aresetn, service_state_aresetn;
+    qshell_control_target_reset_copy inst_axi_reset (
+        .aclk(aclk), .d(aresetn), .q(axi_aresetn));
+    qshell_control_target_reset_copy inst_command_reset (
+        .aclk(aclk), .d(aresetn), .q(command_aresetn));
+    qshell_control_target_reset_copy inst_service_state_reset (
+        .aclk(aclk), .d(aresetn), .q(service_state_aresetn));
+
     assign datapath_shell_cycles = shell_cycles;
     assign telemetry_snapshot_capture = datapath_snapshot_capture;
 
@@ -1998,11 +2010,11 @@ module qshell_control_target #(
         faulted = |service_quarantined;
 
         // No handshake completes while the target is held in reset.
-        s_axi_ctrl.awready = aresetn && !aw_held && !bvalid;
-        s_axi_ctrl.wready = aresetn && !w_held && !bvalid;
+        s_axi_ctrl.awready = axi_aresetn && !aw_held && !bvalid;
+        s_axi_ctrl.wready = axi_aresetn && !w_held && !bvalid;
         s_axi_ctrl.bvalid = bvalid;
         s_axi_ctrl.bresp = bresp;
-        s_axi_ctrl.arready = aresetn && !rvalid;
+        s_axi_ctrl.arready = axi_aresetn && !rvalid;
         s_axi_ctrl.rvalid = rvalid;
         s_axi_ctrl.rresp = rresp;
         s_axi_ctrl.rdata = rdata;
@@ -2106,7 +2118,7 @@ module qshell_control_target #(
     logic [7:0] command_write_strb;
     always_ff @(posedge aclk) begin
         command_write_word <= '0;
-        if (aresetn && write_commit && write_allowed && is_command_word(write_addr[11:0]))
+        if (axi_aresetn && write_commit && write_allowed && is_command_word(write_addr[11:0]))
             command_write_word[(write_addr[11:0] - COMMAND_BASE) >> 3] <= 1'b1;
         command_write_data <= write_data;
         command_write_strb <= write_strb;
@@ -2120,40 +2132,427 @@ module qshell_control_target #(
     end
 
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        // Reset is applied last and only to control state; payload
+        // registers (request, command, AXI-Lite hold and read data) take no
+        // reset, so no reset net reaches their enables. Each group has its
+        // own preserved local reset copy.
+        reset_epoch_commit <= 1'b0;
+        slot_trace_clear <= 1'b0;
+        slot_trace_arm <= 1'b0;
+        slot_trace_freeze <= 1'b0;
+        slot_trace_read_request <= 1'b0;
+        if (shell_cycles != 64'hffff_ffff_ffff_ffff)
+            shell_cycles <= shell_cycles + 1'b1;
+
+        service_apply_state_strobe <= '0;
+        service_apply_scheduler_strobe <= '0;
+        epoch_reset_strobe <= 1'b0;
+        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            slot_decoupled_d[slot] <= slot_decoupled[slot];
+            if (service_lifecycle_change_pending[slot]) begin
+                observed_service_lifecycle[slot] <= service_lifecycle[slot];
+                service_lifecycle_changes[slot] <=
+                    effective_service_lifecycle_changes[slot];
+                service_healthy_entries[slot] <=
+                    effective_service_healthy_entries[slot];
+                service_fault_entries[slot] <=
+                    effective_service_fault_entries[slot];
+            end
+            if (service_generation_change_pending[slot]) begin
+                observed_service_generation[slot] <= service_generation[slot];
+                service_generation_changes[slot] <=
+                    effective_service_generation_changes[slot];
+            end
+            // service_generation_exhausted and service_init_pending are
+            // written together with the values they describe.
+            if (service_state_valid[slot]) begin
+                if (service_generation_exhausted[slot] &&
+                    service_lifecycle[slot] == SERVICE_FAULTY) begin
+                    service_lifecycle[slot] <= SERVICE_FAULTY;
+                end else if (slot_decoupled[slot] && !slot_decoupled_d[slot]) begin
+                    if (service_generation_exhausted[slot]) begin
+                        service_lifecycle[slot] <= SERVICE_FAULTY;
+                    end else begin
+                        service_generation[slot] <=
+                            service_generation[slot] + 1'b1;
+                        service_generation_exhausted[slot] <=
+                            service_generation[slot] == 32'hffff_fffe;
+                        service_lifecycle[slot] <= SERVICE_QUIESCING;
+                    end
+                    service_init_count[slot] <= '0;
+                    service_init_pending[slot] <= 1'b0;
+                end else if (slot_decoupled[slot]) begin
+                    if (service_desired_quarantined[slot]) begin
+                        service_lifecycle[slot] <= SERVICE_FAULTY;
+                    end else if (service_desired_available[slot]) begin
+                        if (service_lifecycle[slot] == SERVICE_QUIESCING)
+                            service_lifecycle[slot] <= SERVICE_LOADING;
+                    end else begin
+                        service_lifecycle[slot] <= SERVICE_EMPTY;
+                    end
+                end else if (service_desired_quarantined[slot]) begin
+                    service_lifecycle[slot] <= SERVICE_FAULTY;
+                end else if (!service_desired_available[slot]) begin
+                    service_lifecycle[slot] <= SERVICE_EMPTY;
+                end else if (slot_decoupled_d[slot] ||
+                             service_lifecycle[slot] == SERVICE_LOADING ||
+                             service_lifecycle[slot] == SERVICE_QUIESCING) begin
+                    service_lifecycle[slot] <= SERVICE_RESETTING;
+                    service_init_count[slot] <= SERVICE_INIT_CYCLES;
+                    service_init_pending[slot] <= SERVICE_INIT_CYCLES > 1;
+                end else if (service_lifecycle[slot] == SERVICE_RESETTING) begin
+                    if (service_init_pending[slot]) begin
+                        service_init_count[slot] <=
+                            service_init_count[slot] - 1'b1;
+                        service_init_pending[slot] <=
+                            service_init_count[slot] > 2;
+                    end else begin
+                        service_init_count[slot] <= '0;
+                        service_lifecycle[slot] <= SERVICE_HEALTHY;
+                    end
+                end
+            end
+
+            // Command updates, from registered strobes. They follow the
+            // autonomous lifecycle above and take precedence over it.
+            if (service_apply_state_strobe[slot]) begin
+                if (service_update_create) begin
+                    service_state_valid[slot] <= 1'b1;
+                    service_endpoint_id[slot] <= service_request_endpoint;
+                    service_generation[slot] <= service_update_next_generation;
+                    service_generation_exhausted[slot] <=
+                        service_update_next_exhausted;
+                    service_scheduler_configured[slot] <= 1'b0;
+                    service_scheduler_shared[slot] <= 1'b0;
+                    service_scheduler_max_streams[slot] <= 32'd1;
+                    service_scheduler_max_records[slot] <= 32'd1;
+                    service_scheduler_max_record_beats[slot] <= 32'd1;
+                    service_scheduler_interval_cycles[slot] <= 32'd1;
+                end else if (service_update_increment_generation) begin
+                    service_generation[slot] <= service_update_next_generation;
+                    service_generation_exhausted[slot] <=
+                        service_update_next_exhausted;
+                end
+                service_desired_available[slot] <=
+                    service_request_available[0];
+                service_desired_quarantined[slot] <=
+                    service_request_quarantined[0];
+                service_lifecycle[slot] <= service_update_lifecycle;
+                if (service_update_lifecycle == SERVICE_RESETTING) begin
+                    service_init_count[slot] <= SERVICE_INIT_CYCLES;
+                    service_init_pending[slot] <= SERVICE_INIT_CYCLES > 1;
+                end else begin
+                    service_init_count[slot] <= '0;
+                    service_init_pending[slot] <= 1'b0;
+                end
+            end
+            if (service_apply_scheduler_strobe[slot]) begin
+                if (service_update_increment_generation) begin
+                    service_generation[slot] <= service_update_next_generation;
+                    service_generation_exhausted[slot] <=
+                        service_update_next_exhausted;
+                end
+                service_scheduler_configured[slot] <= 1'b1;
+                service_scheduler_shared[slot] <=
+                    service_request_scheduler_mode[0];
+                service_scheduler_max_streams[slot] <=
+                    service_request_max_streams;
+                service_scheduler_max_records[slot] <=
+                    service_request_max_records;
+                service_scheduler_max_record_beats[slot] <=
+                    service_request_max_record_beats;
+                service_scheduler_interval_cycles[slot] <=
+                    service_request_interval_cycles;
+            end
+            // Epoch reset (STATE_RESET_COMMIT).
+            if (epoch_reset_strobe) begin
+                service_state_valid[slot] <= 1'b0;
+                service_endpoint_id[slot] <= '0;
+                service_desired_available[slot] <= 1'b0;
+                service_desired_quarantined[slot] <= 1'b0;
+                service_generation[slot] <= 32'd1;
+                service_generation_exhausted[slot] <= 1'b0;
+                service_lifecycle[slot] <= SERVICE_EMPTY;
+                service_scheduler_configured[slot] <= 1'b0;
+                service_scheduler_shared[slot] <= 1'b0;
+                service_scheduler_max_streams[slot] <= 32'd1;
+                service_scheduler_max_records[slot] <= 32'd1;
+                service_scheduler_max_record_beats[slot] <= 32'd1;
+                service_scheduler_interval_cycles[slot] <= 32'd1;
+                service_init_count[slot] <= '0;
+                service_init_pending[slot] <= 1'b0;
+                observed_service_lifecycle[slot] <= SERVICE_EMPTY;
+                observed_service_generation[slot] <= 32'd1;
+                service_lifecycle_changes[slot] <= '0;
+                service_generation_changes[slot] <= '0;
+                service_healthy_entries[slot] <= '0;
+                service_fault_entries[slot] <= '0;
+            end
+        end
+
+        if (state == STATE_RESPONSE_STAGE) begin
+            // Header fields and the body source were registered when the
+            // response was decided; the body is selected here.
+            response_staging <= '0;
+            response_staging[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] <= response_opcode;
+            response_staging[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] <=
+                CONTROL_RESPONSE_FLAG;
+            response_staging[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] <=
+                response_request_id;
+            response_staging[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] <= 16'd1;
+            response_staging[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] <=
+                response_body_bytes;
+            response_staging[128 +: 384] <= response_body_from_select();
+            response_build_word <= '0;
+            state <= STATE_RESPONSE_BUILD;
+        end else if (state == STATE_RESPONSE_BUILD) begin
+            response_buffer[response_build_word*64 +: 64] <=
+                response_staging[response_build_word*64 +: 64];
+            if (response_build_word == 3'd7) begin
+                state <= STATE_DONE;
+                response_build_word <= '0;
+            end else begin
+                response_build_word <= response_build_word + 1'b1;
+            end
+        end else if (state == STATE_CAPTURE) begin
+            // Isolate AXI-Lite writes from command decode and all
+            // operation-specific control.  The payload bank itself has no
+            // execution fanout.
+            execution_command <= command_buffer;
+            state <= STATE_DECODE;
+        end else if (state == STATE_DECODE) begin : decode_command
+            logic [31:0] word0, word1, word2, word3;
+            logic [ROUTE_INDEX_W-1:0] route_slot;
+            logic [SERVICE_INDEX_W-1:0] service_slot;
+            word0 = execution_command[
+                128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32];
+            word1 = execution_command[
+                128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
+            word2 = execution_command[
+                128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32];
+            word3 = execution_command[
+                128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32];
+            route_slot = word1[ROUTE_INDEX_W-1:0];
+            service_slot = word1[SERVICE_INDEX_W-1:0];
+            decoded_header_valid <= command_header_valid();
+            decoded_body_invalid <= command_body_invalid();
+            decoded_snapshot_generation_ok <=
+                word0 != 0 && word0 == datapath_snapshot_generation;
+            decoded_route_slot_ok <= word1 < ROUTE_SLOTS;
+            decoded_service_slot_ok <= word1 < SERVICE_SLOTS;
+            decoded_service_identity_ok <= 1'b0;
+            for (int service = 0; service < SERVICE_SLOTS; service++)
+                if (service_slot == SERVICE_INDEX_W'(service))
+                    decoded_service_identity_ok <=
+                        word2 == snapshot_service_endpoint_id[service] &&
+                        word3 == snapshot_service_generation[service];
+            decoded_route_capability_ok <= 1'b0;
+            for (int route = 0; route < ROUTE_SLOTS; route++)
+                if (route_slot == ROUTE_INDEX_W'(route))
+                    decoded_route_capability_ok <=
+                        word2 == snapshot_route_capability_id[route];
+            decoded_datapath_snapshot_exhausted <=
+                datapath_snapshot_generation == 32'hffff_ffff;
+            // Request payload for the rejection and slot-trace reads;
+            // only those operations consume it.
+            pending_rejection_telemetry_path <= execution_command[
+                128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_PATH_LSB +: 8];
+            pending_rejection_code <= execution_command[
+                128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 16];
+            telemetry_rejection_read_index <= execution_command[
+                128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 7];
+            slot_trace_read_index <= execution_command[160 +: 5];
+            slot_trace_expected_epoch <= execution_command[128 +: 32];
+            slot_trace_expected_count <= slot_trace_count;
+            slot_trace_read_part <= execution_command[192];
+            state <= STATE_EXECUTE;
+        end else if (state == STATE_EXECUTE) begin
+            execute_command();
+        end else if (state == STATE_SERVICE_LOOKUP) begin
+            if (!service_lookup_match_valid &&
+                service_state_valid[service_lookup_slot] &&
+                service_endpoint_id[service_lookup_slot] ==
+                    service_request_endpoint) begin
+                service_lookup_match_valid <= 1'b1;
+                service_lookup_match_slot <= service_lookup_slot;
+            end
+            if (!service_lookup_free_valid &&
+                !service_state_valid[service_lookup_slot]) begin
+                service_lookup_free_valid <= 1'b1;
+                service_lookup_free_slot <= service_lookup_slot;
+            end
+            if (service_lookup_slot ==
+                SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
+                state <= STATE_SERVICE_SELECT;
+            end else begin
+                service_lookup_slot <= service_lookup_slot + 1'b1;
+            end
+        end else if (state == STATE_SERVICE_SELECT) begin
+            // selected_* now hold the matched (or free) slot's state.
+            state <= STATE_SERVICE_POLICY;
+        end else if (state == STATE_SERVICE_POLICY) begin
+            if (service_request_opcode == 16'd18) begin : capture_scheduler_change
+                int slot;
+                service_scheduler_changed <= 1'b0;
+                if (service_lookup_match_valid) begin
+                    slot = int'(service_lookup_match_slot);
+                    service_scheduler_changed <=
+                        !selected_service_scheduler_configured ||
+                        selected_service_scheduler_shared !=
+                            service_request_scheduler_mode[0] ||
+                        selected_service_scheduler_max_streams !=
+                            service_request_max_streams ||
+                        selected_service_scheduler_max_records !=
+                            service_request_max_records ||
+                        selected_service_scheduler_max_record_beats !=
+                            service_request_max_record_beats ||
+                        selected_service_scheduler_interval_cycles !=
+                            service_request_interval_cycles;
+                end
+                state <= STATE_SERVICE_SCHEDULER_POLICY;
+            end else begin
+                execute_service_policy();
+            end
+        end else if (state == STATE_SERVICE_SCHEDULER_POLICY) begin
+            execute_service_policy();
+        end else if (state == STATE_SERVICE_APPLY) begin
+            apply_service_update();
+        end
+        // The request register is asserted only in the snapshot state.
+        // Gate the wide bank directly from that FD so synthesis can honor
+        // MAX_FANOUT instead of creating one unreplicable state/capture LUT.
+        if (datapath_snapshot_capture) begin
+            // Producer-local snapshot banks capture on this edge. Wait a
+            // cycle before consuming their registered outputs.
+            datapath_snapshot_capture <= 1'b0;
+            state <= STATE_SNAPSHOT_WAIT;
+        end else if (state == STATE_SNAPSHOT_WAIT &&
+                     telemetry_snapshot_ready) begin
+            state <= STATE_SNAPSHOT_FINISH;
+        end else if (state == STATE_SNAPSHOT_FINISH) begin
+            finish_datapath_snapshot();
+        end else if (state == STATE_REJECTION_READ) begin
+            state <= STATE_REJECTION_RESPONSE;
+        end else if (state == STATE_REJECTION_RESPONSE) begin
+            finish_response(
+                16'd45,
+                execution_command[
+                    QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                RESULT_SUCCESS,
+                QSHELL_DATAPATH_REJECTION_REASON_BYTES,
+                BODY_REJECTION,
+                1'b1);
+        end else if (state == STATE_SLOT_TRACE_READ &&
+                     (slot_trace_read_valid ||
+                      slot_trace_epoch != slot_trace_expected_epoch ||
+                      slot_trace_count != slot_trace_expected_count ||
+                      !slot_trace_frozen || slot_trace_overflow ||
+                      slot_trace_invalid)) begin
+            if (!slot_trace_read_valid ||
+                slot_trace_epoch != slot_trace_expected_epoch ||
+                slot_trace_count != slot_trace_expected_count ||
+                !slot_trace_frozen || slot_trace_overflow ||
+                slot_trace_invalid) begin
+                finish_response(
+                    16'd64,
+                    execution_command[
+                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                    RESULT_CONFLICT, 16'd0, BODY_NONE, 1'b0);
+            end else begin
+                finish_response(
+                    16'd64,
+                    execution_command[
+                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
+                    RESULT_SUCCESS,
+                    slot_trace_read_part ?
+                        QSHELL_SLOT_TRACE_RECORD_SEQUENCE_BYTES :
+                        QSHELL_SLOT_TRACE_RECORD_BYTES,
+                    slot_trace_read_part ?
+                        BODY_SLOT_TRACE_SEQUENCE : BODY_SLOT_TRACE_RECORD,
+                    1'b1);
+            end
+        end
+        if (state == STATE_ROUTE_REQUEST && route_config.ready)
+            state <= STATE_ROUTE_RESPONSE;
+        if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
+            finish_route_response();
+        if (epoch_reset_strobe)
+            commit_epoch_reset();
+        if (state == STATE_FRAME_REQUEST && frame_config.ready)
+            state <= STATE_FRAME_RESPONSE;
+        if (state == STATE_FRAME_RESPONSE && frame_config.response_valid)
+            finish_frame_response();
+
+        if (aw_accept) begin
+            aw_held <= 1'b1;
+            held_awaddr <= s_axi_ctrl.awaddr;
+            held_awprot <= s_axi_ctrl.awprot;
+        end
+        if (w_accept) begin
+            w_held <= 1'b1;
+            held_wdata <= s_axi_ctrl.wdata;
+            held_wstrb <= s_axi_ctrl.wstrb;
+        end
+
+        if (write_commit) begin
+            aw_held <= 1'b0;
+            w_held <= 1'b0;
+            bvalid <= 1'b1;
+            bresp <= write_allowed ? 2'b00 : 2'b10;
+            if (write_allowed) begin
+                if (is_command_word(write_addr[11:0])) begin
+                    // Command words are written by the payload block below.
+                end else if (write_addr[11:0] == REG_DOORBELL) begin
+                    submitted_bytes <= write_data[15:0];
+                    state <= STATE_CAPTURE;
+                end else if (write_addr[11:0] == REG_ACK) begin
+                    state <= STATE_IDLE;
+                    response_bytes <= '0;
+                    response_result <= '0;
+                    response_request_id <= '0;
+                end
+            end
+        end else if (bvalid && s_axi_ctrl.bready) begin
+            bvalid <= 1'b0;
+        end
+
+        if (!rvalid && s_axi_ctrl.arvalid && s_axi_ctrl.arready) begin
+            rvalid <= 1'b1;
+            rresp <= read_word_response;
+            rdata <= read_word_data;
+        end else if (rvalid && s_axi_ctrl.rready) begin
+            rvalid <= 1'b0;
+        end
+
+        // Command state machine, counters and published response info.
+        if (!command_aresetn) begin
             state <= STATE_IDLE;
-            // Buffer payloads are inaccessible until their published lengths
-            // and state make them valid.
             submitted_bytes <= '0;
             response_bytes <= '0;
             response_result <= '0;
             response_request_id <= '0;
-            route_operation <= ROUTE_INSTALL;
-            frame_operation <= '0;
-            service_request_opcode <= '0;
-            service_request_id <= '0;
-            service_request_body_bytes <= '0;
-            service_request_endpoint <= '0;
-            service_request_available <= '0;
-            service_request_quarantined <= '0;
-            service_request_state_reserved <= '0;
-            service_request_scheduler_mode <= '0;
-            service_request_scheduler_reserved <= '0;
-            service_request_max_streams <= '0;
-            service_request_max_records <= '0;
-            service_request_max_record_beats <= '0;
-            service_request_interval_cycles <= '0;
-            service_lookup_slot <= '0;
-            service_lookup_match_valid <= 1'b0;
-            service_lookup_match_slot <= '0;
-            service_lookup_free_valid <= 1'b0;
-            service_lookup_free_slot <= '0;
-            service_update_kind <= SERVICE_UPDATE_NONE;
-            service_update_slot <= '0;
-            service_update_create <= 1'b0;
-            service_update_increment_generation <= 1'b0;
-            service_update_next_generation <= 32'd1;
-            service_update_lifecycle <= SERVICE_EMPTY;
+            service_apply_state_strobe <= '0;
+            service_apply_scheduler_strobe <= '0;
+            epoch_reset_strobe <= 1'b0;
+            quiesced <= 1'b0;
+            reset_generation <= '0;
+            reset_epoch_commit <= 1'b0;
+            snapshot_generation <= '0;
+            accepted_commands <= '0;
+            rejected_commands <= '0;
+            readback_commands <= '0;
+            shell_cycles <= '0;
+            quiesce_changes <= '0;
+            datapath_snapshot_generation <= '0;
+            datapath_snapshot_capture <= 1'b0;
+            slot_trace_clear <= 1'b0;
+            slot_trace_arm <= 1'b0;
+            slot_trace_freeze <= 1'b0;
+            slot_trace_read_request <= 1'b0;
+        end
+        // Per-slot service state and its telemetry. Generation zero
+        // makes all snapshot payload inaccessible.
+        if (!service_state_aresetn) begin
             service_state_valid <= '0;
             service_endpoint_id <= '0;
             service_desired_available <= '0;
@@ -2170,433 +2569,19 @@ module qshell_control_target #(
             service_init_count <= '0;
             service_init_pending <= '0;
             service_generation_exhausted <= '0;
-            service_apply_state_strobe <= '0;
-            service_apply_scheduler_strobe <= '0;
-            epoch_reset_strobe <= 1'b0;
-            quiesced <= 1'b0;
-            reset_generation <= '0;
-            reset_epoch_commit <= 1'b0;
-            snapshot_generation <= '0;
-            accepted_commands <= '0;
-            rejected_commands <= '0;
-            readback_commands <= '0;
-            shell_cycles <= '0;
-            quiesce_changes <= '0;
-            datapath_snapshot_generation <= '0;
-            datapath_snapshot_capture <= 1'b0;
-            telemetry_rejection_read_index <= '0;
-            pending_rejection_telemetry_path <= '0;
-            pending_rejection_code <= '0;
-            slot_trace_clear <= 1'b0;
-            slot_trace_arm <= 1'b0;
-            slot_trace_freeze <= 1'b0;
-            slot_trace_read_request <= 1'b0;
-            // Generation zero makes all snapshot payload inaccessible.
             observed_service_lifecycle <= '0;
             observed_service_generation <= '0;
             service_lifecycle_changes <= '0;
             service_generation_changes <= '0;
             service_healthy_entries <= '0;
             service_fault_entries <= '0;
+        end
+        // AXI-Lite handshake state.
+        if (!axi_aresetn) begin
             aw_held <= 1'b0;
             w_held <= 1'b0;
-            held_awaddr <= '0;
-            held_awprot <= '0;
-            held_wdata <= '0;
-            held_wstrb <= '0;
             bvalid <= 1'b0;
-            bresp <= 2'b00;
             rvalid <= 1'b0;
-            rresp <= 2'b00;
-            rdata <= '0;
-        end else begin
-            reset_epoch_commit <= 1'b0;
-            slot_trace_clear <= 1'b0;
-            slot_trace_arm <= 1'b0;
-            slot_trace_freeze <= 1'b0;
-            slot_trace_read_request <= 1'b0;
-            if (shell_cycles != 64'hffff_ffff_ffff_ffff)
-                shell_cycles <= shell_cycles + 1'b1;
-
-            service_apply_state_strobe <= '0;
-            service_apply_scheduler_strobe <= '0;
-            epoch_reset_strobe <= 1'b0;
-            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                slot_decoupled_d[slot] <= slot_decoupled[slot];
-                if (service_lifecycle_change_pending[slot]) begin
-                    observed_service_lifecycle[slot] <= service_lifecycle[slot];
-                    service_lifecycle_changes[slot] <=
-                        effective_service_lifecycle_changes[slot];
-                    service_healthy_entries[slot] <=
-                        effective_service_healthy_entries[slot];
-                    service_fault_entries[slot] <=
-                        effective_service_fault_entries[slot];
-                end
-                if (service_generation_change_pending[slot]) begin
-                    observed_service_generation[slot] <= service_generation[slot];
-                    service_generation_changes[slot] <=
-                        effective_service_generation_changes[slot];
-                end
-                // service_generation_exhausted and service_init_pending are
-                // written together with the values they describe.
-                if (service_state_valid[slot]) begin
-                    if (service_generation_exhausted[slot] &&
-                        service_lifecycle[slot] == SERVICE_FAULTY) begin
-                        service_lifecycle[slot] <= SERVICE_FAULTY;
-                    end else if (slot_decoupled[slot] && !slot_decoupled_d[slot]) begin
-                        if (service_generation_exhausted[slot]) begin
-                            service_lifecycle[slot] <= SERVICE_FAULTY;
-                        end else begin
-                            service_generation[slot] <=
-                                service_generation[slot] + 1'b1;
-                            service_generation_exhausted[slot] <=
-                                service_generation[slot] == 32'hffff_fffe;
-                            service_lifecycle[slot] <= SERVICE_QUIESCING;
-                        end
-                        service_init_count[slot] <= '0;
-                        service_init_pending[slot] <= 1'b0;
-                    end else if (slot_decoupled[slot]) begin
-                        if (service_desired_quarantined[slot]) begin
-                            service_lifecycle[slot] <= SERVICE_FAULTY;
-                        end else if (service_desired_available[slot]) begin
-                            if (service_lifecycle[slot] == SERVICE_QUIESCING)
-                                service_lifecycle[slot] <= SERVICE_LOADING;
-                        end else begin
-                            service_lifecycle[slot] <= SERVICE_EMPTY;
-                        end
-                    end else if (service_desired_quarantined[slot]) begin
-                        service_lifecycle[slot] <= SERVICE_FAULTY;
-                    end else if (!service_desired_available[slot]) begin
-                        service_lifecycle[slot] <= SERVICE_EMPTY;
-                    end else if (slot_decoupled_d[slot] ||
-                                 service_lifecycle[slot] == SERVICE_LOADING ||
-                                 service_lifecycle[slot] == SERVICE_QUIESCING) begin
-                        service_lifecycle[slot] <= SERVICE_RESETTING;
-                        service_init_count[slot] <= SERVICE_INIT_CYCLES;
-                        service_init_pending[slot] <= SERVICE_INIT_CYCLES > 1;
-                    end else if (service_lifecycle[slot] == SERVICE_RESETTING) begin
-                        if (service_init_pending[slot]) begin
-                            service_init_count[slot] <=
-                                service_init_count[slot] - 1'b1;
-                            service_init_pending[slot] <=
-                                service_init_count[slot] > 2;
-                        end else begin
-                            service_init_count[slot] <= '0;
-                            service_lifecycle[slot] <= SERVICE_HEALTHY;
-                        end
-                    end
-                end
-
-                // Command updates, from registered strobes. They follow the
-                // autonomous lifecycle above and take precedence over it.
-                if (service_apply_state_strobe[slot]) begin
-                    if (service_update_create) begin
-                        service_state_valid[slot] <= 1'b1;
-                        service_endpoint_id[slot] <= service_request_endpoint;
-                        service_generation[slot] <= service_update_next_generation;
-                        service_generation_exhausted[slot] <=
-                            service_update_next_exhausted;
-                        service_scheduler_configured[slot] <= 1'b0;
-                        service_scheduler_shared[slot] <= 1'b0;
-                        service_scheduler_max_streams[slot] <= 32'd1;
-                        service_scheduler_max_records[slot] <= 32'd1;
-                        service_scheduler_max_record_beats[slot] <= 32'd1;
-                        service_scheduler_interval_cycles[slot] <= 32'd1;
-                    end else if (service_update_increment_generation) begin
-                        service_generation[slot] <= service_update_next_generation;
-                        service_generation_exhausted[slot] <=
-                            service_update_next_exhausted;
-                    end
-                    service_desired_available[slot] <=
-                        service_request_available[0];
-                    service_desired_quarantined[slot] <=
-                        service_request_quarantined[0];
-                    service_lifecycle[slot] <= service_update_lifecycle;
-                    if (service_update_lifecycle == SERVICE_RESETTING) begin
-                        service_init_count[slot] <= SERVICE_INIT_CYCLES;
-                        service_init_pending[slot] <= SERVICE_INIT_CYCLES > 1;
-                    end else begin
-                        service_init_count[slot] <= '0;
-                        service_init_pending[slot] <= 1'b0;
-                    end
-                end
-                if (service_apply_scheduler_strobe[slot]) begin
-                    if (service_update_increment_generation) begin
-                        service_generation[slot] <= service_update_next_generation;
-                        service_generation_exhausted[slot] <=
-                            service_update_next_exhausted;
-                    end
-                    service_scheduler_configured[slot] <= 1'b1;
-                    service_scheduler_shared[slot] <=
-                        service_request_scheduler_mode[0];
-                    service_scheduler_max_streams[slot] <=
-                        service_request_max_streams;
-                    service_scheduler_max_records[slot] <=
-                        service_request_max_records;
-                    service_scheduler_max_record_beats[slot] <=
-                        service_request_max_record_beats;
-                    service_scheduler_interval_cycles[slot] <=
-                        service_request_interval_cycles;
-                end
-                // Epoch reset (STATE_RESET_COMMIT).
-                if (epoch_reset_strobe) begin
-                    service_state_valid[slot] <= 1'b0;
-                    service_endpoint_id[slot] <= '0;
-                    service_desired_available[slot] <= 1'b0;
-                    service_desired_quarantined[slot] <= 1'b0;
-                    service_generation[slot] <= 32'd1;
-                    service_generation_exhausted[slot] <= 1'b0;
-                    service_lifecycle[slot] <= SERVICE_EMPTY;
-                    service_scheduler_configured[slot] <= 1'b0;
-                    service_scheduler_shared[slot] <= 1'b0;
-                    service_scheduler_max_streams[slot] <= 32'd1;
-                    service_scheduler_max_records[slot] <= 32'd1;
-                    service_scheduler_max_record_beats[slot] <= 32'd1;
-                    service_scheduler_interval_cycles[slot] <= 32'd1;
-                    service_init_count[slot] <= '0;
-                    service_init_pending[slot] <= 1'b0;
-                    observed_service_lifecycle[slot] <= SERVICE_EMPTY;
-                    observed_service_generation[slot] <= 32'd1;
-                    service_lifecycle_changes[slot] <= '0;
-                    service_generation_changes[slot] <= '0;
-                    service_healthy_entries[slot] <= '0;
-                    service_fault_entries[slot] <= '0;
-                end
-            end
-
-            if (state == STATE_RESPONSE_STAGE) begin
-                // Header fields and the body source were registered when the
-                // response was decided; the body is selected here.
-                response_staging <= '0;
-                response_staging[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] <= response_opcode;
-                response_staging[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] <=
-                    CONTROL_RESPONSE_FLAG;
-                response_staging[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] <=
-                    response_request_id;
-                response_staging[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] <= 16'd1;
-                response_staging[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] <=
-                    response_body_bytes;
-                response_staging[128 +: 384] <= response_body_from_select();
-                response_build_word <= '0;
-                state <= STATE_RESPONSE_BUILD;
-            end else if (state == STATE_RESPONSE_BUILD) begin
-                response_buffer[response_build_word*64 +: 64] <=
-                    response_staging[response_build_word*64 +: 64];
-                if (response_build_word == 3'd7) begin
-                    state <= STATE_DONE;
-                    response_build_word <= '0;
-                end else begin
-                    response_build_word <= response_build_word + 1'b1;
-                end
-            end else if (state == STATE_CAPTURE) begin
-                // Isolate AXI-Lite writes from command decode and all
-                // operation-specific control.  The payload bank itself has no
-                // execution fanout.
-                execution_command <= command_buffer;
-                state <= STATE_DECODE;
-            end else if (state == STATE_DECODE) begin : decode_command
-                logic [31:0] word0, word1, word2, word3;
-                logic [ROUTE_INDEX_W-1:0] route_slot;
-                logic [SERVICE_INDEX_W-1:0] service_slot;
-                word0 = execution_command[
-                    128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SNAPSHOT_GENERATION_LSB +: 32];
-                word1 = execution_command[
-                    128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: 32];
-                word2 = execution_command[
-                    128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_ENDPOINT_ID_LSB +: 32];
-                word3 = execution_command[
-                    128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_GENERATION_LSB +: 32];
-                route_slot = word1[ROUTE_INDEX_W-1:0];
-                service_slot = word1[SERVICE_INDEX_W-1:0];
-                decoded_header_valid <= command_header_valid();
-                decoded_body_invalid <= command_body_invalid();
-                decoded_snapshot_generation_ok <=
-                    word0 != 0 && word0 == datapath_snapshot_generation;
-                decoded_route_slot_ok <= word1 < ROUTE_SLOTS;
-                decoded_service_slot_ok <= word1 < SERVICE_SLOTS;
-                decoded_service_identity_ok <= 1'b0;
-                for (int service = 0; service < SERVICE_SLOTS; service++)
-                    if (service_slot == SERVICE_INDEX_W'(service))
-                        decoded_service_identity_ok <=
-                            word2 == snapshot_service_endpoint_id[service] &&
-                            word3 == snapshot_service_generation[service];
-                decoded_route_capability_ok <= 1'b0;
-                for (int route = 0; route < ROUTE_SLOTS; route++)
-                    if (route_slot == ROUTE_INDEX_W'(route))
-                        decoded_route_capability_ok <=
-                            word2 == snapshot_route_capability_id[route];
-                decoded_datapath_snapshot_exhausted <=
-                    datapath_snapshot_generation == 32'hffff_ffff;
-                // Request payload for the rejection and slot-trace reads;
-                // only those operations consume it.
-                pending_rejection_telemetry_path <= execution_command[
-                    128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_PATH_LSB +: 8];
-                pending_rejection_code <= execution_command[
-                    128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 16];
-                telemetry_rejection_read_index <= execution_command[
-                    128 + QSHELL_DATAPATH_REJECTION_REASON_REQUEST_ERROR_CODE_LSB +: 7];
-                slot_trace_read_index <= execution_command[160 +: 5];
-                slot_trace_expected_epoch <= execution_command[128 +: 32];
-                slot_trace_expected_count <= slot_trace_count;
-                slot_trace_read_part <= execution_command[192];
-                state <= STATE_EXECUTE;
-            end else if (state == STATE_EXECUTE) begin
-                execute_command();
-            end else if (state == STATE_SERVICE_LOOKUP) begin
-                if (!service_lookup_match_valid &&
-                    service_state_valid[service_lookup_slot] &&
-                    service_endpoint_id[service_lookup_slot] ==
-                        service_request_endpoint) begin
-                    service_lookup_match_valid <= 1'b1;
-                    service_lookup_match_slot <= service_lookup_slot;
-                end
-                if (!service_lookup_free_valid &&
-                    !service_state_valid[service_lookup_slot]) begin
-                    service_lookup_free_valid <= 1'b1;
-                    service_lookup_free_slot <= service_lookup_slot;
-                end
-                if (service_lookup_slot ==
-                    SERVICE_INDEX_W'(SERVICE_SLOTS - 1)) begin
-                    state <= STATE_SERVICE_SELECT;
-                end else begin
-                    service_lookup_slot <= service_lookup_slot + 1'b1;
-                end
-            end else if (state == STATE_SERVICE_SELECT) begin
-                // selected_* now hold the matched (or free) slot's state.
-                state <= STATE_SERVICE_POLICY;
-            end else if (state == STATE_SERVICE_POLICY) begin
-                if (service_request_opcode == 16'd18) begin : capture_scheduler_change
-                    int slot;
-                    service_scheduler_changed <= 1'b0;
-                    if (service_lookup_match_valid) begin
-                        slot = int'(service_lookup_match_slot);
-                        service_scheduler_changed <=
-                            !selected_service_scheduler_configured ||
-                            selected_service_scheduler_shared !=
-                                service_request_scheduler_mode[0] ||
-                            selected_service_scheduler_max_streams !=
-                                service_request_max_streams ||
-                            selected_service_scheduler_max_records !=
-                                service_request_max_records ||
-                            selected_service_scheduler_max_record_beats !=
-                                service_request_max_record_beats ||
-                            selected_service_scheduler_interval_cycles !=
-                                service_request_interval_cycles;
-                    end
-                    state <= STATE_SERVICE_SCHEDULER_POLICY;
-                end else begin
-                    execute_service_policy();
-                end
-            end else if (state == STATE_SERVICE_SCHEDULER_POLICY) begin
-                execute_service_policy();
-            end else if (state == STATE_SERVICE_APPLY) begin
-                apply_service_update();
-            end
-            // The request register is asserted only in the snapshot state.
-            // Gate the wide bank directly from that FD so synthesis can honor
-            // MAX_FANOUT instead of creating one unreplicable state/capture LUT.
-            if (datapath_snapshot_capture) begin
-                // Producer-local snapshot banks capture on this edge. Wait a
-                // cycle before consuming their registered outputs.
-                datapath_snapshot_capture <= 1'b0;
-                state <= STATE_SNAPSHOT_WAIT;
-            end else if (state == STATE_SNAPSHOT_WAIT &&
-                         telemetry_snapshot_ready) begin
-                state <= STATE_SNAPSHOT_FINISH;
-            end else if (state == STATE_SNAPSHOT_FINISH) begin
-                finish_datapath_snapshot();
-            end else if (state == STATE_REJECTION_READ) begin
-                state <= STATE_REJECTION_RESPONSE;
-            end else if (state == STATE_REJECTION_RESPONSE) begin
-                finish_response(
-                    16'd45,
-                    execution_command[
-                        QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
-                    RESULT_SUCCESS,
-                    QSHELL_DATAPATH_REJECTION_REASON_BYTES,
-                    BODY_REJECTION,
-                    1'b1);
-            end else if (state == STATE_SLOT_TRACE_READ &&
-                         (slot_trace_read_valid ||
-                          slot_trace_epoch != slot_trace_expected_epoch ||
-                          slot_trace_count != slot_trace_expected_count ||
-                          !slot_trace_frozen || slot_trace_overflow ||
-                          slot_trace_invalid)) begin
-                if (!slot_trace_read_valid ||
-                    slot_trace_epoch != slot_trace_expected_epoch ||
-                    slot_trace_count != slot_trace_expected_count ||
-                    !slot_trace_frozen || slot_trace_overflow ||
-                    slot_trace_invalid) begin
-                    finish_response(
-                        16'd64,
-                        execution_command[
-                            QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
-                        RESULT_CONFLICT, 16'd0, BODY_NONE, 1'b0);
-                end else begin
-                    finish_response(
-                        16'd64,
-                        execution_command[
-                            QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32],
-                        RESULT_SUCCESS,
-                        slot_trace_read_part ?
-                            QSHELL_SLOT_TRACE_RECORD_SEQUENCE_BYTES :
-                            QSHELL_SLOT_TRACE_RECORD_BYTES,
-                        slot_trace_read_part ?
-                            BODY_SLOT_TRACE_SEQUENCE : BODY_SLOT_TRACE_RECORD,
-                        1'b1);
-                end
-            end
-            if (state == STATE_ROUTE_REQUEST && route_config.ready)
-                state <= STATE_ROUTE_RESPONSE;
-            if (state == STATE_ROUTE_RESPONSE && route_config.response_valid)
-                finish_route_response();
-            if (epoch_reset_strobe)
-                commit_epoch_reset();
-            if (state == STATE_FRAME_REQUEST && frame_config.ready)
-                state <= STATE_FRAME_RESPONSE;
-            if (state == STATE_FRAME_RESPONSE && frame_config.response_valid)
-                finish_frame_response();
-
-            if (aw_accept) begin
-                aw_held <= 1'b1;
-                held_awaddr <= s_axi_ctrl.awaddr;
-                held_awprot <= s_axi_ctrl.awprot;
-            end
-            if (w_accept) begin
-                w_held <= 1'b1;
-                held_wdata <= s_axi_ctrl.wdata;
-                held_wstrb <= s_axi_ctrl.wstrb;
-            end
-
-            if (write_commit) begin
-                aw_held <= 1'b0;
-                w_held <= 1'b0;
-                bvalid <= 1'b1;
-                bresp <= write_allowed ? 2'b00 : 2'b10;
-                if (write_allowed) begin
-                    if (is_command_word(write_addr[11:0])) begin
-                        // Command words are written by the payload block below.
-                    end else if (write_addr[11:0] == REG_DOORBELL) begin
-                        submitted_bytes <= write_data[15:0];
-                        state <= STATE_CAPTURE;
-                    end else if (write_addr[11:0] == REG_ACK) begin
-                        state <= STATE_IDLE;
-                        response_bytes <= '0;
-                        response_result <= '0;
-                        response_request_id <= '0;
-                    end
-                end
-            end else if (bvalid && s_axi_ctrl.bready) begin
-                bvalid <= 1'b0;
-            end
-
-            if (!rvalid && s_axi_ctrl.arvalid && s_axi_ctrl.arready) begin
-                rvalid <= 1'b1;
-                rresp <= read_word_response;
-                rdata <= read_word_data;
-            end else if (rvalid && s_axi_ctrl.rready) begin
-                rvalid <= 1'b0;
-            end
         end
     end
 
@@ -2635,4 +2620,17 @@ module qshell_control_target #(
             $fatal(1, "route change reason index exceeds the snapshot bank");
     end
 
+endmodule
+
+// Private registered reset copy for one register group of the control
+// target; kept as its own hierarchy so copies are never merged.
+(* keep_hierarchy = "yes" *)
+module qshell_control_target_reset_copy (
+    input  logic aclk,
+    input  logic d,
+    output logic q
+);
+    (* dont_touch = "true", keep = "true" *) logic copy;
+    always_ff @(posedge aclk) copy <= d;
+    assign q = copy;
 endmodule

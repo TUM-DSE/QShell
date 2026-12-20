@@ -275,17 +275,17 @@ module qshell_record_scheduler #(
     logic [ROUTE_INDEX_W-1:0] capture_route;
     logic [BEAT_INDEX_W-1:0] capture_beat;
 
-    logic bypass_active;
+    (* max_fanout = 32 *) logic bypass_active;
     logic [ROUTE_INDEX_W-1:0] bypass_route;
-    logic [SERVICE_INDEX_W-1:0] bypass_service;
+    (* max_fanout = 32 *) logic [SERVICE_INDEX_W-1:0] bypass_service;
     logic [31:0] bypass_generation;
 
-    logic [SERVICE_SLOTS-1:0] output_active;
+    (* max_fanout = 32 *) logic [SERVICE_SLOTS-1:0] output_active;
     // This is the registered arbitration-to-BRAM boundary. Preserve it so
     // synthesis cannot forward-retime route selection through the output
     // queue and back into BRAM address/enable logic.
     (* keep = "true", dont_touch = "true" *)
-    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
+    (* max_fanout = 32 *) logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] output_route;
     logic [SERVICE_SLOTS-1:0][31:0] output_generation;
     logic [SERVICE_SLOTS-1:0][BEAT_INDEX_W-1:0] output_beat;
     logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] round_robin_cursor;
@@ -481,12 +481,24 @@ module qshell_record_scheduler #(
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             // Payload selection does not wait for the authority check: the
             // output queue banks only become visible through a valid push.
-            scheduler_tdata[service] = memory_read_data[output_route[service]]
-                [DATA_W-1:0];
-            scheduler_tkeep[service] = memory_read_data[output_route[service]]
-                [DATA_W +: KEEP_W];
-            scheduler_tlast[service] = memory_read_data[output_route[service]]
-                [RECORD_BEAT_W-1];
+            // The payload source depends only on registered state: a
+            // service that is not draining a queued record can only be fed
+            // from the input stream (bypass or exclusive), and a bypass to
+            // the service overrides its queue. The valid logic below decides
+            // whether the beat is pushed.
+            if (output_active[service] &&
+                !(bypass_active && bypass_service == SERVICE_INDEX_W'(service))) begin
+                scheduler_tdata[service] = memory_read_data[output_route[service]]
+                    [DATA_W-1:0];
+                scheduler_tkeep[service] = memory_read_data[output_route[service]]
+                    [DATA_W +: KEEP_W];
+                scheduler_tlast[service] = memory_read_data[output_route[service]]
+                    [RECORD_BEAT_W-1];
+            end else begin
+                scheduler_tdata[service] = s_tdata;
+                scheduler_tkeep[service] = s_tkeep;
+                scheduler_tlast[service] = s_tlast;
+            end
             if (output_active[service] && local_service_available[service] &&
                 output_generation[service] == local_service_generation[service]) begin
                 scheduler_tvalid[service] = 1'b1;
@@ -498,9 +510,6 @@ module qshell_record_scheduler #(
         if (capture_active || drop_active) begin
             s_tready = 1'b1;
         end else if (bypass_active) begin
-            scheduler_tdata[bypass_service] = s_tdata;
-            scheduler_tkeep[bypass_service] = s_tkeep;
-            scheduler_tlast[bypass_service] = s_tlast;
             scheduler_tvalid[bypass_service] = s_tvalid &&
                                        local_service_available[bypass_service] &&
                                        bypass_generation ==
@@ -518,9 +527,6 @@ module qshell_record_scheduler #(
             end else if (input_shared) begin
                 s_tready = route_has_capacity[input_route];
             end else if (!output_active[input_service]) begin
-                scheduler_tdata[input_service] = s_tdata;
-                scheduler_tkeep[input_service] = s_tkeep;
-                scheduler_tlast[input_service] = s_tlast;
                 scheduler_tvalid[input_service] = s_tvalid;
                 scheduler_route[input_service] = input_route;
                 scheduler_generation[input_service] = s_service_generation;

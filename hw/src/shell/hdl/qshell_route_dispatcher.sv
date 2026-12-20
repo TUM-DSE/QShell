@@ -541,6 +541,31 @@ module qshell_route_dispatcher #(
     logic [ROUTE_INDEX_W-1:0] dispatch_latency_event_route;
     logic [63:0] dispatch_latency_event_value;
 
+    // The first beat's remaining payload is also computed from the incoming
+    // beat and registered at capture, so continuation framing checks read a
+    // register instead of the captured-beat header parse.
+    logic [31:0] ingress_first_remaining_payload;
+    qshell_record_first_beat inst_ingress_remaining (
+        .data(s_tdata[511:0]),
+        .keep(s_tkeep),
+        .last(s_tlast),
+        .valid(),
+        .error_code(),
+        .record_complete(),
+        .remaining_payload(ingress_first_remaining_payload),
+        .payload_bytes(),
+        .record_class(),
+        .flags(),
+        .context_id(),
+        .round_id(),
+        .schema_id(),
+        .source_endpoint_id(),
+        .destination_endpoint_id(),
+        .route_capability_id(),
+        .route_version(),
+        .record_sequence()
+    );
+
     // Parse only the captured first beat. The ingress FSM must not become a
     // data-select input to route authorization or the registered decision.
     qshell_record_first_beat inst_first_beat_checker (
@@ -2491,6 +2516,7 @@ module qshell_route_dispatcher #(
                     capture_framing_error_observed <= '0;
                     capture_framing_error_expected <= '0;
                     capture_record_beats <= 1;
+                    capture_remaining_payload <= ingress_first_remaining_payload;
                     capture_last_cycle <= telemetry_cycle;
                 end else if (state != ST_DISCARD) begin : capture_continuation
                     logic [6:0] valid_bytes;
@@ -2500,8 +2526,7 @@ module qshell_route_dispatcher #(
                                   low_valid_bytes(s_tkeep);
                     keep_valid = KEEP_SUMMARY_INPUT ? s_tkeep_contiguous :
                                  keep_is_contiguous(s_tkeep);
-                    remaining_before = capture_record_beats == 1 ?
-                        first_remaining_payload : capture_remaining_payload;
+                    remaining_before = capture_remaining_payload;
                     if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))
                         capture_record_beats <= capture_record_beats + 1'b1;
                     if (s_tlast) begin

@@ -807,6 +807,55 @@ module qshell_record_scheduler #(
         end
     end
 
+    // Wide telemetry counters clear from a registered, replicated copy of
+    // reset/flush. Their event inputs are registered and zeroed by the
+    // same reset/flush, so the one-cycle-later clear loses no post-flush
+    // event and keeps no pre-flush one.
+    (* max_fanout = 64 *) logic counter_clear_q;
+    always_ff @(posedge aclk)
+        counter_clear_q <= !aresetn || flush;
+    always_ff @(posedge aclk) begin : telemetry_counters
+        if (counter_clear_q) begin
+            route_enqueued_records <= '0;
+            route_dequeued_records <= '0;
+            route_backpressure_cycles <= '0;
+            service_request_records <= '0;
+            service_output_beats <= '0;
+            service_backpressure_cycles <= '0;
+            service_invalidated_records <= '0;
+        end else begin
+            for (int route = 0; route < ROUTE_SLOTS; route++) begin
+                if (counter_enqueue_record[route] &&
+                    !(&route_enqueued_records[route]))
+                    route_enqueued_records[route] <=
+                        route_enqueued_records[route] + 1'b1;
+                if (counter_dequeue_record[route] &&
+                    !(&route_dequeued_records[route]))
+                    route_dequeued_records[route] <=
+                        route_dequeued_records[route] + 1'b1;
+                if (counter_backpressure_cycle[route] &&
+                    !(&route_backpressure_cycles[route]))
+                    route_backpressure_cycles[route] <=
+                        route_backpressure_cycles[route] + 1'b1;
+            end
+            for (int service = 0; service < SERVICE_SLOTS; service++) begin
+                if (counter_service_request_record[service])
+                    service_request_records[service] <= saturating_add(
+                        service_request_records[service], 64'd1);
+                if (counter_service_output_beat[service])
+                    service_output_beats[service] <= saturating_add(
+                        service_output_beats[service], 64'd1);
+                if (counter_service_backpressure_cycle[service])
+                    service_backpressure_cycles[service] <= saturating_add(
+                        service_backpressure_cycles[service], 64'd1);
+                if (counter_service_invalidation_delta[service] != 0)
+                    service_invalidated_records[service] <= saturating_add(
+                        service_invalidated_records[service],
+                        counter_service_invalidation_delta[service]);
+            end
+        end
+    end
+
     always_ff @(posedge aclk) begin : scheduler_state
         if (!aresetn || flush) begin
             queue_head <= '0;
@@ -815,13 +864,6 @@ module qshell_record_scheduler #(
             buffered_occupancy <= '0;
             buffered_push_valid <= '0;
             route_high_water_occupancy <= '0;
-            route_enqueued_records <= '0;
-            route_dequeued_records <= '0;
-            route_backpressure_cycles <= '0;
-            service_request_records <= '0;
-            service_output_beats <= '0;
-            service_backpressure_cycles <= '0;
-            service_invalidated_records <= '0;
             counter_enqueue_record <= '0;
             counter_dequeue_record <= '0;
             counter_backpressure_cycle <= '0;
@@ -901,18 +943,6 @@ module qshell_record_scheduler #(
                     route_high_water_occupancy[route] <= 32'(
                         TOTAL_OCCUPANCY_W'(total_occupancy[route]) +
                         TOTAL_OCCUPANCY_W'(1));
-                if (counter_enqueue_record[route] &&
-                    !(&route_enqueued_records[route]))
-                    route_enqueued_records[route] <=
-                        route_enqueued_records[route] + 1'b1;
-                if (counter_dequeue_record[route] &&
-                    !(&route_dequeued_records[route]))
-                    route_dequeued_records[route] <=
-                        route_dequeued_records[route] + 1'b1;
-                if (counter_backpressure_cycle[route] &&
-                    !(&route_backpressure_cycles[route]))
-                    route_backpressure_cycles[route] <=
-                        route_backpressure_cycles[route] + 1'b1;
                 if (dequeue_record[route]) begin
                     if (queue_head[route] == LAST_QUEUE)
                         queue_head[route] <= '0;
@@ -981,19 +1011,6 @@ module qshell_record_scheduler #(
             end
 
             for (int service = 0; service < SERVICE_SLOTS; service++) begin
-                if (counter_service_request_record[service])
-                    service_request_records[service] <= saturating_add(
-                        service_request_records[service], 64'd1);
-                if (counter_service_output_beat[service])
-                    service_output_beats[service] <= saturating_add(
-                        service_output_beats[service], 64'd1);
-                if (counter_service_backpressure_cycle[service])
-                    service_backpressure_cycles[service] <= saturating_add(
-                        service_backpressure_cycles[service], 64'd1);
-                if (counter_service_invalidation_delta[service] != 0)
-                    service_invalidated_records[service] <= saturating_add(
-                        service_invalidated_records[service],
-                        counter_service_invalidation_delta[service]);
                 if (output_queue_first_delivered[service])
                     latency_command_valid[service] <= 1'b1;
                 if (output_active[service]) begin

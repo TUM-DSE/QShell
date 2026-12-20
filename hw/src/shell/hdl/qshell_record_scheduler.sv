@@ -529,6 +529,32 @@ module qshell_record_scheduler #(
         end
     end
 
+    logic meta_write_identity, meta_write_cycle;
+    logic [ROUTE_INDEX_W-1:0] meta_write_route;
+    logic [QUEUE_INDEX_W-1:0] meta_write_index;
+    logic [SERVICE_INDEX_W-1:0] meta_write_service;
+    logic [31:0] meta_write_generation;
+    logic [63:0] meta_write_cycle_value;
+    always_ff @(posedge aclk) begin : register_metadata_write
+        meta_write_identity <= 1'b0;
+        meta_write_cycle <= 1'b0;
+        meta_write_route <= input_route;
+        meta_write_index <= queue_tail[input_route];
+        meta_write_service <= input_service;
+        meta_write_generation <= s_service_generation;
+        meta_write_cycle_value <= telemetry_cycle;
+        if (s_tvalid && s_tready && !drop_active) begin
+            if (capture_active) begin
+                meta_write_cycle <= s_tlast;
+                meta_write_route <= capture_route;
+                meta_write_index <= queue_tail[capture_route];
+            end else if (!bypass_active && input_shared) begin
+                meta_write_identity <= 1'b1;
+                meta_write_cycle <= s_tlast;
+            end
+        end
+    end
+
     always_ff @(posedge aclk) begin : stale_head_detection
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             stale_head[route] <= aresetn && !flush && occupancy[route] != 0 &&
@@ -689,20 +715,18 @@ module qshell_record_scheduler #(
     // state says so. They take no reset or flush, so neither reaches the
     // enables of these wide registers.
     always_ff @(posedge aclk) begin : scheduler_payload
-        if (s_tvalid && s_tready && !drop_active) begin
-            if (capture_active) begin
-                if (s_tlast)
-                    queue_enqueue_cycle[capture_route][queue_tail[capture_route]] <=
-                        telemetry_cycle;
-            end else if (!bypass_active && input_shared) begin
-                queue_service[input_route][queue_tail[input_route]] <= input_service;
-                queue_generation[input_route][queue_tail[input_route]] <=
-                    s_service_generation;
-                if (s_tlast)
-                    queue_enqueue_cycle[input_route][queue_tail[input_route]] <=
-                        telemetry_cycle;
+        // Metadata writes are applied one cycle after acceptance from a
+        // registered command. A queued record becomes visible through
+        // enqueue_commit_valid and then occupancy, two cycles after its last
+        // beat, so readers never see the entry before it is written.
+        if (meta_write_identity)
+            begin
+                queue_service[meta_write_route][meta_write_index] <= meta_write_service;
+                queue_generation[meta_write_route][meta_write_index] <=
+                    meta_write_generation;
             end
-        end
+        if (meta_write_cycle)
+            queue_enqueue_cycle[meta_write_route][meta_write_index] <= meta_write_cycle_value;
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
             if (output_queue_first_delivered[service]) begin
                 latency_command_route[service] <=

@@ -193,12 +193,18 @@ module qshell_correction_router #(
     logic first_record_complete_q;
     logic [31:0] first_remaining_q;
     logic first_tail_final_q;
-    logic [KEEP_W-1:0] final_keep_mask_q;
     // Tail framing is checked one cycle after the beat is accepted, from
     // registered keep/last and registered expectations: the stream cut's
     // output never reaches the framing decision in its accept cycle.
     logic tail_check_valid;
-    logic [KEEP_W-1:0] tail_keep_q;
+    // Keep summary of the tail beat, computed from the incoming keep and
+    // registered with it. A contiguous nonzero keep is a low mask, so it
+    // equals the final mask exactly when its byte count matches.
+    logic tail_keep_valid_q;
+    logic tail_keep_zero_q;
+    logic tail_keep_full_q;
+    logic [6:0] tail_valid_bytes_q;
+    logic [6:0] final_keep_bytes_q;
     logic tail_last_q;
     logic tail_first_q;
     logic tail_over_q;
@@ -656,14 +662,14 @@ module qshell_correction_router #(
             remaining_before = tail_first_q ? first_remaining_q :
                                               capture_remaining_payload;
             tail_final = tail_first_q ? first_tail_final_q : capture_tail_final;
-            keep_valid = keep_is_contiguous(tail_keep_q);
-            valid_bytes = contiguous_keep_bytes(tail_keep_q);
+            keep_valid = tail_keep_valid_q;
+            valid_bytes = tail_valid_bytes_q;
             if (tail_over_q) begin
                 capture_framing_error_valid <= 1'b1;
                 capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
                 capture_framing_error_observed <= tail_observed_count_q;
                 capture_framing_error_expected <= MAX_RECORD_BEATS;
-            end else if (!keep_valid || tail_keep_q == '0) begin
+            end else if (!keep_valid || tail_keep_zero_q) begin
                 capture_framing_error_valid <= 1'b1;
                 capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
                 capture_framing_error_observed <= keep_valid ?
@@ -672,7 +678,7 @@ module qshell_correction_router #(
             end else if (tail_final) begin
                 // A final beat of 1..64 bytes: its keep must be exactly
                 // the low mask of the remaining payload.
-                if (tail_keep_q != final_keep_mask_q) begin
+                if (valid_bytes != final_keep_bytes_q) begin
                     capture_framing_error_valid <= 1'b1;
                     capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
                     capture_framing_error_observed <= 32'(valid_bytes);
@@ -684,7 +690,7 @@ module qshell_correction_router #(
                 end else begin
                     capture_remaining_payload <= '0;
                 end
-            end else if (!(&tail_keep_q)) begin
+            end else if (!tail_keep_full_q) begin
                 capture_framing_error_valid <= 1'b1;
                 capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
                 capture_framing_error_observed <= 32'(valid_bytes);
@@ -931,8 +937,12 @@ module qshell_correction_router #(
         // Only read when the first beat is valid and not complete, i.e.
         // payload_bytes > 16 and remaining = payload_bytes - 16.
         first_tail_final_q <= first_payload_bytes <= 32'd80;
-        final_keep_mask_q <= low_byte_mask(6'(first_payload_bytes[5:0] - 6'd16));
-        tail_keep_q <= s_tkeep;
+        tail_keep_valid_q <= keep_is_contiguous(s_tkeep);
+        tail_keep_zero_q <= s_tkeep == '0;
+        tail_keep_full_q <= &s_tkeep;
+        tail_valid_bytes_q <= contiguous_keep_bytes(s_tkeep);
+        final_keep_bytes_q <= 7'(6'(first_payload_bytes[5:0] - 6'd16)) == 7'd0 ?
+            7'd64 : 7'(6'(first_payload_bytes[5:0] - 6'd16));
         tail_last_q <= s_tlast;
         tail_first_q <= capture_record_beats == 1;
         tail_over_q <= capture_record_beats >= BEAT_COUNT_W'(MAX_RECORD_BEATS);

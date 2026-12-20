@@ -25,6 +25,17 @@ module tb;
     wire slot0_raw_accept = dut.return_raw_valid[0] && dut.return_raw_ready[0];
     logic epoch_probe_active = 0, epoch_probe_seen = 0, epoch_terminal_seen = 0;
     logic lifecycle_probe = 0;
+    // Directed safety check for the registered scheduler idle view: the
+    // dispatcher may only see a route idle while the scheduler is idle for
+    // it and no record of it is in the dispatch token cut.
+    always @(posedge aclk) begin
+        if (dut.service_aresetn && !dut.scheduler_flush)
+            for (int route = 0; route < 4; route++)
+                if (dut.scheduler_route_idle[route] &&
+                    (!dut.scheduler_route_idle_raw[route] ||
+                     dut.dispatch_token_route_busy[route]))
+                    $fatal(1, "route %0d reported idle with a record in flight", route);
+    end
     always @(posedge aclk) begin
         if (lifecycle_probe) begin
             if (axis_host_out_user[1].tvalid && axis_host_out_user[1].tready)

@@ -190,7 +190,7 @@ module qshell_route_dispatcher #(
     logic [63:0] health_event_latency;
     // Table indices are -1 (none) or a slot. Narrow signed registers keep that
     // meaning while bounding the index decoders to a few bits.
-    logic signed [ROUTE_INDEX_W:0] config_found_index;
+    (* max_fanout = 32 *) logic signed [ROUTE_INDEX_W:0] config_found_index;
     logic signed [ROUTE_INDEX_W:0] config_free_index;
     logic signed [SERVICE_INDEX_W:0] config_matched_service_index;
     logic signed [SERVICE_INDEX_W:0] config_fallback_service_index;

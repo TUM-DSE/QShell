@@ -687,6 +687,14 @@ module qshell_control_target #(
     logic [ROUTE_INDEX_W-1:0] rowc_route_index;
     logic [SERVICE_INDEX_W-1:0] rowc_service_index;
     logic [2:0] rowc_reason_index;
+    // Replicated row-select copies of the request's indices. They are
+    // registered from execution_command, which is stable from
+    // STATE_DECODE until the response, so they are settled long before
+    // STATE_RESPONSE_ROWS reads the rows (b2-v40: execution_command →
+    // route-event rows L2).
+    (* max_fanout = 32 *) logic [ROUTE_INDEX_W-1:0] row_route_sel;
+    (* max_fanout = 32 *) logic [SERVICE_INDEX_W-1:0] row_service_sel;
+    (* max_fanout = 32 *) logic [2:0] row_reason_sel;
     logic [31:0] rowc_route_capability, rowc_route_occupancy, rowc_route_high_water;
     logic [63:0] rowc_route_enqueued, rowc_route_dequeued, rowc_route_overflow, rowc_route_backpressure;
     logic [63:0] rowc_route_latency_samples, rowc_route_latency_minimum;
@@ -786,6 +794,15 @@ module qshell_control_target #(
         rowq_service_total_row <= rowc_service_total_row;
     end
 
+    always_ff @(posedge aclk) begin : register_row_select
+        row_route_sel <= execution_command[
+            128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: ROUTE_INDEX_W];
+        row_service_sel <= execution_command[
+            128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: SERVICE_INDEX_W];
+        row_reason_sel <= execution_command[
+            128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 3];
+    end
+
     always_comb begin : response_row_select
         rowc_route_index = execution_command[
             128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: ROUTE_INDEX_W];
@@ -803,7 +820,7 @@ module qshell_control_target #(
         {rowc_route_event_valid, rowc_route_event_version, rowc_route_event_generation} = '0;
         {rowc_route_event_observed, rowc_route_event_threshold, rowc_route_event_cycle} = '0;
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
-            if (rowc_route_index == ROUTE_INDEX_W'(route)) begin
+            if (row_route_sel == ROUTE_INDEX_W'(route)) begin
                 rowc_route_capability = snapshot_route_capability_id[route];
                 rowc_route_occupancy = snapshot_route_occupancy[route];
                 rowc_route_high_water = snapshot_route_high_water_occupancy[route];
@@ -844,7 +861,7 @@ module qshell_control_target #(
         {rowc_service_samples_row, rowc_service_minimum_row} = '0;
         {rowc_service_maximum_row, rowc_service_total_row} = '0;
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            if (rowc_service_index == SERVICE_INDEX_W'(service)) begin
+            if (row_service_sel == SERVICE_INDEX_W'(service)) begin
                 rowc_service_lifecycle_row = snapshot_service_lifecycle[service];
                 rowc_service_endpoint_row = snapshot_service_endpoint_id[service];
                 rowc_service_generation_row = snapshot_service_generation[service];
@@ -870,7 +887,7 @@ module qshell_control_target #(
         end
         rowc_reason_commits = '0;
         for (int reason = 0; reason < 7; reason++)
-            if (rowc_reason_index == 3'(reason))
+            if (row_reason_sel == 3'(reason))
                 rowc_reason_commits = snapshot_route_change_reason_commits[reason];
     end
 

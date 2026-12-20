@@ -68,6 +68,8 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | control: command decode state, response body stage | +1 each | no |
 | control: response row selection (`STATE_RESPONSE_ROWS`), counters from registered events | +1 | no |
 | dispatcher: configuration match vectors (`CONFIG_MATCH`) before the lookup search | +1 per configuration command | no |
+| Pauli frame management: selected-slot registers (`MGMT_SELECT`) | +1 per management command | no |
+| telemetry: latency statistics register clear and events once | +1 | no |
 | control: AXI-Lite write commits from the held beat | +1 per write | no |
 | control: route request announced before acceptance (fence registers) | +1 per request | no |
 | authority copies (directory, quiesce, slot-0 usability) to consumers | +1 publication delay, no record cycle | no |

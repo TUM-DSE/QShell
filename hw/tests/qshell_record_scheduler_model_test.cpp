@@ -252,7 +252,9 @@ int main(int argc, char **argv) {
   }
   // Latency accounting crosses a registered event boundary so telemetry
   // cannot re-enter the scheduler output path. Drain that bounded pipeline
-  // before comparing the coherent summary.
+  // before comparing the coherent summary (the statistics register their
+  // event input once more).
+  cycle(top);
   cycle(top);
   cycle(top);
   top.eval();

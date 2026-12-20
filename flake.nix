@@ -2741,7 +2741,7 @@
               grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
                 "$scheduler" >/dev/null
               grep -F 'buffered_record_complete[route]' "$scheduler" >/dev/null
-              grep -F 'buffered_record_enqueued[route]' "$scheduler" >/dev/null
+              grep -F 'buffered_push_valid[service]' "$scheduler" >/dev/null
               if grep -F 'data_memory[2]' "$scheduler" >/dev/null ||
                  grep -F '(m_tvalid && m_tready))' "$scheduler" >/dev/null; then
                 echo 'scheduler output regressed to LUTRAM or downstream-ready feedthrough' >&2

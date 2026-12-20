@@ -405,7 +405,8 @@ module tb;
             $fatal(1, "exclusive traffic did not contribute queue latency");
         @(negedge aclk);
         aresetn = 1'b0;
-        repeat (2) @(posedge aclk);
+        // Latency statistics register reset/clear once (one more cycle).
+        repeat (3) @(posedge aclk);
         if (route_occupancy != '0 || route_high_water_occupancy != '0 ||
             route_enqueued_records != '0 || route_dequeued_records != '0 ||
             route_backpressure_cycles != '0 ||

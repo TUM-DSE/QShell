@@ -284,8 +284,21 @@ module qshell_record_scheduler #(
     // Records that entered an output queue last cycle, folded into
     // buffered_occupancy one cycle later. Total occupancy counts them in
     // the meantime, so admission sees exactly the unregistered total.
+    // Last-beat pushes into each output queue, registered per service with
+    // their route; summed per route from registers.
+    logic [SERVICE_SLOTS-1:0] buffered_push_valid;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] buffered_push_route;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
                                                buffered_enqueue_pending;
+    always_comb begin : buffered_enqueue_sum
+        buffered_enqueue_pending = '0;
+        for (int route = 0; route < ROUTE_SLOTS; route++)
+            for (int service = 0; service < SERVICE_SLOTS; service++)
+                if (buffered_push_valid[service] &&
+                    buffered_push_route[service] == ROUTE_INDEX_W'(route))
+                    buffered_enqueue_pending[route] =
+                        buffered_enqueue_pending[route] + 1'b1;
+    end
 
     // Registered, already clamped admission limits: route tables change
     // only through configuration, never in the cycle a record is admitted.
@@ -339,8 +352,8 @@ module qshell_record_scheduler #(
     logic [SERVICE_SLOTS-1:0] output_queue_idle;
     logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
                                                buffered_record_complete;
-    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
-                                               buffered_record_enqueued;
+    logic [SERVICE_SLOTS-1:0] buffered_push_next;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] buffered_push_route_next;
     logic enqueue_commit_valid;
     logic [ROUTE_INDEX_W-1:0] enqueue_commit_route;
     logic [SERVICE_INDEX_W-1:0] enqueue_commit_service;
@@ -496,7 +509,11 @@ module qshell_record_scheduler #(
             // Clamp before narrowing, then compare occupancy within each bank.
             route_has_capacity[route] =
                 total_occupancy[route] < admission_limit[route];
+            // A committed enqueue is counted in occupancy one cycle later;
+            // the route is busy meanwhile.
             if (total_occupancy[route] != 0 ||
+                (enqueue_commit_valid &&
+                 enqueue_commit_route == ROUTE_INDEX_W'(route)) ||
                 (capture_active && capture_route == ROUTE_INDEX_W'(route)) ||
                 (bypass_active && bypass_route == ROUTE_INDEX_W'(route)))
                 route_idle[route] = 1'b0;
@@ -689,7 +706,8 @@ module qshell_record_scheduler #(
         telemetry_dequeue_record = stale_head;
         telemetry_backpressure_cycle = '0;
         telemetry_service_request_record = '0;
-        buffered_record_enqueued = '0;
+        buffered_push_next = '0;
+        buffered_push_route_next = output_route;
         buffered_record_complete = '0;
         if (enqueue_commit_valid) begin
             enqueue_record[enqueue_commit_route] = 1'b1;
@@ -739,12 +757,11 @@ module qshell_record_scheduler #(
             if (output_active[service] && scheduler_tvalid[service] &&
                 scheduler_tready[service] && scheduler_tlast[service]) begin
                 dequeue_record[output_route[service]] = 1'b1;
-                buffered_record_enqueued[output_route[service]] =
-                    buffered_record_enqueued[output_route[service]] + 1'b1;
+                buffered_push_next[service] = 1'b1;
             end else if (!output_active[service] && scheduler_tvalid[service] &&
                          scheduler_tready[service] && scheduler_tlast[service]) begin
-                buffered_record_enqueued[scheduler_route[service]] =
-                    buffered_record_enqueued[scheduler_route[service]] + 1'b1;
+                buffered_push_next[service] = 1'b1;
+                buffered_push_route_next[service] = scheduler_route[service];
             end
             if (output_queue_record_complete[service]) begin
                 buffered_record_complete[
@@ -795,7 +812,7 @@ module qshell_record_scheduler #(
             queue_tail <= '0;
             occupancy <= '0;
             buffered_occupancy <= '0;
-            buffered_enqueue_pending <= '0;
+            buffered_push_valid <= '0;
             route_high_water_occupancy <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
@@ -862,13 +879,14 @@ module qshell_record_scheduler #(
                         latency_command_route[service]] <= 1'b1;
                 end
             end
+            buffered_push_valid <= buffered_push_next;
+            buffered_push_route <= buffered_push_route_next;
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
                 case ({enqueue_record[route], dequeue_record[route]})
                     2'b10: occupancy[route] <= occupancy[route] + 1'b1;
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
-                buffered_enqueue_pending[route] <= buffered_record_enqueued[route];
                 if (buffered_enqueue_pending[route] !=
                     buffered_record_complete[route])
                     buffered_occupancy[route] <= BUFFERED_OCCUPANCY_W'(

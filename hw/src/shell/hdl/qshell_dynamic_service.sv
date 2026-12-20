@@ -324,6 +324,12 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] return_rx_empty;
     logic [3:0] scheduler_route_idle;
     logic [3:0] scheduler_route_idle_raw;
+    // Registered scheduler idle and token-cut busy. The idle view is one
+    // cycle old; the release below also waits for the registered busy, so a
+    // record that just left the token cut keeps its reservation until the
+    // registered idle has seen it in the scheduler.
+    logic [3:0] scheduler_route_idle_q;
+    logic [3:0] dispatch_token_route_busy_q;
     logic [N_REGIONS-1:0][3:0] request_busy_routes;
     logic [N_REGIONS-1:0] request_legacy_busy, return_legacy_busy;
     logic [N_REGIONS-1:0] return_empty;
@@ -1179,7 +1185,7 @@ module qshell_dynamic_service #(
         end
         assign admission_route_occupancy[route] = occupancy_reservation[route] ?
             32'd8 : scheduler_route_occupancy[route];
-        assign scheduler_route_idle[route] = scheduler_route_idle_raw[route] &&
+        assign scheduler_route_idle[route] = scheduler_route_idle_q[route] &&
                                             !route_idle_reservation[route];
         for (genvar slot = 0; slot < N_REGIONS; slot++) begin : route_clear_inputs
             assign request_busy_by_route[route][slot] = request_busy_routes[slot][route];
@@ -1198,7 +1204,11 @@ module qshell_dynamic_service #(
                 occupancy_reservation[route] <= 1'b0;
                 occupancy_settle[route] <= 1'b0;
                 route_idle_reservation[route] <= 1'b0;
+                scheduler_route_idle_q[route] <= 1'b1;
+                dispatch_token_route_busy_q[route] <= 1'b0;
             end else begin
+                scheduler_route_idle_q[route] <= scheduler_route_idle_raw[route];
+                dispatch_token_route_busy_q[route] <= dispatch_token_route_busy[route];
                 scheduler_route_occupancy[route] <= 32'(occupancy_tree[route][1]);
                 occupancy_settle[route] <= dispatch_token_valid && dispatch_token_ready &&
                     dispatch_token_out.route == route && dispatch_token_out.last;
@@ -1206,8 +1216,9 @@ module qshell_dynamic_service #(
                 // beat that settles again, so a busy cut only defers release.
                 if (occupancy_settle[route] && !dispatch_token_route_busy[route])
                     occupancy_reservation[route] <= 1'b0;
-                if (scheduler_route_idle_raw[route] && request_route_clear[route] &&
-                    !dispatch_token_route_busy[route])
+                if (scheduler_route_idle_q[route] && request_route_clear[route] &&
+                    !dispatch_token_route_busy[route] &&
+                    !dispatch_token_route_busy_q[route])
                     route_idle_reservation[route] <= 1'b0;
                 if (dispatcher_m_valid && dispatcher_m_ready && dispatcher_route_slot == route) begin
                     occupancy_reservation[route] <= 1'b1;

@@ -218,8 +218,11 @@ module qshell_token_cut #(
     end
 
     always_ff @(posedge aclk) begin
-        if (push && !write_pointer) bank0 <= s_data;
-        if (push && write_pointer) bank1 <= s_data;
+        // The free bank is rewritten every cycle and becomes visible only
+        // when a push advances the write pointer, so upstream valid never
+        // reaches the bank enables.
+        if (count != 2'd2 && !write_pointer) bank0 <= s_data;
+        if (count != 2'd2 && write_pointer) bank1 <= s_data;
     end
 
     always_ff @(posedge aclk) begin

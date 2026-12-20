@@ -725,6 +725,28 @@ module qshell_control_target #(
     // Free-running: the selection inputs (command, body select, snapshot
     // registers) are stable from STATE_RESPONSE_ROWS to STATE_RESPONSE_STAGE,
     // so the copy taken in the ROWS cycle is what the stage reads. No enable.
+    // High exactly in STATE_RESPONSE_STAGE (it follows every
+    // STATE_RESPONSE_ROWS). A replicated register enables the 512-bit
+    // staging load instead of a state decode (b2-v39: state → staging CE).
+    (* max_fanout = 64 *) logic response_stage_load;
+    always_ff @(posedge aclk)
+        response_stage_load <= state == STATE_RESPONSE_ROWS;
+    // Staging holds data only; it is read in STATE_RESPONSE_BUILD.
+    always_ff @(posedge aclk) begin : load_response_staging
+        if (response_stage_load) begin
+            response_staging <= '0;
+            response_staging[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] <= response_opcode;
+            response_staging[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] <=
+                CONTROL_RESPONSE_FLAG;
+            response_staging[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] <=
+                response_request_id;
+            response_staging[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] <= 16'd1;
+            response_staging[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] <=
+                response_body_bytes;
+            response_staging[128 +: 384] <= response_body_from_select();
+        end
+    end
+
     always_ff @(posedge aclk) begin : response_row_register
         rowq_reason_commits <= rowc_reason_commits;
         rowq_reason_index <= rowc_reason_index;
@@ -2458,17 +2480,8 @@ module qshell_control_target #(
             state <= STATE_RESPONSE_STAGE;
         end else if (state == STATE_RESPONSE_STAGE) begin
             // Header fields and the body source were registered when the
-            // response was decided; the body is selected here.
-            response_staging <= '0;
-            response_staging[QSHELL_CONTROL_HEADER_OPCODE_LSB +: 16] <= response_opcode;
-            response_staging[QSHELL_CONTROL_HEADER_FLAGS_LSB +: 16] <=
-                CONTROL_RESPONSE_FLAG;
-            response_staging[QSHELL_CONTROL_HEADER_REQUEST_ID_LSB +: 32] <=
-                response_request_id;
-            response_staging[QSHELL_CONTROL_HEADER_BODY_VERSION_LSB +: 16] <= 16'd1;
-            response_staging[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] <=
-                response_body_bytes;
-            response_staging[128 +: 384] <= response_body_from_select();
+            // response was decided; the body is selected into
+            // response_staging by load_response_staging in this cycle.
             response_build_word <= '0;
             state <= STATE_RESPONSE_BUILD;
         end else if (state == STATE_RESPONSE_BUILD) begin

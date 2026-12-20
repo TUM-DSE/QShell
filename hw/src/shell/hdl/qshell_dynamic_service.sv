@@ -1308,9 +1308,11 @@ module qshell_dynamic_service #(
         for (int slot = 0; slot < N_REGIONS; slot++) begin
             host_in_s_ready[slot] = 1'b0;
             scheduler_m_ready[slot] = 1'b0;
-            host_in_m_data[slot] = '0;
-            host_in_m_keep[slot] = '0;
-            host_in_m_last[slot] = 1'b0;
+            // Payload is not zeroed while invalid: only valid gates it, so
+            // the mode logic never reaches the request-cut payload pins.
+            host_in_m_data[slot] = scheduler_m_data[slot];
+            host_in_m_keep[slot] = scheduler_m_keep[slot];
+            host_in_m_last[slot] = scheduler_m_last[slot];
             host_in_m_valid[slot] = 1'b0;
             request_route[slot] = '0;
             request_legacy[slot] = 1'b0;
@@ -1320,9 +1322,6 @@ module qshell_dynamic_service #(
             dispatcher_ingress_drain_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
-                host_in_m_data[slot] = scheduler_m_data[slot];
-                host_in_m_keep[slot] = scheduler_m_keep[slot];
-                host_in_m_last[slot] = scheduler_m_last[slot];
                 host_in_m_valid[slot] = scheduler_m_valid[slot];
                 request_route[slot] = scheduler_m_route_slot[slot];
                 scheduler_m_ready[slot] = host_in_m_ready[slot];
@@ -1331,11 +1330,16 @@ module qshell_dynamic_service #(
                      (!configuration_request_fence ||
                       passthrough_record_active)) begin
             host_in_s_ready[0] = host_in_m_ready[0];
+            host_in_m_valid[0] = host_in_s_valid[0];
+            request_legacy[0] = 1'b1;
+        end
+        // Slot 0 payload source: the passthrough stream whenever the
+        // dispatcher path is not selected (valid decides whether it is used).
+        if (!(correction_ownership.validation_active ||
+              dispatcher_ingress_drain_active)) begin
             host_in_m_data[0] = host_in_s_data[0];
             host_in_m_keep[0] = host_in_s_keep[0];
             host_in_m_last[0] = host_in_s_last[0];
-            host_in_m_valid[0] = host_in_s_valid[0];
-            request_legacy[0] = 1'b1;
         end
     end
 

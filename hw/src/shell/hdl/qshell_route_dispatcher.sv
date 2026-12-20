@@ -225,9 +225,13 @@ module qshell_route_dispatcher #(
     logic [31:0] route_incremented_version[ROUTE_SLOTS];
     logic [31:0] route_increment_base[ROUTE_SLOTS];
     logic [ROUTE_SLOTS-1:0] route_version_ready;
+    // One-bit registered replacement for comparing the increment base with
+    // the active version: a route is not ready for the cycle after any write
+    // to its active version (including reset), while the increment pipeline
+    // catches up.
+    logic [ROUTE_SLOTS-1:0] route_version_written;
     for (genvar route = 0; route < ROUTE_SLOTS; route++) begin : version_readiness
-        assign route_version_ready[route] =
-            route_increment_base[route] == route_active_version[route];
+        assign route_version_ready[route] = !route_version_written[route];
     end
     logic [31:0] route_output_window[ROUTE_SLOTS];
     logic [31:0] route_queue_limit[ROUTE_SLOTS];
@@ -806,6 +810,7 @@ module qshell_route_dispatcher #(
         begin
             route_active_endpoint[index] <= endpoint;
             route_active_version[index] <= route_incremented_version[index];
+            route_version_written[index] <= 1'b1;
 `ifndef SYNTHESIS
             if (route_increment_base[index] != route_active_version[index])
                 $fatal(1, "route version commit before increment pipeline settled");
@@ -1698,6 +1703,7 @@ module qshell_route_dispatcher #(
                 route_correction_schema[index] <= '0;
                 route_expected_round[index] <= '0;
                 route_active_version[index] <= '0;
+                route_version_written[index] <= 1'b1;
                 route_output_window[index] <= '0;
                 route_queue_limit[index] <= '0;
                 route_expected_sequence[index] <= '0;
@@ -1736,6 +1742,7 @@ module qshell_route_dispatcher #(
 
             end
         end else begin
+            route_version_written <= '0;
             if (route_config.valid && route_config.ready)
                 configuration_grant <= 1'b0;
             else
@@ -2056,6 +2063,7 @@ module qshell_route_dispatcher #(
                             route_expected_round[install_index] <= config_request_initial_round_id;
                             route_active_version[install_index] <=
                                 config_request_initial_route_version;
+                            route_version_written[install_index] <= 1'b1;
                             route_output_window[install_index] <= config_request_output_window_rounds;
                             route_queue_limit[install_index] <= config_request_queue_limit_records;
                             route_expected_sequence[install_index] <= '0;
@@ -2172,6 +2180,7 @@ module qshell_route_dispatcher #(
                             route_correction_schema[found_index] <= '0;
                             route_expected_round[found_index] <= '0;
                             route_active_version[found_index] <= '0;
+                            route_version_written[found_index] <= 1'b1;
                             route_output_window[found_index] <= '0;
                             route_queue_limit[found_index] <= '0;
                             route_expected_sequence[found_index] <= '0;

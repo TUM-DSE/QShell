@@ -136,6 +136,7 @@ module qshell_control_target #(
     localparam logic [4:0] STATE_SERVICE_SELECT = 5'd20;
     localparam logic [4:0] STATE_DECODE = 5'd21;
     localparam logic [4:0] STATE_RESPONSE_STAGE = 5'd22;
+    localparam logic [4:0] STATE_RESPONSE_ROWS = 5'd23;
 
     // Response body sources. A finishing state records which source holds
     // its body (one-hot, zero unless the result is a success); the body is
@@ -326,6 +327,9 @@ module qshell_control_target #(
     logic [31:0] snapshot_generation;
     logic [63:0] accepted_commands;
     logic [63:0] rejected_commands;
+    logic response_count_accept;
+    logic response_count_readback;
+    logic response_count_reject;
     logic [63:0] readback_commands;
     logic [63:0] shell_cycles;
     logic [63:0] quiesce_changes;
@@ -677,6 +681,135 @@ module qshell_control_target #(
     // a register that the finishing cycle updated to the value the response
     // reports (reset_generation, snapshot and command counters, datapath
     // snapshot payload).
+    // Response rows are selected by the request's slot indices into
+    // registers in STATE_RESPONSE_ROWS; the body is assembled from them one
+    // cycle later in STATE_RESPONSE_STAGE.
+    logic [ROUTE_INDEX_W-1:0] rowc_route_index;
+    logic [SERVICE_INDEX_W-1:0] rowc_service_index;
+    logic [2:0] rowc_reason_index;
+    logic [31:0] rowc_route_capability, rowc_route_occupancy, rowc_route_high_water;
+    logic [63:0] rowc_route_enqueued, rowc_route_dequeued, rowc_route_overflow, rowc_route_backpressure;
+    logic [63:0] rowc_route_latency_samples, rowc_route_latency_minimum;
+    logic [63:0] rowc_route_latency_maximum, rowc_route_latency_total;
+    logic rowc_route_event_valid;
+    logic [31:0] rowc_route_event_version, rowc_route_event_generation;
+    logic [63:0] rowc_route_event_observed, rowc_route_event_threshold, rowc_route_event_cycle;
+    logic [2:0] rowc_service_lifecycle_row;
+    logic [31:0] rowc_service_endpoint_row, rowc_service_generation_row;
+    logic [63:0] rowc_service_requests_row, rowc_service_beats_row;
+    logic [63:0] rowc_service_backpressure_row, rowc_service_invalidated_row;
+    logic [63:0] rowc_service_lifecycle_changes_row, rowc_service_generation_changes_row;
+    logic [63:0] rowc_service_healthy_row, rowc_service_fault_row;
+    logic [63:0] rowc_service_samples_row, rowc_service_minimum_row;
+    logic [63:0] rowc_service_maximum_row, rowc_service_total_row;
+    logic [63:0] rowc_reason_commits;
+    logic [ROUTE_INDEX_W-1:0] rowq_route_index;
+    logic [SERVICE_INDEX_W-1:0] rowq_service_index;
+    logic [2:0] rowq_reason_index;
+    logic [31:0] rowq_route_capability, rowq_route_occupancy, rowq_route_high_water;
+    logic [63:0] rowq_route_enqueued, rowq_route_dequeued, rowq_route_overflow, rowq_route_backpressure;
+    logic [63:0] rowq_route_latency_samples, rowq_route_latency_minimum;
+    logic [63:0] rowq_route_latency_maximum, rowq_route_latency_total;
+    logic rowq_route_event_valid;
+    logic [31:0] rowq_route_event_version, rowq_route_event_generation;
+    logic [63:0] rowq_route_event_observed, rowq_route_event_threshold, rowq_route_event_cycle;
+    logic [2:0] rowq_service_lifecycle_row;
+    logic [31:0] rowq_service_endpoint_row, rowq_service_generation_row;
+    logic [63:0] rowq_service_requests_row, rowq_service_beats_row;
+    logic [63:0] rowq_service_backpressure_row, rowq_service_invalidated_row;
+    logic [63:0] rowq_service_lifecycle_changes_row, rowq_service_generation_changes_row;
+    logic [63:0] rowq_service_healthy_row, rowq_service_fault_row;
+    logic [63:0] rowq_service_samples_row, rowq_service_minimum_row;
+    logic [63:0] rowq_service_maximum_row, rowq_service_total_row;
+    logic [63:0] rowq_reason_commits;
+    always_comb begin : response_row_select
+        rowc_route_index = execution_command[
+            128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: ROUTE_INDEX_W];
+        rowc_service_index = execution_command[
+            128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: SERVICE_INDEX_W];
+        rowc_reason_index = execution_command[
+            128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 3];
+
+        // Row selection by the request's slot index. A failed request
+        // has no select bit, so an out-of-range index selects nothing.
+        {rowc_route_capability, rowc_route_occupancy, rowc_route_high_water} = '0;
+        {rowc_route_enqueued, rowc_route_dequeued, rowc_route_overflow, rowc_route_backpressure} = '0;
+        {rowc_route_latency_samples, rowc_route_latency_minimum} = '0;
+        {rowc_route_latency_maximum, rowc_route_latency_total} = '0;
+        {rowc_route_event_valid, rowc_route_event_version, rowc_route_event_generation} = '0;
+        {rowc_route_event_observed, rowc_route_event_threshold, rowc_route_event_cycle} = '0;
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            if (rowc_route_index == ROUTE_INDEX_W'(route)) begin
+                rowc_route_capability = snapshot_route_capability_id[route];
+                rowc_route_occupancy = snapshot_route_occupancy[route];
+                rowc_route_high_water = snapshot_route_high_water_occupancy[route];
+                rowc_route_enqueued = snapshot_route_enqueued_records[route];
+                rowc_route_dequeued = snapshot_route_dequeued_records[route];
+                rowc_route_overflow = snapshot_route_overflow_attempts[route];
+                rowc_route_backpressure = snapshot_route_backpressure_cycles[route];
+                rowc_route_event_valid = snapshot_route_health_event_valid[route];
+                rowc_route_event_version = snapshot_route_health_event_route_version[route];
+                rowc_route_event_generation =
+                    snapshot_route_health_event_service_generation[route];
+                rowc_route_event_observed = snapshot_route_health_event_observed_cycles[route];
+                rowc_route_event_threshold = snapshot_route_health_event_threshold_cycles[route];
+                rowc_route_event_cycle = snapshot_route_health_event_cycle[route];
+                if (response_body_select[BODY_ROUTE_DISPATCH_LATENCY]) begin
+                    rowc_route_latency_samples = snapshot_route_dispatch_latency_samples[route];
+                    rowc_route_latency_minimum = snapshot_route_dispatch_latency_minimum[route];
+                    rowc_route_latency_maximum = snapshot_route_dispatch_latency_maximum[route];
+                    rowc_route_latency_total = snapshot_route_dispatch_latency_total[route];
+                end else if (response_body_select[BODY_ROUTE_QUEUE_LATENCY]) begin
+                    rowc_route_latency_samples = snapshot_route_queue_latency_samples[route];
+                    rowc_route_latency_minimum = snapshot_route_queue_latency_minimum[route];
+                    rowc_route_latency_maximum = snapshot_route_queue_latency_maximum[route];
+                    rowc_route_latency_total = snapshot_route_queue_latency_total[route];
+                end else begin
+                    rowc_route_latency_samples = snapshot_route_return_latency_samples[route];
+                    rowc_route_latency_minimum = snapshot_route_return_latency_minimum[route];
+                    rowc_route_latency_maximum = snapshot_route_return_latency_maximum[route];
+                    rowc_route_latency_total = snapshot_route_return_latency_total[route];
+                end
+            end
+        end
+        {rowc_service_lifecycle_row, rowc_service_endpoint_row, rowc_service_generation_row} = '0;
+        {rowc_service_requests_row, rowc_service_beats_row} = '0;
+        {rowc_service_backpressure_row, rowc_service_invalidated_row} = '0;
+        {rowc_service_lifecycle_changes_row, rowc_service_generation_changes_row} = '0;
+        {rowc_service_healthy_row, rowc_service_fault_row} = '0;
+        {rowc_service_samples_row, rowc_service_minimum_row} = '0;
+        {rowc_service_maximum_row, rowc_service_total_row} = '0;
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (rowc_service_index == SERVICE_INDEX_W'(service)) begin
+                rowc_service_lifecycle_row = snapshot_service_lifecycle[service];
+                rowc_service_endpoint_row = snapshot_service_endpoint_id[service];
+                rowc_service_generation_row = snapshot_service_generation[service];
+                rowc_service_requests_row = snapshot_service_request_records[service];
+                rowc_service_beats_row = snapshot_service_output_beats[service];
+                rowc_service_backpressure_row = snapshot_service_backpressure_cycles[service];
+                rowc_service_invalidated_row = snapshot_service_invalidated_records[service];
+                rowc_service_lifecycle_changes_row =
+                    snapshot_service_lifecycle_changes[service];
+                rowc_service_generation_changes_row =
+                    snapshot_service_generation_changes[service];
+                rowc_service_healthy_row = snapshot_service_healthy_entries[service];
+                rowc_service_fault_row = snapshot_service_fault_entries[service];
+                rowc_service_samples_row =
+                    snapshot_service_round_trip_latency_samples[service];
+                rowc_service_minimum_row =
+                    snapshot_service_round_trip_latency_minimum[service];
+                rowc_service_maximum_row =
+                    snapshot_service_round_trip_latency_maximum[service];
+                rowc_service_total_row =
+                    snapshot_service_round_trip_latency_total[service];
+            end
+        end
+        rowc_reason_commits = '0;
+        for (int reason = 0; reason < 7; reason++)
+            if (rowc_reason_index == 3'(reason))
+                rowc_reason_commits = snapshot_route_change_reason_commits[reason];
+    end
+
     function automatic logic [383:0] response_body_from_select;
         logic [383:0] body;
         logic [383:0] term;
@@ -700,91 +833,42 @@ module qshell_control_target #(
         logic [63:0] service_maximum_row, service_total_row;
         logic [63:0] reason_commits;
         begin
-            route_index = execution_command[
-                128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: ROUTE_INDEX_W];
-            service_index = execution_command[
-                128 + QSHELL_DATAPATH_SERVICE_SNAPSHOT_REQUEST_SERVICE_SLOT_LSB +: SERVICE_INDEX_W];
-            reason_index = execution_command[
-                128 + QSHELL_DATAPATH_ROUTE_CHANGE_REASON_REQUEST_REASON_LSB +: 3];
-
-            // Row selection by the request's slot index. A failed request
-            // has no select bit, so an out-of-range index selects nothing.
-            {route_capability, route_occupancy, route_high_water} = '0;
-            {route_enqueued, route_dequeued, route_overflow, route_backpressure} = '0;
-            {route_latency_samples, route_latency_minimum} = '0;
-            {route_latency_maximum, route_latency_total} = '0;
-            {route_event_valid, route_event_version, route_event_generation} = '0;
-            {route_event_observed, route_event_threshold, route_event_cycle} = '0;
-            for (int route = 0; route < ROUTE_SLOTS; route++) begin
-                if (route_index == ROUTE_INDEX_W'(route)) begin
-                    route_capability = snapshot_route_capability_id[route];
-                    route_occupancy = snapshot_route_occupancy[route];
-                    route_high_water = snapshot_route_high_water_occupancy[route];
-                    route_enqueued = snapshot_route_enqueued_records[route];
-                    route_dequeued = snapshot_route_dequeued_records[route];
-                    route_overflow = snapshot_route_overflow_attempts[route];
-                    route_backpressure = snapshot_route_backpressure_cycles[route];
-                    route_event_valid = snapshot_route_health_event_valid[route];
-                    route_event_version = snapshot_route_health_event_route_version[route];
-                    route_event_generation =
-                        snapshot_route_health_event_service_generation[route];
-                    route_event_observed = snapshot_route_health_event_observed_cycles[route];
-                    route_event_threshold = snapshot_route_health_event_threshold_cycles[route];
-                    route_event_cycle = snapshot_route_health_event_cycle[route];
-                    if (response_body_select[BODY_ROUTE_DISPATCH_LATENCY]) begin
-                        route_latency_samples = snapshot_route_dispatch_latency_samples[route];
-                        route_latency_minimum = snapshot_route_dispatch_latency_minimum[route];
-                        route_latency_maximum = snapshot_route_dispatch_latency_maximum[route];
-                        route_latency_total = snapshot_route_dispatch_latency_total[route];
-                    end else if (response_body_select[BODY_ROUTE_QUEUE_LATENCY]) begin
-                        route_latency_samples = snapshot_route_queue_latency_samples[route];
-                        route_latency_minimum = snapshot_route_queue_latency_minimum[route];
-                        route_latency_maximum = snapshot_route_queue_latency_maximum[route];
-                        route_latency_total = snapshot_route_queue_latency_total[route];
-                    end else begin
-                        route_latency_samples = snapshot_route_return_latency_samples[route];
-                        route_latency_minimum = snapshot_route_return_latency_minimum[route];
-                        route_latency_maximum = snapshot_route_return_latency_maximum[route];
-                        route_latency_total = snapshot_route_return_latency_total[route];
-                    end
-                end
-            end
-            {service_lifecycle_row, service_endpoint_row, service_generation_row} = '0;
-            {service_requests_row, service_beats_row} = '0;
-            {service_backpressure_row, service_invalidated_row} = '0;
-            {service_lifecycle_changes_row, service_generation_changes_row} = '0;
-            {service_healthy_row, service_fault_row} = '0;
-            {service_samples_row, service_minimum_row} = '0;
-            {service_maximum_row, service_total_row} = '0;
-            for (int service = 0; service < SERVICE_SLOTS; service++) begin
-                if (service_index == SERVICE_INDEX_W'(service)) begin
-                    service_lifecycle_row = snapshot_service_lifecycle[service];
-                    service_endpoint_row = snapshot_service_endpoint_id[service];
-                    service_generation_row = snapshot_service_generation[service];
-                    service_requests_row = snapshot_service_request_records[service];
-                    service_beats_row = snapshot_service_output_beats[service];
-                    service_backpressure_row = snapshot_service_backpressure_cycles[service];
-                    service_invalidated_row = snapshot_service_invalidated_records[service];
-                    service_lifecycle_changes_row =
-                        snapshot_service_lifecycle_changes[service];
-                    service_generation_changes_row =
-                        snapshot_service_generation_changes[service];
-                    service_healthy_row = snapshot_service_healthy_entries[service];
-                    service_fault_row = snapshot_service_fault_entries[service];
-                    service_samples_row =
-                        snapshot_service_round_trip_latency_samples[service];
-                    service_minimum_row =
-                        snapshot_service_round_trip_latency_minimum[service];
-                    service_maximum_row =
-                        snapshot_service_round_trip_latency_maximum[service];
-                    service_total_row =
-                        snapshot_service_round_trip_latency_total[service];
-                end
-            end
-            reason_commits = '0;
-            for (int reason = 0; reason < 7; reason++)
-                if (reason_index == 3'(reason))
-                    reason_commits = snapshot_route_change_reason_commits[reason];
+            route_index = rowq_route_index;
+            service_index = rowq_service_index;
+            reason_index = rowq_reason_index;
+            route_capability = rowq_route_capability;
+            route_occupancy = rowq_route_occupancy;
+            route_high_water = rowq_route_high_water;
+            route_enqueued = rowq_route_enqueued;
+            route_dequeued = rowq_route_dequeued;
+            route_overflow = rowq_route_overflow;
+            route_backpressure = rowq_route_backpressure;
+            route_latency_samples = rowq_route_latency_samples;
+            route_latency_minimum = rowq_route_latency_minimum;
+            route_latency_maximum = rowq_route_latency_maximum;
+            route_latency_total = rowq_route_latency_total;
+            route_event_valid = rowq_route_event_valid;
+            route_event_version = rowq_route_event_version;
+            route_event_generation = rowq_route_event_generation;
+            route_event_observed = rowq_route_event_observed;
+            route_event_threshold = rowq_route_event_threshold;
+            route_event_cycle = rowq_route_event_cycle;
+            service_lifecycle_row = rowq_service_lifecycle_row;
+            service_endpoint_row = rowq_service_endpoint_row;
+            service_generation_row = rowq_service_generation_row;
+            service_requests_row = rowq_service_requests_row;
+            service_beats_row = rowq_service_beats_row;
+            service_backpressure_row = rowq_service_backpressure_row;
+            service_invalidated_row = rowq_service_invalidated_row;
+            service_lifecycle_changes_row = rowq_service_lifecycle_changes_row;
+            service_generation_changes_row = rowq_service_generation_changes_row;
+            service_healthy_row = rowq_service_healthy_row;
+            service_fault_row = rowq_service_fault_row;
+            service_samples_row = rowq_service_samples_row;
+            service_minimum_row = rowq_service_minimum_row;
+            service_maximum_row = rowq_service_maximum_row;
+            service_total_row = rowq_service_total_row;
+            reason_commits = rowq_reason_commits;
 
             body = '0;
             if (response_body_select[BODY_ECHO_32])
@@ -1212,14 +1296,12 @@ module qshell_control_target #(
             response_bytes <= QSHELL_CONTROL_HEADER_BYTES + body_bytes;
             response_result <= result;
             response_request_id <= request_id;
-            state <= STATE_RESPONSE_STAGE;
-            if (result == RESULT_SUCCESS) begin
-                accepted_commands <= accepted_commands + 1'b1;
-                if (count_readback)
-                    readback_commands <= readback_commands + 1'b1;
-            end else begin
-                rejected_commands <= rejected_commands + 1'b1;
-            end
+            // Counters advance one cycle later, in STATE_RESPONSE_ROWS, from
+            // these registered events, before the body is assembled.
+            state <= STATE_RESPONSE_ROWS;
+            response_count_accept <= result == RESULT_SUCCESS;
+            response_count_readback <= result == RESULT_SUCCESS && count_readback;
+            response_count_reject <= result != RESULT_SUCCESS;
         end
     endtask
 
@@ -2324,7 +2406,51 @@ module qshell_control_target #(
             end
         end
 
-        if (state == STATE_RESPONSE_STAGE) begin
+        if (state == STATE_RESPONSE_ROWS) begin
+            rowq_reason_commits <= rowc_reason_commits;
+            rowq_reason_index <= rowc_reason_index;
+            rowq_route_backpressure <= rowc_route_backpressure;
+            rowq_route_capability <= rowc_route_capability;
+            rowq_route_dequeued <= rowc_route_dequeued;
+            rowq_route_enqueued <= rowc_route_enqueued;
+            rowq_route_event_cycle <= rowc_route_event_cycle;
+            rowq_route_event_generation <= rowc_route_event_generation;
+            rowq_route_event_observed <= rowc_route_event_observed;
+            rowq_route_event_threshold <= rowc_route_event_threshold;
+            rowq_route_event_valid <= rowc_route_event_valid;
+            rowq_route_event_version <= rowc_route_event_version;
+            rowq_route_high_water <= rowc_route_high_water;
+            rowq_route_index <= rowc_route_index;
+            rowq_route_latency_maximum <= rowc_route_latency_maximum;
+            rowq_route_latency_minimum <= rowc_route_latency_minimum;
+            rowq_route_latency_samples <= rowc_route_latency_samples;
+            rowq_route_latency_total <= rowc_route_latency_total;
+            rowq_route_occupancy <= rowc_route_occupancy;
+            rowq_route_overflow <= rowc_route_overflow;
+            rowq_service_backpressure_row <= rowc_service_backpressure_row;
+            rowq_service_beats_row <= rowc_service_beats_row;
+            rowq_service_endpoint_row <= rowc_service_endpoint_row;
+            rowq_service_fault_row <= rowc_service_fault_row;
+            rowq_service_generation_changes_row <= rowc_service_generation_changes_row;
+            rowq_service_generation_row <= rowc_service_generation_row;
+            rowq_service_healthy_row <= rowc_service_healthy_row;
+            rowq_service_index <= rowc_service_index;
+            rowq_service_invalidated_row <= rowc_service_invalidated_row;
+            rowq_service_lifecycle_changes_row <= rowc_service_lifecycle_changes_row;
+            rowq_service_lifecycle_row <= rowc_service_lifecycle_row;
+            rowq_service_maximum_row <= rowc_service_maximum_row;
+            rowq_service_minimum_row <= rowc_service_minimum_row;
+            rowq_service_requests_row <= rowc_service_requests_row;
+            rowq_service_samples_row <= rowc_service_samples_row;
+            rowq_service_total_row <= rowc_service_total_row;
+            if (response_count_accept)
+                accepted_commands <= accepted_commands + 1'b1;
+            if (response_count_readback)
+                readback_commands <= readback_commands + 1'b1;
+            if (response_count_reject)
+                rejected_commands <= rejected_commands + 1'b1;
+            state <= STATE_RESPONSE_STAGE;
+        end else if (state == STATE_RESPONSE_STAGE) begin
             // Header fields and the body source were registered when the
             // response was decided; the body is selected here.
             response_staging <= '0;

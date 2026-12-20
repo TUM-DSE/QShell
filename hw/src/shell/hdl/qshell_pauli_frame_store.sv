@@ -77,9 +77,10 @@ module qshell_pauli_frame_store #(
 
     update_phase_t update_phase;
 
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         MGMT_IDLE,
         MGMT_LOOKUP,
+        MGMT_SELECT,
         MGMT_EXECUTE,
         MGMT_SCRUB
     } mgmt_phase_t;
@@ -97,6 +98,13 @@ module qshell_pauli_frame_store #(
     logic [SLOT_W-1:0] checked_mgmt_free_slot;
     logic mgmt_match_valid;
     logic [SLOT_W-1:0] mgmt_match_slot;
+    logic [31:0] sel_match_generation;
+    logic [15:0] sel_match_qubit_count;
+    logic sel_match_stale;
+    logic sel_match_out_of_range;
+    logic [63:0] sel_match_x;
+    logic [63:0] sel_match_z;
+    logic [31:0] sel_free_next_generation;
     logic mgmt_free_valid;
     logic [SLOT_W-1:0] mgmt_free_slot;
     logic [SLOT_W-1:0] mgmt_scrub_slot;
@@ -253,6 +261,23 @@ module qshell_pauli_frame_store #(
                 mgmt_match_slot <= checked_mgmt_match_slot;
                 mgmt_free_valid <= checked_mgmt_free_valid;
                 mgmt_free_slot <= checked_mgmt_free_slot;
+                mgmt_phase <= MGMT_SELECT;
+            end else if (mgmt_phase == MGMT_SELECT) begin
+                // Register the selected slot's state and the comparisons on
+                // it. Frame updates are fenced while management is busy, so
+                // these equal the live values in MGMT_EXECUTE.
+                sel_match_generation <= frame_generation[mgmt_match_slot];
+                sel_match_qubit_count <= qubit_count[mgmt_match_slot];
+                sel_match_stale <= pending_mgmt_frame_generation == 0 ||
+                    pending_mgmt_frame_generation != frame_generation[mgmt_match_slot];
+                sel_match_out_of_range <= 32'(pending_mgmt_word_index) >=
+                    (32'(qubit_count[mgmt_match_slot]) + 63) / 64;
+                sel_match_x <= frame_x[mgmt_match_slot]
+                    [pending_mgmt_word_index[WORD_W-1:0]];
+                sel_match_z <= frame_z[mgmt_match_slot]
+                    [pending_mgmt_word_index[WORD_W-1:0]];
+                sel_free_next_generation <= frame_generation[mgmt_free_slot] == 0 ?
+                    1 : frame_generation[mgmt_free_slot] + 1'b1;
                 mgmt_phase <= MGMT_EXECUTE;
             end else if (mgmt_phase == MGMT_EXECUTE) begin
                 mgmt_response_valid <= 1'b1;
@@ -278,13 +303,10 @@ module qshell_pauli_frame_store #(
                             context_id[mgmt_free_slot] <= pending_mgmt_context_id;
                             qubit_count[mgmt_free_slot] <= pending_mgmt_qubit_count;
                             frame_generation[mgmt_free_slot] <=
-                                frame_generation[mgmt_free_slot] == 0 ? 1 :
-                                frame_generation[mgmt_free_slot] + 1'b1;
+                                sel_free_next_generation;
                             mgmt_physical_slot <= 16'(mgmt_free_slot);
                             mgmt_read_qubit_count <= pending_mgmt_qubit_count;
-                            mgmt_read_generation <=
-                                frame_generation[mgmt_free_slot] == 0 ? 1 :
-                                frame_generation[mgmt_free_slot] + 1'b1;
+                            mgmt_read_generation <= sel_free_next_generation;
                             mgmt_response_valid <= 1'b0;
                             mgmt_scrub_slot <= mgmt_free_slot;
                             mgmt_scrub_word <= '0;
@@ -297,48 +319,37 @@ module qshell_pauli_frame_store #(
                             mgmt_result <= RESULT_NOT_FOUND;
                         end else begin
                             mgmt_physical_slot <= 16'(mgmt_match_slot);
-                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
-                            mgmt_read_generation <=
-                                frame_generation[mgmt_match_slot];
+                            mgmt_read_qubit_count <= sel_match_qubit_count;
+                            mgmt_read_generation <= sel_match_generation;
                         end
                     end
                     OP_READ_WORD: begin
                         if (!mgmt_match_valid) begin
                             mgmt_result <= RESULT_NOT_FOUND;
-                        end else if (pending_mgmt_frame_generation == 0 ||
-                                     pending_mgmt_frame_generation !=
-                                         frame_generation[mgmt_match_slot]) begin
+                        end else if (sel_match_stale) begin
                             mgmt_result <= RESULT_STALE;
-                        end else if (32'(pending_mgmt_word_index) >=
-                                     (32'(qubit_count[mgmt_match_slot]) + 63) /
-                                         64) begin
+                        end else if (sel_match_out_of_range) begin
                             mgmt_result <= RESULT_RANGE;
                         end else begin
                             mgmt_physical_slot <= 16'(mgmt_match_slot);
-                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
-                            mgmt_read_generation <=
-                                frame_generation[mgmt_match_slot];
-                            mgmt_read_x <= frame_x[mgmt_match_slot]
-                                [pending_mgmt_word_index[WORD_W-1:0]];
-                            mgmt_read_z <= frame_z[mgmt_match_slot]
-                                [pending_mgmt_word_index[WORD_W-1:0]];
+                            mgmt_read_qubit_count <= sel_match_qubit_count;
+                            mgmt_read_generation <= sel_match_generation;
+                            mgmt_read_x <= sel_match_x;
+                            mgmt_read_z <= sel_match_z;
                         end
                     end
                     OP_CLEAR, OP_RELEASE: begin
                         if (!mgmt_match_valid) begin
                             mgmt_result <= RESULT_NOT_FOUND;
-                        end else if (pending_mgmt_frame_generation == 0 ||
-                                     pending_mgmt_frame_generation !=
-                                         frame_generation[mgmt_match_slot]) begin
+                        end else if (sel_match_stale) begin
                             mgmt_result <= RESULT_STALE;
                         end else if (pending_mgmt_op == OP_RELEASE &&
                                      !pending_release_permitted) begin
                             mgmt_result <= RESULT_CONFLICT;
                         end else begin
                             mgmt_physical_slot <= 16'(mgmt_match_slot);
-                            mgmt_read_qubit_count <= qubit_count[mgmt_match_slot];
-                            mgmt_read_generation <=
-                                frame_generation[mgmt_match_slot];
+                            mgmt_read_qubit_count <= sel_match_qubit_count;
+                            mgmt_read_generation <= sel_match_generation;
                             mgmt_response_valid <= 1'b0;
                             mgmt_scrub_slot <= mgmt_match_slot;
                             mgmt_scrub_word <= '0;

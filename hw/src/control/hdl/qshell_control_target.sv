@@ -722,6 +722,48 @@ module qshell_control_target #(
     logic [63:0] rowq_service_samples_row, rowq_service_minimum_row;
     logic [63:0] rowq_service_maximum_row, rowq_service_total_row;
     logic [63:0] rowq_reason_commits;
+    // Free-running: the selection inputs (command, body select, snapshot
+    // registers) are stable from STATE_RESPONSE_ROWS to STATE_RESPONSE_STAGE,
+    // so the copy taken in the ROWS cycle is what the stage reads. No enable.
+    always_ff @(posedge aclk) begin : response_row_register
+        rowq_reason_commits <= rowc_reason_commits;
+        rowq_reason_index <= rowc_reason_index;
+        rowq_route_backpressure <= rowc_route_backpressure;
+        rowq_route_capability <= rowc_route_capability;
+        rowq_route_dequeued <= rowc_route_dequeued;
+        rowq_route_enqueued <= rowc_route_enqueued;
+        rowq_route_event_cycle <= rowc_route_event_cycle;
+        rowq_route_event_generation <= rowc_route_event_generation;
+        rowq_route_event_observed <= rowc_route_event_observed;
+        rowq_route_event_threshold <= rowc_route_event_threshold;
+        rowq_route_event_valid <= rowc_route_event_valid;
+        rowq_route_event_version <= rowc_route_event_version;
+        rowq_route_high_water <= rowc_route_high_water;
+        rowq_route_index <= rowc_route_index;
+        rowq_route_latency_maximum <= rowc_route_latency_maximum;
+        rowq_route_latency_minimum <= rowc_route_latency_minimum;
+        rowq_route_latency_samples <= rowc_route_latency_samples;
+        rowq_route_latency_total <= rowc_route_latency_total;
+        rowq_route_occupancy <= rowc_route_occupancy;
+        rowq_route_overflow <= rowc_route_overflow;
+        rowq_service_backpressure_row <= rowc_service_backpressure_row;
+        rowq_service_beats_row <= rowc_service_beats_row;
+        rowq_service_endpoint_row <= rowc_service_endpoint_row;
+        rowq_service_fault_row <= rowc_service_fault_row;
+        rowq_service_generation_changes_row <= rowc_service_generation_changes_row;
+        rowq_service_generation_row <= rowc_service_generation_row;
+        rowq_service_healthy_row <= rowc_service_healthy_row;
+        rowq_service_index <= rowc_service_index;
+        rowq_service_invalidated_row <= rowc_service_invalidated_row;
+        rowq_service_lifecycle_changes_row <= rowc_service_lifecycle_changes_row;
+        rowq_service_lifecycle_row <= rowc_service_lifecycle_row;
+        rowq_service_maximum_row <= rowc_service_maximum_row;
+        rowq_service_minimum_row <= rowc_service_minimum_row;
+        rowq_service_requests_row <= rowc_service_requests_row;
+        rowq_service_samples_row <= rowc_service_samples_row;
+        rowq_service_total_row <= rowc_service_total_row;
+    end
+
     always_comb begin : response_row_select
         rowc_route_index = execution_command[
             128 + QSHELL_DATAPATH_ROUTE_SNAPSHOT_REQUEST_ROUTE_SLOT_LSB +: ROUTE_INDEX_W];
@@ -2407,42 +2449,6 @@ module qshell_control_target #(
         end
 
         if (state == STATE_RESPONSE_ROWS) begin
-            rowq_reason_commits <= rowc_reason_commits;
-            rowq_reason_index <= rowc_reason_index;
-            rowq_route_backpressure <= rowc_route_backpressure;
-            rowq_route_capability <= rowc_route_capability;
-            rowq_route_dequeued <= rowc_route_dequeued;
-            rowq_route_enqueued <= rowc_route_enqueued;
-            rowq_route_event_cycle <= rowc_route_event_cycle;
-            rowq_route_event_generation <= rowc_route_event_generation;
-            rowq_route_event_observed <= rowc_route_event_observed;
-            rowq_route_event_threshold <= rowc_route_event_threshold;
-            rowq_route_event_valid <= rowc_route_event_valid;
-            rowq_route_event_version <= rowc_route_event_version;
-            rowq_route_high_water <= rowc_route_high_water;
-            rowq_route_index <= rowc_route_index;
-            rowq_route_latency_maximum <= rowc_route_latency_maximum;
-            rowq_route_latency_minimum <= rowc_route_latency_minimum;
-            rowq_route_latency_samples <= rowc_route_latency_samples;
-            rowq_route_latency_total <= rowc_route_latency_total;
-            rowq_route_occupancy <= rowc_route_occupancy;
-            rowq_route_overflow <= rowc_route_overflow;
-            rowq_service_backpressure_row <= rowc_service_backpressure_row;
-            rowq_service_beats_row <= rowc_service_beats_row;
-            rowq_service_endpoint_row <= rowc_service_endpoint_row;
-            rowq_service_fault_row <= rowc_service_fault_row;
-            rowq_service_generation_changes_row <= rowc_service_generation_changes_row;
-            rowq_service_generation_row <= rowc_service_generation_row;
-            rowq_service_healthy_row <= rowc_service_healthy_row;
-            rowq_service_index <= rowc_service_index;
-            rowq_service_invalidated_row <= rowc_service_invalidated_row;
-            rowq_service_lifecycle_changes_row <= rowc_service_lifecycle_changes_row;
-            rowq_service_lifecycle_row <= rowc_service_lifecycle_row;
-            rowq_service_maximum_row <= rowc_service_maximum_row;
-            rowq_service_minimum_row <= rowc_service_minimum_row;
-            rowq_service_requests_row <= rowc_service_requests_row;
-            rowq_service_samples_row <= rowc_service_samples_row;
-            rowq_service_total_row <= rowc_service_total_row;
             if (response_count_accept)
                 accepted_commands <= accepted_commands + 1'b1;
             if (response_count_readback)

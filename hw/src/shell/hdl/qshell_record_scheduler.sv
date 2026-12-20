@@ -258,6 +258,11 @@ module qshell_record_scheduler #(
                                                buffered_occupancy;
     logic [ROUTE_SLOTS-1:0][TOTAL_OCCUPANCY_W-1:0]
                                                total_occupancy;
+    // Records that entered an output queue last cycle, folded into
+    // buffered_occupancy one cycle later. Total occupancy counts them in
+    // the meantime, so admission sees exactly the unregistered total.
+    logic [ROUTE_SLOTS-1:0][BUFFERED_OCCUPANCY_W-1:0]
+                                               buffered_enqueue_pending;
 
     // Registered, already clamped admission limits: route tables change
     // only through configuration, never in the cycle a record is admitted.
@@ -462,7 +467,8 @@ module qshell_record_scheduler #(
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             total_occupancy[route] =
                 TOTAL_OCCUPANCY_W'(occupancy[route]) +
-                TOTAL_OCCUPANCY_W'(buffered_occupancy[route]);
+                TOTAL_OCCUPANCY_W'(buffered_occupancy[route]) +
+                TOTAL_OCCUPANCY_W'(buffered_enqueue_pending[route]);
             route_occupancy[route] = 32'(total_occupancy[route]);
             // Clamp before narrowing, then compare occupancy within each bank.
             route_has_capacity[route] =
@@ -766,6 +772,7 @@ module qshell_record_scheduler #(
             queue_tail <= '0;
             occupancy <= '0;
             buffered_occupancy <= '0;
+            buffered_enqueue_pending <= '0;
             route_high_water_occupancy <= '0;
             route_enqueued_records <= '0;
             route_dequeued_records <= '0;
@@ -838,11 +845,12 @@ module qshell_record_scheduler #(
                     2'b01: occupancy[route] <= occupancy[route] - 1'b1;
                     default: begin end
                 endcase
-                if (buffered_record_enqueued[route] !=
+                buffered_enqueue_pending[route] <= buffered_record_enqueued[route];
+                if (buffered_enqueue_pending[route] !=
                     buffered_record_complete[route])
                     buffered_occupancy[route] <= BUFFERED_OCCUPANCY_W'(
                         buffered_occupancy[route] +
-                        buffered_record_enqueued[route] -
+                        buffered_enqueue_pending[route] -
                         buffered_record_complete[route]);
                 if (enqueue_record[route] &&
                     !buffered_record_complete[route] &&

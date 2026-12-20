@@ -561,6 +561,22 @@ module qshell_record_scheduler #(
         end
     end
 
+    // Latency event values depend only on the registered latency commands:
+    // a queued route takes its command's difference, any other route zero
+    // (bypass and exclusive records). Valid is decided in the control block;
+    // a route is either queued or direct, so the sources never collide.
+    always_ff @(posedge aclk) begin : latency_event_values
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            route_latency_event_value[route] <= 64'd0;
+            for (int service = 0; service < SERVICE_SLOTS; service++)
+                if (latency_command_valid[service] &&
+                    latency_command_route[service] == ROUTE_INDEX_W'(route))
+                    route_latency_event_value[route] <=
+                        latency_command_finish[service] -
+                        latency_command_start[service];
+        end
+    end
+
     always_ff @(posedge aclk) begin : stale_head_detection
         for (int route = 0; route < ROUTE_SLOTS; route++) begin
             stale_head[route] <= aresetn && !flush && occupancy[route] != 0 &&
@@ -814,10 +830,6 @@ module qshell_record_scheduler #(
                     latency_command_start[service] != {64{1'b1}}) begin
                     route_latency_event_valid[
                         latency_command_route[service]] <= 1'b1;
-                    route_latency_event_value[
-                        latency_command_route[service]] <=
-                        latency_command_finish[service] -
-                        latency_command_start[service];
                 end
             end
             for (int route = 0; route < ROUTE_SLOTS; route++) begin
@@ -886,7 +898,6 @@ module qshell_record_scheduler #(
                 end else if (bypass_active) begin
                     if (s_tlast) begin
                         route_latency_event_valid[bypass_route] <= 1'b1;
-                        route_latency_event_value[bypass_route] <= 64'd0;
                         bypass_active <= 1'b0;
                         round_robin_cursor[bypass_service] <= bypass_route;
                     end
@@ -915,7 +926,6 @@ module qshell_record_scheduler #(
                     bypass_generation <= s_service_generation;
                 end else begin
                     route_latency_event_valid[input_route] <= 1'b1;
-                    route_latency_event_value[input_route] <= 64'd0;
                     round_robin_cursor[input_service] <= input_route;
                 end
             end

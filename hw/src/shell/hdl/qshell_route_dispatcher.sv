@@ -967,6 +967,43 @@ module qshell_route_dispatcher #(
     logic config_sel_service_available;
     logic config_sel_service_quarantined;
     logic [31:0] config_sel_service_generation;
+    // Request-body checks, registered from the request registers. They are
+    // read in CONFIG_EXECUTE, at least two cycles after the request was
+    // captured; the admission comparison is read at least one cycle after
+    // CONFIG_LOOKUP loaded its operands.
+    logic config_check_capability_zero;
+    logic config_check_stage_invalid;
+    logic config_check_install_invalid;
+    logic config_check_threshold_invalid;
+    logic config_check_limit_over_depth;
+    logic config_check_admission_full;
+    always_ff @(posedge aclk) begin : config_request_checks
+        config_check_capability_zero <= config_request_capability_id == 0;
+        config_check_stage_invalid <= config_request_capability_id == 0 ||
+            config_request_decoder_endpoint_id == 0;
+        config_check_install_invalid <= config_request_capability_id == 0 ||
+            config_request_source_endpoint_id == 0 ||
+            config_request_decoder_endpoint_id == 0 ||
+            config_request_correction_endpoint_id == 0 ||
+            config_request_syndrome_schema_id == 0 ||
+            config_request_correction_schema_id == 0 ||
+            config_request_initial_route_version == 0 ||
+            config_request_output_window_rounds[31] ||
+            config_request_output_window_rounds >= OWNERSHIP_SLOTS_PER_ROUTE ||
+            config_request_queue_limit_records == 0 ||
+            config_request_queue_limit_records[31];
+        config_check_threshold_invalid <= config_request_capability_id == 0 ||
+            (config_request_threshold_enabled &&
+             config_request_maximum_round_trip_cycles == 0) ||
+            (!config_request_threshold_enabled &&
+             config_request_maximum_round_trip_cycles != 0);
+        config_check_limit_over_depth <=
+            config_request_queue_limit_records > QUEUE_DEPTH;
+        config_check_admission_full <=
+            config_admitted_routes >= config_policy_max_streams;
+    end
+
+    logic config_sel_request_limit_over_service;
     always_ff @(posedge aclk) begin : config_selection
         logic [ROUTE_INDEX_W-1:0] route;
         logic [SERVICE_INDEX_W-1:0] service;
@@ -998,6 +1035,8 @@ module qshell_route_dispatcher #(
         config_sel_route_context <= route_context[route];
         config_sel_route_queue_limit <= route_queue_limit[route];
         config_sel_limit_over_depth <= route_queue_limit[route] > QUEUE_DEPTH;
+        config_sel_request_limit_over_service <= service_scheduler_configured[service] &&
+            config_request_queue_limit_records > service_scheduler_max_records[service];
         config_sel_limit_over_service <= service_scheduler_configured[service] &&
             route_queue_limit[route] > service_scheduler_max_records[service];
         config_sel_service_available <= service_available[service];
@@ -2008,16 +2047,12 @@ module qshell_route_dispatcher #(
                 int config_service_index;
                 int fallback_service_index;
                 int install_index;
-                int admitted_routes;
-                int policy_max_streams;
                 int open_corrections;
                 found_index = config_found_index;
                 free_index = config_free_index;
                 config_service_index = config_matched_service_index;
                 fallback_service_index = config_fallback_service_index;
                 install_index = config_install_index;
-                admitted_routes = config_admitted_routes;
-                policy_max_streams = config_policy_max_streams;
                 open_corrections = config_open_corrections;
                 config_phase <= CONFIG_IDLE;
 
@@ -2051,29 +2086,16 @@ module qshell_route_dispatcher #(
 
                 case (config_request_op)
                     CFG_INSTALL: begin
-                        if (config_request_capability_id == 0 ||
-                            config_request_source_endpoint_id == 0 ||
-                            config_request_decoder_endpoint_id == 0 ||
-                            config_request_correction_endpoint_id == 0 ||
-                            config_request_syndrome_schema_id == 0 ||
-                            config_request_correction_schema_id == 0 ||
-                            config_request_initial_route_version == 0 ||
-                            config_request_output_window_rounds[31] ||
-                            config_request_output_window_rounds >=
-                                OWNERSHIP_SLOTS_PER_ROUTE ||
-                            config_request_queue_limit_records == 0 ||
-                            config_request_queue_limit_records[31]) begin
+                        if (config_check_install_invalid) begin
                             route_config.result <= RESULT_INVALID_BODY;
                         end else if (config_service_index < 0) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else if (!config_sel_service_available ||
                                      config_sel_service_quarantined || quiesced) begin
                             route_config.result <= RESULT_CONFLICT;
-                        end else if (config_request_queue_limit_records > QUEUE_DEPTH ||
-                                     (config_sel_service_scheduler_configured &&
-                                      config_request_queue_limit_records >
-                                          config_sel_service_scheduler_max_records) ||
-                                     admitted_routes >= policy_max_streams) begin
+                        end else if (config_check_limit_over_depth ||
+                                     config_sel_request_limit_over_service ||
+                                     config_check_admission_full) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else if ((found_index >= 0 && install_index != found_index) ||
                                      install_index < 0) begin
@@ -2136,7 +2158,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_STAGE: begin
-                        if (config_request_capability_id == 0 || config_request_decoder_endpoint_id == 0)
+                        if (config_check_stage_invalid)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2147,7 +2169,7 @@ module qshell_route_dispatcher #(
                                  config_sel_route_active_version == 32'hffff_ffff ||
                                  config_sel_limit_over_depth ||
                                  config_sel_limit_over_service ||
-                                 admitted_routes >= policy_max_streams)
+                                 config_check_admission_full)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_pending_valid[found_index] <= 1'b1;
@@ -2161,7 +2183,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_REMOVE: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2189,7 +2211,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_FENCE: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2242,7 +2264,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_READ: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2272,11 +2294,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_CONFIGURE_THRESHOLD: begin
-                        if (config_request_capability_id == 0 ||
-                            (config_request_threshold_enabled &&
-                             config_request_maximum_round_trip_cycles == 0) ||
-                            (!config_request_threshold_enabled &&
-                             config_request_maximum_round_trip_cycles != 0))
+                        if (config_check_threshold_invalid)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2303,7 +2321,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_READ_THRESHOLD: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2316,7 +2334,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_CLEAR_HEALTH_EVENT: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2331,8 +2349,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_INSTALL_FALLBACK: begin
-                        if (config_request_capability_id == 0 ||
-                            config_request_decoder_endpoint_id == 0)
+                        if (config_check_stage_invalid)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2350,7 +2367,7 @@ module qshell_route_dispatcher #(
                                  (config_sel_service_scheduler_configured &&
                                   config_sel_route_queue_limit >
                                       config_sel_service_scheduler_max_records) ||
-                                 admitted_routes >= policy_max_streams)
+                                 config_check_admission_full)
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_sel_route_pending_valid &&
                                  config_sel_route_pending_reason !=
@@ -2367,7 +2384,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_REMOVE_FALLBACK: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2384,7 +2401,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_TRIGGER_FALLBACK: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2428,7 +2445,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_CANCEL_CHANGE: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
@@ -2442,7 +2459,7 @@ module qshell_route_dispatcher #(
                     end
 
                     CFG_READ_BINDING: begin
-                        if (config_request_capability_id == 0)
+                        if (config_check_capability_zero)
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;

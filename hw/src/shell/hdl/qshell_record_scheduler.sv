@@ -795,14 +795,15 @@ module qshell_record_scheduler #(
             end
         if (meta_write_cycle)
             queue_enqueue_cycle[meta_write_route][meta_write_index] <= meta_write_cycle_value;
+        // Free-running: the command is read only in the cycle after
+        // latency_command_valid was set, so no enable from the delivery
+        // and authority logic is needed.
         for (int service = 0; service < SERVICE_SLOTS; service++) begin
-            if (output_queue_first_delivered[service]) begin
-                latency_command_route[service] <=
-                    output_queue_completed_route[service];
-                latency_command_start[service] <=
-                    output_queue_enqueue_cycle[service];
-                latency_command_finish[service] <= telemetry_cycle;
-            end
+            latency_command_route[service] <=
+                output_queue_completed_route[service];
+            latency_command_start[service] <=
+                output_queue_enqueue_cycle[service];
+            latency_command_finish[service] <= telemetry_cycle;
         end
     end
 

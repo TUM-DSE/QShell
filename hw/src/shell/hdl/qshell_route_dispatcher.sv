@@ -154,6 +154,7 @@ module qshell_route_dispatcher #(
     // CE pin in one cycle.
     typedef enum logic [2:0] {
         CONFIG_IDLE,
+        CONFIG_MATCH,
         CONFIG_LOOKUP,
         CONFIG_OWNERSHIP_READ,
         CONFIG_OWNERSHIP_CHECK,
@@ -1147,6 +1148,54 @@ module qshell_route_dispatcher #(
         end
     end
 
+    // Registered comparison vectors for the configuration lookup. They are
+    // free-running and read in CONFIG_LOOKUP, one cycle after CONFIG_MATCH;
+    // the request registers were loaded before CONFIG_MATCH, and route and
+    // service tables only change while configuration is idle, so the
+    // vectors equal the live comparisons. The lookup below only combines
+    // these bits; no 32-bit comparison is in series with the priority
+    // encoders.
+    logic [ROUTE_SLOTS-1:0] lookup_match_capability;
+    logic [ROUTE_SLOTS-1:0] lookup_match_free;
+    logic [ROUTE_SLOTS-1:0] lookup_match_admitted;
+    logic [ROUTE_SLOTS-1:0] lookup_match_reinstall_endpoint;
+    logic [SERVICE_SLOTS-1:0] lookup_match_service;
+    logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] lookup_match_fallback_service;
+    logic [ROUTE_SLOTS-1:0][SERVICE_SLOTS-1:0] lookup_match_generation_differs;
+    logic [SERVICE_SLOTS-1:0] lookup_service_configured;
+    logic [SERVICE_SLOTS-1:0][31:0] lookup_service_max_streams;
+    always_ff @(posedge aclk) begin : route_configuration_match
+        for (int index = 0; index < ROUTE_SLOTS; index++) begin
+            lookup_match_capability[index] <= route_valid[index] &&
+                route_capability[index] == config_request_capability_id;
+            lookup_match_free[index] <= !route_valid[index];
+            lookup_match_admitted[index] <= route_enabled[index] &&
+                (route_active_endpoint[index] ==
+                     config_request_decoder_endpoint_id ||
+                 (route_pending_valid[index] &&
+                  route_pending_endpoint[index] ==
+                      config_request_decoder_endpoint_id) ||
+                 (route_fallback_valid[index] &&
+                  route_fallback_endpoint[index] ==
+                      config_request_decoder_endpoint_id));
+            lookup_match_reinstall_endpoint[index] <= !route_enabled[index] &&
+                route_active_endpoint[index] == config_request_decoder_endpoint_id;
+            for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+                lookup_match_fallback_service[index][slot] <=
+                    service_state_valid[slot] && route_fallback_valid[index] &&
+                    service_endpoint_id[slot] == route_fallback_endpoint[index];
+                lookup_match_generation_differs[index][slot] <=
+                    route_service_generation[index] != service_generation[slot];
+            end
+        end
+        for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
+            lookup_match_service[slot] <= service_state_valid[slot] &&
+                service_endpoint_id[slot] == config_request_decoder_endpoint_id;
+            lookup_service_configured[slot] <= service_scheduler_configured[slot];
+            lookup_service_max_streams[slot] <= service_scheduler_max_streams[slot];
+        end
+    end
+
     always_comb begin : route_configuration_lookup
         lookup_found_index = -1;
         lookup_free_index = -1;
@@ -1158,57 +1207,37 @@ module qshell_route_dispatcher #(
         lookup_open_corrections = 0;
 
         for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-            if (service_state_valid[slot] &&
-                service_endpoint_id[slot] == config_request_decoder_endpoint_id &&
-                lookup_service_index < 0)
+            if (lookup_match_service[slot] && lookup_service_index < 0)
                 lookup_service_index = slot;
         end
         for (int index = 0; index < ROUTE_SLOTS; index++) begin
-            if (route_valid[index] &&
-                route_capability[index] == config_request_capability_id &&
-                lookup_found_index < 0)
+            if (lookup_match_capability[index] && lookup_found_index < 0)
                 lookup_found_index = index;
-            if (!route_valid[index] && lookup_free_index < 0) begin
+            if (lookup_match_free[index] && lookup_free_index < 0) begin
                 lookup_free_index = index;
                 lookup_install_index = index;
             end
         end
         if (lookup_found_index >= 0) begin
             for (int slot = 0; slot < SERVICE_SLOTS; slot++) begin
-                if (service_state_valid[slot] &&
-                    route_fallback_valid[lookup_found_index] &&
-                    service_endpoint_id[slot] ==
-                        route_fallback_endpoint[lookup_found_index] &&
+                if (lookup_match_fallback_service[lookup_found_index][slot] &&
                     lookup_fallback_service_index < 0)
                     lookup_fallback_service_index = slot;
             end
-
-
         end
         if (lookup_service_index >= 0) begin
             lookup_policy_max_streams =
-                service_scheduler_configured[lookup_service_index] ?
-                service_scheduler_max_streams[lookup_service_index] : 1;
+                lookup_service_configured[lookup_service_index] ?
+                lookup_service_max_streams[lookup_service_index] : 1;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
-                if (route_enabled[index] && index != lookup_found_index &&
-                    (route_active_endpoint[index] ==
-                         config_request_decoder_endpoint_id ||
-                     (route_pending_valid[index] &&
-                      route_pending_endpoint[index] ==
-                          config_request_decoder_endpoint_id) ||
-                     (route_fallback_valid[index] &&
-                      route_fallback_endpoint[index] ==
-                          config_request_decoder_endpoint_id)))
+                if (lookup_match_admitted[index] && index != lookup_found_index)
                     lookup_admitted_routes++;
             end
         end
         if (lookup_found_index >= 0 &&
-            !route_enabled[lookup_found_index] &&
             lookup_service_index >= 0 &&
-            route_active_endpoint[lookup_found_index] ==
-                config_request_decoder_endpoint_id &&
-            route_service_generation[lookup_found_index] !=
-                service_generation[lookup_service_index])
+            lookup_match_reinstall_endpoint[lookup_found_index] &&
+            lookup_match_generation_differs[lookup_found_index][lookup_service_index])
             lookup_install_index = lookup_found_index;
     end
 
@@ -1796,6 +1825,9 @@ module qshell_route_dispatcher #(
                 config_request_threshold_enabled <= route_config.threshold_enabled;
                 config_request_maximum_round_trip_cycles <=
                     route_config.maximum_round_trip_cycles;
+                // One cycle for the registered match vectors (lookup_match_*).
+                config_phase <= CONFIG_MATCH;
+            end else if (config_phase == CONFIG_MATCH) begin
                 config_phase <= CONFIG_LOOKUP;
             end else if (config_phase == CONFIG_LOOKUP) begin
                 config_found_index <= (ROUTE_INDEX_W+1)'(lookup_found_index);

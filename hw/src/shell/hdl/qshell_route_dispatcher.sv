@@ -514,6 +514,22 @@ module qshell_route_dispatcher #(
     logic [BEAT_COUNT_W-1:0] decision_total_beats;
 
     logic telemetry_clear;
+    // Overflow attempts are counted one cycle after the decision from a
+    // registered event (telemetry +1 cycle), so the route index decode does
+    // not reach the 64-bit counter enables.
+    logic overflow_event_valid;
+    logic [ROUTE_INDEX_W-1:0] overflow_event_route;
+    always_ff @(posedge aclk) begin : overflow_attempt_counters
+        for (int index = 0; index < ROUTE_SLOTS; index++) begin
+            if (telemetry_clear)
+                telemetry_route_overflow_attempts[index] <= '0;
+            else if (overflow_event_valid &&
+                     overflow_event_route == ROUTE_INDEX_W'(index) &&
+                     !(&telemetry_route_overflow_attempts[index]))
+                telemetry_route_overflow_attempts[index] <=
+                    telemetry_route_overflow_attempts[index] + 1'b1;
+        end
+    end
     logic rejection_event_valid;
     logic [15:0] rejection_event_code;
     logic route_change_event_valid;
@@ -912,6 +928,8 @@ module qshell_route_dispatcher #(
     logic [31:0] config_sel_route_correction_endpoint;
     logic [31:0] config_sel_route_context;
     logic [31:0] config_sel_route_queue_limit;
+    logic config_sel_service_scheduler_configured;
+    logic [31:0] config_sel_service_scheduler_max_records;
     logic config_sel_route_enabled;
     logic config_sel_limit_over_depth;
     logic config_sel_limit_over_service;
@@ -954,6 +972,8 @@ module qshell_route_dispatcher #(
         config_sel_service_available <= service_available[service];
         config_sel_service_quarantined <= service_quarantined[service];
         config_sel_service_generation <= service_generation[service];
+        config_sel_service_scheduler_configured <= service_scheduler_configured[service];
+        config_sel_service_scheduler_max_records <= service_scheduler_max_records[service];
     end
 
     always_ff @(posedge aclk) begin : health_event_stage
@@ -1631,6 +1651,7 @@ module qshell_route_dispatcher #(
             route_removal_counter_event <= 1'b0;
             threshold_crossings <= '0;
             telemetry_clear <= 1'b1;
+            overflow_event_valid <= 1'b0;
             rejection_event_valid <= 1'b0;
             rejection_event_code <= '0;
             route_change_event_valid <= 1'b0;
@@ -1641,7 +1662,6 @@ module qshell_route_dispatcher #(
             ownership_memory_write_valid <= 1'b0;
             ownership_memory_publish_valid <= 1'b0;
             for (int index = 0; index < ROUTE_SLOTS; index++) begin
-                telemetry_route_overflow_attempts[index] <= '0;
                 route_valid[index] <= 1'b0;
                 route_enabled[index] <= 1'b0;
                 route_capability[index] <= '0;
@@ -1696,6 +1716,7 @@ module qshell_route_dispatcher #(
             else
                 configuration_grant <= configuration_grant_eligible;
             telemetry_clear <= 1'b0;
+            overflow_event_valid <= 1'b0;
             rejection_event_valid <= 1'b0;
             route_change_event_valid <= 1'b0;
             route_install_counter_event <= 1'b0;
@@ -1985,9 +2006,9 @@ module qshell_route_dispatcher #(
                                      config_sel_service_quarantined || quiesced) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else if (config_request_queue_limit_records > QUEUE_DEPTH ||
-                                     (service_scheduler_configured[config_service_index] &&
+                                     (config_sel_service_scheduler_configured &&
                                       config_request_queue_limit_records >
-                                          service_scheduler_max_records[config_service_index]) ||
+                                          config_sel_service_scheduler_max_records) ||
                                      admitted_routes >= policy_max_streams) begin
                             route_config.result <= RESULT_CONFLICT;
                         end else if ((found_index >= 0 && install_index != found_index) ||
@@ -2260,11 +2281,9 @@ module qshell_route_dispatcher #(
                                  config_sel_service_quarantined ||
                                  quiesced ||
                                  config_sel_limit_over_depth ||
-                                 (service_scheduler_configured[
-                                      config_service_index] &&
+                                 (config_sel_service_scheduler_configured &&
                                   config_sel_route_queue_limit >
-                                      service_scheduler_max_records[
-                                          config_service_index]) ||
+                                      config_sel_service_scheduler_max_records) ||
                                  admitted_routes >= policy_max_streams)
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_sel_route_pending_valid &&
@@ -2404,12 +2423,12 @@ module qshell_route_dispatcher #(
                         route_removals <= '0;
                         threshold_crossings <= '0;
                         telemetry_clear <= 1'b1;
+                        overflow_event_valid <= 1'b0;
                         rejection_event_valid <= 1'b0;
                         route_change_event_valid <= 1'b0;
                         dispatch_latency_pending <= 1'b0;
                         dispatch_latency_event_valid <= 1'b0;
                         for (int index = 0; index < ROUTE_SLOTS; index++) begin
-                            telemetry_route_overflow_attempts[index] <= '0;
                             route_valid[index] <= 1'b0;
                             route_enabled[index] <= 1'b0;
                             route_pending_valid[index] <= 1'b0;
@@ -2761,10 +2780,10 @@ module qshell_route_dispatcher #(
             if (state == ST_DECIDE) begin
                 if (decision_error_code != 0) begin
                     if (decision_error_code == QSHELL_ERROR_QUEUE_OVERFLOW &&
-                        decision_lookup_found &&
-                        !(&telemetry_route_overflow_attempts[decision_route_index]))
-                        telemetry_route_overflow_attempts[decision_route_index] <=
-                            telemetry_route_overflow_attempts[decision_route_index] + 1'b1;
+                        decision_lookup_found) begin
+                        overflow_event_valid <= 1'b1;
+                        overflow_event_route <= decision_route_index;
+                    end
                     queue_rejection(decision_error_code,
                                   decision_error_capability,
                                   decision_error_observed,

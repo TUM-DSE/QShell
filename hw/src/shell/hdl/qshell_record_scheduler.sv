@@ -102,8 +102,19 @@ module qshell_scheduler_output_queue #(
 
     // Payload banks: no reset, local occupancy-only enables (see
     // qshell_stream_skid_stage).
+    // Registered, replicated bank enables (next pointer and count), as in
+    // qshell_stream_skid_stage.
+    (* max_fanout = 32 *) logic fill0_q;
+    (* max_fanout = 32 *) logic fill1_q;
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk)
+        if (aresetn && !flush &&
+            (fill0_q != (count != 2 && !write_pointer) ||
+             fill1_q != (count != 2 && write_pointer)))
+            $fatal(1, "registered output-queue bank enable mismatch");
+`endif
     always_ff @(posedge aclk) begin
-        if (count != 2 && write_pointer) begin
+        if (fill1_q) begin
             data_slot1 <= s_tdata;
             keep_slot1 <= s_tkeep;
             last_slot1 <= s_tlast;
@@ -112,7 +123,7 @@ module qshell_scheduler_output_queue #(
             first_slot1 <= s_first;
             enqueue_cycle_slot1 <= s_enqueue_cycle;
         end
-        if (count != 2 && !write_pointer) begin
+        if (fill0_q) begin
             data_slot0 <= s_tdata;
             keep_slot0 <= s_tkeep;
             last_slot0 <= s_tlast;
@@ -128,9 +139,21 @@ module qshell_scheduler_output_queue #(
             read_pointer <= 1'b0;
             write_pointer <= 1'b0;
             count <= '0;
+            fill0_q <= 1'b1;
+            fill1_q <= 1'b0;
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
-        end else begin
+        end else begin : advance
+            logic write_pointer_next;
+            logic [1:0] count_next;
+            write_pointer_next = push ? !write_pointer : write_pointer;
+            case ({push, pop})
+                2'b10: count_next = count + 1'b1;
+                2'b01: count_next = count - 1'b1;
+                default: count_next = count;
+            endcase
+            fill0_q <= count_next != 2 && !write_pointer_next;
+            fill1_q <= count_next != 2 && write_pointer_next;
             if (push) begin
                 write_pointer <= !write_pointer;
                 input_record_active <= !s_tlast;

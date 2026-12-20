@@ -227,9 +227,26 @@ module qshell_slot_return_rx #(
     // The free entry at the write pointer is rewritten every cycle; a push
     // only advances the pointer. Credits guarantee it is free whenever a
     // beat can arrive, and reset never reaches the payload enables.
+    // Per-entry write enables are registered from the next pointer and
+    // count, one-hot, and replicated.
+    (* max_fanout = 32 *) logic [DEPTH-1:0] fill_q;
+    function automatic logic [DEPTH-1:0] fill_vector(
+        input logic [PTR_W-1:0] ptr,
+        input logic [PTR_W:0] occupancy
+    );
+        fill_vector = '0;
+        if (occupancy != (PTR_W + 1)'(DEPTH))
+            fill_vector[ptr] = 1'b1;
+    endfunction
+`ifndef SYNTHESIS
     always_ff @(posedge aclk)
-        if (count != (PTR_W + 1)'(DEPTH))
-            entries[write_ptr] <= {s_data, s_keep, s_last, s_generation, s_endpoint};
+        if (aresetn && fill_q != fill_vector(write_ptr, count))
+            $fatal(1, "registered return entry enable mismatch");
+`endif
+    always_ff @(posedge aclk)
+        for (int entry = 0; entry < DEPTH; entry++)
+            if (fill_q[entry])
+                entries[entry] <= {s_data, s_keep, s_last, s_generation, s_endpoint};
 
     always_ff @(posedge aclk) begin
         credit <= pop;
@@ -237,6 +254,7 @@ module qshell_slot_return_rx #(
             read_ptr <= '0;
             write_ptr <= '0;
             count <= '0;
+            fill_q <= fill_vector('0, '0);
             drop_window <= WINDOW_W'(RELAY_STAGES + 1);
             credit <= 1'b0;
         end else begin
@@ -247,6 +265,8 @@ module qshell_slot_return_rx #(
             if (pop)
                 read_ptr <= next_ptr(read_ptr);
             count <= count + (PTR_W + 1)'(push) - (PTR_W + 1)'(pop);
+            fill_q <= fill_vector(push ? next_ptr(write_ptr) : write_ptr,
+                                  count + (PTR_W + 1)'(push) - (PTR_W + 1)'(pop));
         end
     end
 endmodule

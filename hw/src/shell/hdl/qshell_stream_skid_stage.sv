@@ -117,9 +117,20 @@ module qshell_stream_skid_stage #(
     // occupancy: the free entry is rewritten every cycle and becomes visible
     // only when a push advances the write pointer. Reset, invalidation and
     // upstream gating therefore never reach the wide data enables.
+    // The bank enables are registered (computed from the next pointer and
+    // count) and replicated, so no occupancy logic or wide fanout net sits
+    // between the control registers and the bank CE pins.
     logic fill0, fill1;
-    assign fill0 = count != 2 && !write_ptr;
-    assign fill1 = count != 2 && write_ptr;
+    (* max_fanout = 32 *) logic fill0_q;
+    (* max_fanout = 32 *) logic fill1_q;
+    assign fill0 = fill0_q;
+    assign fill1 = fill1_q;
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk)
+        if (aresetn && (fill0_q != (count != 2 && !write_ptr) ||
+                        fill1_q != (count != 2 && write_ptr)))
+            $fatal(1, "registered skid bank enable mismatch");
+`endif
     always_ff @(posedge aclk) begin
         if (fill1) begin
             data_slot1 <= s_data;
@@ -156,9 +167,21 @@ module qshell_stream_skid_stage #(
             read_ptr <= 1'b0;
             write_ptr <= 1'b0;
             count <= '0;
+            fill0_q <= 1'b1;
+            fill1_q <= 1'b0;
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
-        end else begin
+        end else begin : advance
+            logic write_ptr_next;
+            logic [1:0] count_next;
+            write_ptr_next = push ? !write_ptr : write_ptr;
+            case ({push, pop})
+                2'b10: count_next = count + 1'b1;
+                2'b01: count_next = count - 1'b1;
+                default: count_next = count;
+            endcase
+            fill0_q <= count_next != 2 && !write_ptr_next;
+            fill1_q <= count_next != 2 && write_ptr_next;
             if (push) begin
                 input_record_active <= !s_last;
                 write_ptr <= !write_ptr;

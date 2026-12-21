@@ -329,13 +329,13 @@ module qshell_slot_edge #(
     output logic [31:0] ret_endpoint,
     input logic ret_credit
 );
-    // One spare entry: at most REQUEST_DEPTH entries are live, so the entry
-    // at the write pointer is always free and is written every cycle. Its
-    // enable is a registered one-hot write position, replicated per
-    // REQ_CHUNK-bit slice (b2-v50: req_count → req_entries CE L2, −1.8 ns on
-    // fanout).
-    localparam int REQ_SLOTS = REQUEST_DEPTH + 1;
-    localparam int REQ_PTR_W = $clog2(REQ_SLOTS);
+    // The entry write enable is registered: a one-hot write position that is
+    // set only while the FIFO will not be full, computed from next-state
+    // pointer and count, replicated per REQ_CHUNK-bit slice (b2-v50:
+    // req_count → req_entries CE L2, −1.8 ns on fanout). A spare entry
+    // instead overflowed the slot-edge pblock (b2-v52).
+    localparam int REQ_SLOTS = REQUEST_DEPTH;
+    localparam int REQ_PTR_W = REQ_SLOTS <= 1 ? 1 : $clog2(REQ_SLOTS);
     localparam int REQ_CHUNK = 64;
     localparam int REQ_ENTRY_W = DATA_W + KEEP_W + 1 + ROUTE_W + 1;
     localparam int REQ_WINDOW_W = $clog2(RELAY_STAGES + 2);
@@ -370,6 +370,7 @@ module qshell_slot_edge #(
     (* ram_style = "registers" *) logic [REQ_ENTRY_W-1:0] req_entries [REQ_SLOTS];
     (* dont_touch = "true" *) logic [REQ_CHUNKS-1:0][REQ_SLOTS-1:0] req_write_onehot;
     logic [REQ_PTR_W-1:0] req_write_ptr_next;
+    logic [REQ_PTR_W:0] req_count_next;
     logic [REQ_PTR_W-1:0] req_read_ptr, req_write_ptr;
     logic [REQ_PTR_W:0] req_count;
     logic [REQ_WINDOW_W-1:0] req_drop_window;
@@ -391,6 +392,8 @@ module qshell_slot_edge #(
 
     assign req_write_ptr_next = invalidate ? '0 :
         req_push ? req_next(req_write_ptr) : req_write_ptr;
+    assign req_count_next = invalidate ? '0 :
+        req_count + (REQ_PTR_W + 1)'(req_push) - (REQ_PTR_W + 1)'(req_pop);
 
     for (genvar chunk = 0; chunk < REQ_CHUNKS; chunk++) begin : req_write_chunks
         localparam int LO = chunk * REQ_CHUNK;
@@ -398,7 +401,8 @@ module qshell_slot_edge #(
         always_ff @(posedge aclk) begin
             for (int entry = 0; entry < REQ_SLOTS; entry++)
                 req_write_onehot[chunk][entry] <=
-                    req_write_ptr_next == REQ_PTR_W'(entry);
+                    req_write_ptr_next == REQ_PTR_W'(entry) &&
+                    req_count_next != (REQ_PTR_W + 1)'(REQUEST_DEPTH);
             for (int entry = 0; entry < REQ_SLOTS; entry++)
                 if (req_write_onehot[chunk][entry])
                     req_entries[entry][LO +: W] <=
@@ -408,7 +412,9 @@ module qshell_slot_edge #(
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk)
-        if (reset_n && req_write_onehot[0] != (REQ_SLOTS'(1) << req_write_ptr))
+        if (reset_n && req_write_onehot[0] !=
+            (req_count == (REQ_PTR_W + 1)'(REQUEST_DEPTH) ? '0 :
+             REQ_SLOTS'(1) << req_write_ptr))
             $fatal(1, "request write position copy diverged");
 `endif
 

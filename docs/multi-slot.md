@@ -56,6 +56,25 @@ For a custom consumer, pass the same shell derivation to
 application source directories for each region. The shell's topology and layout
 must match the app configuration. Keep Coyote code generic.
 
+## Shell with the A72
+
+`mkQshellShellPackage { board = "v80"; regionConfiguration = ...; a72 = true; }`
+(output `qshell-v80-regions-packed-a72-shell`) builds the same slots on a static
+that also enables the V80's A72 (`EN_APU=1`). The shipped static has no A72, so
+such a shell regenerates its static synthesis; it never takes a `staticPath`.
+Clocks and slot geometry are unchanged. Coyote-Nix's
+`v80Apu.mkShellBootImage { shell = ...; }` turns the shell's full image into a
+boot image with the A72 Linux boot chain.
+
+The A72 reaches slot *i*'s 64 KiB Coyote user window at
+`0x4_0010_0000 + 0x40000·i + 0x20000` (host BAR4 offset without the
+`0x4_0000_0000`); `lib.<system>.a72.v80.slotWindows` lists them. A slot driven
+by the A72 (for example MicroBlossom) takes part in no QShell record route.
+The host owns slot assignment: before it swaps an A72-driven slot, the A72
+must stop accessing it. Coyote stalls control accesses to a decoupled slot
+until it is coupled again, and those accesses share the control path with the
+host.
+
 ## Deploy and swap
 
 Claim the board, program the shell through the project's `xdb program` workflow,

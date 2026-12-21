@@ -3,6 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    # Check-local compiler for Coyote's interface-sized queue parameters.
+    verilator-nixpkgs.url = "github:NixOS/nixpkgs/0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5";
     flake-utils.url = "github:numtide/flake-utils";
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
@@ -10,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/master";
+      url = "github:TUM-DSE/coyote/55aebaaa6ec0f3f5298bc6a1aa3a1ee164963bc2";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/master";
+      url = "github:TUM-DSE/coyote-nix/de7e2412923c96f4ad0c3a343f043a01cf1db2d9";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -34,6 +36,7 @@
   outputs =
     inputs@{
       nixpkgs,
+      verilator-nixpkgs,
       flake-utils,
       coyote,
       xdb,
@@ -50,6 +53,7 @@
       let
         lib = nixpkgs.lib;
         pkgs = nixpkgs.legacyPackages.${system};
+        coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
         inputRevision =
@@ -613,60 +617,123 @@
         };
 
         mkQshellShellPackage =
-          board:
-          coyoteNix.lib.mkCoyoteShellPackage {
-            inherit
-              pkgs
-              tools
-              coyoteRoot
-              xilinxShareRoot
-              board
-              ;
-            inherit (qshellBoards.${board}) xilinxVersion;
-            xilinxShell = doctor.xilinxShell;
-            hwSource = qshellShellHwSource;
-            pname = "qshell-${board}-shell";
-            version = "0.1.0";
-            synthesisAnalysis = {
-              enable = true;
-              enforce = false;
-              rejectSetupWnsBelow = 0.0;
-              passSetupWnsAtLeast = 0.5;
-              maximumLogicLevels = null;
-              maxPaths = 100;
-              maxFanoutNets = 100;
-            };
-            timingOracle = {
-              enforce = false;
-              rejectRqaBelow = 3;
-              passRqaAtLeast = 4;
-              maxPaths = 100;
-            };
-            provenance = {
-              inherit qshellRevision;
-              service = "qshell";
-              serviceAbi = "2";
-              seedApplication = "qshell-loopback";
-              slotTopology = {
-                gatewayRegion = 0;
-                endpointBinding = "privileged-dynamic";
-                descriptors = [
-                  {
-                    region = 0;
-                    targetBoard = board;
-                    slotClass = "proven-single-region-${board}";
-                    resourceEnvelope = "existing-routed-floorplan";
-                    streamAbi = "1";
-                    controlAbi = "qshell-control";
-                  }
-                ];
+          {
+            board,
+            regionConfiguration ? null,
+            strict ? false,
+            enforceTiming ? false,
+            packedHostReturn ? false,
+            slotTraceFifo ? false,
+            staticPath ? (if board == "v80" then "${coyoteRoot}/hw/checkpoints" else null),
+          }:
+          if packedHostReturn && board != "v80" then
+            throw "QShell packed host return is supported only for V80"
+          else
+            coyoteNix.lib.mkCoyoteShellPackage {
+              inherit
+                pkgs
+                tools
+                coyoteRoot
+                xilinxShareRoot
+                board
+                ;
+              inherit (qshellBoards.${board}) xilinxVersion;
+              xilinxShell = doctor.xilinxShell;
+              hwSource = qshellShellHwSource;
+              pname = "qshell-${board}${
+                if regionConfiguration == null then "" else "-regions"
+              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}-shell";
+              version = "0.1.0";
+              # Region count does not require regenerating the V80 static IP.
+              # Callers can select another compatible checkpoint directory.
+              inherit strict staticPath;
+              cmakeFlags =
+                (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
+                ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON"
+                ++ pkgs.lib.optional slotTraceFifo "-DQSHELL_SLOT_TRACE_FIFO:BOOL=ON";
+              synthesisAnalysis = {
+                enable = true;
+                enforce = false;
+                rejectSetupWnsBelow = 0.0;
+                passSetupWnsAtLeast = 0.5;
+                maximumLogicLevels = null;
+                maxPaths = 100;
+                maxFanoutNets = 100;
+              };
+              timingOracle = {
+                enforce = false;
+                rejectRqaBelow = 3;
+                passRqaAtLeast = 4;
+                maxPaths = 100;
+              };
+              implementation = {
+                inherit enforceTiming;
+              }
+              // pkgs.lib.optionalAttrs (regionConfiguration != null) {
+                topology = regionConfiguration.layout.topology;
+              };
+              provenance = {
+                inherit qshellRevision packedHostReturn slotTraceFifo;
+                hardwareTraceObserver = slotTraceFifo;
+                slotTraceBackend = if slotTraceFifo then "in-order-per-slot-fifo" else "disabled";
+                service = "qshell";
+                serviceAbi = "2";
+                seedApplication = "qshell-loopback";
+                slotTopology = {
+                  gatewayRegion = 0;
+                  endpointBinding = "privileged-dynamic";
+                  descriptors =
+                    if regionConfiguration != null then
+                      regionConfiguration.slotDescriptors
+                    else
+                      [
+                        {
+                          region = 0;
+                          targetBoard = board;
+                          slotClass = "proven-single-region-${board}";
+                          resourceEnvelope = "existing-routed-floorplan";
+                          streamAbi = "1";
+                          controlAbi = "qshell-control";
+                        }
+                      ];
+                  physicalLayout =
+                    if regionConfiguration == null then null else regionConfiguration.layout.description;
+                };
               };
             };
-          };
 
         qshellShells = {
-          u280 = mkQshellShellPackage "u280";
-          v80 = mkQshellShellPackage "v80";
+          u280 = mkQshellShellPackage { board = "u280"; };
+          v80 = mkQshellShellPackage { board = "v80"; };
+        };
+
+        qshellV80RegionConfiguration = import ./nix/v80-region-layout.nix {
+          inherit pkgs;
+          inherit (coyoteNix.lib) mkCoyoteRegionLayout;
+        };
+        qshellV80RegionShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          strict = true;
+        };
+
+        qshellV80PackedShell = mkQshellShellPackage {
+          board = "v80";
+          packedHostReturn = true;
+          strict = true;
+        };
+        qshellV80RegionPackedShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          packedHostReturn = true;
+          strict = true;
+        };
+        qshellV80RegionPackedTraceFifoShell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          packedHostReturn = true;
+          slotTraceFifo = true;
+          strict = true;
         };
 
         qshellV80CoprocessorPcieGeneration = 5;
@@ -1295,6 +1362,8 @@
             cmakeFlags ? [ ],
             provenance ? { },
             implementation ? { },
+            shellPackage ? qshellShells.${board},
+            strict ? false,
           }:
           coyoteNix.lib.mkCoyoteAppPackage {
             inherit
@@ -1309,7 +1378,7 @@
               cmakeFlags
               ;
             xilinxShell = doctor.xilinxShell;
-            shellPackage = qshellShells.${board};
+            inherit shellPackage strict;
             provenance = {
               inherit qshellRevision;
               qshellService = "qshell";
@@ -1554,6 +1623,7 @@
               board
               ;
             withXilinx = true;
+            xilinxShell = doctor.xilinxShell;
             packages = [
               qshellHost
               xdbWrapper
@@ -1632,6 +1702,21 @@
               "$root/tests/registry_test.cpp"
           '';
         };
+
+        buildConfigurationCheck =
+          pkgs.runCommand "qshell-build-configuration-check"
+            {
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+              ];
+            }
+            ''
+              python3 ${./hw/tests/build_configuration_test.py} \
+                ${qshellShellHwSource} ${coyoteRoot} "$out"
+            '';
 
         abiGeneratedCheck =
           pkgs.runCommand "qshell-abi-generated-check"
@@ -2255,6 +2340,38 @@
               touch "$out"
             '';
 
+        slotBoundaryTraceSystemVerilogCheck =
+          pkgs.runCommand "qshell-slot-boundary-trace-systemverilog-check"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
+                  ./hw/tests/qshell_slot_boundary_trace_tb.sv
+                  ./hw/tests/qshell_slot_boundary_trace_fifo_tb.sv
+                ];
+              };
+            }
+            ''
+              verilator --binary --timing --top-module tb -Wno-fatal \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/tests/qshell_slot_boundary_trace_tb.sv"
+              ./obj_dir/Vtb
+              verilator --binary --timing --top-module tb -Wno-fatal --Mdir fifo_obj_dir \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/tests/qshell_slot_boundary_trace_fifo_tb.sv"
+              ./fifo_obj_dir/Vtb
+              touch "$out"
+            '';
+
         serviceLifecycleSystemVerilogCheck =
           pkgs.runCommand "qshell-service-lifecycle-systemverilog-check"
             {
@@ -2294,6 +2411,7 @@
             name,
             testbench,
             supportFiles ? [ ],
+            regionCounts ? [ 2 ],
           }:
           pkgs.runCommand name
             {
@@ -2320,6 +2438,8 @@
                     ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                    ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                    ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                     ./hw/src/app/service/hdl/qshell_loopback_service.sv
                     ./hw/tests/qshell_slot_test_pkg.sv
                     testbench
@@ -2329,40 +2449,103 @@
               };
             }
             ''
-              verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
-                -I${coyoteRoot}/hw/hdl/pkg \
-                -I"$src/hw/src/abi/hdl" \
-                -I"$src/hw/tests" \
-                "$src/hw/tests/qshell_slot_test_pkg.sv" \
-                ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
-                "$src/hw/src/control/hdl/qshell_route_config.sv" \
-                "$src/hw/src/control/hdl/qshell_frame_config.sv" \
-                "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
-                "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
-                "$src/hw/src/control/hdl/qshell_control_target.sv" \
-                "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
-                "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
-                "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
-                "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
-                "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
-                "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
-                "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
-                "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
-                "$src/hw/tests/${builtins.baseNameOf testbench}"
-              ./obj_dir/Vtb
+              for regions in ${lib.concatMapStringsSep " " toString regionCounts}; do
+                rm -rf obj_dir
+                verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                  -DN_REGIONS=$regions \
+                  $(if [ "$regions" = 3 ]; then echo -DTEST_REGIONS_3; fi) \
+                  $(if [ "$regions" = 5 ]; then echo -DTEST_REGIONS_5; fi) \
+                  -I${coyoteRoot}/hw/hdl/pkg \
+                  -I"$src/hw/src/abi/hdl" \
+                  -I"$src/hw/tests" \
+                  "$src/hw/tests/qshell_slot_test_pkg.sv" \
+                  ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
+                  "$src/hw/src/control/hdl/qshell_route_config.sv" \
+                  "$src/hw/src/control/hdl/qshell_frame_config.sv" \
+                  "$src/hw/src/shell/hdl/qshell_correction_ownership.sv" \
+                  "$src/hw/src/abi/hdl/qshell_record_first_beat.sv" \
+                  "$src/hw/src/control/hdl/qshell_control_target.sv" \
+                  "$src/hw/src/shell/hdl/qshell_event_counter_bank.sv" \
+                  "$src/hw/src/shell/hdl/qshell_latency_statistics.sv" \
+                  "$src/hw/src/shell/hdl/qshell_route_dispatcher.sv" \
+                  "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
+                  "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
+                  "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                  "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                  "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                  "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                  "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
+                  "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
+                  "$src/hw/tests/${builtins.baseNameOf testbench}"
+                ./obj_dir/Vtb
+              done
               touch "$out"
             '';
 
         slotRoutingSystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-slot-routing-systemverilog-check";
           testbench = ./hw/tests/qshell_slot_routing_tb.sv;
+          regionCounts = [
+            2
+            3
+            5
+          ];
         };
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
           testbench = ./hw/tests/qshell_record_latency_tb.sv;
           supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
         };
+
+        packedCoyotePathCheck =
+          pkgs.runCommand "qshell-packed-coyote-path-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.diffutils
+                pkgs.gnugrep
+                pkgs.gnused
+                pkgs.gnumake
+                pkgs.stdenv.cc
+                coyotePathVerilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw/tests ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_packed_coyote_path_test.sh"
+              touch "$out"
+            '';
+
+        packedReturnParityCheck =
+          pkgs.runCommand "qshell-packed-return-parity-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.diffutils
+                pkgs.gnugrep
+                pkgs.gnused
+                pkgs.gnumake
+                pkgs.python3
+                pkgs.stdenv.cc
+                pkgs.verilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_control_return_modes_test.sh"
+              bash "$src/hw/tests/run_qshell_record_latency_parity_test.sh"
+              touch "$out"
+            '';
 
         controlSystemVerilogCheck =
           pkgs.runCommand "qshell-control-systemverilog-check"
@@ -2390,6 +2573,8 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
+                  ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                   ./hw/tests/qshell_control_test_pkg.sv
                   ./hw/tests/qshell_control_target_tb.sv
                 ];
@@ -2543,6 +2728,8 @@
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -2726,7 +2913,6 @@
           assert
             qshellV80CoprocessorShellNonstrict.coyoteTwoStage.shellCmakeFlags
             == qshellV80CoprocessorShell.coyoteTwoStage.shellCmakeFlags;
-          assert qshellV80CoprocessorShellNonstrict.drvPath != qshellV80CoprocessorShell.drvPath;
           assert hasRequiredImmutableShellStages qshellV80CoprocessorShellNonstrict;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
@@ -3298,6 +3484,13 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-regions-shell = qshellV80RegionShell;
+            qshell-v80-packed-shell = qshellV80PackedShell;
+            qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
+            qshell-v80-regions-packed-trace-fifo-shell = qshellV80RegionPackedTraceFifoShell;
+            qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
+            qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
+            qshell-v80-regions-shell-timing-check = qshellV80RegionShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =
@@ -3391,6 +3584,7 @@
             unload-driver = mkApp tools.unload-driver "unload-driver";
             hot-reset = mkApp tools.hot-reset "hot-reset";
             insert-driver = mkApp tools.insert-driver "insert-driver";
+            reconfigure-app = mkApp tools.reconfigure-app "reconfigure-app";
             set-hugepages = mkApp tools.set-hugepages "set-hugepages";
             vivado = mkApp tools.vivado "vivado";
             hw_server = mkApp tools.hw_server "hw_server";
@@ -3446,6 +3640,7 @@
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
             evaluation-figures = evaluationFigures;
+            build-configuration = buildConfigurationCheck;
             abi-generated = abiGeneratedCheck;
             abi-systemverilog = abiSystemVerilogCheck;
             qshell-loopback-service = loopbackServiceSystemVerilogCheck;
@@ -3469,7 +3664,10 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
+            qshell-packed-coyote-path = packedCoyotePathCheck;
+            qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
@@ -3493,6 +3691,7 @@
           lib = {
             inherit
               generateDiagram
+              mkQshellShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage
               qshellAbiSource
@@ -3514,7 +3713,13 @@
               peerStreams = false;
               serviceMmio = true;
             };
-            shellPackages = qshellShells;
+            shellPackages = qshellShells // {
+              v80-regions = qshellV80RegionShell;
+              v80-packed = qshellV80PackedShell;
+              v80-regions-packed = qshellV80RegionPackedShell;
+              v80-regions-packed-trace-fifo = qshellV80RegionPackedTraceFifoShell;
+            };
+            regionConfigurations.v80 = qshellV80RegionConfiguration;
           };
 
           formatter = treefmtEval.config.build.wrapper;

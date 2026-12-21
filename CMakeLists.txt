@@ -84,7 +84,9 @@ add_library(qshell_host STATIC
   src/registry.cpp
   src/admission_executor.cpp
   src/control_plane_driver.cpp
-  src/coyote_transport.cpp)
+  src/coyote_transport.cpp
+  src/replay_validation.cpp
+  src/replay_manifest.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -103,7 +105,7 @@ target_link_libraries(qshell_evaluation PUBLIC qshell_host PRIVATE nlohmann_json
 set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
-  add_executable(qshell src/main.cpp src/replay.cpp)
+  add_executable(qshell src/main.cpp src/replay.cpp src/mixed_replay.cpp)
   target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
   add_executable(qshell-evaluate src/evaluate.cpp)
   target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)
@@ -119,6 +121,14 @@ if(BUILD_TESTING)
   target_link_libraries(qshell-host-test PRIVATE qshell_host)
   add_test(NAME qshell-host-test COMMAND qshell-host-test)
 
+  add_executable(qshell-replay-validation-test tests/replay_validation_test.cpp)
+  target_link_libraries(qshell-replay-validation-test PRIVATE qshell_host)
+  add_test(NAME qshell-replay-validation-test COMMAND qshell-replay-validation-test)
+
+  add_executable(qshell-replay-manifest-test tests/replay_manifest_test.cpp)
+  target_link_libraries(qshell-replay-manifest-test PRIVATE qshell_host)
+  add_test(NAME qshell-replay-manifest-test COMMAND qshell-replay-manifest-test)
+
   add_executable(qshell-abi-test tests/abi_test.cpp)
   target_include_directories(qshell-abi-test PRIVATE tests/generated)
   target_link_libraries(qshell-abi-test PRIVATE qshell_host)
@@ -127,6 +137,10 @@ if(BUILD_TESTING)
   add_executable(qshell-control-test tests/control_test.cpp)
   target_link_libraries(qshell-control-test PRIVATE qshell_host)
   add_test(NAME qshell-control-test COMMAND qshell-control-test)
+
+  add_executable(qshell-slot-trace-analysis-test tests/slot_trace_analysis_test.cpp)
+  target_link_libraries(qshell-slot-trace-analysis-test PRIVATE qshell_host)
+  add_test(NAME qshell-slot-trace-analysis-test COMMAND qshell-slot-trace-analysis-test)
 
   add_executable(qshell-reference-model-test tests/reference_model_test.cpp)
   target_link_libraries(qshell-reference-model-test PRIVATE qshell_host)
@@ -167,6 +181,8 @@ if(BUILD_TESTING)
   foreach(test_target IN ITEMS
       qshell-host-test
       qshell-abi-test
+      qshell-replay-validation-test
+      qshell-replay-manifest-test
       qshell-control-test
       qshell-reference-model-test
       qshell-pauli-frame-test

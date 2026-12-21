@@ -9,8 +9,8 @@
 
 namespace qshell {
 
-coyote_transport::coyote_transport(std::int32_t vfpga_id)
-    : thread_(vfpga_id, getpid()), src_mem_(nullptr), dst_mem_(nullptr),
+coyote_transport::coyote_transport(std::int32_t vfpga_id, std::uint32_t device)
+    : thread_(vfpga_id, getpid(), device), src_mem_(nullptr), dst_mem_(nullptr),
       capacity_(0) {}
 
 void coyote_transport::ensure_capacity(std::size_t bytes) {
@@ -147,6 +147,85 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
     rx.emplace_back(batch_dst_[i], batch_dst_[i] + rx_window_bytes);
   }
   return rx;
+}
+
+std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(
+    const std::vector<std::vector<std::uint8_t>> &tx_records,
+    const std::vector<std::uint8_t> &rx_initial_contents,
+    std::chrono::milliseconds timeout,
+    std::chrono::microseconds poll_interval) {
+  constexpr std::size_t beat_bytes = 64;
+  constexpr std::size_t max_transfer_bytes = 128u * 1024u * 1024u;
+  if (tx_records.empty() || rx_initial_contents.empty() ||
+      rx_initial_contents.size() % beat_bytes != 0 ||
+      rx_initial_contents.size() > max_transfer_bytes ||
+      rx_initial_contents.size() > std::numeric_limits<std::uint32_t>::max()) {
+    throw std::runtime_error("invalid packed host-return descriptor geometry");
+  }
+  std::size_t largest_tx = 0;
+  for (const auto &tx : tx_records) {
+    if (tx.empty() || tx.size() > max_transfer_bytes ||
+        tx.size() > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid packed replay TX record");
+    }
+    largest_tx = std::max(largest_tx, tx.size());
+  }
+  if (batch_src_.size() < tx_records.size() || batch_capacity_ < largest_tx) {
+    const auto bytes = static_cast<std::uint32_t>(largest_tx);
+    batch_src_.clear();
+    batch_dst_.clear();
+    for (std::size_t i = 0; i < tx_records.size(); ++i) {
+      batch_src_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      if (!batch_src_.back()) {
+        throw std::runtime_error("Failed to allocate packed replay TX buffer");
+      }
+    }
+    batch_capacity_ = largest_tx;
+  }
+  ensure_capacity(rx_initial_contents.size());
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    std::memcpy(batch_src_[i], tx_records[i].data(), tx_records[i].size());
+  }
+  std::memcpy(dst_mem_, rx_initial_contents.data(), rx_initial_contents.size());
+
+  thread_.clearCompleted();
+  coyote::localSg rx_sg = {
+      .addr = dst_mem_,
+      .len = static_cast<std::uint32_t>(rx_initial_contents.size()),
+      .stream = 1,
+      .dest = 0};
+  // The aggregate destination-0 RX descriptor is live before any TX request
+  // can cause a service response on the QShell host-output channel.
+  thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, rx_sg);
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    coyote::localSg tx_sg = {
+        .addr = batch_src_[i],
+        .len = static_cast<std::uint32_t>(tx_records[i].size()),
+        .stream = 1,
+        .dest = 0};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_READ, tx_sg);
+  }
+
+  const auto expected_reads = static_cast<std::uint32_t>(tx_records.size());
+  const auto start = std::chrono::steady_clock::now();
+  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) <
+             expected_reads ||
+         thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) < 1) {
+    if (std::chrono::steady_clock::now() - start > timeout) {
+      throw std::runtime_error(
+          "Timed out waiting for packed host-return batch completions");
+    }
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+  if (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) !=
+          expected_reads ||
+      thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) != 1) {
+    throw std::runtime_error("unexpected packed replay DMA completion count");
+  }
+  return {dst_mem_, dst_mem_ + rx_initial_contents.size()};
 }
 
 } // namespace qshell

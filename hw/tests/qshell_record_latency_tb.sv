@@ -2,7 +2,7 @@
 
 import lynxTypes::*;
 
-module tb;
+module tb #(parameter bit PACKED_RETURN = 1'b0);
     `include "qshell_abi_generated.svh"
     `include "qshell_record_latency_baseline.svh"
     logic aclk = 0;
@@ -30,8 +30,12 @@ module tb;
     logic [31:0] random_state = 32'h7a19c5e3;
     bit output_stalled = 0;
     logic [576:0] stalled_output;
+    logic [3:0] handshake_mask;
+    logic [63:0] handshake_hash;
 
-    qshell_dynamic_service dut (
+    qshell_dynamic_service #(
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_RETURN)
+    ) dut (
         .s_axi_ctrl(control), .s_axis_host_in(ingress),
         .m_axis_host_in(to_slot), .s_axis_host_out(from_slot),
         .m_axis_host_out(egress), .s_slot_decoupled(decoupled),
@@ -148,6 +152,7 @@ module tb;
 
     always @(posedge aclk) begin
         cycle = cycle + 1;
+        handshake_mask = '0;
         // Keep protocol observations in one clocked writer. The driver only
         // changes record_active between edges, never resets sampled endpoints.
         if (!aresetn || !record_active) begin
@@ -161,6 +166,7 @@ module tb;
             ingress_complete = 0; return_complete = 0;
             event_latency = 0;
             output_stalled = 0;
+            handshake_hash = 64'hcbf29ce484222325;
         end
         if (aresetn && !record_active &&
             (egress[0].tvalid || dut.round_trip_event_valid))
@@ -175,6 +181,7 @@ module tb;
                              cycle, from_slot[0].tready, from_slot[0].tlast);
             end
             if (ingress[0].tvalid && ingress[0].tready) begin
+                handshake_mask[0] = 1'b1;
                 if (ingress_first < 0) ingress_first = cycle;
                 if (!random_backpressure && previous_ingress >= 0 &&
                     cycle != previous_ingress + 1)
@@ -187,10 +194,12 @@ module tb;
             if (to_slot[0].tvalid && !ingress_complete)
                 $fatal(1, "dispatcher exposed an incomplete record");
             if (to_slot[0].tvalid && to_slot[0].tready) begin
+                handshake_mask[1] = 1'b1;
                 if (slot_first < 0) slot_first = cycle;
                 slot_last = cycle;
             end
             if (from_slot[0].tvalid && from_slot[0].tready) begin
+                handshake_mask[2] = 1'b1;
                 if (return_first < 0) return_first = cycle;
                 if (!random_backpressure && previous_return >= 0 &&
                     cycle != previous_return + 1)
@@ -219,23 +228,37 @@ module tb;
             if (egress[0].tvalid && !return_complete)
                 $fatal(1, "correction exposed before complete record capture");
             if (egress[0].tvalid && egress[0].tready) begin
+                handshake_mask[3] = 1'b1;
                 if (output_done) $fatal(1, "extra output beat");
                 if (egress_first < 0) egress_first = cycle;
-                if (egress[0].tkeep !== keep(output_index) ||
+                if (egress[0].tkeep !== (PACKED_RETURN ? '1 : keep(output_index)) ||
                     egress[0].tlast !== (output_index == (48 + payload_bytes - 1) / 64))
                     $fatal(1, "output framing mismatch payload=%0d beat=%0d", payload_bytes, output_index);
-                for (int lane = 0; lane < 64; lane++) begin
-                    logic [511:0] expected;
-                    expected = beat(output_index, 1);
-                    if (egress[0].tkeep[lane] &&
-                        egress[0].tdata[lane*8 +: 8] !== expected[lane*8 +: 8])
-                        $fatal(1, "output byte mismatch payload=%0d beat=%0d lane=%0d",
-                               payload_bytes, output_index, lane);
+                begin
+                    logic [63:0] expected_keep;
+                    expected_keep = keep(output_index);
+                    for (int lane = 0; lane < 64; lane++) begin
+                        logic [511:0] expected;
+                        expected = beat(output_index, 1);
+                        if (expected_keep[lane]) begin
+                            if (egress[0].tdata[lane*8 +: 8] !== expected[lane*8 +: 8])
+                                $fatal(1, "output byte mismatch payload=%0d beat=%0d lane=%0d",
+                                       payload_bytes, output_index, lane);
+                        end else if (PACKED_RETURN &&
+                                     egress[0].tdata[lane*8 +: 8] !== 8'd0) begin
+                            $fatal(1, "packed tail was not zero padded payload=%0d beat=%0d lane=%0d",
+                                   payload_bytes, output_index, lane);
+                        end
+                    end
                 end
                 output_index++;
                 egress_last = cycle;
                 output_done = egress[0].tlast;
             end
+            if (handshake_mask != 0)
+                handshake_hash = (handshake_hash ^
+                                  {60'd0, handshake_mask}) * 64'h100000001b3 ^
+                                 64'(cycle);
         end
     end
 
@@ -285,6 +308,9 @@ module tb;
                          ingress_first, ingress_last, slot_first, slot_last,
                          return_first, return_last, egress_first, egress_last);
         end
+        $display("RETURN_HANDSHAKES payload=%0d beats=%0d hash=%016h ingress=%0d..%0d return=%0d..%0d egress=%0d..%0d",
+                 bytes, output_index, handshake_hash, ingress_first, ingress_last,
+                 return_first, return_last, egress_first, egress_last);
         record_active = 0;
         round_id++;
         repeat (8) @(negedge aclk);

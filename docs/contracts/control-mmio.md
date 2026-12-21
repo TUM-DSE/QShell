@@ -1,13 +1,20 @@
 # QShell resident control mailbox
 
-QShell control ABI `qshell-control` occupies Coyote's generic 4 KiB resident-service control page. All registers are little-endian 64-bit AXI4-Lite words. This page transports the validated control header and current bodies in `abi/qshell-abi.json`; it is not a second set of untyped route registers.
+QShell control ABI `qshell-control` occupies Coyote's generic 4 KiB resident-service control page. All registers are little-endian 64-bit AXI4-Lite words. The packed host-replay
+capability is a compile-time image feature: bit 7 of the top byte of `REG_VERSION`
+is clear for the default legacy image and set for the explicitly built packed
+return image. This capability bit is not an object-slot dimension; the low seven
+bits and all other version fields retain their existing values. Host replay tooling must read this bit and reject a transport
+mode that does not match the image. This is read-only capability metadata, not a
+control opcode or runtime mode. The packed mode is exclusively for host replay,
+not the peer-stream path. This page transports the validated control header and current bodies in `abi/qshell-abi.json`; it is not a second set of untyped route registers.
 
 ## Register map
 
 | Offset | Access | Meaning |
 |---:|:---:|---|
 | `0x000` | RO | identity `QSC1` (`0x0000000031435351`) |
-| `0x008` | RO | ABI version, command bytes, response bytes, and object-slot dimensions |
+| `0x008` | RO | ABI version, command bytes, response bytes, object-slot dimensions; bit 7 of the top byte advertises packed host-replay return |
 | `0x010` | RO | mailbox state, response-valid, quiesce/fault/object-valid bits, reset generation |
 | `0x018` | W / read zero | submit doorbell: bit 63 plus command byte length in bits 15:0 |
 | `0x020` | W / read zero | response acknowledgement: bit 63 plus request ID in bits 31:0 |

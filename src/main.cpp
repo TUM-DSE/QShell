@@ -2,6 +2,7 @@
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
+#include "qshell/replay_validation.hpp"
 
 #include <coyote/cCoprocessor.hpp>
 #include <coyote/cResidentServiceControl.hpp>
@@ -19,6 +20,7 @@
 #include <vector>
 
 int replay_records(int argc, char **argv);
+int mixed_replay_records(int argc, char **argv);
 
 namespace {
 
@@ -196,6 +198,10 @@ int raw_roundtrip(int argc, char **argv) {
     std::cout << "TX: " << qshell::to_hex_string(tx_bytes) << '\n';
   }
 
+  qshell::coyote_control_io control_io(0);
+  qshell::control_client control(control_io);
+  qshell::validate_replay_return_mode(false,
+                                      control.supports_packed_host_return());
   qshell::coyote_transport transport(vfpga);
   const auto rx_window_bytes = transport.roundtrip(
       tx_bytes, rx_window, std::chrono::milliseconds(timeout_ms));
@@ -535,6 +541,7 @@ void print_top_level_help() {
       << "  control-status  read coherent resident control status\n"
       << "  replay          replay service payloads through installed routes "
          "with per-transfer telemetry\n"
+      << "  mixed-replay    replay heterogeneous streams from a TSV manifest\n"
       << "  coprocessor-control  inspect or change one logical co-processor "
          "binding\n"
       << "  help            show this help\n";
@@ -568,6 +575,9 @@ int main(int argc, char **argv) {
     }
     if (command == "replay") {
       return replay_records(argc - 1, argv + 1);
+    }
+    if (command == "mixed-replay") {
+      return mixed_replay_records(argc - 1, argv + 1);
     }
     if (command == "coprocessor-control") {
       return coprocessor_control(argc - 1, argv + 1);

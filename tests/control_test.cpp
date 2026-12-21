@@ -51,12 +51,20 @@ std::uint32_t read_u32(const std::vector<std::uint8_t> &bytes,
 class mock_control_io final : public qshell::control_io {
 public:
   bool good_identity = true;
+  bool packed_host_return = false;
   bool force_busy = false;
   bool stall_response = false;
   bool malformed_latency_reserved = false;
   bool mismatch_latency_key = false;
   bool malformed_service_binding = false;
   bool mismatch_service_binding = false;
+  bool malformed_slot_trace_status = false;
+  bool malformed_slot_trace_record = false;
+  bool change_slot_trace_epoch_after_record = false;
+  bool change_slot_trace_count_after_record = false;
+  bool change_slot_trace_flags_after_record = false;
+  bool slot_trace_invalid = false;
+  bool slot_trace_overflow = false;
 
   void transact(std::vector<qshell::control_transfer> &transfers) override {
     for (auto &transfer : transfers) {
@@ -78,6 +86,7 @@ private:
   std::optional<qshell::abi::route_health_threshold_body> health_threshold_;
   std::optional<std::uint32_t> pending_endpoint_;
   std::uint32_t pending_generation_ = 0;
+  std::uint32_t slot_trace_record_reads_ = 0;
   qshell::abi::route_change_reason pending_reason_ =
       qshell::abi::route_change_reason::none;
   std::optional<std::uint32_t> fallback_endpoint_;
@@ -171,6 +180,8 @@ private:
     }
     if (offset == qshell::control_register::version) {
       return (1ull << 56) | (1ull << 48) |
+             (packed_host_return ? qshell::control_feature_packed_host_return
+                                 : 0) |
              (qshell::control_response_bytes << 32) |
              (qshell::control_command_bytes << 16) |
              qshell::control_abi_version;
@@ -866,6 +877,66 @@ private:
       }
       break;
     }
+    case opcode::clear_slot_trace:
+    case opcode::arm_slot_trace:
+    case opcode::freeze_slot_trace: {
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              {});
+      break;
+    }
+    case opcode::read_slot_trace_status: {
+      std::vector<std::uint8_t> result;
+      append_u32(result, change_slot_trace_epoch_after_record &&
+                                 slot_trace_record_reads_ != 0
+                             ? 10
+                             : 9);
+      append_u32(result, 16);
+      append_u32(result, change_slot_trace_count_after_record &&
+                                 slot_trace_record_reads_ != 0
+                             ? 3
+                             : 2);
+      append_u32(result, malformed_slot_trace_status
+                             ? 16
+                             : 2 | (slot_trace_overflow ? 4 : 0) |
+                                   ((slot_trace_invalid ||
+                                     (change_slot_trace_flags_after_record &&
+                                      slot_trace_record_reads_ != 0))
+                                        ? 8
+                                        : 0));
+      append_u64(result, 0);
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
+    case opcode::read_slot_trace_record: {
+      if (body.size() != qshell::abi::slot_trace_record_request_bytes ||
+          read_u32(
+              body,
+              qshell::abi::slot_trace_record_request_offset::expected_epoch) !=
+              9)
+        throw std::runtime_error("slot-trace read omitted expected epoch");
+      ++slot_trace_record_reads_;
+      const auto part =
+          read_u32(body, qshell::abi::slot_trace_record_request_offset::part);
+      std::vector<std::uint8_t> result;
+      if (part == 0) {
+        append_u32(result, 1);
+        append_u32(result, 102);
+        append_u32(result, 22);
+        append_u32(result, 33);
+        append_u32(result, 0x2222);
+        append_u32(result, 0xabc);
+        append_u32(result, 7);
+        append_u32(result, 2);
+        append_u64(result, malformed_slot_trace_record ? 51 : 41);
+        append_u64(result, 50);
+      } else {
+        append_u32(result, 17);
+      }
+      respond(header.opcode, header.request_id, qshell::control_result::success,
+              result);
+      break;
+    }
     case opcode::read_datapath_route_change_reason: {
       const auto generation = read_u32(
           body, qshell::abi::datapath_route_change_reason_request_offset::
@@ -1048,6 +1119,11 @@ private:
 int main() {
   mock_control_io io;
   qshell::control_client client(io);
+  assert(!client.supports_packed_host_return());
+  mock_control_io packed_io;
+  packed_io.packed_host_return = true;
+  qshell::control_client packed_client(packed_io);
+  assert(packed_client.supports_packed_host_return());
 
   qshell::abi::install_route_body route;
   route.capability_id = 0xcafe;
@@ -1227,6 +1303,95 @@ int main() {
       qshell::abi::error_code::stale_correction);
   require(correction_stale_reason.count == 3,
           "correction rejection reason decode mismatch");
+  client.clear_slot_trace();
+  client.arm_slot_trace();
+  client.freeze_slot_trace();
+  const auto trace_status = client.read_slot_trace_status();
+  require(trace_status.epoch == 9 && trace_status.capacity == 16 &&
+              trace_status.count == 2 && !trace_status.enabled &&
+              trace_status.frozen,
+          "slot-trace status decode mismatch");
+  const auto trace_record = client.read_slot_trace_record(9, 0);
+  require(trace_record.slot == 1 && trace_record.endpoint_id == 102 &&
+              trace_record.context_id == 22 && trace_record.round_id == 33 &&
+              trace_record.schema_id == 0x2222 &&
+              trace_record.capability_id == 0xabc &&
+              trace_record.route_version == 7 &&
+              trace_record.owner_generation == 2 &&
+              trace_record.record_sequence == 17 &&
+              trace_record.start_cycle == 41 && trace_record.end_cycle == 50,
+          "slot-trace record decode mismatch");
+  const auto trace_snapshot = client.read_slot_trace_snapshot(9);
+  require(trace_snapshot.size() == 2 && trace_snapshot[0].record_sequence == 17,
+          "coherent slot-trace snapshot mismatch");
+  mock_control_io changed_trace_io;
+  changed_trace_io.change_slot_trace_epoch_after_record = true;
+  qshell::control_client changed_trace_client(changed_trace_io);
+  bool changed_trace_rejected = false;
+  try {
+    (void)changed_trace_client.read_slot_trace_snapshot(9);
+  } catch (const qshell::abi::codec_error &) {
+    changed_trace_rejected = true;
+  }
+  require(changed_trace_rejected,
+          "slot-trace snapshot accepted an epoch change between reads");
+  for (const bool invalid : {false, true}) {
+    mock_control_io invalid_trace_io;
+    invalid_trace_io.slot_trace_invalid = invalid;
+    invalid_trace_io.slot_trace_overflow = !invalid;
+    qshell::control_client invalid_trace_client(invalid_trace_io);
+    bool invalid_trace_rejected = false;
+    try {
+      (void)invalid_trace_client.read_slot_trace_snapshot(9);
+    } catch (const qshell::abi::codec_error &) {
+      invalid_trace_rejected = true;
+    }
+    require(invalid_trace_rejected,
+            "slot-trace snapshot accepted invalid or overflow evidence");
+  }
+  mock_control_io changed_count_io;
+  changed_count_io.change_slot_trace_count_after_record = true;
+  qshell::control_client changed_count_client(changed_count_io);
+  bool changed_count_rejected = false;
+  try {
+    (void)changed_count_client.read_slot_trace_snapshot(9);
+  } catch (const qshell::abi::codec_error &) {
+    changed_count_rejected = true;
+  }
+  require(changed_count_rejected,
+          "slot-trace snapshot accepted a changed record count");
+  mock_control_io changed_flags_io;
+  changed_flags_io.change_slot_trace_flags_after_record = true;
+  qshell::control_client changed_flags_client(changed_flags_io);
+  bool changed_flags_rejected = false;
+  try {
+    (void)changed_flags_client.read_slot_trace_snapshot(9);
+  } catch (const qshell::abi::codec_error &) {
+    changed_flags_rejected = true;
+  }
+  require(changed_flags_rejected,
+          "slot-trace snapshot accepted changed status flags");
+  io.malformed_slot_trace_status = true;
+  bool malformed_trace_status_rejected = false;
+  try {
+    (void)client.read_slot_trace_status();
+  } catch (const qshell::abi::codec_error &) {
+    malformed_trace_status_rejected = true;
+  }
+  io.malformed_slot_trace_status = false;
+  require(malformed_trace_status_rejected,
+          "malformed slot-trace status was accepted");
+  io.malformed_slot_trace_record = true;
+  bool malformed_trace_record_rejected = false;
+  try {
+    (void)client.read_slot_trace_record(9, 0);
+  } catch (const qshell::abi::codec_error &) {
+    malformed_trace_record_rejected = true;
+  }
+  io.malformed_slot_trace_record = false;
+  require(malformed_trace_record_rejected,
+          "malformed slot-trace record was accepted");
+
   const auto control_events =
       client.read_datapath_control_events(datapath.snapshot_generation);
   require(control_events.route_installs == 2 &&

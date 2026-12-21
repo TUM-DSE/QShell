@@ -4,7 +4,7 @@ QShell is an FPGA shell and host control plane for quantum error-correction deco
 
 Before execution, the host chooses a decoder and admits its syndrome-to-correction path against the round deadline. It then loads the image and installs a route capability. During each round, the resident FPGA sends syndrome records to the admitted service and validates the returning correction before updating the Pauli frame.
 
-[Architecture overview](docs/architecture.md)
+[Architecture overview](docs/architecture.md) · [Multi-slot V80 how-to](docs/multi-slot.md)
 
 ## Repository layout
 

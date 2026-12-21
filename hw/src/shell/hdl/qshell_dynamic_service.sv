@@ -132,7 +132,11 @@ module qshell_route_config_pipeline (
     end
 endmodule
 
-module qshell_dynamic_service (
+module qshell_dynamic_service #(
+    parameter bit PACKED_HOST_RETURN_CAPABLE = 1'b0,
+    parameter bit SLOT_TRACE_ENABLE = 1'b0,
+    parameter bit SLOT_TRACE_FIFO = 1'b0
+) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
     AXI4S.m     m_axis_host_in  [N_REGIONS],
@@ -164,6 +168,27 @@ module qshell_dynamic_service (
     logic service_zero_usable;
     logic [31:0] reset_generation;
     logic [63:0] telemetry_cycle;
+    logic slot_trace_clear;
+    logic slot_trace_clear_effective;
+    logic [31:0] slot_trace_reset_generation;
+    logic slot_trace_arm;
+    logic slot_trace_freeze;
+    logic slot_trace_read_request;
+    logic [4:0] slot_trace_read_index;
+    logic slot_trace_enabled;
+    logic slot_trace_frozen;
+    logic [31:0] slot_trace_epoch;
+    logic [4:0] slot_trace_count;
+    logic slot_trace_overflow;
+    logic slot_trace_invalid;
+    logic slot_trace_read_valid;
+    logic [415:0] slot_trace_read_record;
+    logic [N_REGIONS-1:0] slot_trace_request_accept;
+    logic [N_REGIONS-1:0] slot_trace_request_last;
+    logic [N_REGIONS-1:0] slot_trace_correction_accept;
+    logic [N_REGIONS-1:0][511:0] slot_trace_request_data;
+    logic [N_REGIONS-1:0][63:0] slot_trace_request_keep;
+    logic [N_REGIONS-1:0] slot_trace_correction_last_accept;
 
     logic passthrough_record_active;
     logic passthrough_correction_active;
@@ -366,7 +391,9 @@ module qshell_dynamic_service (
     );
 
     qshell_control_target #(
-        .SERVICE_SLOTS(N_REGIONS)
+        .SERVICE_SLOTS(N_REGIONS),
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_HOST_RETURN_CAPABLE),
+        .SLOT_TRACE_SUPPORTED(SLOT_TRACE_ENABLE)
     ) inst_control_target (
         .s_axi_ctrl(s_axi_ctrl),
         .route_config(control_route_config),
@@ -394,6 +421,19 @@ module qshell_dynamic_service (
             ingress_rejection_snapshot_read_data),
         .telemetry_correction_rejection_read_data(
             correction_rejection_snapshot_read_data),
+        .slot_trace_clear(slot_trace_clear),
+        .slot_trace_arm(slot_trace_arm),
+        .slot_trace_freeze(slot_trace_freeze),
+        .slot_trace_read_request(slot_trace_read_request),
+        .slot_trace_read_index(slot_trace_read_index),
+        .slot_trace_enabled(slot_trace_enabled),
+        .slot_trace_frozen(slot_trace_frozen),
+        .slot_trace_epoch(slot_trace_epoch),
+        .slot_trace_count(slot_trace_count),
+        .slot_trace_overflow(slot_trace_overflow),
+        .slot_trace_invalid(slot_trace_invalid),
+        .slot_trace_read_valid(slot_trace_read_valid),
+        .slot_trace_read_record(slot_trace_read_record),
         .datapath_ingress_accepted(ingress_accepted),
         .datapath_ingress_rejected(ingress_rejected),
         .datapath_corrections_accepted(corrections_accepted),
@@ -712,6 +752,7 @@ module qshell_dynamic_service (
     qshell_correction_router #(
         .DATA_W(AXI_DATA_BITS),
         .KEEP_W(AXI_DATA_BITS / 8),
+        .PACKED_HOST_RETURN(PACKED_HOST_RETURN_CAPABLE),
         .ROUTE_SLOTS(4),
         .SERVICE_SLOTS(N_REGIONS)
     ) inst_correction_validator (
@@ -768,6 +809,74 @@ module qshell_dynamic_service (
         .round_trip_event_latency(round_trip_event_latency)
     );
 
+    if (SLOT_TRACE_ENABLE) begin : slot_trace_observer_gen
+        for (genvar trace_slot = 0; trace_slot < N_REGIONS; trace_slot++) begin : inputs
+            assign slot_trace_request_accept[trace_slot] =
+                host_in_m_valid[trace_slot] && host_in_m_ready[trace_slot];
+            assign slot_trace_request_last[trace_slot] = host_in_m_last[trace_slot];
+            assign slot_trace_correction_accept[trace_slot] =
+                s_axis_host_out[trace_slot].tvalid &&
+                s_axis_host_out[trace_slot].tready;
+            assign slot_trace_request_data[trace_slot] = host_in_m_data[trace_slot];
+            assign slot_trace_request_keep[trace_slot] = host_in_m_keep[trace_slot];
+            assign slot_trace_correction_last_accept[trace_slot] =
+                s_axis_host_out[trace_slot].tvalid &&
+                s_axis_host_out[trace_slot].tready &&
+                s_axis_host_out[trace_slot].tlast;
+        end
+
+        always_ff @(posedge aclk) begin
+            if (!aresetn)
+                slot_trace_reset_generation <= reset_generation;
+            else
+                slot_trace_reset_generation <= reset_generation;
+        end
+        assign slot_trace_clear_effective = slot_trace_clear ||
+            (reset_generation != slot_trace_reset_generation);
+
+        qshell_slot_boundary_trace #(
+            .SLOT_COUNT(N_REGIONS),
+            .CAPACITY(16),
+            .FIFO_MODE(SLOT_TRACE_FIFO)
+        ) inst_slot_boundary_trace (
+            .aclk(aclk),
+            .aresetn(aresetn),
+            .request_accept(slot_trace_request_accept),
+            .request_last(slot_trace_request_last),
+            .request_data(slot_trace_request_data),
+            .request_keep(slot_trace_request_keep),
+            .correction_accept(slot_trace_correction_accept),
+            .correction_last_accept(slot_trace_correction_last_accept),
+            .correction_data(host_out_s_data),
+            .correction_keep(host_out_s_keep),
+            .endpoint_id(service_endpoint_id),
+            .owner_generation(service_generation),
+            .telemetry_cycle(telemetry_cycle),
+            .clear(slot_trace_clear_effective),
+            .arm(slot_trace_arm),
+            .freeze(slot_trace_freeze),
+            .read_request(slot_trace_read_request),
+            .read_index(slot_trace_read_index),
+            .enabled(slot_trace_enabled),
+            .frozen(slot_trace_frozen),
+            .epoch(slot_trace_epoch),
+            .count(slot_trace_count),
+            .overflow(slot_trace_overflow),
+            .invalid(slot_trace_invalid),
+            .read_valid(slot_trace_read_valid),
+            .read_record(slot_trace_read_record)
+        );
+    end else begin : slot_trace_disabled
+        assign slot_trace_enabled = 1'b0;
+        assign slot_trace_frozen = 1'b0;
+        assign slot_trace_epoch = '0;
+        assign slot_trace_count = '0;
+        assign slot_trace_overflow = 1'b0;
+        assign slot_trace_invalid = 1'b0;
+        assign slot_trace_read_valid = 1'b0;
+        assign slot_trace_read_record = '0;
+    end
+
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -798,6 +907,21 @@ module qshell_dynamic_service (
         .rejected_records(frame_rejected_records),
         .idle(frame_idle)
     );
+
+    function automatic logic [511:0] packed_tail_data(
+        input logic [511:0] data,
+        input logic [63:0] keep
+    );
+        logic [511:0] result;
+        begin
+            result = '0;
+            for (int byte_index = 0; byte_index < 64; byte_index++) begin
+                if (keep[byte_index])
+                    result[byte_index * 8 +: 8] = data[byte_index * 8 +: 8];
+            end
+            packed_tail_data = result;
+        end
+    endfunction
 
     always_comb begin : correction_slot_arbitration
         correction_selected_slot = correction_source_slot;
@@ -849,8 +973,13 @@ module qshell_dynamic_service (
                      (!configuration_request_fence ||
                       passthrough_correction_active)) begin
             host_out_s_ready[0] = host_out_m_ready[0];
-            host_out_m_data[0] = host_out_s_data[0];
-            host_out_m_keep[0] = host_out_s_keep[0];
+            host_out_m_data[0] = PACKED_HOST_RETURN_CAPABLE
+                                    ? packed_tail_data(host_out_s_data[0],
+                                                       host_out_s_keep[0])
+                                    : host_out_s_data[0];
+            host_out_m_keep[0] = PACKED_HOST_RETURN_CAPABLE
+                                     ? '1
+                                     : host_out_s_keep[0];
             host_out_m_last[0] = host_out_s_last[0];
             host_out_m_valid[0] = host_out_s_valid[0];
         end
@@ -899,4 +1028,29 @@ module qshell_dynamic_service (
         if (AXI_DATA_BITS != 512)
             $fatal(1, "QShell requires a 512-bit stream");
     end
+endmodule
+
+module qshell_dynamic_service_fifo (
+    AXI4L.s     s_axi_ctrl,
+    AXI4S.s     s_axis_host_in  [N_REGIONS],
+    AXI4S.m     m_axis_host_in  [N_REGIONS],
+    AXI4S.s     s_axis_host_out [N_REGIONS],
+    AXI4S.m     m_axis_host_out [N_REGIONS],
+    input logic [N_REGIONS-1:0] s_slot_decoupled,
+    input logic aclk,
+    input logic aresetn
+);
+    qshell_dynamic_service #(
+        .SLOT_TRACE_ENABLE(1'b1),
+        .SLOT_TRACE_FIFO(1'b1)
+    ) inst_dynamic_service (
+        .s_axi_ctrl(s_axi_ctrl),
+        .s_axis_host_in(s_axis_host_in),
+        .m_axis_host_in(m_axis_host_in),
+        .s_axis_host_out(s_axis_host_out),
+        .m_axis_host_out(m_axis_host_out),
+        .s_slot_decoupled(s_slot_decoupled),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
 endmodule

@@ -75,6 +75,11 @@
     "release_frame_context": 57,
     "read_service_binding": 58,
     "fence_route": 59,
+    "clear_slot_trace": 60,
+    "arm_slot_trace": 61,
+    "freeze_slot_trace": 62,
+    "read_slot_trace_status": 63,
+    "read_slot_trace_record": 64,
     "reset_epoch": 255
   },
   "scheduler_modes": {
@@ -574,6 +579,45 @@
         {"name": "x_value", "offset": 12, "bytes": 8, "kind": "u64"},
         {"name": "z_value", "offset": 20, "bytes": 8, "kind": "u64"},
         {"name": "reserved", "offset": 28, "bytes": 4, "kind": "reserved"}
+      ]
+    },
+    "slot_trace_record_request": {
+      "bytes": 12,
+      "fields": [
+        {"name": "expected_epoch", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "index", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "part", "offset": 8, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "slot_trace_record": {
+      "bytes": 48,
+      "fields": [
+        {"name": "slot", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "endpoint_id", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "context_id", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "round_id", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "schema_id", "offset": 16, "bytes": 4, "kind": "u32"},
+        {"name": "capability_id", "offset": 20, "bytes": 4, "kind": "u32"},
+        {"name": "route_version", "offset": 24, "bytes": 4, "kind": "u32"},
+        {"name": "owner_generation", "offset": 28, "bytes": 4, "kind": "u32"},
+        {"name": "start_cycle", "offset": 32, "bytes": 8, "kind": "u64"},
+        {"name": "end_cycle", "offset": 40, "bytes": 8, "kind": "u64"}
+      ]
+    },
+    "slot_trace_record_sequence": {
+      "bytes": 4,
+      "fields": [
+        {"name": "record_sequence", "offset": 0, "bytes": 4, "kind": "u32"}
+      ]
+    },
+    "slot_trace_status": {
+      "bytes": 24,
+      "fields": [
+        {"name": "epoch", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "capacity", "offset": 4, "bytes": 4, "kind": "u32"},
+        {"name": "count", "offset": 8, "bytes": 4, "kind": "u32"},
+        {"name": "flags", "offset": 12, "bytes": 4, "kind": "u32"},
+        {"name": "reserved", "offset": 16, "bytes": 8, "kind": "u64"}
       ]
     },
     "reset_epoch_response": {

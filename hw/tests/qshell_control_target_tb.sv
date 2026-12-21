@@ -2,7 +2,7 @@
 
 import lynxTypes::*;
 
-module tb;
+module tb #(parameter bit PACKED_RETURN = 1'b0);
     `include "qshell_abi_generated.svh"
 
     logic aclk = 1'b0;
@@ -21,8 +21,12 @@ module tb;
     logic [63:0] aligned_value;
     logic [31:0] reset_test_frame_generation;
     logic [N_REGIONS-1:0] slot_decoupled = '0;
+    int cycle_counter = 0;
+    always @(posedge aclk) cycle_counter++;
 
-    qshell_dynamic_service dut (
+    qshell_dynamic_service #(
+        .PACKED_HOST_RETURN_CAPABLE(PACKED_RETURN)
+    ) dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
         .m_axis_host_in(axis_host_in_user),
@@ -634,7 +638,10 @@ module tb;
     );
         logic [511:0] first;
         logic [511:0] continuation;
+        logic [511:0] expected_continuation;
         logic [383:0] payload;
+        int input_complete_cycle;
+        int output_present_cycle;
         begin
             payload = '0;
             payload[0 +: 32] = frame_generation;
@@ -662,6 +669,11 @@ module tb;
             first[384 +: 128] = payload[0 +: 128];
             continuation = '0;
             continuation[0 +: 256] = payload[128 +: 256];
+            continuation[256 +: 256] =
+                256'hdecafbad_decafbad_decafbad_decafbad_decafbad_decafbad_decafbad_decafbad;
+            expected_continuation = PACKED_RETURN
+                                        ? {256'd0, continuation[0 +: 256]}
+                                        : continuation;
 
             @(negedge aclk);
             axis_host_out_user[0].tdata = first;
@@ -676,8 +688,12 @@ module tb;
             do @(posedge aclk); while (!axis_host_out_user[0].tready);
             @(negedge aclk);
             axis_host_out_user[0].tvalid = 1'b0;
+            input_complete_cycle = cycle_counter;
 
             while (!axis_host_out_shell[0].tvalid) @(negedge aclk);
+            output_present_cycle = cycle_counter;
+            $display("QSH_RETURN_LATENCY round=%0d cycles=%0d",
+                     round_id, output_present_cycle - input_complete_cycle);
             repeat (2) begin
                 @(posedge aclk);
                 if (!axis_host_out_shell[0].tvalid ||
@@ -691,8 +707,10 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             if (!axis_host_out_shell[0].tvalid ||
-                axis_host_out_shell[0].tdata !== continuation ||
-                axis_host_out_shell[0].tkeep != 64'h0000_0000_ffff_ffff ||
+                axis_host_out_shell[0].tdata !== expected_continuation ||
+                axis_host_out_shell[0].tkeep !=
+                    (PACKED_RETURN ? 64'hffff_ffff_ffff_ffff :
+                                     64'h0000_0000_ffff_ffff) ||
                 !axis_host_out_shell[0].tlast)
                 $fatal(1, "applied correction continuation mismatch");
             @(posedge aclk);
@@ -847,7 +865,8 @@ module tb;
 
         read64(64'h008, 2'b00, value);
         if (value[15:0] != 16'd1 || value[31:16] != 16'd64 ||
-            value[47:32] != 16'd64)
+            value[47:32] != 16'd64 ||
+            value[63:56] != (PACKED_RETURN ? 8'h81 : 8'h01))
             $fatal(1, "control version/dimensions mismatch");
         aligned_value = value;
         for (int byte_lane = 1; byte_lane < 8; byte_lane++) begin
@@ -2061,6 +2080,58 @@ module tb;
             exercise_ingress_stream();
             exercise_egress_stream();
         join
+
+        initialize_command(16'd60, 32'h80, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd3)
+            $fatal(1, "disabled slot-trace clear was not reported unsupported");
+        read_response();
+        acknowledge(32'h80, 2'b00);
+        initialize_command(16'd61, 32'h81, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd3)
+            $fatal(1, "disabled slot-trace arm was not reported unsupported");
+        read_response();
+        acknowledge(32'h81, 2'b00);
+        initialize_command(16'd62, 32'h82, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd3)
+            $fatal(1, "disabled slot-trace freeze was not reported unsupported");
+        read_response();
+        acknowledge(32'h82, 2'b00);
+        initialize_command(16'd63, 32'h83, 16'd0);
+        stage_command(command);
+        submit_command(16'd16);
+        read_response();
+        if (response[128 + QSHELL_SLOT_TRACE_STATUS_CAPACITY_LSB +: 32] != 0 ||
+            response[128 + QSHELL_SLOT_TRACE_STATUS_COUNT_LSB +: 32] != 0 ||
+            response[128 + QSHELL_SLOT_TRACE_STATUS_FLAGS_LSB +: 32] != 0 ||
+            response[128 + QSHELL_SLOT_TRACE_STATUS_EPOCH_LSB +: 32] != 0)
+            $fatal(1, "disabled slot-trace CSR status was not safely zeroed");
+        acknowledge(32'h83, 2'b00);
+
+        // A disabled trace record read must reject synchronously, not wait for
+        // a read_valid pulse from the absent observer.
+        initialize_command(16'd64, 32'h84,
+                           QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES);
+        command[128 + QSHELL_SLOT_TRACE_RECORD_REQUEST_EXPECTED_EPOCH_LSB +: 32] = 0;
+        command[128 + QSHELL_SLOT_TRACE_RECORD_REQUEST_INDEX_LSB +: 32] = 0;
+        command[128 + QSHELL_SLOT_TRACE_RECORD_REQUEST_PART_LSB +: 32] = 0;
+        stage_command(command);
+        submit_command(16 + QSHELL_SLOT_TRACE_RECORD_REQUEST_BYTES);
+        read64(64'h028, 2'b00, value);
+        if (value[15:0] != 16'd4)
+            $fatal(1, "disabled slot-trace record read was not rejected");
+        read_response();
+        if (response[QSHELL_CONTROL_HEADER_BODY_BYTES_LSB +: 16] != 0)
+            $fatal(1, "disabled slot-trace record read returned unexpected data");
+        acknowledge(32'h84, 2'b00);
 
         // Unmapped accesses fail rather than aliasing state.
         read64(64'h080, 2'b10, value);

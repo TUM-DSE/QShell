@@ -5,6 +5,7 @@
 module qshell_correction_router #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
+    parameter bit PACKED_HOST_RETURN = 1'b0,
     parameter int MAX_RECORD_BEATS = 65,
     parameter int ROUTE_SLOTS = 4,
     parameter int SERVICE_SLOTS = 1,
@@ -480,11 +481,26 @@ module qshell_correction_router #(
                    (!error_valid || error_ready);
         m_tvalid = state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
-        m_tkeep = output_beat[575:512];
+        m_tkeep = PACKED_HOST_RETURN ? {KEEP_W{1'b1}} : output_beat[575:512];
         m_tlast = output_beat[576];
         m_return_route_slot = return_latency_route;
         m_input_complete_cycle = correction_input_complete_cycle;
     end
+
+    function automatic logic [DATA_W-1:0] zero_invalid_tail_bytes(
+        input logic [DATA_W-1:0] data,
+        input logic [KEEP_W-1:0] keep
+    );
+        logic [DATA_W-1:0] result;
+        begin
+            result = '0;
+            for (int byte_index = 0; byte_index < KEEP_W; byte_index++) begin
+                if (keep[byte_index])
+                    result[byte_index*8 +: 8] = data[byte_index*8 +: 8];
+            end
+            zero_invalid_tail_bytes = result;
+        end
+    endfunction
 
     always_comb begin : incoming_stream_write_command
         incoming_stream_write = s_tvalid && s_tready && state != ST_DISCARD &&
@@ -493,6 +509,11 @@ module qshell_correction_router #(
         incoming_stream_write_address = state == ST_IDLE ? '0 :
             BEAT_INDEX_W'(capture_record_beats);
         incoming_stream_write_data = {s_tlast, s_tkeep, s_tdata};
+        if (PACKED_HOST_RETURN && s_tlast) begin
+            incoming_stream_write_data[DATA_W-1:0] =
+                zero_invalid_tail_bytes(s_tdata, s_tkeep);
+            incoming_stream_write_data[DATA_W +: KEEP_W] = '1;
+        end
     end
 
     // Every accepted beat terminates at a registered command boundary. Keep

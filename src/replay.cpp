@@ -13,6 +13,7 @@
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/qshell.hpp"
+#include "qshell/replay_validation.hpp"
 
 #include <boost/program_options.hpp>
 
@@ -163,6 +164,7 @@ int replay_records(int argc, char **argv) {
   std::string mode = "auto";
   bool setup = false;
   bool passthrough = false;
+  bool packed_return = false;
   bool spin = false;
   std::uint32_t device = 0;
   std::int32_t vfpga = 0;
@@ -211,6 +213,8 @@ int replay_records(int argc, char **argv) {
       "reset the epoch, configure the service, and install the routes")(
       "passthrough", po::bool_switch(&passthrough),
       "use the unconfigured pass-through path; no routes or telemetry")(
+      "packed-return", po::bool_switch(&packed_return),
+      "use packed aggregate host return on a capability-advertising image")(
       "spin", po::bool_switch(&spin),
       "busy-poll for completion instead of sleeping between polls")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -231,6 +235,10 @@ int replay_records(int argc, char **argv) {
   if (routes == 0 || routes > 4) {
     throw std::runtime_error("routes must be between 1 and 4");
   }
+  if (packed_return && passthrough) {
+    throw std::runtime_error(
+        "packed replay requires installed routes for exact response identity");
+  }
   if (response_bytes < qshell::abi::header_bytes) {
     throw std::runtime_error("response-bytes must include the record header");
   }
@@ -250,6 +258,8 @@ int replay_records(int argc, char **argv) {
 
   qshell::coyote_control_io io(device);
   qshell::control_client client(io);
+  qshell::validate_replay_return_mode(packed_return,
+                                      client.supports_packed_host_return());
 
   if (passthrough && (setup || routes != 1)) {
     throw std::runtime_error(
@@ -313,11 +323,43 @@ int replay_records(int argc, char **argv) {
     }
   }
 
+  std::vector<std::uint32_t> route_versions(routes, 0);
+  if (!passthrough) {
+    for (std::uint32_t r = 0; r < routes; ++r) {
+      const auto route = client.read_route_binding(capability_base + r);
+      if (route.active_endpoint_id != endpoint ||
+          route.active_service_generation != binding.service_generation ||
+          route.active_route_version == 0) {
+        throw std::runtime_error("route owner/generation is not current");
+      }
+      route_versions[r] = route.active_route_version;
+    }
+  }
+
   struct banks {
     qshell::latency_summary service;
     std::vector<qshell::latency_summary> dispatch, queue, ret;
     std::uint64_t shell_cycles = 0;
   };
+  const auto verify_packed_ownership = [&]() {
+    if (!packed_return)
+      return;
+    const auto current = client.read_service_binding(endpoint);
+    if (!current.available || current.quarantined || current.decoupled ||
+        current.physical_slot != binding.physical_slot ||
+        current.service_generation != binding.service_generation) {
+      throw std::runtime_error("packed replay service binding changed");
+    }
+    for (std::uint32_t r = 0; r < routes; ++r) {
+      const auto route = client.read_route_binding(capability_base + r);
+      if (route.active_endpoint_id != endpoint ||
+          route.active_route_version != route_versions[r] ||
+          route.active_service_generation != current.service_generation) {
+        throw std::runtime_error("packed replay route owner changed");
+      }
+    }
+  };
+
   const auto read_banks = [&]() {
     banks b;
     if (passthrough) {
@@ -369,14 +411,17 @@ int replay_records(int argc, char **argv) {
                                                               : "bounded")
       << "\",\"shell_clock_cycle_ns\":4}\n";
 
-  qshell::coyote_transport transport(vfpga);
+  qshell::coyote_transport transport(vfpga, device);
   auto before = read_banks();
   const std::size_t groups = payloads.size() / routes;
   const auto poll =
       spin ? std::chrono::microseconds(0) : std::chrono::microseconds(50);
 
   for (std::size_t g = 0; g < groups; ++g) {
+    verify_packed_ownership();
     std::vector<std::vector<std::uint8_t>> tx;
+    std::vector<qshell::abi::record_header> expected;
+    std::vector<std::size_t> response_bounds(routes, response_bytes);
     for (std::uint32_t r = 0; r < routes; ++r) {
       qshell::abi::record record;
       record.header.type = qshell::abi::record_class::syndrome;
@@ -392,22 +437,64 @@ int replay_records(int argc, char **argv) {
       record.header.record_sequence = 0;
       record.payload = payloads[g * routes + r];
       tx.push_back(flatten(qshell::abi::encode_record(record)));
+      qshell::abi::record_header identity;
+      identity.type = qshell::abi::record_class::correction;
+      identity.context_id = context_base + r;
+      identity.round_id = static_cast<std::uint32_t>(g);
+      identity.schema_id = correction_schema;
+      identity.source_endpoint_id = endpoint;
+      identity.destination_endpoint_id = correction_endpoint;
+      identity.route_capability_id = passthrough ? 0 : capability_base + r;
+      identity.route_version = passthrough ? 0 : route_versions[r];
+      expected.push_back(identity);
     }
 
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::vector<std::uint8_t>> rx;
+    std::int64_t host_ns = 0;
     try {
-      rx = transport.roundtrip_many(
-          tx, response_bytes, std::chrono::milliseconds(timeout_ms), poll);
+      if (packed_return) {
+        const auto aligned_record_bytes =
+            ((static_cast<std::size_t>(response_bytes) +
+              qshell::abi::beat_bytes - 1) /
+             qshell::abi::beat_bytes) *
+            qshell::abi::beat_bytes;
+        if (aligned_record_bytes >
+            std::numeric_limits<std::size_t>::max() / routes) {
+          throw std::runtime_error("packed replay receive size overflow");
+        }
+        const auto receive_bytes = aligned_record_bytes * routes;
+        const std::vector<std::uint8_t> poison(receive_bytes, 0xa5);
+        const auto beat_stream = transport.roundtrip_packed_many(
+            tx, poison, std::chrono::milliseconds(timeout_ms), poll);
+        host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - t0)
+                      .count();
+        const auto records = qshell::match_packed_replay_responses(
+            beat_stream, expected, response_bounds);
+        rx.reserve(records.size());
+        for (const auto &response : records) {
+          if (qshell::abi::header_bytes + response.payload.size() !=
+              response_bytes) {
+            throw std::runtime_error(
+                "packed correction record length mismatch");
+          }
+          rx.push_back(flatten(qshell::abi::encode_record(response)));
+        }
+      } else {
+        rx = transport.roundtrip_many(
+            tx, response_bytes, std::chrono::milliseconds(timeout_ms), poll);
+        host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - t0)
+                      .count();
+      }
     } catch (const std::exception &) {
       if (!passthrough) {
         report_rejections(client);
       }
       throw;
     }
-    const auto host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             std::chrono::steady_clock::now() - t0)
-                             .count();
+    verify_packed_ownership();
     const auto after = read_banks();
 
     const auto service = difference(after.service, before.service);

@@ -11,7 +11,8 @@ namespace qshell {
 
 class coyote_transport {
 public:
-  explicit coyote_transport(std::int32_t vfpga_id = 0);
+  explicit coyote_transport(std::int32_t vfpga_id = 0,
+                            std::uint32_t device = 0);
 
   std::vector<std::uint8_t> roundtrip(
       const std::vector<std::uint8_t> &tx_bytes, std::size_t rx_window_bytes,
@@ -24,6 +25,13 @@ public:
   roundtrip_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
                  std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
                  std::chrono::microseconds poll_interval);
+
+  // Aggregate aligned response records on Coyote's QShell host-output channel.
+  std::vector<std::uint8_t> roundtrip_packed_many(
+      const std::vector<std::vector<std::uint8_t>> &tx_records,
+      const std::vector<std::uint8_t> &rx_initial_contents,
+      std::chrono::milliseconds timeout,
+      std::chrono::microseconds poll_interval);
 
 private:
   coyote::cThread thread_;

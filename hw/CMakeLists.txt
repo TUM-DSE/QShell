@@ -17,20 +17,46 @@ option(
     "Configure only the Coyote static layer and registered co-processor provider"
     OFF
 )
+option(
+    QSHELL_PACKED_HOST_RETURN
+    "Build the opt-in aligned QShell host-replay return image"
+    OFF
+)
+option(
+    QSHELL_SLOT_TRACE_FIFO
+    "Use the lightweight in-order per-slot FIFO trace backend"
+    OFF
+)
 if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
 endif()
+if(QSHELL_PACKED_HOST_RETURN AND (QSHELL_STATIC_ONLY_BUILD OR BUILD_APP))
+    message(FATAL_ERROR
+        "QSHELL_PACKED_HOST_RETURN must be selected when building the resident shell image")
+endif()
 
-# The resident service uses one aggregate host stream, one privileged control
-# target, and one reconfigurable application. Card memory and networking
+# The resident service uses one aggregate host gateway, one privileged control
+# target and the declared application regions. Card memory and networking
 # (including peer streams) remain absent.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
 set(EN_MEM 0)
 set(EN_RDMA 0)
 set(EN_TCP 0)
-set(N_REGIONS 1)
+# N_REGIONS is supplied by the generic region layout, or defaults to one in
+# Coyote. QShell does not assign physical size classes or a fixed slot count.
 set(N_CONFIG 1)
+if(N_REGIONS GREATER 1)
+    if(NOT FDEV_NAME STREQUAL "v80")
+        message(FATAL_ERROR "Multi-region QShell physical layouts require V80")
+    endif()
+    if(FPLAN_PATH STREQUAL "0")
+        message(FATAL_ERROR "Multi-region QShell requires an explicit region layout")
+    endif()
+    if(N_COPROCESSOR_PORTS GREATER 0 OR EN_V80_R5_PROVIDER)
+        message(FATAL_ERROR "Co-processor QShell configurations require one region")
+    endif()
+endif()
 if(BUILD_STATIC)
     set(EN_PR 0)
 else()
@@ -60,7 +86,9 @@ endif()
 if(FDEV_NAME STREQUAL "u280")
     if(NOT QSHELL_STATIC_ONLY_BUILD)
         set(EN_SHELL_PBLOCK 1)
-        set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
+        if(FPLAN_PATH STREQUAL "0")
+            set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_u280.xdc")
+        endif()
     endif()
 elseif(FDEV_NAME STREQUAL "v80")
     if(QSHELL_STATIC_ONLY_BUILD)
@@ -73,7 +101,9 @@ elseif(FDEV_NAME STREQUAL "v80")
         # Nested shell/application DFX is unsupported on Versal. The composed
         # shell keeps only the application region reconfigurable.
         set(EN_SHELL_PBLOCK 0)
-        set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
+        if(FPLAN_PATH STREQUAL "0")
+            set(FPLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/floorplans/qshell_v80.xdc")
+        endif()
     endif()
 else()
     message(FATAL_ERROR "QShell MVP hardware supports only FDEV_NAME=u280 or v80")
@@ -83,26 +113,47 @@ endif()
 # package. Shell builds and full project preflights register the implementation
 # sources; a static-only provider build deliberately excludes resident QShell.
 if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
+    set(QSHELL_SERVICE_TOP qshell_dynamic_service)
+    if(QSHELL_SLOT_TRACE_FIFO)
+        set(QSHELL_SERVICE_TOP qshell_dynamic_service_fifo)
+    endif()
+    if(QSHELL_PACKED_HOST_RETURN)
+        set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed)
+        if(QSHELL_SLOT_TRACE_FIFO)
+            set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed_fifo)
+        endif()
+    endif()
+    set(QSHELL_DYNAMIC_SERVICE_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
+    )
+    if(QSHELL_SLOT_TRACE_FIFO)
+        list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace.sv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv")
+    endif()
+    if(QSHELL_PACKED_HOST_RETURN)
+        list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service_packed.sv")
+    endif()
     register_dynamic_service(
         NAME qshell
-        TOP qshell_dynamic_service
+        TOP ${QSHELL_SERVICE_TOP}
         ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
-        SOURCES
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_frame_config.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl/qshell_record_first_beat.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_ownership.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_control_target.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_event_counter_bank.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_latency_statistics.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_route_dispatcher.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service.sv"
+        SOURCES ${QSHELL_DYNAMIC_SERVICE_SOURCES}
         INCLUDE_DIRS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"
         INIT_TCL
@@ -134,7 +185,17 @@ set(
     "Space-separated Coyote application source directories for config 0"
 )
 validation_checks_hw()
-load_apps(
-    VFPGA_C0_0 "${QSHELL_APPLICATION_SOURCE_DIRS}"
-)
+set(QSHELL_APPLICATIONS "")
+math(EXPR QSHELL_LAST_REGION "${N_REGIONS} - 1")
+foreach(region RANGE 0 ${QSHELL_LAST_REGION})
+    set(
+        QSHELL_APPLICATION_SOURCE_DIRS_${region}
+        "${QSHELL_APPLICATION_SOURCE_DIRS}"
+        CACHE STRING
+        "Space-separated Coyote application source directories for region ${region}"
+    )
+    list(APPEND QSHELL_APPLICATIONS
+        VFPGA_C0_${region} "${QSHELL_APPLICATION_SOURCE_DIRS_${region}}")
+endforeach()
+load_apps(${QSHELL_APPLICATIONS})
 create_hw()

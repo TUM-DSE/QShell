@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/55aebaaa6ec0f3f5298bc6a1aa3a1ee164963bc2";
+      url = "github:TUM-DSE/coyote/09a9c0bf8e55eea34a49e80d7eb73c4d2a9caffd";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/de7e2412923c96f4ad0c3a343f043a01cf1db2d9";
+      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -2586,6 +2586,31 @@
               touch "$out"
             '';
 
+        # QShell with three regions behind Coyote's real per-application host
+        # wrappers: credited wrappers stall, forwarding wrappers return every
+        # correction of each packed batch.
+        multislotCoyotePathCheck =
+          pkgs.runCommand "qshell-multislot-coyote-path-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.gnumake
+                pkgs.python3
+                pkgs.stdenv.cc
+                coyotePathVerilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_multislot_coyote_path_test.sh"
+              touch "$out"
+            '';
+
         packedReturnParityCheck =
           pkgs.runCommand "qshell-packed-return-parity-check"
             {
@@ -3738,6 +3763,7 @@
             qshell-record-latency = recordLatencySystemVerilogCheck;
             qshell-record-latency-shared = recordLatencySharedSystemVerilogCheck;
             qshell-packed-coyote-path = packedCoyotePathCheck;
+            qshell-multislot-coyote-path = multislotCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;

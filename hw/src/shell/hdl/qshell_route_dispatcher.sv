@@ -1026,6 +1026,16 @@ module qshell_route_dispatcher #(
     end
 
     logic config_sel_request_limit_over_service;
+    // Wide compares used by CONFIG_EXECUTE, registered with the other
+    // selected copies so the route-table write enables do not carry 32/64-bit
+    // carry chains (b2-v54: config_found_index → route_* CE/D L9 with
+    // LOOKAHEAD8). Request registers are stable from CONFIG_MATCH and route
+    // tables change only in CONFIG_EXECUTE, so these equal the live compares.
+    logic config_sel_active_version_max;
+    logic config_sel_decoder_is_active, config_sel_decoder_is_pending;
+    logic config_sel_pending_not_planned, config_sel_pending_not_explicit;
+    logic config_sel_pending_differs_fallback;
+    logic config_sel_threshold_changed;
     always_ff @(posedge aclk) begin : config_selection
         logic [ROUTE_INDEX_W-1:0] route;
         logic [SERVICE_INDEX_W-1:0] service;
@@ -1056,6 +1066,23 @@ module qshell_route_dispatcher #(
         config_sel_route_correction_endpoint <= route_correction_endpoint[route];
         config_sel_route_context <= route_context[route];
         config_sel_route_queue_limit <= route_queue_limit[route];
+        config_sel_active_version_max <= route_active_version[route] == 32'hffff_ffff;
+        config_sel_decoder_is_active <=
+            config_request_decoder_endpoint_id == route_active_endpoint[route];
+        config_sel_decoder_is_pending <=
+            config_request_decoder_endpoint_id == route_pending_endpoint[route];
+        config_sel_pending_not_planned <=
+            route_pending_reason[route] != QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND;
+        config_sel_pending_not_explicit <=
+            route_pending_reason[route] != QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK;
+        config_sel_pending_differs_fallback <=
+            route_pending_endpoint[route] != route_fallback_endpoint[route] ||
+            route_pending_service_generation[route] !=
+                route_fallback_service_generation[route];
+        config_sel_threshold_changed <=
+            route_threshold_enabled[route] != config_request_threshold_enabled ||
+            route_maximum_round_trip_cycles[route] !=
+                config_request_maximum_round_trip_cycles;
         config_sel_limit_over_depth <= route_queue_limit[route] > QUEUE_DEPTH;
         config_sel_request_limit_over_service <= service_scheduler_configured[service] &&
             config_request_queue_limit_records > service_scheduler_max_records[service];
@@ -1067,6 +1094,33 @@ module qshell_route_dispatcher #(
         config_sel_service_scheduler_configured <= service_scheduler_configured[service];
         config_sel_service_scheduler_max_records <= service_scheduler_max_records[service];
     end
+
+`ifndef SYNTHESIS
+    // The registered compares must equal the live compares when used.
+    always_ff @(posedge aclk)
+        if (config_phase == CONFIG_EXECUTE && config_found_index >= 0) begin : sel_compare_check
+            logic [ROUTE_INDEX_W-1:0] r;
+            r = config_found_index[ROUTE_INDEX_W-1:0];
+            if (config_sel_active_version_max != (route_active_version[r] == 32'hffff_ffff) ||
+                config_sel_decoder_is_active !=
+                    (config_request_decoder_endpoint_id == route_active_endpoint[r]) ||
+                config_sel_decoder_is_pending !=
+                    (config_request_decoder_endpoint_id == route_pending_endpoint[r]) ||
+                config_sel_pending_not_planned !=
+                    (route_pending_reason[r] != QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND) ||
+                config_sel_pending_not_explicit !=
+                    (route_pending_reason[r] != QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK) ||
+                config_sel_pending_differs_fallback !=
+                    (route_pending_endpoint[r] != route_fallback_endpoint[r] ||
+                     route_pending_service_generation[r] !=
+                         route_fallback_service_generation[r]) ||
+                config_sel_threshold_changed !=
+                    (route_threshold_enabled[r] != config_request_threshold_enabled ||
+                     route_maximum_round_trip_cycles[r] !=
+                         config_request_maximum_round_trip_cycles))
+                $fatal(1, "registered configuration compare diverged from live state");
+        end
+`endif
 
     always_ff @(posedge aclk) begin : health_event_stage
         health_event_valid <= local_aresetn && round_trip_event_valid;
@@ -2178,7 +2232,7 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_CONFLICT;
                         else if (!config_sel_service_available ||
                                  config_sel_service_quarantined || quiesced ||
-                                 config_sel_route_active_version == 32'hffff_ffff ||
+                                 config_sel_active_version_max ||
                                  config_sel_limit_over_depth ||
                                  config_sel_limit_over_service ||
                                  config_check_admission_full)
@@ -2318,10 +2372,7 @@ module qshell_route_dispatcher #(
                                 config_request_threshold_enabled;
                             route_maximum_round_trip_cycles[found_index] <=
                                 config_request_maximum_round_trip_cycles;
-                            if (config_sel_route_threshold_enabled !=
-                                    config_request_threshold_enabled ||
-                                config_sel_route_maximum_round_trip_cycles !=
-                                    config_request_maximum_round_trip_cycles) begin
+                            if (config_sel_threshold_changed) begin
                                 route_health_event_valid[found_index] <= 1'b0;
                             end
                         end
@@ -2355,25 +2406,20 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_INVALID_BODY;
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
-                        else if (config_request_decoder_endpoint_id ==
-                                     config_sel_route_active_endpoint ||
+                        else if (config_sel_decoder_is_active ||
                                  (config_sel_route_pending_valid &&
-                                  config_request_decoder_endpoint_id ==
-                                      config_sel_route_pending_endpoint))
+                                  config_sel_decoder_is_pending))
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_service_index < 0 ||
                                  !config_sel_service_available ||
                                  config_sel_service_quarantined ||
                                  quiesced ||
                                  config_sel_limit_over_depth ||
-                                 (config_sel_service_scheduler_configured &&
-                                  config_sel_route_queue_limit >
-                                      config_sel_service_scheduler_max_records) ||
+                                 config_sel_limit_over_service ||
                                  config_check_admission_full)
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_sel_route_pending_valid &&
-                                 config_sel_route_pending_reason !=
-                                     QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND)
+                                 config_sel_pending_not_planned)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_fallback_valid[found_index] <= 1'b1;
@@ -2391,8 +2437,7 @@ module qshell_route_dispatcher #(
                         else if (found_index < 0 || !config_sel_route_enabled)
                             route_config.result <= RESULT_NOT_FOUND;
                         else if (config_sel_route_pending_valid &&
-                                 config_sel_route_pending_reason !=
-                                     QSHELL_ROUTE_CHANGE_REASON_PLANNED_REBIND)
+                                 config_sel_pending_not_planned)
                             route_config.result <= RESULT_CONFLICT;
                         else begin
                             route_fallback_valid[found_index] <= 1'b0;
@@ -2414,17 +2459,11 @@ module qshell_route_dispatcher #(
                                  service_generation[fallback_service_index] !=
                                      route_fallback_service_generation[
                                          found_index] ||
-                                 config_sel_route_active_version ==
-                                     32'hffff_ffff)
+                                 config_sel_active_version_max)
                             route_config.result <= RESULT_CONFLICT;
                         else if (config_sel_route_pending_valid &&
-                                 (config_sel_route_pending_endpoint !=
-                                      config_sel_route_fallback_endpoint ||
-                                  config_sel_route_pending_service_generation !=
-                                      route_fallback_service_generation[
-                                          found_index] ||
-                                  config_sel_route_pending_reason !=
-                                      QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK))
+                                 (config_sel_pending_differs_fallback ||
+                                  config_sel_pending_not_explicit))
                             route_config.result <= RESULT_CONFLICT;
                         else if (!config_sel_route_pending_valid) begin
                             if (config_sel_route_round_open) begin

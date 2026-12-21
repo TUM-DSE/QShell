@@ -94,6 +94,17 @@ module qshell_scheduler_output_queue #(
     (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] write_pointer_copy;
     (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] push_q_copy;
     logic [FILL_CHUNKS-1:0] chunk_fill0, chunk_fill1;
+    // Staged payload (b2-v56/v58: output_route → memory read mux → data/keep
+    // bank D, −2.2 ns on distance). data_q/keep_q register the scheduler's
+    // payload every cycle next to the mux; the bank at write_pointer loads
+    // them while push_q commits the entry. In that cycle the bank does not
+    // yet hold the beat, so a head that is the entry behind push_q (count
+    // == 0) reads data_q directly. Selection depends only on registers;
+    // 0 cycles.
+    logic [DATA_W-1:0] data_q;
+    logic [KEEP_W-1:0] keep_q;
+    logic head_live;
+    logic [DATA_W-1:0] bank_tdata;
 
     always_comb begin
         entries = count + 2'(push_q);
@@ -108,16 +119,16 @@ module qshell_scheduler_output_queue #(
         record_active_view = push_q ? !push_last_q : input_record_active;
         completed_pending_view = completed_record_pending ||
                                  (push_q && push_last_q);
+        head_live = push_q && count == 0;
+        m_tdata = bank_tdata;
         if (read_pointer) begin
-            m_tdata = data_slot1;
-            m_tkeep = keep_slot1;
+            m_tkeep = head_live ? keep_q : keep_slot1;
             m_tlast = last_slot1;
             completed_route = route_slot1;
             delivered_enqueue_cycle = enqueue_cycle_slot1;
             head_authorized = generation_slot1 == service_generation;
         end else begin
-            m_tdata = data_slot0;
-            m_tkeep = keep_slot0;
+            m_tkeep = head_live ? keep_q : keep_slot0;
             m_tlast = last_slot0;
             completed_route = route_slot0;
             delivered_enqueue_cycle = enqueue_cycle_slot0;
@@ -178,11 +189,23 @@ module qshell_scheduler_output_queue #(
                 (push_q_copy[chunk] && write_pointer_copy[chunk]));
         end
         always_ff @(posedge aclk) begin
-            if (chunk_fill0[chunk])
-                data_slot0[LO +: W] <= s_tdata[LO +: W];
-            if (chunk_fill1[chunk])
-                data_slot1[LO +: W] <= s_tdata[LO +: W];
+            data_q[LO +: W] <= s_tdata[LO +: W];
+            if (push_q_copy[chunk] && !write_pointer_copy[chunk])
+                data_slot0[LO +: W] <= data_q[LO +: W];
+            if (push_q_copy[chunk] && write_pointer_copy[chunk])
+                data_slot1[LO +: W] <= data_q[LO +: W];
         end
+        assign bank_tdata[LO +: W] =
+            (push_q_copy[chunk] && count_copy[chunk] == 0) ? data_q[LO +: W] :
+            read_pointer_copy[chunk] ? data_slot1[LO +: W] : data_slot0[LO +: W];
+    end
+
+    always_ff @(posedge aclk) begin
+        keep_q <= s_tkeep;
+        if (push_q && !write_pointer)
+            keep_slot0 <= keep_q;
+        if (push_q && write_pointer)
+            keep_slot1 <= keep_q;
     end
 
 `ifndef SYNTHESIS
@@ -196,7 +219,6 @@ module qshell_scheduler_output_queue #(
     // write_pointer holds the pushed beat once push_q freezes it.
     always_ff @(posedge aclk) begin
         if (fill1) begin
-            keep_slot1 <= s_tkeep;
             last_slot1 <= s_tlast;
             route_slot1 <= s_route;
             generation_slot1 <= s_generation;
@@ -204,7 +226,6 @@ module qshell_scheduler_output_queue #(
             enqueue_cycle_slot1 <= s_enqueue_cycle;
         end
         if (fill0) begin
-            keep_slot0 <= s_tkeep;
             last_slot0 <= s_tlast;
             route_slot0 <= s_route;
             generation_slot0 <= s_generation;

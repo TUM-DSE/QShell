@@ -393,6 +393,27 @@ int mixed_replay_records(int argc, char **argv) {
                 << counters.corrections_rejected -
                        counters_before.corrections_rejected
                 << " of " << streams.size() << " records\n";
+      for (const auto path : {qshell::abi::telemetry_path::ingress,
+                              qshell::abi::telemetry_path::correction}) {
+        for (std::size_t code = 1; code < qshell::abi::error_code_count;
+             ++code) {
+          try {
+            const auto reason = client.read_datapath_rejection_reason(
+                counters.snapshot_generation, path,
+                static_cast<qshell::abi::error_code>(code));
+            if (reason.count != 0) {
+              std::cerr << "  "
+                        << (path == qshell::abi::telemetry_path::ingress
+                                ? "ingress"
+                                : "correction")
+                        << " rejections with error code 0x" << std::hex << code
+                        << std::dec << ": " << reason.count << '\n';
+            }
+          } catch (const std::exception &) {
+            // Codes without a counter are not reported.
+          }
+        }
+      }
       throw;
     }
     for (std::size_t i = 0; i < streams.size(); ++i) {

@@ -79,6 +79,21 @@ module qshell_scheduler_output_queue #(
     logic completed_pending_view;
     logic slot0_busy, slot1_busy;
     logic fill0, fill1;
+    // Bank enables are one LUT of the queue state, but each drives a
+    // 600-bit bank across the service area (b2-v46: read_pointer → bank CE
+    // L1, −1.8 ns on fanout). Each FILL_CHUNK-bit slice of the data bank
+    // therefore gets its own dont_touch copy of the four state bits and its
+    // own enable LUT. The copies load the same next state as the
+    // originals.
+    localparam int FILL_CHUNK = 64;
+    localparam int FILL_CHUNKS = (DATA_W + FILL_CHUNK - 1) / FILL_CHUNK;
+    logic [1:0] count_next;
+    logic read_pointer_next, write_pointer_next, push_q_next;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0][1:0] count_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] read_pointer_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] write_pointer_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] push_q_copy;
+    logic [FILL_CHUNKS-1:0] chunk_fill0, chunk_fill1;
 
     always_comb begin
         entries = count + 2'(push_q);
@@ -127,11 +142,60 @@ module qshell_scheduler_output_queue #(
         idle = entries == 0;
     end
 
+    always_comb begin
+        if (!aresetn || flush) begin
+            count_next = '0;
+            read_pointer_next = 1'b0;
+            write_pointer_next = 1'b0;
+            push_q_next = 1'b0;
+        end else begin
+            push_q_next = push;
+            write_pointer_next = push_q ? !write_pointer : write_pointer;
+            read_pointer_next = pop ? !read_pointer : read_pointer;
+            case ({push_q, pop})
+                2'b10: count_next = count + 1'b1;
+                2'b01: count_next = count - 1'b1;
+                default: count_next = count;
+            endcase
+        end
+    end
+
+    for (genvar chunk = 0; chunk < FILL_CHUNKS; chunk++) begin : fill_chunks
+        localparam int LO = chunk * FILL_CHUNK;
+        localparam int W = DATA_W - LO < FILL_CHUNK ? DATA_W - LO : FILL_CHUNK;
+        always_ff @(posedge aclk) begin
+            count_copy[chunk] <= count_next;
+            read_pointer_copy[chunk] <= read_pointer_next;
+            write_pointer_copy[chunk] <= write_pointer_next;
+            push_q_copy[chunk] <= push_q_next;
+        end
+        always_comb begin
+            chunk_fill0[chunk] = !(count_copy[chunk] == 2 ||
+                (count_copy[chunk] == 1 && !read_pointer_copy[chunk]) ||
+                (push_q_copy[chunk] && !write_pointer_copy[chunk]));
+            chunk_fill1[chunk] = !(count_copy[chunk] == 2 ||
+                (count_copy[chunk] == 1 && read_pointer_copy[chunk]) ||
+                (push_q_copy[chunk] && write_pointer_copy[chunk]));
+        end
+        always_ff @(posedge aclk) begin
+            if (chunk_fill0[chunk])
+                data_slot0[LO +: W] <= s_tdata[LO +: W];
+            if (chunk_fill1[chunk])
+                data_slot1[LO +: W] <= s_tdata[LO +: W];
+        end
+    end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk)
+        if (chunk_fill0 != {FILL_CHUNKS{fill0}} ||
+            chunk_fill1 != {FILL_CHUNKS{fill1}})
+            $fatal(1, "output-queue bank enable copies diverged");
+`endif
+
     // Payload banks: no reset. A free bank loads every cycle; the bank at
     // write_pointer holds the pushed beat once push_q freezes it.
     always_ff @(posedge aclk) begin
         if (fill1) begin
-            data_slot1 <= s_tdata;
             keep_slot1 <= s_tkeep;
             last_slot1 <= s_tlast;
             route_slot1 <= s_route;
@@ -140,7 +204,6 @@ module qshell_scheduler_output_queue #(
             enqueue_cycle_slot1 <= s_enqueue_cycle;
         end
         if (fill0) begin
-            data_slot0 <= s_tdata;
             keep_slot0 <= s_tkeep;
             last_slot0 <= s_tlast;
             route_slot0 <= s_route;

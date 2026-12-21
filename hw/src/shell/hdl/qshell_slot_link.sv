@@ -427,7 +427,11 @@ module qshell_slot_edge #(
         ret_last <= s_last;
         ret_generation <= ret_packet_open ? ret_packet_generation : observed_generation;
         ret_endpoint <= ret_packet_open ? ret_packet_endpoint : observed_endpoint;
-        if (ret_accept && !ret_packet_open) begin
+        // Load while no packet is open, independent of accept: the value
+        // is read only while a packet is open, and the load in the first
+        // beat's cycle is the one it keeps. Keeps the slot's valid (behind
+        // the decouple gate, b2-v46 L3) off these 64 enables.
+        if (!ret_packet_open) begin
             ret_packet_generation <= observed_generation;
             ret_packet_endpoint <= observed_endpoint;
         end

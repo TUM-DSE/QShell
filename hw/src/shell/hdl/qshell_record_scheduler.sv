@@ -58,14 +58,41 @@ module qshell_scheduler_output_queue #(
     (* max_fanout = 32 *) logic read_pointer;
     (* max_fanout = 32 *) logic write_pointer;
     (* max_fanout = 64 *) logic [1:0] count;
+    // Registered push. A pushed beat is captured by the free bank at
+    // write_pointer in its push cycle (free banks load every cycle) and is
+    // committed one cycle later from push_q, which freezes that bank. The
+    // entry is visible while push_q is high, so delivery timing is
+    // unchanged; only the bookkeeping is one cycle lazy. Bank enables,
+    // upstream ready and head selection therefore depend only on
+    // registers: the scheduler's push decision ends at push_q
+    // (b2-v45: token → fill_q L8).
+    (* max_fanout = 64 *) logic push_q;
+    logic push_last_q;
+    logic [1:0] entries;
     logic push;
     logic pop;
     logic drop;
     logic head_authorized;
     logic input_record_active;
     logic completed_record_pending;
+    logic record_active_view;
+    logic completed_pending_view;
+    logic slot0_busy, slot1_busy;
+    logic fill0, fill1;
 
     always_comb begin
+        entries = count + 2'(push_q);
+        // Committed entries occupy [read_pointer, read_pointer + count);
+        // the entry behind push_q is at write_pointer.
+        slot0_busy = count == 2 || (count == 1 && !read_pointer) ||
+                     (push_q && !write_pointer);
+        slot1_busy = count == 2 || (count == 1 && read_pointer) ||
+                     (push_q && write_pointer);
+        fill0 = !slot0_busy;
+        fill1 = !slot1_busy;
+        record_active_view = push_q ? !push_last_q : input_record_active;
+        completed_pending_view = completed_record_pending ||
+                                 (push_q && push_last_q);
         if (read_pointer) begin
             m_tdata = data_slot1;
             m_tkeep = keep_slot1;
@@ -81,14 +108,14 @@ module qshell_scheduler_output_queue #(
             delivered_enqueue_cycle = enqueue_cycle_slot0;
             head_authorized = generation_slot0 == service_generation;
         end
-        m_tvalid = count != 0 && head_authorized && service_available;
-        drop = count != 0 && !head_authorized;
+        m_tvalid = entries != 0 && head_authorized && service_available;
+        drop = entries != 0 && !head_authorized;
         // Upstream readiness depends only on registered local capacity and
         // local invalidation. Application ready cannot reach scheduler BRAM
         // controls. A queue that was completely full incurs one refill bubble
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
-        s_tready = count != 2 &&
-                   (input_record_active || !completed_record_pending);
+        s_tready = entries != 2 &&
+                   (record_active_view || !completed_pending_view);
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
         record_complete = pop && m_tlast;
@@ -97,24 +124,13 @@ module qshell_scheduler_output_queue #(
         first_delivered = delivered_beat &&
                           (read_pointer ? first_slot1 : first_slot0);
         backpressured = m_tvalid && !m_tready;
-        idle = count == 0;
+        idle = entries == 0;
     end
 
-    // Payload banks: no reset, local occupancy-only enables (see
-    // qshell_stream_skid_stage).
-    // Registered, replicated bank enables (next pointer and count), as in
-    // qshell_stream_skid_stage.
-    (* max_fanout = 32 *) logic fill0_q;
-    (* max_fanout = 32 *) logic fill1_q;
-`ifndef SYNTHESIS
-    always_ff @(posedge aclk)
-        if (aresetn && !flush &&
-            (fill0_q != (count != 2 && !write_pointer) ||
-             fill1_q != (count != 2 && write_pointer)))
-            $fatal(1, "registered output-queue bank enable mismatch");
-`endif
+    // Payload banks: no reset. A free bank loads every cycle; the bank at
+    // write_pointer holds the pushed beat once push_q freezes it.
     always_ff @(posedge aclk) begin
-        if (fill1_q) begin
+        if (fill1) begin
             data_slot1 <= s_tdata;
             keep_slot1 <= s_tkeep;
             last_slot1 <= s_tlast;
@@ -123,7 +139,7 @@ module qshell_scheduler_output_queue #(
             first_slot1 <= s_first;
             enqueue_cycle_slot1 <= s_enqueue_cycle;
         end
-        if (fill0_q) begin
+        if (fill0) begin
             data_slot0 <= s_tdata;
             keep_slot0 <= s_tkeep;
             last_slot0 <= s_tlast;
@@ -134,38 +150,39 @@ module qshell_scheduler_output_queue #(
         end
     end
 
+`ifndef SYNTHESIS
+    // A push always lands in the free bank at the next write position.
+    always_ff @(posedge aclk)
+        if (aresetn && !flush && push &&
+            (push_q ? (write_pointer ? !fill0 : !fill1)
+                    : (write_pointer ? !fill1 : !fill0)))
+            $fatal(1, "output-queue push into an occupied bank");
+`endif
+
     always_ff @(posedge aclk) begin
         if (!aresetn || flush) begin
             read_pointer <= 1'b0;
             write_pointer <= 1'b0;
             count <= '0;
-            fill0_q <= 1'b1;
-            fill1_q <= 1'b0;
+            push_q <= 1'b0;
+            push_last_q <= 1'b0;
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
-        end else begin : advance
-            logic write_pointer_next;
-            logic [1:0] count_next;
-            write_pointer_next = push ? !write_pointer : write_pointer;
-            case ({push, pop})
-                2'b10: count_next = count + 1'b1;
-                2'b01: count_next = count - 1'b1;
-                default: count_next = count;
-            endcase
-            fill0_q <= count_next != 2 && !write_pointer_next;
-            fill1_q <= count_next != 2 && write_pointer_next;
-            if (push) begin
+        end else begin
+            push_q <= push;
+            push_last_q <= s_tlast;
+            if (push_q) begin
                 write_pointer <= !write_pointer;
-                input_record_active <= !s_tlast;
+                input_record_active <= !push_last_q;
             end
             if (pop)
                 read_pointer <= !read_pointer;
-            case ({push, pop})
+            case ({push_q, pop})
                 2'b10: count <= count + 1'b1;
                 2'b01: count <= count - 1'b1;
                 default: count <= count;
             endcase
-            case ({push && s_tlast, pop && m_tlast})
+            case ({push_q && push_last_q, pop && m_tlast})
                 2'b10: completed_record_pending <= 1'b1;
                 2'b01: completed_record_pending <= 1'b0;
                 default: completed_record_pending <=

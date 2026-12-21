@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/cff34479c6691d26175aa4de39a091cb1969a1d0";
+      url = "github:TUM-DSE/coyote/59cd72eb9f3a3ff29689af23d2609f8907cfba71";
       flake = false;
     };
     coyote-nix = {
@@ -2620,6 +2620,31 @@
               touch "$out"
             '';
 
+        # QShell with three regions behind Coyote's real per-application host
+        # wrappers: credited wrappers stall, forwarding wrappers return every
+        # correction of each packed batch.
+        multislotCoyotePathCheck =
+          pkgs.runCommand "qshell-multislot-coyote-path-check"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.coreutils
+                pkgs.gnumake
+                pkgs.python3
+                pkgs.stdenv.cc
+                coyotePathVerilator
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [ ./hw ];
+              };
+            }
+            ''
+              export COYOTE_ROOT=${coyoteRoot}
+              bash "$src/hw/tests/run_qshell_multislot_coyote_path_test.sh"
+              touch "$out"
+            '';
+
         packedReturnParityCheck =
           pkgs.runCommand "qshell-packed-return-parity-check"
             {
@@ -3773,6 +3798,7 @@
             qshell-record-latency = recordLatencySystemVerilogCheck;
             qshell-record-latency-shared = recordLatencySharedSystemVerilogCheck;
             qshell-packed-coyote-path = packedCoyotePathCheck;
+            qshell-multislot-coyote-path = multislotCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;

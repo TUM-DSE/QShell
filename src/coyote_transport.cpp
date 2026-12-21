@@ -214,7 +214,13 @@ std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(
          thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) < 1) {
     if (std::chrono::steady_clock::now() - start > timeout) {
       throw std::runtime_error(
-          "Timed out waiting for packed host-return batch completions");
+          "Timed out waiting for packed host-return batch completions (reads " +
+          std::to_string(
+              thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ)) +
+          "/" + std::to_string(expected_reads) + ", write " +
+          std::to_string(
+              thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE)) +
+          "/1)");
     }
     if (poll_interval.count() > 0) {
       std::this_thread::sleep_for(poll_interval);

@@ -374,9 +374,48 @@ int mixed_replay_records(int argc, char **argv) {
         require_binding(client, streams[i], bindings[i], route_versions[i]);
     }
     std::vector<std::uint8_t> receive_poison(receive_bytes, 0xa5);
-    const auto beat_stream = transport.roundtrip_packed_many(
-        tx, receive_poison, std::chrono::milliseconds(timeout_ms),
-        std::chrono::microseconds(50));
+    std::vector<std::uint8_t> beat_stream;
+    try {
+      beat_stream = transport.roundtrip_packed_many(
+          tx, receive_poison, std::chrono::milliseconds(timeout_ms),
+          std::chrono::microseconds(50));
+    } catch (const std::exception &) {
+      // Show how far the batch got inside QShell before giving up.
+      const auto counters = client.snapshot_datapath();
+      std::cerr << "round " << round << ": QShell ingress accepted "
+                << counters.ingress_accepted - counters_before.ingress_accepted
+                << " rejected "
+                << counters.ingress_rejected - counters_before.ingress_rejected
+                << ", corrections accepted "
+                << counters.corrections_accepted -
+                       counters_before.corrections_accepted
+                << " rejected "
+                << counters.corrections_rejected -
+                       counters_before.corrections_rejected
+                << " of " << streams.size() << " records\n";
+      for (const auto path : {qshell::abi::telemetry_path::ingress,
+                              qshell::abi::telemetry_path::correction}) {
+        for (std::size_t code = 1; code < qshell::abi::error_code_count;
+             ++code) {
+          try {
+            const auto reason = client.read_datapath_rejection_reason(
+                counters.snapshot_generation, path,
+                static_cast<qshell::abi::error_code>(code));
+            if (reason.count != 0) {
+              std::cerr << "  "
+                        << (path == qshell::abi::telemetry_path::ingress
+                                ? "ingress"
+                                : "correction")
+                        << " rejections with error code 0x" << std::hex << code
+                        << std::dec << ": " << reason.count << '\n';
+            }
+          } catch (const std::exception &) {
+            // Codes without a counter are not reported.
+          }
+        }
+      }
+      throw;
+    }
     for (std::size_t i = 0; i < streams.size(); ++i) {
       require_binding(client, streams[i], bindings[i], route_versions[i]);
     }

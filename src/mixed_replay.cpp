@@ -374,9 +374,27 @@ int mixed_replay_records(int argc, char **argv) {
         require_binding(client, streams[i], bindings[i], route_versions[i]);
     }
     std::vector<std::uint8_t> receive_poison(receive_bytes, 0xa5);
-    const auto beat_stream = transport.roundtrip_packed_many(
-        tx, receive_poison, std::chrono::milliseconds(timeout_ms),
-        std::chrono::microseconds(50));
+    std::vector<std::uint8_t> beat_stream;
+    try {
+      beat_stream = transport.roundtrip_packed_many(
+          tx, receive_poison, std::chrono::milliseconds(timeout_ms),
+          std::chrono::microseconds(50));
+    } catch (const std::exception &) {
+      // Show how far the batch got inside QShell before giving up.
+      const auto counters = client.snapshot_datapath();
+      std::cerr << "round " << round << ": QShell ingress accepted "
+                << counters.ingress_accepted - counters_before.ingress_accepted
+                << " rejected "
+                << counters.ingress_rejected - counters_before.ingress_rejected
+                << ", corrections accepted "
+                << counters.corrections_accepted -
+                       counters_before.corrections_accepted
+                << " rejected "
+                << counters.corrections_rejected -
+                       counters_before.corrections_rejected
+                << " of " << streams.size() << " records\n";
+      throw;
+    }
     for (std::size_t i = 0; i < streams.size(); ++i) {
       require_binding(client, streams[i], bindings[i], route_versions[i]);
     }

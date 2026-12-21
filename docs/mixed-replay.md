@@ -104,6 +104,9 @@ already-existing final beat are zeroed, and that beat's TKEEP is made full. The
 adapter is combinational and adds no beats or pipeline cycles; legacy images
 retain the existing TKEEP/data behavior.
 
+In a single-region image the host-write credit logic below sits in the
+gateway application wrapper; multi-region images forward host streams in every
+application wrapper instead (see [`multi-slot.md`](multi-slot.md)).
 Coyote's host-write credit logic waits for the requested number of beats;
 `req_credits_wr` and `axis_mux_user_wr` do not terminate descriptors on TLAST.
 The QDMA C2H wrapper also creates TLAST from descriptor beat count and uses

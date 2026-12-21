@@ -56,17 +56,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797077363,
-        "narHash": "sha256-0U+zXTPNaqpsZ1/P6/TzpGdz3/fSPJg+1qTN5NL8ivk=",
+        "lastModified": 1797865721,
+        "narHash": "sha256-eBqMCz/iIwugEH0ypiYpHLhEatS4Ycr1SteNbhYbat4=",
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "de7e2412923c96f4ad0c3a343f043a01cf1db2d9",
+        "rev": "d4a2ff1969f4e3de4c42767944d109c520d854c9",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "coyote-nix",
-        "rev": "de7e2412923c96f4ad0c3a343f043a01cf1db2d9",
+        "rev": "d4a2ff1969f4e3de4c42767944d109c520d854c9",
         "type": "github"
       }
     },

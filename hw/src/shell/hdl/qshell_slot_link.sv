@@ -113,9 +113,18 @@ module qshell_slot_request_tx #(
     assign s_ready = credits != 0;
     assign send = s_valid && s_ready;
     // Acknowledgements of deliveries before an invalidation arrive within
-    // RELAY_STAGES cycles of it; the corresponding beats are already gone.
+    // RELAY_STAGES + 1 cycles of it (the edge observes an authority change
+    // one cycle after the shared cut); the corresponding beats are already
+    // gone.
     assign ack = ack_valid && ignore_window == 0;
     assign stall_event = ack_stall && ignore_window == 0;
+`ifndef SYNTHESIS
+    // An acknowledgement that outlived the ignore window would return a
+    // credit for a beat that the invalidation already reclaimed.
+    always_ff @(posedge aclk)
+        if (aresetn && !invalidate && ack && !send && credits == COUNT_W'(DEPTH))
+            $fatal(1, "request link acknowledgement outlived its invalidation");
+`endif
 
     // Per-route accounting updates from registered send/ack events so the
     // route-decoded counters do not sit behind the upstream valid/route
@@ -141,7 +150,7 @@ module qshell_slot_request_tx #(
             route_beats <= '0;
             route_terminals <= '0;
             legacy_beats <= '0;
-            ignore_window <= WINDOW_W'(RELAY_STAGES);
+            ignore_window <= WINDOW_W'(RELAY_STAGES + 1);
             send_q <= 1'b0;
             ack_q <= 1'b0;
         end else begin

@@ -12,8 +12,14 @@ namespace qshell::model {
 
 enum class queue_policy { exclusive, bounded };
 
-inline constexpr std::size_t shared_scheduler_latency_cycles = 2;
-inline constexpr std::size_t exclusive_scheduler_latency_cycles = 0;
+// Complete-record admission through scheduler, local request cut and slot
+// request link, no stalls. Measured core startup is 6/1 cycles; the local cut
+// contributes one more and the slot link (one relay stage plus the edge
+// buffer) two more.
+inline constexpr std::size_t shared_scheduler_latency_cycles = 9;
+inline constexpr std::size_t exclusive_scheduler_latency_cycles = 4;
+inline constexpr std::size_t shared_scheduler_record_gap_cycles = 3;
+inline constexpr std::size_t exclusive_scheduler_record_gap_cycles = 1;
 
 struct service_state {
   std::uint32_t endpoint_id = 0;
@@ -31,7 +37,8 @@ std::uint64_t queue_delay_cycles(std::size_t admitted_streams,
                                  std::size_t records_per_stream,
                                  std::size_t max_record_beats,
                                  std::size_t service_interval_cycles,
-                                 std::size_t scheduler_latency_cycles);
+                                 std::size_t scheduler_latency_cycles,
+                                 std::size_t scheduler_record_gap_cycles = 0);
 
 struct route_install {
   std::uint32_t capability_id = 0;

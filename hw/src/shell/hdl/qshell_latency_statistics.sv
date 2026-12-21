@@ -30,21 +30,36 @@ module qshell_latency_statistics #(
         end
     endfunction
 
+    // Clear and the event are registered once here, together, so the
+    // statistics update in the same order one cycle later. The registered
+    // clear is replicated next to the banks instead of one reset/clear LUT
+    // driving every reset pin.
+    (* max_fanout = 64 *) logic clear_q;
+    logic event_valid_q;
+    logic [INDEX_W-1:0] event_index_q;
+    logic [VALUE_W-1:0] event_value_q;
+    always_ff @(posedge aclk) begin
+        clear_q <= !aresetn || clear;
+        event_valid_q <= aresetn && !clear && event_valid;
+        event_index_q <= event_index;
+        event_value_q <= event_value;
+    end
+
     for (genvar slot = 0; slot < SLOTS; slot++) begin : statistics_bank
         always_ff @(posedge aclk) begin
-            if (!aresetn || clear) begin
+            if (clear_q) begin
                 samples[slot] <= '0;
                 minimum[slot] <= '0;
                 maximum[slot] <= '0;
                 total[slot] <= '0;
-            end else if (event_valid && event_index == INDEX_W'(slot)) begin
-                if (samples[slot] == 0 || event_value < minimum[slot])
-                    minimum[slot] <= event_value;
-                if (samples[slot] == 0 || event_value > maximum[slot])
-                    maximum[slot] <= event_value;
+            end else if (event_valid_q && event_index_q == INDEX_W'(slot)) begin
+                if (samples[slot] == 0 || event_value_q < minimum[slot])
+                    minimum[slot] <= event_value_q;
+                if (samples[slot] == 0 || event_value_q > maximum[slot])
+                    maximum[slot] <= event_value_q;
                 if (!(&samples[slot]))
                     samples[slot] <= samples[slot] + 1'b1;
-                total[slot] <= saturating_add(total[slot], event_value);
+                total[slot] <= saturating_add(total[slot], event_value_q);
             end
         end
     end

@@ -119,6 +119,7 @@ module qshell_route_dispatcher_model_top (
     assign correction_ownership.query_capability_id = '0;
     assign correction_ownership.query_round_id = '0;
     assign correction_ownership.accept_valid = 1'b0;
+    assign correction_ownership.accept_offered = 1'b0;
     assign correction_ownership.accept_route_slot = '0;
     assign correction_ownership.accept_owner_slot = '0;
     assign correction_ownership.accept_end_of_round = 1'b0;
@@ -174,6 +175,8 @@ module qshell_route_dispatcher_model_top (
         .configuration_safe(1'b1),
         .s_tdata(s_tdata),
         .s_tkeep(s_tkeep),
+        .s_tkeep_bytes('0),
+        .s_tkeep_contiguous(1'b0),
         .s_tlast(s_tlast),
         .s_tvalid(s_tvalid),
         .s_tready(s_tready),

@@ -187,11 +187,16 @@ module tb;
         injected_query_capability_id;
     assign correction_ownership.query_round_id = injected_query_round_id;
     assign correction_ownership.accept_valid = injected_accept_valid;
+    assign correction_ownership.accept_offered = injected_accept_valid;
     assign correction_ownership.accept_route_slot = injected_accept_route_slot;
     assign correction_ownership.accept_owner_slot = injected_accept_owner_slot;
     assign correction_ownership.accept_end_of_round =
         injected_accept_end_of_round;
     assign correction_ownership.validator_idle = injected_validator_idle;
+
+    // Keep summary input is unused (KEEP_SUMMARY_INPUT = 0).
+    logic [6:0] s_tkeep_bytes = '0;
+    logic s_tkeep_contiguous = 1'b0;
 
     qshell_route_dispatcher #(
         .ROUTE_SLOTS(4),
@@ -305,6 +310,9 @@ module tb;
             @(posedge aclk);
             @(negedge aclk);
             round_trip_event_valid = 1'b0;
+            // The dispatcher registers the event once before applying it.
+            @(posedge aclk);
+            @(negedge aclk);
         end
     endtask
 

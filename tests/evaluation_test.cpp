@@ -19,8 +19,22 @@ int main() {
   assert(input.name == "single-service-burst");
   assert(input.policy == deployment_policy::qshell);
 
-  const auto first = simulator{}.run(input);
-  const auto second = simulator{}.run(input);
+  // Preserve the published input, but do not pretend its 200 ns deadline
+  // admits the new hardware queue contract: (4-1)*25+4 = 79 cycles = 316 ns
+  // queue, plus 152 ns fixed path = 468 ns. This is now a valid rejection.
+  const auto tight = simulator{}.run(input);
+  assert(tight.requests_admitted == 0);
+  assert(tight.requests_rejected == 1);
+  assert(tight.rounds_completed == 0);
+  assert(tight.rounds_rejected == 3);
+  assert(tight.request_rejections ==
+         std::vector<std::string>({"deadline_not_met"}));
+
+  auto admitted_burst = input;
+  admitted_burst.name = "admitted-burst-with-queue-slack";
+  admitted_burst.contexts[0].request.deadline_ns = 500; // strictly above 468.
+  const auto first = simulator{}.run(admitted_burst);
+  const auto second = simulator{}.run(admitted_burst);
   assert(first.requests == 1);
   assert(first.requests_admitted == 1);
   assert(first.requests_rejected == 0);
@@ -34,19 +48,19 @@ int main() {
   assert(first.latencies_ns[2] == 252);
   assert(first.mean_latency_ns == 202);
   assert(first.p99_latency_ns == 252);
-  assert(first.deadline_misses == 2);
+  assert(first.deadline_misses == 0);
   assert(first.maximum_backlog == 1);
   assert(!first.backlog.empty());
   assert(first.backlog.back().queued_rounds == 0);
-  assert(first.completed_deadline_misses == 2);
+  assert(first.completed_deadline_misses == 0);
 
   std::ostringstream encoded;
   write_result_json(first, encoded);
   const auto json = encoded.str();
-  assert(json.find("\"scenario\": \"single-service-burst\"") !=
+  assert(json.find("\"scenario\": \"admitted-burst-with-queue-slack\"") !=
          std::string::npos);
   assert(json.find("\"p99\": 252") != std::string::npos);
-  assert(json.find("\"completed_deadline_misses\": 2") != std::string::npos);
+  assert(json.find("\"completed_deadline_misses\": 0") != std::string::npos);
   assert(json.find("\"queued_rounds\": 1") != std::string::npos);
 
   auto shared = input;
@@ -81,7 +95,14 @@ int main() {
   const auto fallback = load_scenario(fallback_fixture);
   assert(fallback.contexts[0].fallback_trigger_rounds ==
          std::vector<std::uint32_t>({1}));
-  const auto fallback_result = simulator{}.run(fallback);
+  const auto tight_fallback_result = simulator{}.run(fallback);
+  assert(tight_fallback_result.requests_admitted == 0);
+  assert(tight_fallback_result.requests_rejected == 1);
+  auto admitted_fallback = fallback;
+  admitted_fallback.name = "admitted-fallback-with-queue-slack";
+  // Primary/fallback bounds are 468/418 ns with four reserved records.
+  admitted_fallback.contexts[0].request.deadline_ns = 500;
+  const auto fallback_result = simulator{}.run(admitted_fallback);
   assert(fallback_result.requests_admitted == 1);
   assert(fallback_result.rounds_completed == 3);
   assert(fallback_result.fallback_activations == 1);
@@ -89,7 +110,7 @@ int main() {
          std::vector<std::uint64_t>({152, 102, 102}));
   assert(fallback_result.deadline_misses == 0);
 
-  auto protected_failure = fallback;
+  auto protected_failure = admitted_fallback;
   protected_failure.contexts[0].primary_failure_rounds = {1};
   const auto protected_failure_result = simulator{}.run(protected_failure);
   assert(protected_failure_result.rounds_completed == 3);
@@ -132,7 +153,12 @@ int main() {
   assert(paper.contexts[0].fallback_on_predicted_miss);
   assert(paper.contexts[0].fallback_trigger_rounds.empty());
 
-  auto predicted_fallback = fallback;
+  auto predicted_fallback = admitted_fallback;
+  // q=2 bounds primary/fallback by 268/218 ns. Three arrivals spaced by
+  // 10 ns make the final predicted primary response exceed a 300 ns deadline,
+  // while the first two primary responses (152/242 ns) still fit.
+  predicted_fallback.contexts[0].request.queue_limit_records = 2;
+  predicted_fallback.contexts[0].request.deadline_ns = 300;
   predicted_fallback.contexts[0].fallback_trigger_rounds.clear();
   predicted_fallback.contexts[0].fallback_on_predicted_miss = true;
   predicted_fallback.contexts[0].syndrome_arrivals_ns = {0, 10, 20};
@@ -142,14 +168,14 @@ int main() {
   assert(predicted_fallback_result.fallback_activations == 1);
   assert(predicted_fallback_result.deadline_misses == 0);
 
-  auto overlapping_fallback = fallback;
+  auto overlapping_fallback = admitted_fallback;
   overlapping_fallback.contexts[0].syndrome_arrivals_ns = {0, 10};
   const auto overlapping_result = simulator{}.run(overlapping_fallback);
   assert(overlapping_result.rounds_completed == 2);
   assert(overlapping_result.latencies_ns ==
          std::vector<std::uint64_t>({102, 152}));
 
-  auto queued_fallback = fallback;
+  auto queued_fallback = admitted_fallback;
   queued_fallback.contexts[0].syndrome_arrivals_ns = {0, 10, 20};
   queued_fallback.contexts[0].fallback_trigger_rounds = {2};
   const auto queued_fallback_result = simulator{}.run(queued_fallback);
@@ -168,7 +194,7 @@ int main() {
   assert(pipelined_result.latencies_ns ==
          std::vector<std::uint64_t>({552, 552}));
 
-  auto sequential = input;
+  auto sequential = admitted_burst;
   sequential.name = "sequential-route-reuse";
   auto later_context = sequential.contexts.front();
   later_context.request.context_id = 2;
@@ -180,7 +206,7 @@ int main() {
   assert(sequential_result.requests_rejected == 0);
   assert(sequential_result.rounds_completed == 6);
 
-  auto blocked = input;
+  auto blocked = admitted_burst;
   blocked.name = "admission-rejection";
   auto blocked_context = blocked.contexts.front();
   blocked_context.request.context_id = 2;
@@ -204,6 +230,9 @@ int main() {
   assert(static_result.deadline_misses == 1);
 
   auto generic_baseline = blocked;
+  // Preserve the baseline's original missed-completion coverage.
+  for (auto &context : generic_baseline.contexts)
+    context.request.deadline_ns = 200;
   generic_baseline.policy = deployment_policy::generic_first_fit;
   const auto generic_result = simulator{}.run(generic_baseline);
   assert(generic_result.requests_admitted == 1);

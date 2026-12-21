@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/55aebaaa6ec0f3f5298bc6a1aa3a1ee164963bc2";
+      url = "github:TUM-DSE/coyote/df3a6d2f4184f702cd883e500e26a6d1afd6a6fe";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/de7e2412923c96f4ad0c3a343f043a01cf1db2d9";
+      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -296,8 +296,16 @@
                   '.rounds.offered == (.rounds.completed + .rounds.rejected)' \
                   "$result" >/dev/null
               done
-              jq -e '.fallback_activations == 1' \
-                "$out/results/qshell-fallback.json" >/dev/null
+              # This unchanged tight toy profile now rejects admission:
+              # primary/fallback bounds 460/410 ns exceed its 200 ns deadline.
+              jq -e '
+                .requests.admitted == 0 and .requests.rejected == .requests.total and
+                .requests.rejection_reasons == ["deadline_not_met"] and
+                .rounds.completed == 0 and .rounds.rejected == .rounds.offered and
+                .rounds.deadline_misses == .rounds.rejected and
+                .rounds.completed_deadline_misses == 0 and
+                .fallback_activations == 0 and (.latency_ns.samples | length) == 0
+              ' "$out/results/qshell-fallback.json" >/dev/null
               jq -s --arg qshell_revision '${qshellRevision}' \
                 '{format: 1, qshell_revision: $qshell_revision, results: .}' \
                 "$out"/results/*.json > "$out/results.json"
@@ -491,16 +499,28 @@
                   select(.rounds.offered != (.rounds.completed + .rounds.rejected))] |
                   length) == 0 and
                 ([.results[].slots] | all(. == 10)) and
-                ([.results[] | select(.experiment == "with-fallback") |
-                  .fallback_activations] | all(. > 0)) and
-                ([.results[] | select(.experiment == "with-fallback") |
-                  (.rounds.deadline_misses -
-                   (.requests.rejected *
-                    (.rounds.offered / .requests.total)))] | all(. == 0)) and
-                ([.results[] | select(.experiment == "without-fallback") |
-                  (.rounds.deadline_misses -
-                   (.requests.rejected *
-                    (.rounds.offered / .requests.total)))] | all(. > 0))
+                ([.results[] |
+                  (.requests.total == (.requests.admitted + .requests.rejected)) and
+                  ((.requests.rejection_reasons | length) == .requests.rejected) and
+                  ((.latency_ns.samples | length) == .rounds.completed) and
+                  (.rounds.deadline_misses ==
+                    (.rounds.rejected + .rounds.completed_deadline_misses)) and
+                  (.rounds.completed_deadline_misses ==
+                    ([.latency_ns.samples[] | select(. >= 1000)] | length)) and
+                  (if .requests.admitted == 0 then
+                    .rounds.completed == 0 and .rounds.rejected == .rounds.offered and
+                    .fallback_activations == 0 and
+                    (.requests.rejection_reasons | all(. == "deadline_not_met"))
+                   else .fallback_activations <= .requests.admitted end)
+                ] | all) and
+                # The new L/gap bound admits at most five streams per service:
+                # n=6 costs (5*80+7)*2 + 190 = 1004 ns > 1000 ns.
+                # Five streams at 800 ns rounds do not overload a 160 ns service;
+                # neither variant needs activation or misses a completed round.
+                ([.results[] | select(.experiment == "with-fallback" or
+                                         .experiment == "without-fallback") |
+                  .fallback_activations == 0 and
+                  .rounds.completed_deadline_misses == 0] | all)
               ' "$out/plot-data/routing.json" >/dev/null
               jq -e '(.results | length) == 5' \
                 "$out/plot-data/backlog.json" >/dev/null
@@ -1907,10 +1927,7 @@
               grep -F 'always_comb begin : record_memory_control' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_ROUTE_SCAN;' "$route_dispatcher" >/dev/null
-              grep -F 'state <= ST_SERVICE_SCAN;' "$route_dispatcher" >/dev/null
               grep -F 'ingress_route_scan_index <= ingress_route_scan_index + 1' \
-                "$route_dispatcher" >/dev/null
-              grep -F 'ingress_service_scan_index + 1' \
                 "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_DECIDE;' "$route_dispatcher" >/dev/null
               grep -F 'state <= ST_REJECT;' "$route_dispatcher" >/dev/null
@@ -2412,6 +2429,8 @@
             testbench,
             supportFiles ? [ ],
             regionCounts ? [ 2 ],
+            testParameters ? "",
+            extraRuns ? [ ],
           }:
           pkgs.runCommand name
             {
@@ -2438,6 +2457,8 @@
                     ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                    ./hw/src/shell/hdl/qshell_slot_link.sv
+                    ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                     ./hw/src/app/service/hdl/qshell_loopback_service.sv
@@ -2452,7 +2473,7 @@
               for regions in ${lib.concatMapStringsSep " " toString regionCounts}; do
                 rm -rf obj_dir
                 verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
-                  -DN_REGIONS=$regions \
+                  -j "$NIX_BUILD_CORES" -DN_REGIONS=$regions ${testParameters} \
                   $(if [ "$regions" = 3 ]; then echo -DTEST_REGIONS_3; fi) \
                   $(if [ "$regions" = 5 ]; then echo -DTEST_REGIONS_5; fi) \
                   -I${coyoteRoot}/hw/hdl/pkg \
@@ -2474,10 +2495,34 @@
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                  "$src/hw/src/shell/hdl/qshell_slot_link.sv" \
+                  "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                   "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                   "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
                   "$src/hw/tests/${builtins.baseNameOf testbench}"
                 ./obj_dir/Vtb
+                ${lib.concatMapStringsSep "\n" (plusarg: "./obj_dir/Vtb ${plusarg}") extraRuns}
+              done
+              touch "$out"
+            '';
+
+        streamSkidStageCheck =
+          pkgs.runCommand "qshell-stream-skid-stage-check"
+            {
+              nativeBuildInputs = [
+                pkgs.verilator
+                pkgs.stdenv.cc
+                pkgs.python3
+              ];
+            }
+            ''
+              for record_lock in 0 1; do
+                verilator --binary --timing --top-module tb -Wno-fatal \
+                  -j "$NIX_BUILD_CORES" -GRECORD_LOCK=$record_lock \
+                  --Mdir obj_$record_lock \
+                  ${./hw/src/shell/hdl/qshell_stream_skid_stage.sv} \
+                  ${./hw/tests/qshell_stream_skid_stage_tb.sv}
+                ./obj_$record_lock/Vtb
               done
               touch "$out"
             '';
@@ -2490,11 +2535,31 @@
             3
             5
           ];
+          extraRuns = [
+            "+STALE_TAIL_ONLY"
+            "+RESET_TAIL_ONLY"
+          ];
         };
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
           testbench = ./hw/tests/qshell_record_latency_tb.sv;
           supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
+          regionCounts = [
+            2
+            3
+            5
+          ];
+        };
+        recordLatencySharedSystemVerilogCheck = mkResidentStreamCheck {
+          name = "qshell-record-latency-shared-systemverilog-check";
+          testbench = ./hw/tests/qshell_record_latency_tb.sv;
+          supportFiles = [ ./hw/tests/qshell_record_latency_baseline.svh ];
+          regionCounts = [
+            2
+            3
+            5
+          ];
+          testParameters = "-GSHARED_SCHEDULER=1";
         };
 
         packedCoyotePathCheck =
@@ -2573,6 +2638,8 @@
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
+                  ./hw/src/shell/hdl/qshell_slot_link.sv
+                  ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
                   ./hw/tests/qshell_control_test_pkg.sv
@@ -2648,7 +2715,7 @@
                 "$scheduler" >/dev/null
               grep -F 'logic [SERVICE_SLOTS-1:0][31:0] output_generation;' \
                 "$scheduler" >/dev/null
-              grep -F 'output_generation[service] == service_generation[service]' \
+              grep -F 'output_generation[service] == local_service_generation[service]' \
                 "$scheduler" >/dev/null
               grep -F 'logic [ROUTE_SLOTS-1:0][63:0] route_latency_event_value;' \
                 "$scheduler" >/dev/null
@@ -2674,7 +2741,7 @@
               grep -F 'logic [ROUTE_SLOTS-1:0][OCCUPANCY_W-1:0] occupancy;' \
                 "$scheduler" >/dev/null
               grep -F 'buffered_record_complete[route]' "$scheduler" >/dev/null
-              grep -F 'buffered_record_enqueued[route]' "$scheduler" >/dev/null
+              grep -F 'buffered_push_valid[service]' "$scheduler" >/dev/null
               if grep -F 'data_memory[2]' "$scheduler" >/dev/null ||
                  grep -F '(m_tvalid && m_tready))' "$scheduler" >/dev/null; then
                 echo 'scheduler output regressed to LUTRAM or downstream-ready feedthrough' >&2
@@ -2730,6 +2797,8 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/src/shell/hdl/qshell_slot_link.sv" \
+                "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -3663,9 +3732,11 @@
             qshell-pauli-frame-store = pauliFrameStoreSystemVerilogCheck;
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
+            qshell-stream-skid-stage = streamSkidStageCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
+            qshell-record-latency-shared = recordLatencySharedSystemVerilogCheck;
             qshell-packed-coyote-path = packedCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
             architecture-diagram = architectureDiagram;

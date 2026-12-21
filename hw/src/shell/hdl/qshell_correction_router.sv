@@ -6,6 +6,8 @@ module qshell_correction_router #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
     parameter bit PACKED_HOST_RETURN = 1'b0,
+    parameter bit BUFFERED_PRODUCER_METADATA = 1'b0,
+    parameter bit EXTERNAL_PACKET_DRAIN = 1'b0,
     parameter int MAX_RECORD_BEATS = 65,
     parameter int ROUTE_SLOTS = 4,
     parameter int SERVICE_SLOTS = 1,
@@ -18,6 +20,8 @@ module qshell_correction_router #(
     qshell_correction_ownership.consumer correction_ownership,
     input  logic [31:0]       physical_producer_endpoint_id,
     input  logic [31:0]       service_generation,
+    input  logic [31:0]       physical_producer_generation,
+    input  logic              physical_producer_invalidated,
     input  logic [63:0]       telemetry_cycle,
 
     input  logic [DATA_W-1:0] s_tdata,
@@ -76,6 +80,7 @@ module qshell_correction_router #(
 
     typedef enum logic [3:0] {
         ST_IDLE,
+        ST_DECODE_FIRST,
         ST_CHECK_FIRST,
         ST_CAPTURE,
         ST_REJECT,
@@ -177,6 +182,34 @@ module qshell_correction_router #(
     logic [31:0] first_route_capability_id;
     logic [31:0] first_route_version;
     logic [31:0] first_record_sequence;
+    // Registered first-beat decision. The checker reads the registered
+    // first beat; its results are registered once more (ST_DECODE_FIRST)
+    // so the first-beat decision and the framing of the first tail beat
+    // start from registers. The header lookup runs at least four cycles,
+    // so the extra stage is hidden behind it.
+    logic first_valid_q;
+    logic [15:0] first_error_code_q;
+    logic first_too_long_q;
+    logic first_record_complete_q;
+    logic [31:0] first_remaining_q;
+    logic first_tail_final_q;
+    // Tail framing is checked one cycle after the beat is accepted, from
+    // registered keep/last and registered expectations: the stream cut's
+    // output never reaches the framing decision in its accept cycle.
+    logic tail_check_valid;
+    // Keep summary of the tail beat, computed from the incoming keep and
+    // registered with it. A contiguous nonzero keep is a low mask, so it
+    // equals the final mask exactly when its byte count matches.
+    logic tail_keep_valid_q;
+    logic tail_keep_zero_q;
+    logic tail_keep_full_q;
+    logic [6:0] tail_valid_bytes_q;
+    logic [6:0] final_keep_bytes_q;
+    logic tail_last_q;
+    logic tail_first_q;
+    logic tail_over_q;
+    logic [31:0] tail_observed_count_q;
+    logic capture_tail_final;
 
     logic [15:0] identity_error_code;
     logic [31:0] identity_error_observed;
@@ -220,6 +253,8 @@ module qshell_correction_router #(
     logic [63:0] lookup_request_start_cycle;
     logic [31:0] lookup_expected_sequence;
     logic lookup_correction_closed;
+    logic [31:0] captured_producer_endpoint;
+    logic [31:0] captured_producer_generation;
 
     logic rejection_event_valid;
     logic [15:0] rejection_event_code;
@@ -229,6 +264,28 @@ module qshell_correction_router #(
     logic service_latency_event_valid;
     logic [SERVICE_INDEX_W-1:0] service_latency_event_slot;
     logic [63:0] service_latency_event_value;
+    // Latency events are telemetry. Each is a two-stage pipeline: the first
+    // stage registers the low 32-bit difference and its borrow together with
+    // the high operands, the second finishes the high half. Payloads load
+    // every cycle without an enable or reset; only the valid bits follow the
+    // ownership commit handshake (or the frame-stage presentation) and the
+    // reset/flush. Nothing on the record path waits for them.
+    logic return_presented_stage_valid;
+    logic [ROUTE_INDEX_W-1:0] return_presented_stage_slot;
+    logic [63:0] return_presented_stage_input_cycle;
+    logic [63:0] return_presented_stage_cycle;
+    logic route_latency_low_valid;
+    logic [ROUTE_INDEX_W-1:0] route_latency_low_slot;
+    logic [32:0] route_latency_low;
+    logic [31:0] route_latency_high_minuend, route_latency_high_subtrahend;
+    logic latency_lookup_eligible;
+    logic accept_latency_low_valid;
+    logic [32:0] accept_latency_low;
+    logic [31:0] accept_latency_high_minuend, accept_latency_high_subtrahend;
+    logic [SERVICE_INDEX_W-1:0] accept_latency_service_slot;
+    logic [31:0] accept_latency_route_slot;
+    logic [31:0] accept_latency_route_version;
+    logic [31:0] accept_latency_service_generation;
 
     // Parsing is intentionally confined to the registered first beat.  No
     // host-stream data or keep bit can reach ownership, telemetry, or counter
@@ -315,46 +372,29 @@ module qshell_correction_router #(
         .total(service_round_trip_latency_total)
     );
 
-    function automatic logic [3:0] keep_octet_bytes(input logic [7:0] keep);
+    // Byte count of a contiguous keep: the position of its first zero.
+    // One-hot encoding, no adder; only used for contiguous keeps.
+    function automatic logic [6:0] contiguous_keep_bytes(
+        input logic [63:0] keep_value
+    );
+        logic [5:0] position;
         begin
-            case (keep)
-                8'h00: keep_octet_bytes = 4'd0;
-                8'h01: keep_octet_bytes = 4'd1;
-                8'h03: keep_octet_bytes = 4'd2;
-                8'h07: keep_octet_bytes = 4'd3;
-                8'h0f: keep_octet_bytes = 4'd4;
-                8'h1f: keep_octet_bytes = 4'd5;
-                8'h3f: keep_octet_bytes = 4'd6;
-                8'h7f: keep_octet_bytes = 4'd7;
-                8'hff: keep_octet_bytes = 4'd8;
-                default: keep_octet_bytes = 4'd0;
-            endcase
+            position = '0;
+            for (int index = 1; index < 64; index++)
+                if (keep_value[index - 1] && !keep_value[index])
+                    position |= 6'(index);
+            contiguous_keep_bytes = keep_value[63] ? 7'd64 : {1'b0, position};
         end
+    endfunction
+
+    function automatic logic [63:0] low_byte_mask(input logic [5:0] bytes);
+        // bytes == 0 stands for 64.
+        low_byte_mask = bytes == 0 ? '1 : (64'd1 << bytes) - 64'd1;
     endfunction
 
     function automatic logic keep_is_contiguous(input logic [63:0] keep_value);
         keep_is_contiguous =
             !(|(keep_value[63:1] & ~keep_value[62:0]));
-    endfunction
-
-    function automatic logic [6:0] low_valid_bytes(
-        input logic [63:0] keep_value
-    );
-        logic [5:0] lower_half;
-        logic [5:0] upper_half;
-        begin
-            lower_half =
-                (6'(keep_octet_bytes(keep_value[7:0])) +
-                 6'(keep_octet_bytes(keep_value[15:8]))) +
-                (6'(keep_octet_bytes(keep_value[23:16])) +
-                 6'(keep_octet_bytes(keep_value[31:24])));
-            upper_half =
-                (6'(keep_octet_bytes(keep_value[39:32])) +
-                 6'(keep_octet_bytes(keep_value[47:40]))) +
-                (6'(keep_octet_bytes(keep_value[55:48])) +
-                 6'(keep_octet_bytes(keep_value[63:56])));
-            low_valid_bytes = 7'(lower_half) + 7'(upper_half);
-        end
     endfunction
 
     task automatic queue_rejection(
@@ -414,17 +454,17 @@ module qshell_correction_router #(
             producer_error_code = QSHELL_ERROR_CONTEXT_MISMATCH;
             producer_error_observed = first_context_id;
             producer_error_expected = lookup_context_id;
-        end else if (first_source_endpoint_id != physical_producer_endpoint_id) begin
+        end else if (first_source_endpoint_id != captured_producer_endpoint) begin
             producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             producer_error_observed = first_source_endpoint_id;
-            producer_error_expected = physical_producer_endpoint_id;
+            producer_error_expected = captured_producer_endpoint;
         end else if (first_source_endpoint_id != lookup_producer_endpoint_id) begin
             producer_error_code = QSHELL_ERROR_CORRECTION_PRODUCER_MISMATCH;
             producer_error_observed = first_source_endpoint_id;
             producer_error_expected = lookup_producer_endpoint_id;
-        end else if (lookup_service_generation != service_generation) begin
+        end else if (lookup_service_generation != captured_producer_generation) begin
             producer_error_code = QSHELL_ERROR_SERVICE_UNAVAILABLE;
-            producer_error_observed = service_generation;
+            producer_error_observed = captured_producer_generation;
             producer_error_expected = lookup_service_generation;
         end
 
@@ -461,12 +501,15 @@ module qshell_correction_router #(
                                   checked_producer_error_expected :
                                   checked_delivery_error_expected;
 
-        correction_ownership.accept_valid = state == ST_ACCEPT &&
+        correction_ownership.accept_valid = aresetn && !flush && state == ST_ACCEPT &&
                                             capture_complete &&
                                             !capture_framing_error_valid &&
                                             header_phase == HDR_DONE &&
                                             final_error_code == 0 &&
+                                            captured_producer_generation == service_generation &&
+                                            !(BUFFERED_PRODUCER_METADATA && physical_producer_invalidated) &&
                                             !error_valid;
+        correction_ownership.accept_offered = state == ST_ACCEPT;
         correction_ownership.accept_route_slot = final_accept_route_slot;
         correction_ownership.accept_owner_slot = final_accept_owner_slot;
         correction_ownership.accept_end_of_round = final_accept_end_of_round;
@@ -478,8 +521,9 @@ module qshell_correction_router #(
         s_tready = ((state == ST_IDLE && header_phase == HDR_IDLE) ||
                     state == ST_DISCARD ||
                     (state != ST_REJECT && correction_packet_open)) &&
+                   aresetn && (!EXTERNAL_PACKET_DRAIN || !flush) &&
                    (!error_valid || error_ready);
-        m_tvalid = state == ST_OUTPUT;
+        m_tvalid = aresetn && !flush && state == ST_OUTPUT;
         m_tdata = output_beat[511:0];
         m_tkeep = PACKED_HOST_RETURN ? {KEEP_W{1'b1}} : output_beat[575:512];
         m_tlast = output_beat[576];
@@ -523,11 +567,12 @@ module qshell_correction_router #(
             memory_write_command_valid <= 1'b0;
         end else begin
             memory_write_command_valid <= incoming_stream_write;
-            if (incoming_stream_write) begin
-                memory_write_command_address <= incoming_stream_write_address;
-                memory_write_command_data <= incoming_stream_write_data;
-            end
         end
+    end
+    // Command payload is only used with its valid bit; no reset or flush.
+    always_ff @(posedge aclk) begin
+        memory_write_command_address <= incoming_stream_write_address;
+        memory_write_command_data <= incoming_stream_write_data;
     end
 
     always_comb begin : record_memory_control
@@ -549,353 +594,409 @@ module qshell_correction_router #(
         end
     end
 
+    // Reset and flush are applied last and only to control state;
+    // payload registers (query keys, lookup results, captured error and
+    // rejection details, completion cycles) are only read with their
+    // valid state and take neither, so no reset or flush net reaches
+    // their enables.
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (s_tvalid && s_tready)
+            correction_packet_open <= !s_tlast;
+        rejection_event_valid <= 1'b0;
+        accept_latency_low_valid <= 1'b0;
+        return_presented_stage_valid <= return_presented_valid &&
+            return_presented_route_slot < ROUTE_SLOTS &&
+            telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
+            return_presented_input_cycle != 64'hffff_ffff_ffff_ffff;
+        route_latency_low_valid <= return_presented_stage_valid;
+        route_latency_event_valid <= route_latency_low_valid;
+        service_latency_event_valid <= accept_latency_low_valid;
+        round_trip_event_valid <= accept_latency_low_valid;
+
+        if (header_phase == HDR_DRAIN &&
+            correction_ownership.response_valid) begin
+            // Hold query_valid low for a full cycle so the provider can
+            // retire this response before accepting another first beat.
+            header_phase <= HDR_RESTART_GAP;
+        end else if (header_phase == HDR_RESTART_GAP) begin
             header_phase <= HDR_IDLE;
-        end else if (flush) begin
-            header_phase <= header_phase == HDR_QUERY ||
-                            header_phase == HDR_DRAIN ? HDR_DRAIN : HDR_IDLE;
         end
+
+        if (header_phase == HDR_QUERY &&
+            correction_ownership.response_valid) begin
+            lookup_route_found <= correction_ownership.route_found;
+            lookup_owner_found <= correction_ownership.owner_found;
+            lookup_route_slot <= correction_ownership.route_slot;
+            lookup_owner_slot <= correction_ownership.owner_slot;
+            lookup_context_id <= correction_ownership.context_id;
+            lookup_producer_endpoint_id <=
+                correction_ownership.producer_endpoint_id;
+            lookup_destination_endpoint_id <=
+                correction_ownership.destination_endpoint_id;
+            lookup_correction_schema_id <=
+                correction_ownership.correction_schema_id;
+            lookup_route_version <= correction_ownership.route_version;
+            lookup_service_generation <=
+                correction_ownership.service_generation;
+            lookup_service_slot <= correction_ownership.service_slot;
+            lookup_request_start_cycle <=
+                correction_ownership.request_start_cycle;
+            lookup_expected_sequence <=
+                correction_ownership.expected_sequence;
+            lookup_correction_closed <=
+                correction_ownership.correction_closed;
+            header_phase <= HDR_VALIDATE;
+        end
+
+        if (error_valid && error_ready)
+            error_valid <= 1'b0;
+
+        // Delayed tail framing check (the beat was accepted last cycle).
+        // Same rules and error details as checking the beat in its accept
+        // cycle; only the first error of a record is kept.
+        if (tail_check_valid && !capture_framing_error_valid) begin : check_tail
+            logic [31:0] remaining_before;
+            logic tail_final;
+            logic keep_valid;
+            logic [6:0] valid_bytes;
+            remaining_before = tail_first_q ? first_remaining_q :
+                                              capture_remaining_payload;
+            tail_final = tail_first_q ? first_tail_final_q : capture_tail_final;
+            keep_valid = tail_keep_valid_q;
+            valid_bytes = tail_valid_bytes_q;
+            if (tail_over_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                capture_framing_error_observed <= tail_observed_count_q;
+                capture_framing_error_expected <= MAX_RECORD_BEATS;
+            end else if (!keep_valid || tail_keep_zero_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                capture_framing_error_observed <= keep_valid ?
+                    32'(valid_bytes) : 32'hffff_ffff;
+                capture_framing_error_expected <= remaining_before;
+            end else if (tail_final) begin
+                // A final beat of 1..64 bytes: its keep must be exactly
+                // the low mask of the remaining payload.
+                if (valid_bytes != final_keep_bytes_q) begin
+                    capture_framing_error_valid <= 1'b1;
+                    capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
+                    capture_framing_error_observed <= 32'(valid_bytes);
+                    capture_framing_error_expected <= remaining_before;
+                end else if (!tail_last_q) begin
+                    capture_framing_error_valid <= 1'b1;
+                    capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                    capture_framing_error_expected <= 1;
+                end else begin
+                    capture_remaining_payload <= '0;
+                end
+            end else if (!tail_keep_full_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
+                capture_framing_error_observed <= 32'(valid_bytes);
+                capture_framing_error_expected <= 64;
+            end else if (tail_last_q) begin
+                capture_framing_error_valid <= 1'b1;
+                capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
+                capture_framing_error_observed <= 1;
+            end else begin
+                capture_remaining_payload <= remaining_before - 64;
+                capture_tail_final <= remaining_before <= 128;
+            end
+        end
+
+        if (state == ST_DECODE_FIRST)
+            state <= ST_CHECK_FIRST;
+
+        if (s_tvalid && s_tready) begin : consume_stream
+            if (state == ST_IDLE) begin
+                capture_complete <= s_tlast;
+                capture_framing_error_valid <= 1'b0;
+                capture_framing_error_code <= '0;
+                capture_framing_error_observed <= '0;
+                capture_framing_error_expected <= '0;
+                capture_record_beats <= 1;
+                capture_last_cycle <= telemetry_cycle;
+            end else if (state != ST_DISCARD) begin : capture_tail
+                if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))
+                    capture_record_beats <= capture_record_beats + 1'b1;
+                if (s_tlast) begin
+                    capture_complete <= 1'b1;
+                    capture_last_cycle <= telemetry_cycle;
+                    correction_input_complete_cycle <= telemetry_cycle;
+                end
+            end
+            case (state)
+                ST_IDLE: begin
+                    captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
+                    captured_producer_endpoint <= physical_producer_endpoint_id;
+                    captured_producer_generation <= BUFFERED_PRODUCER_METADATA ?
+                        physical_producer_generation : service_generation;
+                    captured_stream_cycle <= telemetry_cycle;
+                    header_query_capability_id <=
+                        s_tdata[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32];
+                    header_query_round_id <=
+                        s_tdata[QSHELL_ROUND_ID_LSB +: 32];
+                    header_phase <= HDR_QUERY;
+                    state <= ST_DECODE_FIRST;
+                end
+                ST_CAPTURE: begin end
+                ST_DISCARD: begin
+                    if (s_tlast)
+                        state <= ST_IDLE;
+                end
+                default: begin end
+            endcase
+        end
+
+        if (state == ST_CHECK_FIRST) begin
+            if (!first_valid_q) begin
+                queue_rejection(first_error_code_q,
+                                first_route_capability_id, 0, 0,
+                                captured_first_beat[576]);
+            end else if (first_too_long_q) begin
+                queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
+                                first_route_capability_id,
+                                first_payload_bytes,
+                                MAX_PAYLOAD_BYTES,
+                                captured_first_beat[576]);
+            end else begin
+                if (first_record_complete_q) begin
+                    record_beats <= 1;
+                    correction_input_complete_cycle <= captured_stream_cycle;
+                    state <= ST_ACCEPT;
+                end else begin
+                    state <= ST_CAPTURE;
+                end
+            end
+        end
+
+
+        if (state == ST_REJECT) begin
+            error_valid <= 1'b1;
+            error_code <= pending_rejection_code;
+            error_capability_id <= pending_rejection_capability;
+            error_observed <= {32'd0, pending_rejection_observed};
+            error_expected <= {32'd0, pending_rejection_expected};
+            corrections_rejected <= saturating_increment(corrections_rejected);
+            rejection_event_valid <=
+                int'(pending_rejection_code) < ERROR_CODE_COUNT;
+            rejection_event_code <= pending_rejection_code;
+            state <= (pending_rejection_ended || !correction_packet_open) ?
+                     ST_IDLE : ST_DISCARD;
+        end
+
+        if (header_phase == HDR_VALIDATE) begin
+            checked_identity_error_code <= identity_error_code;
+            checked_identity_error_observed <= identity_error_observed;
+            checked_identity_error_expected <= identity_error_expected;
+            checked_producer_error_code <= producer_error_code;
+            checked_producer_error_observed <= producer_error_observed;
+            checked_producer_error_expected <= producer_error_expected;
+            checked_delivery_error_code <= delivery_error_code;
+            checked_delivery_error_observed <= delivery_error_observed;
+            checked_delivery_error_expected <= delivery_error_expected;
+            header_phase <= HDR_DECIDE;
+        end
+
+        if (header_phase == HDR_DECIDE) begin
+            final_error_code <= decision_error_code;
+            final_error_observed <= decision_error_observed;
+            final_error_expected <= decision_error_expected;
+            final_accept_route_slot <= lookup_route_slot;
+            final_accept_owner_slot <= lookup_owner_slot;
+            final_accept_end_of_round <=
+                (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
+            header_phase <= HDR_DONE;
+        end
+
+        if (state == ST_CAPTURE && capture_framing_error_valid) begin
+            queue_rejection(capture_framing_error_code,
+                            captured_first_beat[
+                                QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            capture_framing_error_observed,
+                            capture_framing_error_expected,
+                            !correction_packet_open);
+        end else if (state == ST_CAPTURE && capture_complete) begin
+            record_beats <= capture_record_beats;
+            correction_input_complete_cycle <= capture_last_cycle;
+            state <= ST_ACCEPT;
+        end
+
+        // The last beat's framing is checked one cycle after it was
+        // accepted, which can be the first ST_ACCEPT cycle; the framing
+        // error keeps its priority over the header decision.
+        if (state == ST_ACCEPT && capture_framing_error_valid) begin
+            queue_rejection(capture_framing_error_code,
+                            captured_first_beat[
+                                QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
+                            capture_framing_error_observed,
+                            capture_framing_error_expected,
+                            !correction_packet_open);
+        end else if (state == ST_ACCEPT && header_phase == HDR_DONE) begin
+            if (final_error_code != 0) begin
+                queue_rejection(final_error_code,
+                                first_route_capability_id,
+                                final_error_observed,
+                                final_error_expected, 1'b1);
+            end else if (captured_producer_generation != service_generation ||
+                         (BUFFERED_PRODUCER_METADATA && physical_producer_invalidated)) begin
+                // Authority can change while a complete record waits for
+                // ownership commit. Never publish a pre-change decision.
+                queue_rejection(QSHELL_ERROR_SERVICE_UNAVAILABLE,
+                                first_route_capability_id,
+                                service_generation,
+                                captured_producer_generation, 1'b1);
+            end else if (correction_ownership.accept_valid &&
+                         correction_ownership.accept_ready) begin
+                corrections_accepted <= saturating_increment(corrections_accepted);
+                return_latency_route <= lookup_route_slot;
+                // The eligibility register is computed from the
+                // lookup registers, which are stable in ST_ACCEPT.
+                accept_latency_low_valid <=
+                    correction_ownership.accept_end_of_round &&
+                    latency_lookup_eligible &&
+                    telemetry_cycle != 64'hffff_ffff_ffff_ffff;
+                output_index <= '0;
+                header_phase <= HDR_IDLE;
+                state <= ST_OUTPUT;
+            end
+        end
+
+        if (m_tvalid && m_tready) begin
+            if (BEAT_COUNT_W'(output_index) + 1'b1 ==
+                record_beats) begin
+                output_index <= '0;
+                record_beats <= '0;
+                state <= ST_IDLE;
+            end else begin
+                output_index <= output_index + 1'b1;
+            end
+        end
+
+        // A rejected record abandons its header decision. An outstanding
+        // lookup keeps its request asserted until the response retires.
+        if (state == ST_REJECT) begin
+            if ((header_phase == HDR_QUERY || header_phase == HDR_DRAIN) &&
+                !correction_ownership.response_valid)
+                header_phase <= HDR_DRAIN;
+            else
+                header_phase <= HDR_IDLE;
+        end
+
         if (!aresetn || flush) begin
-            header_query_capability_id <= '0;
-            header_query_round_id <= '0;
-            correction_packet_open <= aresetn && flush &&
+            // With registered upstream buffers, flush may have destroyed an
+            // already acknowledged terminal. Physical suffix draining is then
+            // owned outside this parser, not inferred from parser packet_open.
+            correction_packet_open <= aresetn && flush && !EXTERNAL_PACKET_DRAIN &&
                 (s_tvalid && s_tready ? !s_tlast : correction_packet_open);
-            state <= aresetn && flush &&
+            state <= aresetn && flush && !EXTERNAL_PACKET_DRAIN &&
                 (s_tvalid && s_tready ? !s_tlast : correction_packet_open) ?
                 ST_DISCARD : ST_IDLE;
             record_beats <= '0;
             output_index <= '0;
-            capture_remaining_payload <= '0;
             capture_complete <= 1'b0;
             capture_framing_error_valid <= 1'b0;
-            capture_framing_error_code <= '0;
-            capture_framing_error_observed <= '0;
-            capture_framing_error_expected <= '0;
             capture_record_beats <= '0;
-            capture_last_cycle <= '0;
-            // Captured payloads are inaccessible while the state is idle.
-            pending_rejection_code <= '0;
-            pending_rejection_capability <= '0;
-            pending_rejection_observed <= '0;
-            pending_rejection_expected <= '0;
-            pending_rejection_ended <= 1'b0;
-            correction_input_complete_cycle <= '0;
-            return_latency_route <= '0;
             error_valid <= 1'b0;
-            error_code <= '0;
-            error_capability_id <= '0;
-            error_observed <= '0;
-            error_expected <= '0;
             corrections_accepted <= '0;
             corrections_rejected <= '0;
             lookup_route_found <= 1'b0;
             lookup_owner_found <= 1'b0;
-            lookup_route_slot <= '0;
-            lookup_owner_slot <= '0;
-            lookup_context_id <= '0;
-            lookup_producer_endpoint_id <= '0;
-            lookup_destination_endpoint_id <= '0;
-            lookup_correction_schema_id <= '0;
-            lookup_route_version <= '0;
-            lookup_service_generation <= '0;
-            lookup_service_slot <= '0;
-            lookup_request_start_cycle <= '0;
-            lookup_expected_sequence <= '0;
             lookup_correction_closed <= 1'b0;
             checked_identity_error_code <= '0;
-            checked_identity_error_observed <= '0;
-            checked_identity_error_expected <= '0;
             checked_producer_error_code <= '0;
-            checked_producer_error_observed <= '0;
-            checked_producer_error_expected <= '0;
             checked_delivery_error_code <= '0;
-            checked_delivery_error_observed <= '0;
-            checked_delivery_error_expected <= '0;
-            rejection_event_valid <= 1'b0;
-            rejection_event_code <= '0;
-            route_latency_event_valid <= 1'b0;
-            route_latency_event_slot <= '0;
-            route_latency_event_value <= '0;
-            service_latency_event_valid <= 1'b0;
-            service_latency_event_slot <= '0;
-            service_latency_event_value <= '0;
-            round_trip_event_valid <= 1'b0;
-            round_trip_event_route_slot <= '0;
-            round_trip_event_route_version <= '0;
-            round_trip_event_service_generation <= '0;
-            round_trip_event_latency <= '0;
-        end else begin
-            if (s_tvalid && s_tready)
-                correction_packet_open <= !s_tlast;
             rejection_event_valid <= 1'b0;
             route_latency_event_valid <= 1'b0;
             service_latency_event_valid <= 1'b0;
             round_trip_event_valid <= 1'b0;
-
-            if (return_presented_valid &&
-                return_presented_route_slot < ROUTE_SLOTS &&
-                telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                return_presented_input_cycle != 64'hffff_ffff_ffff_ffff) begin
-                route_latency_event_valid <= 1'b1;
-                route_latency_event_slot <=
-                    return_presented_route_slot[ROUTE_INDEX_W-1:0];
-                route_latency_event_value <=
-                    telemetry_cycle - return_presented_input_cycle;
-            end
-
-            if (header_phase == HDR_DRAIN &&
-                correction_ownership.response_valid) begin
-                // Hold query_valid low for a full cycle so the provider can
-                // retire this response before accepting another first beat.
-                header_phase <= HDR_RESTART_GAP;
-            end else if (header_phase == HDR_RESTART_GAP) begin
-                header_phase <= HDR_IDLE;
-            end
-
-            if (header_phase == HDR_QUERY &&
-                correction_ownership.response_valid) begin
-                lookup_route_found <= correction_ownership.route_found;
-                lookup_owner_found <= correction_ownership.owner_found;
-                lookup_route_slot <= correction_ownership.route_slot;
-                lookup_owner_slot <= correction_ownership.owner_slot;
-                lookup_context_id <= correction_ownership.context_id;
-                lookup_producer_endpoint_id <=
-                    correction_ownership.producer_endpoint_id;
-                lookup_destination_endpoint_id <=
-                    correction_ownership.destination_endpoint_id;
-                lookup_correction_schema_id <=
-                    correction_ownership.correction_schema_id;
-                lookup_route_version <= correction_ownership.route_version;
-                lookup_service_generation <=
-                    correction_ownership.service_generation;
-                lookup_service_slot <= correction_ownership.service_slot;
-                lookup_request_start_cycle <=
-                    correction_ownership.request_start_cycle;
-                lookup_expected_sequence <=
-                    correction_ownership.expected_sequence;
-                lookup_correction_closed <=
-                    correction_ownership.correction_closed;
-                header_phase <= HDR_VALIDATE;
-            end
-
-            if (error_valid && error_ready)
-                error_valid <= 1'b0;
-
-            if (s_tvalid && s_tready) begin : consume_stream
-                if (state == ST_IDLE) begin
-                    capture_complete <= s_tlast;
-                    capture_framing_error_valid <= 1'b0;
-                    capture_framing_error_code <= '0;
-                    capture_framing_error_observed <= '0;
-                    capture_framing_error_expected <= '0;
-                    capture_record_beats <= 1;
-                    capture_last_cycle <= telemetry_cycle;
-                end else if (state != ST_DISCARD) begin : capture_tail
-                    logic [6:0] valid_bytes;
-                    logic keep_valid;
-                    logic [31:0] remaining_before;
-                    valid_bytes = low_valid_bytes(s_tkeep);
-                    keep_valid = keep_is_contiguous(s_tkeep);
-                    remaining_before = capture_record_beats == 1 ?
-                        first_remaining_payload : capture_remaining_payload;
-                    if (capture_record_beats < BEAT_COUNT_W'(MAX_RECORD_BEATS))
-                        capture_record_beats <= capture_record_beats + 1'b1;
-                    if (s_tlast) begin
-                        capture_complete <= 1'b1;
-                        capture_last_cycle <= telemetry_cycle;
-                        correction_input_complete_cycle <= telemetry_cycle;
-                    end
-                    if (!capture_framing_error_valid) begin
-                        if (capture_record_beats >=
-                            BEAT_COUNT_W'(MAX_RECORD_BEATS)) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
-                            capture_framing_error_observed <=
-                                32'(capture_record_beats) + 1'b1;
-                            capture_framing_error_expected <= MAX_RECORD_BEATS;
-                        end else if (!keep_valid || valid_bytes == 0) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
-                            capture_framing_error_observed <= keep_valid ?
-                                32'(valid_bytes) : 32'hffff_ffff;
-                            capture_framing_error_expected <= remaining_before;
-                        end else if (remaining_before <= 64) begin
-                            if (valid_bytes != remaining_before[6:0]) begin
-                                capture_framing_error_valid <= 1'b1;
-                                capture_framing_error_code <= QSHELL_ERROR_INVALID_LENGTH;
-                                capture_framing_error_observed <= 32'(valid_bytes);
-                                capture_framing_error_expected <= remaining_before;
-                            end else if (!s_tlast) begin
-                                capture_framing_error_valid <= 1'b1;
-                                capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
-                                capture_framing_error_expected <= 1;
-                            end else begin
-                                capture_remaining_payload <= '0;
-                            end
-                        end else if (valid_bytes != 7'd64) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_INVALID_KEEP;
-                            capture_framing_error_observed <= 32'(valid_bytes);
-                            capture_framing_error_expected <= 64;
-                        end else if (s_tlast) begin
-                            capture_framing_error_valid <= 1'b1;
-                            capture_framing_error_code <= QSHELL_ERROR_UNEXPECTED_LAST;
-                            capture_framing_error_observed <= 1;
-                        end else begin
-                            capture_remaining_payload <= remaining_before - 64;
-                        end
-                    end
-                end
-                case (state)
-                    ST_IDLE: begin
-                        captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
-                        captured_stream_cycle <= telemetry_cycle;
-                        header_query_capability_id <=
-                            s_tdata[QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32];
-                        header_query_round_id <=
-                            s_tdata[QSHELL_ROUND_ID_LSB +: 32];
-                        header_phase <= HDR_QUERY;
-                        state <= ST_CHECK_FIRST;
-                    end
-                    ST_CAPTURE: begin end
-                    ST_DISCARD: begin
-                        if (s_tlast)
-                            state <= ST_IDLE;
-                    end
-                    default: begin end
-                endcase
-            end
-
-            if (state == ST_CHECK_FIRST) begin
-                if (!first_valid) begin
-                    queue_rejection(first_error_code,
-                                    first_route_capability_id, 0, 0,
-                                    captured_first_beat[576]);
-                end else if (first_payload_bytes > MAX_PAYLOAD_BYTES) begin
-                    queue_rejection(QSHELL_ERROR_INVALID_LENGTH,
-                                    first_route_capability_id,
-                                    first_payload_bytes,
-                                    MAX_PAYLOAD_BYTES,
-                                    captured_first_beat[576]);
-                end else begin
-                    if (first_record_complete) begin
-                        record_beats <= 1;
-                        correction_input_complete_cycle <= captured_stream_cycle;
-                        state <= ST_ACCEPT;
-                    end else begin
-                        state <= ST_CAPTURE;
-                    end
-                end
-            end
-
-
-            if (state == ST_REJECT) begin
-                error_valid <= 1'b1;
-                error_code <= pending_rejection_code;
-                error_capability_id <= pending_rejection_capability;
-                error_observed <= {32'd0, pending_rejection_observed};
-                error_expected <= {32'd0, pending_rejection_expected};
-                corrections_rejected <= saturating_increment(corrections_rejected);
-                rejection_event_valid <=
-                    int'(pending_rejection_code) < ERROR_CODE_COUNT;
-                rejection_event_code <= pending_rejection_code;
-                state <= (pending_rejection_ended || !correction_packet_open) ?
-                         ST_IDLE : ST_DISCARD;
-            end
-
-            if (header_phase == HDR_VALIDATE) begin
-                checked_identity_error_code <= identity_error_code;
-                checked_identity_error_observed <= identity_error_observed;
-                checked_identity_error_expected <= identity_error_expected;
-                checked_producer_error_code <= producer_error_code;
-                checked_producer_error_observed <= producer_error_observed;
-                checked_producer_error_expected <= producer_error_expected;
-                checked_delivery_error_code <= delivery_error_code;
-                checked_delivery_error_observed <= delivery_error_observed;
-                checked_delivery_error_expected <= delivery_error_expected;
-                header_phase <= HDR_DECIDE;
-            end
-
-            if (header_phase == HDR_DECIDE) begin
-                final_error_code <= decision_error_code;
-                final_error_observed <= decision_error_observed;
-                final_error_expected <= decision_error_expected;
-                final_accept_route_slot <= lookup_route_slot;
-                final_accept_owner_slot <= lookup_owner_slot;
-                final_accept_end_of_round <=
-                    (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
-                header_phase <= HDR_DONE;
-            end
-
-            if (state == ST_CAPTURE && capture_framing_error_valid) begin
-                queue_rejection(capture_framing_error_code,
-                                captured_first_beat[
-                                    QSHELL_ROUTE_CAPABILITY_ID_LSB +: 32],
-                                capture_framing_error_observed,
-                                capture_framing_error_expected,
-                                !correction_packet_open);
-            end else if (state == ST_CAPTURE && capture_complete) begin
-                record_beats <= capture_record_beats;
-                correction_input_complete_cycle <= capture_last_cycle;
-                state <= ST_ACCEPT;
-            end
-
-            if (state == ST_ACCEPT && header_phase == HDR_DONE) begin
-                if (final_error_code != 0) begin
-                    queue_rejection(final_error_code,
-                                    first_route_capability_id,
-                                    final_error_observed,
-                                    final_error_expected, 1'b1);
-                end else if (correction_ownership.accept_valid &&
-                             correction_ownership.accept_ready) begin
-                    corrections_accepted <= saturating_increment(corrections_accepted);
-                    return_latency_route <= lookup_route_slot;
-                    if (correction_ownership.accept_end_of_round &&
-                        lookup_service_slot < SERVICE_SLOTS &&
-                        telemetry_cycle != 64'hffff_ffff_ffff_ffff &&
-                        lookup_request_start_cycle !=
-                            64'hffff_ffff_ffff_ffff) begin
-                        service_latency_event_valid <= 1'b1;
-                        service_latency_event_slot <=
-                            lookup_service_slot[SERVICE_INDEX_W-1:0];
-                        service_latency_event_value <=
-                            telemetry_cycle - lookup_request_start_cycle;
-                        round_trip_event_valid <= 1'b1;
-                        round_trip_event_route_slot <= lookup_route_slot;
-                        round_trip_event_route_version <= lookup_route_version;
-                        round_trip_event_service_generation <=
-                            lookup_service_generation;
-                        round_trip_event_latency <=
-                            telemetry_cycle - lookup_request_start_cycle;
-                    end
-                    output_index <= '0;
-                    header_phase <= HDR_IDLE;
-                    state <= ST_OUTPUT;
-                end
-            end
-
-            if (m_tvalid && m_tready) begin
-                if (BEAT_COUNT_W'(output_index) + 1'b1 ==
-                    record_beats) begin
-                    output_index <= '0;
-                    record_beats <= '0;
-                    state <= ST_IDLE;
-                end else begin
-                    output_index <= output_index + 1'b1;
-                end
-            end
-
-            // A rejected record abandons its header decision. An outstanding
-            // lookup keeps its request asserted until the response retires.
-            if (state == ST_REJECT) begin
-                if ((header_phase == HDR_QUERY || header_phase == HDR_DRAIN) &&
-                    !correction_ownership.response_valid)
-                    header_phase <= HDR_DRAIN;
-                else
-                    header_phase <= HDR_IDLE;
-            end
+            return_presented_stage_valid <= 1'b0;
+            route_latency_low_valid <= 1'b0;
+            accept_latency_low_valid <= 1'b0;
         end
+        if (!aresetn) begin
+            header_phase <= HDR_IDLE;
+        end else if (flush) begin
+            header_phase <= !EXTERNAL_PACKET_DRAIN &&
+                            (header_phase == HDR_QUERY || header_phase == HDR_DRAIN) ?
+                            HDR_DRAIN : HDR_IDLE;
+        end
+    end
+
+    // First-beat decision and tail-beat framing inputs: payload registers
+    // without reset or enable. The first-beat registers are read from
+    // ST_CHECK_FIRST (two cycles after capture) and by the first tail
+    // beat's check (at least two cycles after capture).
+    always_ff @(posedge aclk) begin : framing_payload
+        first_valid_q <= first_valid;
+        first_error_code_q <= first_error_code;
+        first_too_long_q <= first_payload_bytes > MAX_PAYLOAD_BYTES;
+        first_record_complete_q <= first_record_complete;
+        first_remaining_q <= first_remaining_payload;
+        // Only read when the first beat is valid and not complete, i.e.
+        // payload_bytes > 16 and remaining = payload_bytes - 16.
+        first_tail_final_q <= first_payload_bytes <= 32'd80;
+        tail_keep_valid_q <= keep_is_contiguous(s_tkeep);
+        tail_keep_zero_q <= s_tkeep == '0;
+        tail_keep_full_q <= &s_tkeep;
+        tail_valid_bytes_q <= contiguous_keep_bytes(s_tkeep);
+        final_keep_bytes_q <= 7'(6'(first_payload_bytes[5:0] - 6'd16)) == 7'd0 ?
+            7'd64 : 7'(6'(first_payload_bytes[5:0] - 6'd16));
+        tail_last_q <= s_tlast;
+        tail_first_q <= capture_record_beats == 1;
+        tail_over_q <= capture_record_beats >= BEAT_COUNT_W'(MAX_RECORD_BEATS);
+        tail_observed_count_q <= 32'(capture_record_beats) + 1'b1;
+    end
+
+    always_ff @(posedge aclk) begin : tail_check_control
+        if (!aresetn || flush)
+            tail_check_valid <= 1'b0;
+        else
+            tail_check_valid <= s_tvalid && s_tready &&
+                                state != ST_IDLE && state != ST_DISCARD;
+    end
+
+    // Latency event payloads: no reset, no enable.
+    always_ff @(posedge aclk) begin : latency_event_payload
+        latency_lookup_eligible <= lookup_service_slot < SERVICE_SLOTS &&
+            lookup_request_start_cycle != 64'hffff_ffff_ffff_ffff;
+
+        return_presented_stage_slot <=
+            return_presented_route_slot[ROUTE_INDEX_W-1:0];
+        return_presented_stage_input_cycle <= return_presented_input_cycle;
+        return_presented_stage_cycle <= telemetry_cycle;
+        route_latency_low_slot <= return_presented_stage_slot;
+        route_latency_low <= {1'b0, return_presented_stage_cycle[31:0]} -
+                             {1'b0, return_presented_stage_input_cycle[31:0]};
+        route_latency_high_minuend <= return_presented_stage_cycle[63:32];
+        route_latency_high_subtrahend <= return_presented_stage_input_cycle[63:32];
+        route_latency_event_slot <= route_latency_low_slot;
+        route_latency_event_value <= {
+            route_latency_high_minuend - route_latency_high_subtrahend -
+                32'(route_latency_low[32]),
+            route_latency_low[31:0]};
+
+        accept_latency_low <= {1'b0, telemetry_cycle[31:0]} -
+                              {1'b0, lookup_request_start_cycle[31:0]};
+        accept_latency_high_minuend <= telemetry_cycle[63:32];
+        accept_latency_high_subtrahend <= lookup_request_start_cycle[63:32];
+        accept_latency_service_slot <= lookup_service_slot[SERVICE_INDEX_W-1:0];
+        accept_latency_route_slot <= lookup_route_slot;
+        accept_latency_route_version <= lookup_route_version;
+        accept_latency_service_generation <= lookup_service_generation;
+        service_latency_event_slot <= accept_latency_service_slot;
+        service_latency_event_value <= {
+            accept_latency_high_minuend - accept_latency_high_subtrahend -
+                32'(accept_latency_low[32]),
+            accept_latency_low[31:0]};
+        round_trip_event_route_slot <= accept_latency_route_slot;
+        round_trip_event_route_version <= accept_latency_route_version;
+        round_trip_event_service_generation <= accept_latency_service_generation;
+        round_trip_event_latency <= {
+            accept_latency_high_minuend - accept_latency_high_subtrahend -
+                32'(accept_latency_low[32]),
+            accept_latency_low[31:0]};
     end
 
     initial begin
@@ -918,6 +1019,9 @@ module qshell_correction_router #(
         end
         if (aresetn && m_tvalid)
             assert (!s_tready);
+        // Acceptance never waits on an unchecked tail beat.
+        if (aresetn && !flush && state == ST_ACCEPT)
+            assert (!tail_check_valid);
     end
 `endif
 endmodule

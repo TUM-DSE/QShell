@@ -40,6 +40,21 @@ module tb;
     logic [SERVICE_SLOTS-1:0] m_tlast;
     logic [SERVICE_SLOTS-1:0] m_tvalid;
     logic [SERVICE_SLOTS-1:0] m_tready;
+    logic calibrating = 0;
+    logic [1:0] calibration_seen = 0;
+    logic [63:0] calibration_input[2], calibration_output[2];
+    always @(posedge aclk) begin
+        if (calibrating) begin
+            if (s_tvalid && s_tready && s_tlast)
+                calibration_input[s_tdata[0]] = telemetry_cycle;
+            if (m_tvalid[0] && m_tready[0] && m_tlast[0]) begin
+                if (calibration_seen[m_tdata[0][0]])
+                    $fatal(1, "duplicate calibrated scheduler record");
+                calibration_output[m_tdata[0][0]] = telemetry_cycle;
+                calibration_seen[m_tdata[0][0]] = 1;
+            end
+        end
+    end
 
     always_ff @(posedge aclk) begin
         if (!aresetn)
@@ -367,6 +382,8 @@ module tb;
         route_enabled[0] = 1'b1;
         route_queue_limit[0] = 0;
         s_service_generation = 32'd2;
+        // Admission limits are registered in the scheduler.
+        @(posedge aclk);
         #1;
         s_tvalid = 1'b1;
         if (s_tready)
@@ -388,7 +405,8 @@ module tb;
             $fatal(1, "exclusive traffic did not contribute queue latency");
         @(negedge aclk);
         aresetn = 1'b0;
-        repeat (2) @(posedge aclk);
+        // Latency statistics register reset/clear once (one more cycle).
+        repeat (3) @(posedge aclk);
         if (route_occupancy != '0 || route_high_water_occupancy != '0 ||
             route_enqueued_records != '0 || route_dequeued_records != '0 ||
             route_backpressure_cycles != '0 ||
@@ -401,6 +419,27 @@ module tb;
             route_queue_latency_total != '0 || m_tvalid != '0)
             $fatal(1, "reset did not clear scheduler state or telemetry");
 
+        for (int shared = 0; shared < 2; shared++) begin
+            @(negedge aclk);
+            aresetn = 0; calibrating = 0; calibration_seen = 0;
+            s_tvalid = 0; m_tready = 0;
+            repeat (2) @(negedge aclk);
+            route_enabled = '1; route_queue_limit = {32'd2, 32'd2};
+            service_available = '1; service_generation = {32'd1, 32'd1};
+            s_service_generation = 1;
+            service_shared = shared ? '1 : '0;
+            aresetn = 1; calibrating = 1; m_tready = '1;
+            send_record(0, 0, 32'h900, 1);
+            send_record(0, 0, 32'h901, 1);
+            while (calibration_seen != 2'b11) @(negedge aclk);
+            $display("SCHEDULER_LATENCY shared=%0d startup=%0d single_record_interval=%0d",
+                shared, calibration_output[0] - calibration_input[0],
+                calibration_output[1] - calibration_output[0]);
+            if (calibration_output[0] - calibration_input[0] > (shared ? 6 : 1) ||
+                calibration_output[1] - calibration_output[0] > (shared ? 4 : 2))
+                $fatal(1, "scheduler exceeded measured admission startup/gap bound");
+            calibrating = 0;
+        end
         $display("qshell_record_scheduler_tb: PASS");
         $finish;
     end

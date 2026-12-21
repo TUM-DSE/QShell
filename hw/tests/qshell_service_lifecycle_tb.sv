@@ -71,6 +71,7 @@ module tb;
         .service_scheduler_interval_cycles(service_scheduler_interval_cycles),
         .quiesced(quiesced),
         .reset_generation(reset_generation),
+        .reset_epoch_commit(),
         .datapath_shell_cycles(),
         .datapath_ingress_accepted(64'd0),
         .datapath_ingress_rejected(64'd0),
@@ -421,7 +422,9 @@ module tb;
 
         set_service(32'h50, 1'b1, 1'b0, 32'h15, 16'd6);
 
+        // The exhaustion flag is the registered companion of the generation.
         force dut.service_generation[1] = 32'hffff_ffff;
+        force dut.service_generation_exhausted[1] = 1'b1;
         slot_decoupled[1] = 1'b1;
         @(posedge aclk);
         #1;
@@ -429,6 +432,7 @@ module tb;
             service_available[1] || service_generation[1] != 32'hffff_ffff)
             $fatal(1, "generation exhaustion did not fail closed");
         release dut.service_generation[1];
+        release dut.service_generation_exhausted[1];
 
         initialize_command(16'd255, 32'h16, 16'd0);
         submit(16, 32'h16, 16'd0);

@@ -268,6 +268,28 @@ module qshell_route_dispatcher #(
     logic [SERVICE_SLOTS-1:0][31:0] fallback_lookup_directory_endpoint;
     logic route_threshold_enabled[ROUTE_SLOTS];
     logic [63:0] route_maximum_round_trip_cycles[ROUTE_SLOTS];
+    // Health event payload is written only by the event itself and is
+    // reported masked by route_health_event_valid, so configuration and
+    // flush clear only the valid bit (b2-v49: config → health payload CE
+    // L5–L9 on 5×64-bit per route). Host-visible values are unchanged.
+    logic [ROUTE_SLOTS-1:0][31:0] health_payload_route_version;
+    logic [ROUTE_SLOTS-1:0][31:0] health_payload_service_generation;
+    logic [ROUTE_SLOTS-1:0][63:0] health_payload_observed_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] health_payload_threshold_cycles;
+    logic [ROUTE_SLOTS-1:0][63:0] health_payload_cycle;
+    always_comb
+        for (int route = 0; route < ROUTE_SLOTS; route++) begin
+            route_health_event_route_version[route] =
+                route_health_event_valid[route] ? health_payload_route_version[route] : '0;
+            route_health_event_service_generation[route] =
+                route_health_event_valid[route] ? health_payload_service_generation[route] : '0;
+            route_health_event_observed_cycles[route] =
+                route_health_event_valid[route] ? health_payload_observed_cycles[route] : '0;
+            route_health_event_threshold_cycles[route] =
+                route_health_event_valid[route] ? health_payload_threshold_cycles[route] : '0;
+            route_health_event_cycle[route] =
+                route_health_event_valid[route] ? health_payload_cycle[route] : '0;
+        end
 
 
     localparam int OWNERSHIP_DEPTH =
@@ -1158,9 +1180,9 @@ module qshell_route_dispatcher #(
                     automatic_fallback_reason[index] =
                         QSHELL_ROUTE_CHANGE_REASON_SERVICE_GENERATION_CHANGED;
                 end else if (route_health_event_valid[index] &&
-                             route_health_event_route_version[index] ==
+                             health_payload_route_version[index] ==
                                  route_active_version[index] &&
-                             route_health_event_service_generation[index] ==
+                             health_payload_service_generation[index] ==
                                  route_service_generation[index]) begin
                     automatic_fallback_condition[index] = 1'b1;
                     automatic_fallback_reason[index] =
@@ -1792,11 +1814,6 @@ module qshell_route_dispatcher #(
                 route_threshold_enabled[index] <= 1'b0;
                 route_maximum_round_trip_cycles[index] <= '0;
                 route_health_event_valid[index] <= 1'b0;
-                route_health_event_route_version[index] <= '0;
-                route_health_event_service_generation[index] <= '0;
-                route_health_event_observed_cycles[index] <= '0;
-                route_health_event_threshold_cycles[index] <= '0;
-                route_health_event_cycle[index] <= '0;
                 ownership_insert_slot[index] <= '0;
 
                 ownership_open_count[index] <= '0;
@@ -1942,15 +1959,15 @@ module qshell_route_dispatcher #(
                         saturating_increment(threshold_crossings);
                     if (!route_health_event_valid[event_route]) begin
                         route_health_event_valid[event_route] <= 1'b1;
-                        route_health_event_route_version[event_route] <=
+                        health_payload_route_version[event_route] <=
                             health_event_route_version;
-                        route_health_event_service_generation[event_route] <=
+                        health_payload_service_generation[event_route] <=
                             health_event_service_generation;
-                        route_health_event_observed_cycles[event_route] <=
+                        health_payload_observed_cycles[event_route] <=
                             health_event_latency;
-                        route_health_event_threshold_cycles[event_route] <=
+                        health_payload_threshold_cycles[event_route] <=
                             route_maximum_round_trip_cycles[event_route];
-                        route_health_event_cycle[event_route] <= telemetry_cycle;
+                        health_payload_cycle[event_route] <= telemetry_cycle;
                     end
                 end
             end
@@ -2140,11 +2157,6 @@ module qshell_route_dispatcher #(
                             route_threshold_enabled[install_index] <= 1'b0;
                             route_maximum_round_trip_cycles[install_index] <= '0;
                             route_health_event_valid[install_index] <= 1'b0;
-                            route_health_event_route_version[install_index] <= '0;
-                            route_health_event_service_generation[install_index] <= '0;
-                            route_health_event_observed_cycles[install_index] <= '0;
-                            route_health_event_threshold_cycles[install_index] <= '0;
-                            route_health_event_cycle[install_index] <= '0;
                             ownership_insert_slot[install_index] <= '0;
 
                             ownership_open_count[install_index] <= '0;
@@ -2311,11 +2323,6 @@ module qshell_route_dispatcher #(
                                 config_sel_route_maximum_round_trip_cycles !=
                                     config_request_maximum_round_trip_cycles) begin
                                 route_health_event_valid[found_index] <= 1'b0;
-                                route_health_event_route_version[found_index] <= '0;
-                                route_health_event_service_generation[found_index] <= '0;
-                                route_health_event_observed_cycles[found_index] <= '0;
-                                route_health_event_threshold_cycles[found_index] <= '0;
-                                route_health_event_cycle[found_index] <= '0;
                             end
                         end
                     end
@@ -2340,11 +2347,6 @@ module qshell_route_dispatcher #(
                             route_config.result <= RESULT_NOT_FOUND;
                         else begin
                             route_health_event_valid[found_index] <= 1'b0;
-                            route_health_event_route_version[found_index] <= '0;
-                            route_health_event_service_generation[found_index] <= '0;
-                            route_health_event_observed_cycles[found_index] <= '0;
-                            route_health_event_threshold_cycles[found_index] <= '0;
-                            route_health_event_cycle[found_index] <= '0;
                         end
                     end
 
@@ -2531,11 +2533,6 @@ module qshell_route_dispatcher #(
                             route_threshold_enabled[index] <= 1'b0;
                             route_maximum_round_trip_cycles[index] <= '0;
                             route_health_event_valid[index] <= 1'b0;
-                            route_health_event_route_version[index] <= '0;
-                            route_health_event_service_generation[index] <= '0;
-                            route_health_event_observed_cycles[index] <= '0;
-                            route_health_event_threshold_cycles[index] <= '0;
-                            route_health_event_cycle[index] <= '0;
                             route_expected_sequence[index] <= '0;
                             ownership_insert_slot[index] <= '0;
 

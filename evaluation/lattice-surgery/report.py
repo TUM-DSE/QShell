@@ -109,6 +109,7 @@ def summarize(points: list[dict], overhead: dict) -> list[dict]:
             "p": point["p"],
             "shots": point["score"]["shots"],
             "ler": {name: {obs: decoders[name][obs] for obs in OBS} for name in decoders},
+            "paired": point["score"].get("paired_vs_microblossom", {}),
             "latency": {
                 "mean_defects": float(np.mean([int(r["defects"]) for r in lat])),
                 "mean_obstacles": float(np.mean([int(r["obstacles"]) for r in lat])),
@@ -146,6 +147,16 @@ def markdown(rows: list[dict], overhead: dict, fit: dict) -> str:
         for name in ("microblossom-rtl", "fusion-blossom-integer", "pymatching-integer", "pymatching-dem"):
             if name in r["ler"]:
                 lines.append(f"| {r['p']:g} | {name} | " + " | ".join(str(r["ler"][name][o]["failures"]) for o in OBS) + " |")
+    lines += ["", "## Paired comparison on the same shots (any observable wrong): shots only MicroBlossom fails / "
+              "only the reference fails, exact McNemar p-value", "",
+              "| p | vs fusion-blossom (same integer graph) | vs PyMatching (same integer graph) | vs PyMatching (DEM weights) |",
+              "|---|---|---|---|"]
+    for r in rows:
+        cells = []
+        for name in ("fusion-blossom-integer", "pymatching-integer", "pymatching-dem"):
+            x = r["paired"].get(name, {}).get("any")
+            cells.append(f"{x['only_microblossom_fails']} / {x['only_reference_fails']} (p = {x['p_value']:.3f})" if x else "–")
+        lines.append(f"| {r['p']:g} | " + " | ".join(cells) + " |")
     lines += ["", "## Decode latency, modeled from rose A72 measurements (r02), 4 ns accelerator clock", "",
               "| p | defects | obstacles | MMIO reads | MMIO writes | accel. read cycles p50 / p99 | decode p50 | decode p99 | mean | max |",
               "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]

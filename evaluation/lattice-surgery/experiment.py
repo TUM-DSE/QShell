@@ -234,6 +234,25 @@ def rates(predicted: np.ndarray, truth: np.ndarray) -> dict:
     return out
 
 
+def paired(predicted: np.ndarray, other: np.ndarray, truth: np.ndarray) -> dict:
+    """Exact McNemar test of two decoders on the same shots, per observable."""
+    from scipy.stats import binomtest
+
+    a, b = predicted != truth, other != truth
+    columns = {name: (a[:, i], b[:, i]) for i, name in enumerate(OBSERVABLES)}
+    columns["any"] = (a.any(axis=1), b.any(axis=1))
+    out = {}
+    for name, (x, y) in columns.items():
+        only_this, only_other = int((x & ~y).sum()), int((~x & y).sum())
+        n = only_this + only_other
+        out[name] = {
+            "only_microblossom_fails": only_this,
+            "only_reference_fails": only_other,
+            "p_value": binomtest(only_this, n, 0.5).pvalue if n else 1.0,
+        }
+    return out
+
+
 def score(args: argparse.Namespace) -> None:
     manifest, detectors = load_corpus(args.corpus)
     identity = digest(args.corpus / "inputs/manifest.json")
@@ -242,6 +261,8 @@ def score(args: argparse.Namespace) -> None:
     lines = [json.loads(line) for line in args.corrections.read_text().splitlines()]
     if len(lines) != manifest["shots"]:
         raise ValueError(f"{len(lines)} corrections for {manifest['shots']} shots")
+    microblossom = corrections_to_observables(graph, detectors, lines, "correction")
+    fusion = corrections_to_observables(graph, detectors, lines, "reference_correction")
     result = {
         "schema": "qshell.lattice-surgery.score/1",
         "input_manifest_sha256": identity,
@@ -249,18 +270,19 @@ def score(args: argparse.Namespace) -> None:
         "p": manifest["p"],
         "shots": manifest["shots"],
         "decoders": {
-            "microblossom-rtl": rates(corrections_to_observables(graph, detectors, lines, "correction"), truth),
-            "fusion-blossom-integer": rates(
-                corrections_to_observables(graph, detectors, lines, "reference_correction"), truth
-            ),
+            "microblossom-rtl": rates(microblossom, truth),
+            "fusion-blossom-integer": rates(fusion, truth),
         },
+        "paired_vs_microblossom": {"fusion-blossom-integer": paired(microblossom, fusion, truth)},
     }
     if args.reference:
         ref = json.loads(args.reference.read_text())
         if ref["input_manifest_sha256"] != identity:
             raise ValueError("reference belongs to another corpus")
         for name, values in ref["predictions"].items():
-            result["decoders"][name] = rates(np.asarray(values, dtype=bool), truth)
+            values = np.asarray(values, dtype=bool)
+            result["decoders"][name] = rates(values, truth)
+            result["paired_vs_microblossom"][name] = paired(microblossom, values, truth)
     write_json(args.out, result)
 
 

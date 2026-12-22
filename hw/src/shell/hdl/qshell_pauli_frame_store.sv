@@ -205,6 +205,17 @@ module qshell_pauli_frame_store #(
                 end
     end
 
+    // Update payload loads every idle cycle, outside the reset-gated block:
+    // it is read only after update_phase leaves UPDATE_IDLE, which happens
+    // in the handshake cycle (b3-v68: reset → pending_update_x/z_masks R).
+    always_ff @(posedge aclk) begin : update_payload
+        if (update_phase == UPDATE_IDLE) begin
+            pending_update_word_indices <= update_word_indices;
+            pending_update_x_masks <= update_x_masks;
+            pending_update_z_masks <= update_z_masks;
+        end
+    end
+
     always_ff @(posedge aclk) begin : update_state
         if (!aresetn) begin
             mgmt_response_valid <= 1'b0;
@@ -403,9 +414,6 @@ module qshell_pauli_frame_store #(
                 pending_update_context_id <= update_context_id;
                 pending_update_frame_generation <= update_frame_generation;
                 pending_update_entry_count <= update_entry_count;
-                pending_update_word_indices <= update_word_indices;
-                pending_update_x_masks <= update_x_masks;
-                pending_update_z_masks <= update_z_masks;
                 update_lookup_slot <= '0;
                 update_phase <= UPDATE_LOOKUP;
             end else if (update_phase == UPDATE_LOOKUP) begin

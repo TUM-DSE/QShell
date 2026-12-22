@@ -1164,6 +1164,22 @@ module qshell_route_dispatcher #(
         if (state == ST_IDLE)
             captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
 
+    // Health payload loads every cycle while its valid bit is clear and
+    // freezes when the event sets it, so its enables are the registered
+    // valid bits rather than the 32-bit event match (b3-v68: health_payload
+    // CE). Readers mask the payload with route_health_event_valid.
+    always_ff @(posedge aclk)
+        for (int r = 0; r < ROUTE_SLOTS; r++)
+            if (!route_health_event_valid[r]) begin
+                health_payload_route_version[r] <= health_event_route_version;
+                health_payload_service_generation[r] <=
+                    health_event_service_generation;
+                health_payload_observed_cycles[r] <= health_event_latency;
+                health_payload_threshold_cycles[r] <=
+                    route_maximum_round_trip_cycles[r];
+                health_payload_cycle[r] <= telemetry_cycle;
+            end
+
     always_ff @(posedge aclk) begin : health_event_stage
         health_event_valid <= local_aresetn && round_trip_event_valid;
         health_event_route_version <= round_trip_event_route_version;
@@ -2045,18 +2061,8 @@ module qshell_route_dispatcher #(
                     health_event_over[event_route]) begin
                     threshold_crossings <=
                         saturating_increment(threshold_crossings);
-                    if (!route_health_event_valid[event_route]) begin
+                    if (!route_health_event_valid[event_route])
                         route_health_event_valid[event_route] <= 1'b1;
-                        health_payload_route_version[event_route] <=
-                            health_event_route_version;
-                        health_payload_service_generation[event_route] <=
-                            health_event_service_generation;
-                        health_payload_observed_cycles[event_route] <=
-                            health_event_latency;
-                        health_payload_threshold_cycles[event_route] <=
-                            route_maximum_round_trip_cycles[event_route];
-                        health_payload_cycle[event_route] <= telemetry_cycle;
-                    end
                 end
             end
 

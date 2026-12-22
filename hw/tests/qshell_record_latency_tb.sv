@@ -16,6 +16,7 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     localparam int SLOT_RELAY_STAGES = 1;
     localparam int HOST_INGRESS_CYCLES = qshell_slot_link_pkg::host_ingress_added_cycles();
     localparam int SLOT_PIPELINE_ALLOWANCE = 7 +
+        qshell_slot_link_pkg::output_queue_added_cycles() +
         qshell_slot_link_pkg::request_added_cycles(SLOT_RELAY_STAGES) +
         qshell_slot_link_pkg::return_added_cycles(SLOT_RELAY_STAGES);
     AXI4S ingress[N_REGIONS](aclk, aresetn);

@@ -1,7 +1,13 @@
 `timescale 1ns / 1ps
 
-// A two-entry registered boundary prevents scheduler arbitration, latency, and
-// queue state from reaching the application AXI-stream register slice.
+// A three-entry registered boundary prevents scheduler arbitration, latency,
+// and queue state from reaching the application AXI-stream register slice.
+// The scheduler's payload is first captured by an input stage that feeds
+// only the queue banks, so the route-memory read and the application
+// boundary are two separate placement hops (b2-v56 .. b3-v72: output_route →
+// memory read mux → bank D failed on distance across the service area).
+// The input stage adds one cycle; the third bank covers the beat in flight,
+// so one beat per cycle is sustained.
 module qshell_scheduler_output_queue #(
     parameter int DATA_W = 512,
     parameter int KEEP_W = DATA_W / 8,
@@ -35,217 +41,204 @@ module qshell_scheduler_output_queue #(
     output logic              backpressured,
     output logic              idle
 );
-    // Spell out both slots instead of using an indexed array. Vivado mapped
-    // the original two-entry boundary into LUTRAM, recreating a route and
-    // generation cone at the application boundary. These banks are explicit
-    // flip-flop stages by construction.
+    localparam int SLOTS = 3;
+    // Input stage: payload loads every cycle (no reset); in_valid marks a
+    // beat accepted in the previous cycle. It is committed to the bank at
+    // write_pointer in the following cycle.
+    logic [DATA_W-1:0] in_data;
+    logic [KEEP_W-1:0] in_keep;
+    logic in_last, in_first;
+    logic [ROUTE_W-1:0] in_route;
+    logic [31:0] in_generation;
+    logic [63:0] in_enqueue_cycle;
+    (* max_fanout = 64 *) logic in_valid;
+
+    // Explicit flip-flop banks; Vivado mapped indexed boundary arrays into
+    // LUTRAM, recreating a route and generation cone at the application
+    // boundary.
     logic [DATA_W-1:0] data_slot0;
     logic [DATA_W-1:0] data_slot1;
-    logic [KEEP_W-1:0] keep_slot0;
-    logic [KEEP_W-1:0] keep_slot1;
-    logic last_slot0;
-    logic last_slot1;
-    logic [ROUTE_W-1:0] route_slot0;
-    logic [ROUTE_W-1:0] route_slot1;
-    logic [31:0] generation_slot0;
-    logic [31:0] generation_slot1;
-    logic first_slot0;
-    logic first_slot1;
-    logic [63:0] enqueue_cycle_slot0;
-    logic [63:0] enqueue_cycle_slot1;
-    // The pointers select and enable 600-bit banks across the service area;
-    // let synthesis replicate them.
-    (* max_fanout = 32 *) logic read_pointer;
-    (* max_fanout = 32 *) logic write_pointer;
+    logic [DATA_W-1:0] data_slot2;
+    logic [KEEP_W-1:0] keep_slot0, keep_slot1, keep_slot2;
+    logic last_slot0, last_slot1, last_slot2;
+    logic first_slot0, first_slot1, first_slot2;
+    logic [ROUTE_W-1:0] route_slot0, route_slot1, route_slot2;
+    logic [31:0] generation_slot0, generation_slot1, generation_slot2;
+    logic [63:0] enqueue_cycle_slot0, enqueue_cycle_slot1, enqueue_cycle_slot2;
+
+    (* max_fanout = 32 *) logic [1:0] read_pointer;
+    (* max_fanout = 32 *) logic [1:0] write_pointer;
     (* max_fanout = 64 *) logic [1:0] count;
-    // Registered push. A pushed beat is captured by the free bank at
-    // write_pointer in its push cycle (free banks load every cycle) and is
-    // committed one cycle later from push_q, which freezes that bank. The
-    // entry is visible while push_q is high, so delivery timing is
-    // unchanged; only the bookkeeping is one cycle lazy. Bank enables,
-    // upstream ready and head selection therefore depend only on
-    // registers: the scheduler's push decision ends at push_q
-    // (b2-v45: token → fill_q L8).
-    (* max_fanout = 64 *) logic push_q;
-    logic push_last_q;
-    logic [1:0] entries;
-    logic push;
-    logic pop;
-    logic drop;
-    logic head_authorized;
     logic input_record_active;
     logic completed_record_pending;
     logic record_active_view;
     logic completed_pending_view;
-    logic slot0_busy, slot1_busy;
-    logic fill0, fill1;
-    // Bank enables are one LUT of the queue state, but each drives a
-    // 600-bit bank across the service area (b2-v46: read_pointer → bank CE
-    // L1, −1.8 ns on fanout). Each FILL_CHUNK-bit slice of the data bank
-    // therefore gets its own dont_touch copy of the four state bits and its
-    // own enable LUT. The copies load the same next state as the
-    // originals.
+    logic head_authorized;
+    logic head_first;
+    logic push, pop, drop;
+
+    // Bank enables drive 600-bit banks; each FILL_CHUNK slice of the data
+    // banks gets its own dont_touch copy of in_valid and write_pointer.
     localparam int FILL_CHUNK = 64;
     localparam int FILL_CHUNKS = (DATA_W + FILL_CHUNK - 1) / FILL_CHUNK;
-    logic [1:0] count_next;
-    logic read_pointer_next, write_pointer_next, push_q_next;
-    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0][1:0] count_copy;
-    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] read_pointer_copy;
-    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] write_pointer_copy;
-    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] push_q_copy;
-    logic [FILL_CHUNKS-1:0] chunk_fill0, chunk_fill1;
+    logic in_valid_next;
+    logic [1:0] write_pointer_next;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] in_valid_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0][1:0] write_pointer_copy;
+
+    function automatic logic [1:0] advance(input logic [1:0] pointer);
+        return pointer == 2'd2 ? 2'd0 : pointer + 2'd1;
+    endfunction
 
     always_comb begin
-        entries = count + 2'(push_q);
-        // Committed entries occupy [read_pointer, read_pointer + count);
-        // the entry behind push_q is at write_pointer.
-        slot0_busy = count == 2 || (count == 1 && !read_pointer) ||
-                     (push_q && !write_pointer);
-        slot1_busy = count == 2 || (count == 1 && read_pointer) ||
-                     (push_q && write_pointer);
-        fill0 = !slot0_busy;
-        fill1 = !slot1_busy;
-        record_active_view = push_q ? !push_last_q : input_record_active;
+        record_active_view = in_valid ? !in_last : input_record_active;
         completed_pending_view = completed_record_pending ||
-                                 (push_q && push_last_q);
-        if (read_pointer) begin
-            m_tdata = data_slot1;
-            m_tkeep = keep_slot1;
-            m_tlast = last_slot1;
-            completed_route = route_slot1;
-            delivered_enqueue_cycle = enqueue_cycle_slot1;
-            head_authorized = generation_slot1 == service_generation;
-        end else begin
-            m_tdata = data_slot0;
-            m_tkeep = keep_slot0;
-            m_tlast = last_slot0;
-            completed_route = route_slot0;
-            delivered_enqueue_cycle = enqueue_cycle_slot0;
-            head_authorized = generation_slot0 == service_generation;
-        end
-        m_tvalid = entries != 0 && head_authorized && service_available;
-        drop = entries != 0 && !head_authorized;
-        // Upstream readiness depends only on registered local capacity and
-        // local invalidation. Application ready cannot reach scheduler BRAM
-        // controls. A queue that was completely full incurs one refill bubble
-        // after release; ordinary simultaneous push/pop remains one beat/cycle.
-        s_tready = entries != 2 &&
+                                 (in_valid && in_last);
+        case (read_pointer)
+            2'd1: begin
+                m_tdata = data_slot1;
+                m_tkeep = keep_slot1;
+                m_tlast = last_slot1;
+                completed_route = route_slot1;
+                delivered_enqueue_cycle = enqueue_cycle_slot1;
+                head_authorized = generation_slot1 == service_generation;
+                head_first = first_slot1;
+            end
+            2'd2: begin
+                m_tdata = data_slot2;
+                m_tkeep = keep_slot2;
+                m_tlast = last_slot2;
+                completed_route = route_slot2;
+                delivered_enqueue_cycle = enqueue_cycle_slot2;
+                head_authorized = generation_slot2 == service_generation;
+                head_first = first_slot2;
+            end
+            default: begin
+                m_tdata = data_slot0;
+                m_tkeep = keep_slot0;
+                m_tlast = last_slot0;
+                completed_route = route_slot0;
+                delivered_enqueue_cycle = enqueue_cycle_slot0;
+                head_authorized = generation_slot0 == service_generation;
+                head_first = first_slot0;
+            end
+        endcase
+        m_tvalid = count != 0 && head_authorized && service_available;
+        drop = count != 0 && !head_authorized;
+        // Upstream readiness depends only on registered local state: room
+        // for the beat in the input stage and the new one. Application ready
+        // cannot reach scheduler BRAM controls.
+        s_tready = 3'(count) + 3'(in_valid) <= 3'd2 &&
                    (record_active_view || !completed_pending_view);
         push = s_tvalid && s_tready;
-        pop = drop || (m_tvalid && m_tready);
-        record_complete = pop && m_tlast;
-        record_delivered = m_tvalid && m_tready && m_tlast;
         delivered_beat = m_tvalid && m_tready;
-        first_delivered = delivered_beat &&
-                          (read_pointer ? first_slot1 : first_slot0);
+        pop = drop || delivered_beat;
+        record_complete = pop && m_tlast;
+        record_delivered = delivered_beat && m_tlast;
+        first_delivered = delivered_beat && head_first;
         backpressured = m_tvalid && !m_tready;
-        idle = entries == 0;
+        idle = count == 0 && !in_valid;
     end
 
     always_comb begin
         if (!aresetn || flush) begin
-            count_next = '0;
-            read_pointer_next = 1'b0;
-            write_pointer_next = 1'b0;
-            push_q_next = 1'b0;
+            in_valid_next = 1'b0;
+            write_pointer_next = '0;
         end else begin
-            push_q_next = push;
-            write_pointer_next = push_q ? !write_pointer : write_pointer;
-            read_pointer_next = pop ? !read_pointer : read_pointer;
-            case ({push_q, pop})
-                2'b10: count_next = count + 1'b1;
-                2'b01: count_next = count - 1'b1;
-                default: count_next = count;
-            endcase
+            in_valid_next = push;
+            write_pointer_next = in_valid ? advance(write_pointer) : write_pointer;
         end
+    end
+
+    always_ff @(posedge aclk) begin : input_stage
+        in_data <= s_tdata;
+        in_keep <= s_tkeep;
+        in_last <= s_tlast;
+        in_first <= s_first;
+        in_route <= s_route;
+        in_generation <= s_generation;
+        in_enqueue_cycle <= s_enqueue_cycle;
     end
 
     for (genvar chunk = 0; chunk < FILL_CHUNKS; chunk++) begin : fill_chunks
         localparam int LO = chunk * FILL_CHUNK;
         localparam int W = DATA_W - LO < FILL_CHUNK ? DATA_W - LO : FILL_CHUNK;
         always_ff @(posedge aclk) begin
-            count_copy[chunk] <= count_next;
-            read_pointer_copy[chunk] <= read_pointer_next;
+            in_valid_copy[chunk] <= in_valid_next;
             write_pointer_copy[chunk] <= write_pointer_next;
-            push_q_copy[chunk] <= push_q_next;
-        end
-        always_comb begin
-            chunk_fill0[chunk] = !(count_copy[chunk] == 2 ||
-                (count_copy[chunk] == 1 && !read_pointer_copy[chunk]) ||
-                (push_q_copy[chunk] && !write_pointer_copy[chunk]));
-            chunk_fill1[chunk] = !(count_copy[chunk] == 2 ||
-                (count_copy[chunk] == 1 && read_pointer_copy[chunk]) ||
-                (push_q_copy[chunk] && write_pointer_copy[chunk]));
-        end
-        always_ff @(posedge aclk) begin
-            if (chunk_fill0[chunk])
-                data_slot0[LO +: W] <= s_tdata[LO +: W];
-            if (chunk_fill1[chunk])
-                data_slot1[LO +: W] <= s_tdata[LO +: W];
+            if (in_valid_copy[chunk] && write_pointer_copy[chunk] == 2'd0)
+                data_slot0[LO +: W] <= in_data[LO +: W];
+            if (in_valid_copy[chunk] && write_pointer_copy[chunk] == 2'd1)
+                data_slot1[LO +: W] <= in_data[LO +: W];
+            if (in_valid_copy[chunk] && write_pointer_copy[chunk] == 2'd2)
+                data_slot2[LO +: W] <= in_data[LO +: W];
         end
     end
 
 `ifndef SYNTHESIS
     always_ff @(posedge aclk)
-        if (chunk_fill0 != {FILL_CHUNKS{fill0}} ||
-            chunk_fill1 != {FILL_CHUNKS{fill1}})
+        if (in_valid_copy != {FILL_CHUNKS{in_valid}} ||
+            write_pointer_copy != {FILL_CHUNKS{write_pointer}})
             $fatal(1, "output-queue bank enable copies diverged");
+    // The input stage always lands in a free bank.
+    always_ff @(posedge aclk)
+        if (aresetn && !flush && in_valid && count == 2'd3)
+            $fatal(1, "output-queue push into an occupied bank");
+    always_ff @(posedge aclk)
+        if (aresetn && !flush && 3'(count) + 3'(in_valid) > 3'd3)
+            $fatal(1, "output-queue overflow");
 `endif
 
-    // Payload banks: no reset. A free bank loads every cycle; the bank at
-    // write_pointer holds the pushed beat once push_q freezes it.
+    // Metadata banks: no reset; written only by a committed beat.
     always_ff @(posedge aclk) begin
-        if (fill1) begin
-            keep_slot1 <= s_tkeep;
-            last_slot1 <= s_tlast;
-            route_slot1 <= s_route;
-            generation_slot1 <= s_generation;
-            first_slot1 <= s_first;
-            enqueue_cycle_slot1 <= s_enqueue_cycle;
+        if (in_valid && write_pointer == 2'd0) begin
+            keep_slot0 <= in_keep;
+            last_slot0 <= in_last;
+            first_slot0 <= in_first;
+            route_slot0 <= in_route;
+            generation_slot0 <= in_generation;
+            enqueue_cycle_slot0 <= in_enqueue_cycle;
         end
-        if (fill0) begin
-            keep_slot0 <= s_tkeep;
-            last_slot0 <= s_tlast;
-            route_slot0 <= s_route;
-            generation_slot0 <= s_generation;
-            first_slot0 <= s_first;
-            enqueue_cycle_slot0 <= s_enqueue_cycle;
+        if (in_valid && write_pointer == 2'd1) begin
+            keep_slot1 <= in_keep;
+            last_slot1 <= in_last;
+            first_slot1 <= in_first;
+            route_slot1 <= in_route;
+            generation_slot1 <= in_generation;
+            enqueue_cycle_slot1 <= in_enqueue_cycle;
+        end
+        if (in_valid && write_pointer == 2'd2) begin
+            keep_slot2 <= in_keep;
+            last_slot2 <= in_last;
+            first_slot2 <= in_first;
+            route_slot2 <= in_route;
+            generation_slot2 <= in_generation;
+            enqueue_cycle_slot2 <= in_enqueue_cycle;
         end
     end
-
-`ifndef SYNTHESIS
-    // A push always lands in the free bank at the next write position.
-    always_ff @(posedge aclk)
-        if (aresetn && !flush && push &&
-            (push_q ? (write_pointer ? !fill0 : !fill1)
-                    : (write_pointer ? !fill1 : !fill0)))
-            $fatal(1, "output-queue push into an occupied bank");
-`endif
 
     always_ff @(posedge aclk) begin
         if (!aresetn || flush) begin
-            read_pointer <= 1'b0;
-            write_pointer <= 1'b0;
+            read_pointer <= '0;
+            write_pointer <= '0;
             count <= '0;
-            push_q <= 1'b0;
-            push_last_q <= 1'b0;
+            in_valid <= 1'b0;
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
         end else begin
-            push_q <= push;
-            push_last_q <= s_tlast;
-            if (push_q) begin
-                write_pointer <= !write_pointer;
-                input_record_active <= !push_last_q;
+            in_valid <= push;
+            if (in_valid) begin
+                write_pointer <= advance(write_pointer);
+                input_record_active <= !in_last;
             end
             if (pop)
-                read_pointer <= !read_pointer;
-            case ({push_q, pop})
+                read_pointer <= advance(read_pointer);
+            case ({in_valid, pop})
                 2'b10: count <= count + 1'b1;
                 2'b01: count <= count - 1'b1;
                 default: count <= count;
             endcase
-            case ({push_q && push_last_q, pop && m_tlast})
+            case ({in_valid && in_last, pop && m_tlast})
                 2'b10: completed_record_pending <= 1'b1;
                 2'b01: completed_record_pending <= 1'b0;
                 default: completed_record_pending <=

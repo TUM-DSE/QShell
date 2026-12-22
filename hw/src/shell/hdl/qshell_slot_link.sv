@@ -353,7 +353,9 @@ module qshell_slot_edge #(
     // the shared logic), which re-creates the long hop the link removes.
     (* dont_touch = "true" *) logic reset_n, decoupled, flushing;
     (* dont_touch = "true" *) logic [31:0] observed_generation, observed_endpoint;
-    (* dont_touch = "true" *) logic [31:0] previous_generation, previous_endpoint;
+    // previous_* only feed the simulation check of the registered
+    // invalidate; synthesis removes them.
+    logic [31:0] previous_generation, previous_endpoint;
     always_ff @(posedge aclk) begin
         reset_n <= reset_source_n;
         decoupled <= decouple_source;
@@ -366,10 +368,25 @@ module qshell_slot_edge #(
 
     // Request FIFO. Invalidation matches the shared request cut: reset,
     // decouple, epoch flush or a change of the slot's generation/endpoint.
-    logic invalidate;
-    assign invalidate = !reset_n || decoupled || flushing ||
-                        observed_generation != previous_generation ||
-                        observed_endpoint != previous_endpoint;
+    // Registered one cycle early from the values that load reset_n,
+    // decoupled, flushing and observed_*, so it equals the direct
+    // expression every cycle while keeping the 32-bit compares off m_valid
+    // and the request write enables (A72 e542y124re: observed_generation →
+    // wrapper slice CE, 6 levels; b3-v74: decouple_q → req_write_onehot).
+    (* dont_touch = "true" *) logic invalidate = 1'b1;
+    always_ff @(posedge aclk)
+        invalidate <= !reset_source_n || decouple_source || flush_source ||
+                      service_generation != observed_generation ||
+                      service_endpoint != observed_endpoint;
+`ifndef SYNTHESIS
+    logic invalidate_checked = 1'b0;
+    always_ff @(posedge aclk) invalidate_checked <= 1'b1;
+    always_ff @(posedge aclk)
+        if (invalidate_checked && invalidate != (!reset_n || decoupled || flushing ||
+                observed_generation != previous_generation ||
+                observed_endpoint != previous_endpoint))
+            $fatal(1, "registered slot-link invalidate diverged");
+`endif
 
     localparam int REQ_CHUNKS = (REQ_ENTRY_W + REQ_CHUNK - 1) / REQ_CHUNK;
     (* ram_style = "registers" *) logic [REQ_ENTRY_W-1:0] req_entries [REQ_SLOTS];

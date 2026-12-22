@@ -1,0 +1,138 @@
+{
+  "nodes": {
+    "helios": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1788632088,
+        "narHash": "sha256-LZiJvVkvETvu1BgzcixSAcYHEycjPMryHcoIVNA53lc=",
+        "ref": "refs/heads/master",
+        "rev": "be0190548bb32b7f0348c977a9985ab03257ff37",
+        "revCount": 211,
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/helios-coyote.git"
+      },
+      "original": {
+        "rev": "be0190548bb32b7f0348c977a9985ab03257ff37",
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/helios-coyote.git"
+      }
+    },
+    "microblossom": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1788505603,
+        "narHash": "sha256-4a7BNdub78bW6lv0vBb2HI79q7RCGcm6A6iCgjFBU7Q=",
+        "owner": "taugoust",
+        "repo": "micro-blossom",
+        "rev": "aba2ba6cc07ce136548c72a9cffae8f981bdfdab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "taugoust",
+        "repo": "micro-blossom",
+        "rev": "aba2ba6cc07ce136548c72a9cffae8f981bdfdab",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1777077449,
+        "narHash": "sha256-AIiMJiqvGrN4HyLEbKAoCSRRYn0rnlW5VbKNIMIYqm4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "a4bf06618f0b5ee50f14ed8f0da77d34ecc19160",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "a4bf06618f0b5ee50f14ed8f0da77d34ecc19160",
+        "type": "github"
+      }
+    },
+    "pyproject-build-systems": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ],
+        "uv2nix": [
+          "uv2nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1749519371,
+        "narHash": "sha256-UJONN7mA2stweZCoRcry2aa1XTTBL0AfUOY84Lmqhos=",
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "7c06967eca687f3482624250428cc12f43c92523",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "7c06967eca687f3482624250428cc12f43c92523",
+        "type": "github"
+      }
+    },
+    "pyproject-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1784591072,
+        "narHash": "sha256-zP/WaDxrRu8GANZM61+V2LT/7ycEEdoyLWn7M6WzU7M=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "e3b599ca2e7fcf93d4edf65d7f19bbf6491724f3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "e3b599ca2e7fcf93d4edf65d7f19bbf6491724f3",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "helios": "helios",
+        "microblossom": "microblossom",
+        "nixpkgs": "nixpkgs",
+        "pyproject-build-systems": "pyproject-build-systems",
+        "pyproject-nix": "pyproject-nix",
+        "uv2nix": "uv2nix"
+      }
+    },
+    "uv2nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1749170547,
+        "narHash": "sha256-zOptuFhTr9P0A+unFaOBFx5E5T6yx0qE8VrUGVrM96U=",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "7ae60727d4fc2e41aefd30da665e4f92ba8298f1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "7ae60727d4fc2e41aefd30da665e4f92ba8298f1",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

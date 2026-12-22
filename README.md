@@ -6,6 +6,12 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 
 [Architecture overview](docs/architecture.md)
 
+## Artifact evaluation (ASPLOS'27)
+
+This branch is the evaluated QShell source. The evaluation artifact (Docker image
+`taugoust/qshell-artifact`, RTL simulation, models, plots and inspection data) is in
+[`artifact/`](artifact/README.md).
+
 ## Repository layout
 
 - `abi/` — source record and control ABI

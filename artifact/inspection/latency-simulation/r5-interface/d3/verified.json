@@ -1,0 +1,53 @@
+{
+  "id": "micro-v80-r5-d3",
+  "family": "MicroBlossom",
+  "board": "V80",
+  "distance": 3,
+  "interface": "R5 service",
+  "cpu_execution": "hosted firmware logic, not ARM instructions",
+  "clock_ns": 4,
+  "selected_case": "nonzero",
+  "repetitions": 3,
+  "graph_sha256": "3e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b019",
+  "cases": {
+    "zero": {
+      "native_cycles": 822,
+      "qshell_cycles": 954,
+      "native_ns": 3288,
+      "qshell_ns": 3816,
+      "added_ns": 528,
+      "ratio": 1.1605839416058394,
+      "operations": 14,
+      "correction_edges": [],
+      "weight": 0,
+      "native_response_hex": "4d425231010000003e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b01900000e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "native_request_bytes": 64,
+      "qshell_request_bytes": 112,
+      "native_response_bytes": 122,
+      "qshell_response_bytes": 170
+    },
+    "nonzero": {
+      "native_cycles": 1056,
+      "qshell_cycles": 1188,
+      "native_ns": 4224,
+      "qshell_ns": 4752,
+      "added_ns": 528,
+      "ratio": 1.125,
+      "operations": 20,
+      "correction_edges": [
+        0
+      ],
+      "weight": 12,
+      "native_response_hex": "4d425231010000003e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b01901001400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "native_request_bytes": 64,
+      "qshell_request_bytes": 112,
+      "native_response_bytes": 122,
+      "qshell_response_bytes": 170
+    }
+  },
+  "simulator_store_path": "/nix/store/k3vh75204f6sv2z3ps4gnz4wxjkcffa9-r5-service-pl-d3",
+  "provider_source": "/nix/store/66j1qzjsn6s1yz43wmaxl5zkc1i3shpn-source",
+  "hardware_source_store_path": "/nix/store/309hfc90a8ryk28qs7wpaf9d8bnilabr-microblossom-circuit-level-d3-qshell-coprocessor-app-hw-source",
+  "firmware_logic_revision": "b736bd2ad03748af18b1a046dbdb34de41922601",
+  "physical_timing_claim": false
+}

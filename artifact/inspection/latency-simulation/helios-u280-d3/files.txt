@@ -1,0 +1,13 @@
+/nix/store/0pl3nzhxsdpjdg5jrqvppfiwvp280rzd-types.sv
+/nix/store/sx315ia46nnxiqis03gq7y67185cfbi0-helios-tb.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/channels/neighbor_link_internal_v2.v
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/channels/serdes.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/generics/fifo_fwft.v
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/generics/plane_status_reducer.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/generics/tree_compare_solver.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/pe/processing_unit_single_FPGA_v2.v
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/stage_controller/control_node_single_FPGA.v
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/wrappers/Helios_single_FPGA_core.v
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/design/wrappers/single_FPGA_decoding_graph_dynamic_rsc.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/helios_coyote_wrapper.sv
+/nix/store/gmgai9c5vlv2vwdq6c621jprjwm2yla4-source/src/qshell/hdl/helios_qshell_wrapper.sv

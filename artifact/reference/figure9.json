@@ -1,0 +1,325 @@
+{
+ "source": "paper master 77adf57 figures/figure9_core_queueing.json",
+ "rows": [
+  {
+   "policy": "Static",
+   "patches": 1,
+   "servers": 1,
+   "offered_jobs": 100,
+   "p99_latency_ns": 924,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891328,
+   "workload_sha256": "5321eabb39b647da2c5528824fa32cf1e61929163e4251c318e1551dad802059"
+  },
+  {
+   "policy": "QShell",
+   "patches": 1,
+   "servers": 10,
+   "offered_jobs": 100,
+   "p99_latency_ns": 924,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891328,
+   "workload_sha256": "5321eabb39b647da2c5528824fa32cf1e61929163e4251c318e1551dad802059"
+  },
+  {
+   "policy": "Static",
+   "patches": 2,
+   "servers": 1,
+   "offered_jobs": 200,
+   "p99_latency_ns": 1408,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891564,
+   "workload_sha256": "4ad201e2175a6cb5b4f85c67a8f058ff6699fc1883f1c480bf15ecf2fb0daf7c"
+  },
+  {
+   "policy": "QShell",
+   "patches": 2,
+   "servers": 10,
+   "offered_jobs": 200,
+   "p99_latency_ns": 836,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891288,
+   "workload_sha256": "4ad201e2175a6cb5b4f85c67a8f058ff6699fc1883f1c480bf15ecf2fb0daf7c"
+  },
+  {
+   "policy": "Static",
+   "patches": 4,
+   "servers": 1,
+   "offered_jobs": 400,
+   "p99_latency_ns": 2204,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 893020,
+   "workload_sha256": "e1af4151bc8e3faec6c4c57acb7e1d5312ddb17fe8abaec5d8b7da7795f5fd0e"
+  },
+  {
+   "policy": "QShell",
+   "patches": 4,
+   "servers": 10,
+   "offered_jobs": 400,
+   "p99_latency_ns": 828,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891848,
+   "workload_sha256": "e1af4151bc8e3faec6c4c57acb7e1d5312ddb17fe8abaec5d8b7da7795f5fd0e"
+  },
+  {
+   "policy": "Static",
+   "patches": 5,
+   "servers": 1,
+   "offered_jobs": 500,
+   "p99_latency_ns": 2660,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 892968,
+   "workload_sha256": "b4c334fece4132143609cbca4b2bc11713381a225d27811cf095374e2bac90e9"
+  },
+  {
+   "policy": "QShell",
+   "patches": 5,
+   "servers": 10,
+   "offered_jobs": 500,
+   "p99_latency_ns": 828,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891552,
+   "workload_sha256": "b4c334fece4132143609cbca4b2bc11713381a225d27811cf095374e2bac90e9"
+  },
+  {
+   "policy": "Static",
+   "patches": 6,
+   "servers": 1,
+   "offered_jobs": 600,
+   "p99_latency_ns": 3160,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 893240,
+   "workload_sha256": "b1dc6c08bb90f5eff6fdf7787c7f50a7babfa149aa6f3c7eea17ee524460cf80"
+  },
+  {
+   "policy": "QShell",
+   "patches": 6,
+   "servers": 10,
+   "offered_jobs": 600,
+   "p99_latency_ns": 840,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891552,
+   "workload_sha256": "b1dc6c08bb90f5eff6fdf7787c7f50a7babfa149aa6f3c7eea17ee524460cf80"
+  },
+  {
+   "policy": "Static",
+   "patches": 8,
+   "servers": 1,
+   "offered_jobs": 800,
+   "p99_latency_ns": 4048,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 894872,
+   "workload_sha256": "8323aef0a92c35df8d10a710b3587997f0e2b587d20dca71e506f00ccf554982"
+  },
+  {
+   "policy": "QShell",
+   "patches": 8,
+   "servers": 10,
+   "offered_jobs": 800,
+   "p99_latency_ns": 844,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 891796,
+   "workload_sha256": "8323aef0a92c35df8d10a710b3587997f0e2b587d20dca71e506f00ccf554982"
+  },
+  {
+   "policy": "Static",
+   "patches": 16,
+   "servers": 1,
+   "offered_jobs": 1600,
+   "p99_latency_ns": 7368,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 897316,
+   "workload_sha256": "14e6efa2689248a98bf8e6184b0f8f8e918d7355ffc8f06b56141e4b0927daac"
+  },
+  {
+   "policy": "QShell",
+   "patches": 16,
+   "servers": 10,
+   "offered_jobs": 1600,
+   "p99_latency_ns": 1292,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 892060,
+   "workload_sha256": "14e6efa2689248a98bf8e6184b0f8f8e918d7355ffc8f06b56141e4b0927daac"
+  },
+  {
+   "policy": "Static",
+   "patches": 32,
+   "servers": 1,
+   "offered_jobs": 3200,
+   "p99_latency_ns": 438872,
+   "unfinished_jobs": 1053,
+   "last_completion_ns": 1338308,
+   "workload_sha256": "0d27feadb9818cadb81f8eb397671b2d7c20b9ad8ca53a6246a4a23a6e200f59"
+  },
+  {
+   "policy": "QShell",
+   "patches": 32,
+   "servers": 10,
+   "offered_jobs": 3200,
+   "p99_latency_ns": 2012,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 893128,
+   "workload_sha256": "0d27feadb9818cadb81f8eb397671b2d7c20b9ad8ca53a6246a4a23a6e200f59"
+  },
+  {
+   "policy": "Static",
+   "patches": 48,
+   "servers": 1,
+   "offered_jobs": 4800,
+   "p99_latency_ns": 1098988,
+   "unfinished_jobs": 2654,
+   "last_completion_ns": 2004636,
+   "workload_sha256": "7abf45ec422730fc14f725838e46efc5b451e8065f21837b76efc469f29a76b4"
+  },
+  {
+   "policy": "QShell",
+   "patches": 48,
+   "servers": 10,
+   "offered_jobs": 4800,
+   "p99_latency_ns": 2588,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 893304,
+   "workload_sha256": "7abf45ec422730fc14f725838e46efc5b451e8065f21837b76efc469f29a76b4"
+  },
+  {
+   "policy": "Static",
+   "patches": 64,
+   "servers": 1,
+   "offered_jobs": 6400,
+   "p99_latency_ns": 1758116,
+   "unfinished_jobs": 4251,
+   "last_completion_ns": 2670960,
+   "workload_sha256": "85b8fbabadd357540c30e57cb5165d7ecb7f0365a134366801ed89f9671cf897"
+  },
+  {
+   "policy": "QShell",
+   "patches": 64,
+   "servers": 10,
+   "offered_jobs": 6400,
+   "p99_latency_ns": 3360,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 894344,
+   "workload_sha256": "85b8fbabadd357540c30e57cb5165d7ecb7f0365a134366801ed89f9671cf897"
+  },
+  {
+   "policy": "Static",
+   "patches": 96,
+   "servers": 1,
+   "offered_jobs": 9600,
+   "p99_latency_ns": 3076708,
+   "unfinished_jobs": 7450,
+   "last_completion_ns": 4002320,
+   "workload_sha256": "fa324466e6297d07582838161b3db45113becc65a5c80f47c9aed4ec00ec37d9"
+  },
+  {
+   "policy": "QShell",
+   "patches": 96,
+   "servers": 10,
+   "offered_jobs": 9600,
+   "p99_latency_ns": 4660,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 895444,
+   "workload_sha256": "fa324466e6297d07582838161b3db45113becc65a5c80f47c9aed4ec00ec37d9"
+  },
+  {
+   "policy": "Static",
+   "patches": 128,
+   "servers": 1,
+   "offered_jobs": 12800,
+   "p99_latency_ns": 4390700,
+   "unfinished_jobs": 10652,
+   "last_completion_ns": 5330592,
+   "workload_sha256": "58c59ef9bf59ec458cd2e2b91fa0a84a1f819630c3d16135e9aff4853c1b91ff"
+  },
+  {
+   "policy": "QShell",
+   "patches": 128,
+   "servers": 10,
+   "offered_jobs": 12800,
+   "p99_latency_ns": 5988,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 897088,
+   "workload_sha256": "58c59ef9bf59ec458cd2e2b91fa0a84a1f819630c3d16135e9aff4853c1b91ff"
+  },
+  {
+   "policy": "Static",
+   "patches": 160,
+   "servers": 1,
+   "offered_jobs": 16000,
+   "p99_latency_ns": 5713680,
+   "unfinished_jobs": 13851,
+   "last_completion_ns": 6668524,
+   "workload_sha256": "f7a29fa695359fb3dbc997bc02e997b378baf6887fcfa758a8948485acf2436c"
+  },
+  {
+   "policy": "QShell",
+   "patches": 160,
+   "servers": 10,
+   "offered_jobs": 16000,
+   "p99_latency_ns": 7344,
+   "unfinished_jobs": 0,
+   "last_completion_ns": 898520,
+   "workload_sha256": "f7a29fa695359fb3dbc997bc02e997b378baf6887fcfa758a8948485acf2436c"
+  },
+  {
+   "policy": "Static",
+   "patches": 192,
+   "servers": 1,
+   "offered_jobs": 19200,
+   "p99_latency_ns": 7026952,
+   "unfinished_jobs": 17052,
+   "last_completion_ns": 7993948,
+   "workload_sha256": "74316dc16e03ad0ba0fe99dee4a2b8d3df1c4ec30d7339c907801e698f424cff"
+  },
+  {
+   "policy": "QShell",
+   "patches": 192,
+   "servers": 10,
+   "offered_jobs": 19200,
+   "p99_latency_ns": 8748,
+   "unfinished_jobs": 1,
+   "last_completion_ns": 900172,
+   "workload_sha256": "74316dc16e03ad0ba0fe99dee4a2b8d3df1c4ec30d7339c907801e698f424cff"
+  },
+  {
+   "policy": "Static",
+   "patches": 224,
+   "servers": 1,
+   "offered_jobs": 22400,
+   "p99_latency_ns": 8344096,
+   "unfinished_jobs": 20251,
+   "last_completion_ns": 9324352,
+   "workload_sha256": "7b5c12de6e3268d789ebb5d11c7bd494e1a0903ec20a475e6ed46f0ea78c6068"
+  },
+  {
+   "policy": "QShell",
+   "patches": 224,
+   "servers": 10,
+   "offered_jobs": 22400,
+   "p99_latency_ns": 63632,
+   "unfinished_jobs": 777,
+   "last_completion_ns": 964468,
+   "workload_sha256": "7b5c12de6e3268d789ebb5d11c7bd494e1a0903ec20a475e6ed46f0ea78c6068"
+  },
+  {
+   "policy": "Static",
+   "patches": 256,
+   "servers": 1,
+   "offered_jobs": 25600,
+   "p99_latency_ns": 9670876,
+   "unfinished_jobs": 23452,
+   "last_completion_ns": 10664300,
+   "workload_sha256": "1de275dd3f14f5526211e0a1d8b08382a92e5785896569a32b255043ce99865f"
+  },
+  {
+   "policy": "QShell",
+   "patches": 256,
+   "servers": 10,
+   "offered_jobs": 25600,
+   "p99_latency_ns": 184572,
+   "unfinished_jobs": 3979,
+   "last_completion_ns": 1088452,
+   "workload_sha256": "1de275dd3f14f5526211e0a1d8b08382a92e5785896569a32b255043ce99865f"
+  }
+ ]
+}

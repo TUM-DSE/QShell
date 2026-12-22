@@ -1,0 +1,19 @@
+{
+  "source": "paper master 77adf57, sections/evaluation.tex Table 2 and abstract/§7.3",
+  "table2_percent": {
+    "U280 resident shell": [3.72, 1.81, 4.81],
+    "U280 Helios d3": [14.00, 9.56, 14.53],
+    "V80 Helios d9": [8.79, 4.56, 4.00],
+    "V80 MicroBlossom d9": [10.30, 4.64, 4.06]
+  },
+  "space_overhead_pp": {"Helios d9": 1.8, "MicroBlossom d9": 1.8},
+  "capacity": {
+    "helios_ten_services_lut_percent": 50.9,
+    "microblossom_ten_services_lut_percent": 66.4,
+    "mixed_fixed_slots_at_full_budget": 8,
+    "mixed_ideal_packing_at_full_budget": 10,
+    "static_helios_lut_percent": 7.0,
+    "slots_free_percent": 49.1,
+    "streams": {"static": 16, "slots": 160, "timesharing_near_overload": 192}
+  }
+}

@@ -1,0 +1,182 @@
+diff -ruN a/hw/src/hdl/helios_variants/circuit_level_noise/design/stage_controller/control_node_single_FPGA.v b/hw/src/hdl/helios_variants/circuit_level_noise/design/stage_controller/control_node_single_FPGA.v
+--- a/hw/src/hdl/helios_variants/circuit_level_noise/design/stage_controller/control_node_single_FPGA.v
++++ b/hw/src/hdl/helios_variants/circuit_level_noise/design/stage_controller/control_node_single_FPGA.v
+@@ -45,7 +45,11 @@
+ localparam UD_ERROR_COUNT_PER_ROUND = GRID_WIDTH_X * GRID_WIDTH_Z;
+ localparam DIAG_NS_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - GRID_WIDTH_Z;
+ localparam DIAG_EW_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - (GRID_WIDTH_Z + 1);
++`ifdef HELIOS_FINITE_MEMORY
++localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-2)*GRID_WIDTH_Z > GRID_WIDTH_U-1) ? (GRID_WIDTH_X-2)*GRID_WIDTH_Z : GRID_WIDTH_U-1;
++`else
+ localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = (GRID_WIDTH_U > 3) ? GRID_WIDTH_U-1 : 0;
++`endif
+ localparam CORRECTION_COUNT_PER_ROUND = NS_ERROR_COUNT_PER_ROUND + EW_ERROR_COUNT_PER_ROUND + UD_ERROR_COUNT_PER_ROUND + DIAG_NS_ERROR_COUNT_PER_ROUND + DIAG_EW_ERROR_COUNT_PER_ROUND + DIAG_HOOK_ERROR_COUNT_PER_ROUND;
+ 
+ 
+diff -ruN a/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/Helios_single_FPGA_core.v b/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/Helios_single_FPGA_core.v
+--- a/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/Helios_single_FPGA_core.v
++++ b/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/Helios_single_FPGA_core.v
+@@ -38,7 +38,11 @@
+ localparam UD_ERROR_COUNT_PER_ROUND = GRID_WIDTH_X * GRID_WIDTH_Z;
+ localparam DIAG_NS_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - GRID_WIDTH_Z;
+ localparam DIAG_EW_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - (GRID_WIDTH_Z + 1);
++`ifdef HELIOS_FINITE_MEMORY
++localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-2)*GRID_WIDTH_Z > GRID_WIDTH_U-1) ? (GRID_WIDTH_X-2)*GRID_WIDTH_Z : GRID_WIDTH_U-1;
++`else
+ localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = (GRID_WIDTH_U > 3) ? GRID_WIDTH_U-1 : 0;
++`endif
+ localparam CORRECTION_COUNT_PER_ROUND = NS_ERROR_COUNT_PER_ROUND + EW_ERROR_COUNT_PER_ROUND + UD_ERROR_COUNT_PER_ROUND + DIAG_NS_ERROR_COUNT_PER_ROUND + DIAG_EW_ERROR_COUNT_PER_ROUND + DIAG_HOOK_ERROR_COUNT_PER_ROUND;
+ 
+ input clk;
+diff -ruN a/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/single_FPGA_decoding_graph_dynamic_rsc.sv b/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/single_FPGA_decoding_graph_dynamic_rsc.sv
+--- a/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/single_FPGA_decoding_graph_dynamic_rsc.sv
++++ b/hw/src/hdl/helios_variants/circuit_level_noise/design/wrappers/single_FPGA_decoding_graph_dynamic_rsc.sv
+@@ -37,7 +37,11 @@
+ localparam UD_ERROR_COUNT_PER_ROUND = GRID_WIDTH_X * GRID_WIDTH_Z;
+ localparam DIAG_NS_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - GRID_WIDTH_Z;
+ localparam DIAG_EW_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-1) * GRID_WIDTH_Z) - (GRID_WIDTH_Z + 1);
++`ifdef HELIOS_FINITE_MEMORY
++localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = ((GRID_WIDTH_X-2)*GRID_WIDTH_Z > GRID_WIDTH_U-1) ? (GRID_WIDTH_X-2)*GRID_WIDTH_Z : GRID_WIDTH_U-1;
++`else
+ localparam DIAG_HOOK_ERROR_COUNT_PER_ROUND = (GRID_WIDTH_U > 3) ? GRID_WIDTH_U-1 : 0;
++`endif
+ localparam CORRECTION_COUNT_PER_ROUND = NS_ERROR_COUNT_PER_ROUND + EW_ERROR_COUNT_PER_ROUND + UD_ERROR_COUNT_PER_ROUND + DIAG_NS_ERROR_COUNT_PER_ROUND + DIAG_EW_ERROR_COUNT_PER_ROUND + DIAG_HOOK_ERROR_COUNT_PER_ROUND;
+ localparam EXPOSED_DATA_SIZE = ADDRESS_WIDTH + 1 + 1 + 1 + 1 + 3;
+ 
+@@ -320,7 +324,11 @@
+                 wire [LINK_BIT_WIDTH-1:0] weight_in;
+                 assign weight_in = `WEIGHT_UD(i,j);
+                 if(k==0) begin
++`ifdef HELIOS_FINITE_MEMORY
++                    `NEIGHBOR_LINK_INTERNAL_SINGLE(i, j, k, `NEIGHBOR_IDX_DOWN, 2)
++`else
+                     `NEIGHBOR_LINK_INTERNAL_SINGLE(i, j, k, `NEIGHBOR_IDX_DOWN, 1)
++`endif
+                 end else if(k==GRID_WIDTH_U) begin
+                     `NEIGHBOR_LINK_INTERNAL_SINGLE(i, j, k-1, `NEIGHBOR_IDX_UP, 2)
+                 end else if (k < GRID_WIDTH_U) begin
+@@ -399,7 +407,40 @@
+             end
+         end
+         
+-        //TRACE FOR D=9
++`ifdef HELIOS_FINITE_MEMORY
++        initial begin
++            if (GRID_WIDTH_X < 4 || GRID_WIDTH_X % 2 != 0 ||
++                GRID_WIDTH_Z != (GRID_WIDTH_X-2)/2 || GRID_WIDTH_U != GRID_WIDTH_X)
++                $fatal(1, "finite-memory graph requires rotated spatial geometry and distance plus one detector layers");
++        end
++        // Circuit hooks connect checks two spatial rows apart in consecutive layers.
++        for (k=0; k<GRID_WIDTH_U; k=k+1) begin: finite_hook_k
++            for (i=0; i<GRID_WIDTH_X; i=i+1) begin: finite_hook_i
++                for (j=0; j<GRID_WIDTH_Z; j=j+1) begin: finite_hook_j
++                    wire is_error_systolic_in;
++                    wire is_error_out;
++                    wire [LINK_BIT_WIDTH-1:0] weight_in;
++                    assign weight_in = 2;
++                    if (i<GRID_WIDTH_X-2 && k<GRID_WIDTH_U-1) begin: linked
++                        `NEIGHBOR_LINK_INTERNAL_0(i, j, k, i+2, j, k+1, `NEIGHBOR_IDX_HOOK_RIGHT, `NEIGHBOR_IDX_HOOK_LEFT)
++                    end else begin: blocked
++                        `NEIGHBOR_LINK_INTERNAL_SINGLE(i, j, k, `NEIGHBOR_IDX_HOOK_RIGHT, 2)
++                    end
++                    if (k<GRID_WIDTH_U-1 && i<GRID_WIDTH_X-2) begin: shift
++                        assign is_error_systolic_in = finite_hook_k[k+1].finite_hook_i[i].finite_hook_j[j].is_error_out;
++                    end else begin: shift_end
++                        assign is_error_systolic_in = 0;
++                    end
++                    if (i<2 || k==0) begin: incoming_boundary
++                        wire is_error_systolic_in;
++                        wire is_error_out;
++                        assign is_error_systolic_in = 0;
++                        `NEIGHBOR_LINK_INTERNAL_SINGLE(i, j, k, `NEIGHBOR_IDX_HOOK_LEFT, 2)
++                    end
++                end
++            end
++        end
++`else
+         for (k=0; k < GRID_WIDTH_U; k=k+1) begin: diag_hook_k
+             for (i=0; i < GRID_WIDTH_X; i=i+1) begin: diag_hook_i
+                 for (j=0; j < GRID_WIDTH_Z*2; j=j+1) begin: diag_hook_j
+@@ -424,6 +465,7 @@
+                 end
+             end
+         end
++`endif
+     end
+     
+ endgenerate
+@@ -495,6 +537,7 @@
+             end
+         end
+         
++`ifndef HELIOS_FINITE_MEMORY
+         for (k=0; k < GRID_WIDTH_U-1; k=k+1) begin: diag_hook_k_extra
+             for (i=0; i < GRID_WIDTH_X; i=i+1) begin: diag_hook_i_extra
+                 for (j=0; j < GRID_WIDTH_Z*2; j=j+1) begin: diag_hook_j_extra
+@@ -506,6 +549,7 @@
+                 end
+             end
+         end
++`endif
+     end
+ 
+     for (i=1; i < GRID_WIDTH_X; i=i+1) begin: ns_i_output
+@@ -524,7 +568,18 @@
+ 
+     for (i=0; i < GRID_WIDTH_X; i=i+1) begin: ud_i_output
+         for (j=0; j < GRID_WIDTH_Z; j=j+1) begin: ud_j_output
++`ifdef HELIOS_FINITE_MEMORY
++            reg closed_boundary_readout;
++            always @(posedge clk) begin
++                if (reset || global_stage == STAGE_MEASUREMENT_LOADING)
++                    closed_boundary_readout <= 0;
++                else if (global_stage == STAGE_RESULT_VALID)
++                    closed_boundary_readout <= ud_k[1].ud_i[i].ud_j[j].is_error_out;
++            end
++            assign `CORRECTION_UD(i,j) = closed_boundary_readout;
++`else
+             assign `CORRECTION_UD(i,j) = ud_k[0].ud_i[i].ud_j[j].is_error_out;
++`endif
+         end
+     end
+     
+@@ -549,6 +604,15 @@
+             end
+         end
+         
++`ifdef HELIOS_FINITE_MEMORY
++        for (i=0; i<DIAG_HOOK_ERROR_COUNT_PER_ROUND; i=i+1) begin: finite_hook_output
++            if (i<(GRID_WIDTH_X-2)*GRID_WIDTH_Z) begin: edge_bit
++                assign correction[NS_ERROR_COUNT_PER_ROUND+EW_ERROR_COUNT_PER_ROUND+UD_ERROR_COUNT_PER_ROUND+DIAG_NS_ERROR_COUNT_PER_ROUND+DIAG_EW_ERROR_COUNT_PER_ROUND+i] = circuit_noise_links.finite_hook_k[0].finite_hook_i[i/GRID_WIDTH_Z].finite_hook_j[i%GRID_WIDTH_Z].is_error_out;
++            end else begin: padding_bit
++                assign correction[NS_ERROR_COUNT_PER_ROUND+EW_ERROR_COUNT_PER_ROUND+UD_ERROR_COUNT_PER_ROUND+DIAG_NS_ERROR_COUNT_PER_ROUND+DIAG_EW_ERROR_COUNT_PER_ROUND+i] = 0;
++            end
++        end
++`else
+         for (i=1; i < GRID_WIDTH_X-1; i=i+1) begin: diag_hook_i_output
+             for (j=1; j < GRID_WIDTH_Z; j=j+1) begin: diag_hook_j_output
+                 localparam integer DIAG_HOOK_OUTPUT_INDEX = (i-1)*(GRID_WIDTH_Z-1) + (j-1);
+@@ -557,6 +621,7 @@
+                 end
+             end
+         end
++`endif
+     end
+ 
+     for (k=0; k < GRID_WIDTH_U; k=k+1) begin: ns_k_weight
+@@ -624,6 +689,7 @@
+             end
+         end
+         
++`ifndef HELIOS_FINITE_MEMORY
+         for (k=0; k < GRID_WIDTH_U; k=k+1) begin: diag_hook_k_weight
+             for (i=0; i < GRID_WIDTH_X; i=i+1) begin: diag_hook_i_weight
+                 for (j=0; j < GRID_WIDTH_Z*2; j=j+1) begin: diag_hook_j_weight
+@@ -635,6 +701,7 @@
+                 end
+             end
+         end
++`endif
+     end
+ 
+ 

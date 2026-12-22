@@ -1,0 +1,40 @@
+{
+ "source": "original Verilator run (rose, 2026-09-07), helios-d9-rtl-50k/p*/score.json",
+ "points": {
+  "0.0001": {
+   "input_manifest_sha256": "a98e8d90a2df970980fd30192141a922def3174415241529fa48f1b1a5760d52",
+   "logical_failures": 0,
+   "shots": 50000
+  },
+  "0.0003": {
+   "input_manifest_sha256": "17752abb14f59d4d017661b2854a109aedef611cf9ef90a656b9ef4f8fd5851f",
+   "logical_failures": 0,
+   "shots": 50000
+  },
+  "0.001": {
+   "input_manifest_sha256": "aea4d3f5e5cdc02385e11d98ec955e7037188dc8ca59e2da528ae19dcb66d39e",
+   "logical_failures": 2,
+   "shots": 50000
+  },
+  "0.002": {
+   "input_manifest_sha256": "ec937037e5725039d5675b90bb232c32fc7851f20e69fa9caec8699e0fa5e8fc",
+   "logical_failures": 192,
+   "shots": 50000
+  },
+  "0.003": {
+   "input_manifest_sha256": "1bba53930a9304190a5dba51ff52f5019259f5548f60d26b24e370ad334368d3",
+   "logical_failures": 1137,
+   "shots": 50000
+  },
+  "0.005": {
+   "input_manifest_sha256": "84d511f285dbce1f47e576b4e59fbf01598544cea5096837c5c4e727e992b3c9",
+   "logical_failures": 8140,
+   "shots": 50000
+  },
+  "0.01": {
+   "input_manifest_sha256": "9168129afa43ce2ef3f3df62a6cfd355b3f15b6185efcd75a552a2be7bf9be3b",
+   "logical_failures": 24054,
+   "shots": 50000
+  }
+ }
+}

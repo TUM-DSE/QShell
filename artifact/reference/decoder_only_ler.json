@@ -1,0 +1,89 @@
+{
+  "classification": "RTL-backed functional simulation",
+  "rows": [
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.0001",
+      "shots": 50000,
+      "failures": 0,
+      "ler_per_shot": 0.0,
+      "wilson95_lower": "0",
+      "wilson95_upper": "0.000076823274145000522398967842403391879082462141571734939899623311000247955179883042",
+      "input_manifest_sha256": "a98e8d90a2df970980fd30192141a922def3174415241529fa48f1b1a5760d52",
+      "predictions_sha256": "8bcf1df2985780dfb42cb47eba5106767609b45e16863df6072acbb4c976ecb2"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.0003",
+      "shots": 50000,
+      "failures": 0,
+      "ler_per_shot": 0.0,
+      "wilson95_lower": "0",
+      "wilson95_upper": "0.000076823274145000522398967842403391879082462141571734939899623311000247955179883042",
+      "input_manifest_sha256": "17752abb14f59d4d017661b2854a109aedef611cf9ef90a656b9ef4f8fd5851f",
+      "predictions_sha256": "4a7659bc20288e341aa580a49b54c4748b547402dde34eb24eb978ea26eed875"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.001",
+      "shots": 50000,
+      "failures": 2,
+      "ler_per_shot": 4e-05,
+      "wilson95_lower": "0.000010969511301390303828338612210653135280024289027087367852782115864126299699738427",
+      "wilson95_upper": "0.00014584761698167861852883731276534647245211125557332183325164922527124163564373022",
+      "input_manifest_sha256": "aea4d3f5e5cdc02385e11d98ec955e7037188dc8ca59e2da528ae19dcb66d39e",
+      "predictions_sha256": "71bc85a567a7a6841d4df261be26a885d3b9370f71bef94effeeafa94f3511b7"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.002",
+      "shots": 50000,
+      "failures": 192,
+      "ler_per_shot": 0.00384,
+      "wilson95_lower": "0.0033346817772644421096003298322037086133013511818515477103650697735256487177997759",
+      "wilson95_upper": "0.0044215514941351248087866139371700252161497576504729163051961244304461173330843257",
+      "input_manifest_sha256": "ec937037e5725039d5675b90bb232c32fc7851f20e69fa9caec8699e0fa5e8fc",
+      "predictions_sha256": "0c610f9aa1224e687be0745172baa0876d8fa118fc1d3d07167e8c323bd0d6d1"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.003",
+      "shots": 50000,
+      "failures": 1137,
+      "ler_per_shot": 0.02274,
+      "wilson95_lower": "0.021469538188598128022244871764620995671101868588923302449868844370299367674151042",
+      "wilson95_upper": "0.02408379116303875787639539102030988994531992317444974998496414407251658900402726",
+      "input_manifest_sha256": "1bba53930a9304190a5dba51ff52f5019259f5548f60d26b24e370ad334368d3",
+      "predictions_sha256": "d48152e9b26a2ec5c9cecb322930542a82071628a1f6eedb68fb7c32aa14bd6a"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.005",
+      "shots": 50000,
+      "failures": 8140,
+      "ler_per_shot": 0.1628,
+      "wilson95_lower": "0.15958995234799681097285813624932482859793235262406440859146846318244148153907844",
+      "wilson95_upper": "0.16606185726808657737944772766359201888532085984421156945199984277849708568189488",
+      "input_manifest_sha256": "84d511f285dbce1f47e576b4e59fbf01598544cea5096837c5c4e727e992b3c9",
+      "predictions_sha256": "fe19bb863dd620c4db168e3673e33a28b9a8cd428e13f2b9fd766fd23a699529"
+    },
+    {
+      "distance": 9,
+      "rounds": 9,
+      "p": "0.01",
+      "shots": 50000,
+      "failures": 24054,
+      "ler_per_shot": 0.48108,
+      "wilson95_lower": "0.47670214755841329489400798171125535636926004308505253777643006441287406998355102",
+      "wilson95_upper": "0.48546075943428035192575959523190118797944443728238453667369573733321417939907298",
+      "input_manifest_sha256": "9168129afa43ce2ef3f3df62a6cfd355b3f15b6185efcd75a552a2be7bf9be3b",
+      "predictions_sha256": "6a18a000fece8774338cd642e9f97d377cea34c4f21a3cf73923f0a743146a3b"
+    }
+  ]
+}

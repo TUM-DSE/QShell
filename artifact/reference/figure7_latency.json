@@ -1,0 +1,369 @@
+{
+  "schema": "qshell.figure7-latency/1",
+  "clock_ns": 4,
+  "points": [
+    {
+      "id": "helios-u280-d3",
+      "family": "Helios",
+      "board": "U280",
+      "distance": 3,
+      "image_store_path": "/nix/store/7nhg03ajckil47b8pdvlv0fmraj91z6v-helios-d3-circuit-qshell-u280-app-0.1.0",
+      "partial_image_sha256": "2711966adf0adf3d5d7fd7c330d1089624034024293fc47970a291bd5ae9cf6a",
+      "shell_store_path": "/nix/store/2z9ax6ian5znq597ypbhn59la5ymyns9-qshell-u280-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/fn0nhwnb1lgypc0dvc95cbq9krfs1lj0-helios-qshell-circuit-hw-src-d3",
+      "hardware_tree_sha256": "fae0d7668d63b7b225e2d05615b3b990e51bc3d7f073f185358744f74240b4bf",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 122,
+          "qshell_cycles": 128,
+          "native_ns": 488,
+          "qshell_ns": 512,
+          "added_ns": 24,
+          "ratio": 1.0491803278688525,
+          "core_cycles": 15,
+          "native_response_hex": "01000f000000000000"
+        },
+        "nonzero": {
+          "native_cycles": 138,
+          "qshell_cycles": 144,
+          "native_ns": 552,
+          "qshell_ns": 576,
+          "added_ns": 24,
+          "ratio": 1.0434782608695652,
+          "core_cycles": 31,
+          "native_response_hex": "02001f020000000000"
+        },
+        "directed-2": {
+          "native_cycles": 143,
+          "qshell_cycles": 149,
+          "native_ns": 572,
+          "qshell_ns": 596,
+          "added_ns": 24,
+          "ratio": 1.0419580419580419,
+          "core_cycles": 36,
+          "native_response_hex": "020024000000200000"
+        },
+        "directed-3": {
+          "native_cycles": 150,
+          "qshell_cycles": 156,
+          "native_ns": 600,
+          "qshell_ns": 624,
+          "added_ns": 24,
+          "ratio": 1.04,
+          "core_cycles": 43,
+          "native_response_hex": "02002b020000000200"
+        }
+      },
+      "measurement_rounds": 3,
+      "simulator": "XSim 2023.2",
+      "sample_log_sha256": "e63a68c19a3a30cc8455bfa93155bc55ff5d2f39184c368b6de66ee9d1690797",
+      "nonzero_input_hex": "010000"
+    },
+    {
+      "id": "helios-v80-d3",
+      "family": "Helios",
+      "board": "V80",
+      "distance": 3,
+      "image_store_path": "/nix/store/jjrsjx2wlx15sain5v7xxiljff8nxz24-helios-d3-circuit-qshell-v80-app-0.1.0",
+      "partial_image_sha256": "8623dac65333787f5edc6543b05cb243d9184fd8c1ca1ba646302eecec849afb",
+      "shell_store_path": "/nix/store/is4i7q08jyfk22a80m7dy9qk53yzhlbi-qshell-v80-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/4fkxy9nzq0nhf4a9snda7msj5link2sj-helios-qshell-circuit-hw-src-d3",
+      "hardware_tree_sha256": "1771dcd56f074233279b5c109fdc529370aba8ba11c5cb1317e256a31711baa1",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 122,
+          "qshell_cycles": 128,
+          "native_ns": 488,
+          "qshell_ns": 512,
+          "added_ns": 24,
+          "ratio": 1.0491803278688525,
+          "core_cycles": 15,
+          "native_response_hex": "01000f000000000000"
+        },
+        "nonzero": {
+          "native_cycles": 138,
+          "qshell_cycles": 144,
+          "native_ns": 552,
+          "qshell_ns": 576,
+          "added_ns": 24,
+          "ratio": 1.0434782608695652,
+          "core_cycles": 31,
+          "native_response_hex": "02001f020000000000"
+        },
+        "directed-2": {
+          "native_cycles": 143,
+          "qshell_cycles": 149,
+          "native_ns": 572,
+          "qshell_ns": 596,
+          "added_ns": 24,
+          "ratio": 1.0419580419580419,
+          "core_cycles": 36,
+          "native_response_hex": "020024000000200000"
+        },
+        "directed-3": {
+          "native_cycles": 150,
+          "qshell_cycles": 156,
+          "native_ns": 600,
+          "qshell_ns": 624,
+          "added_ns": 24,
+          "ratio": 1.04,
+          "core_cycles": 43,
+          "native_response_hex": "02002b020000000200"
+        }
+      },
+      "measurement_rounds": 3,
+      "simulator": "XSim 2025.1",
+      "sample_log_sha256": "85c18bb6729ed9ebfe55c61ed478bafded115a17358bb19228231a7583b58881",
+      "nonzero_input_hex": "010000"
+    },
+    {
+      "id": "helios-v80-d9",
+      "family": "Helios",
+      "board": "V80",
+      "distance": 9,
+      "image_store_path": "/nix/store/71qis1clvx3c5030gyzqyg33cyfyc2k2-helios-d9-circuit-qshell-v80-app-recurrence-group-locality-nonstrict-0.1.0",
+      "partial_image_sha256": "bc898757af57eaf83e28f05564c824c9e6ed5fbe0acdf1a195563128a3010092",
+      "shell_store_path": "/nix/store/is4i7q08jyfk22a80m7dy9qk53yzhlbi-qshell-v80-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/y7si710sya4nxr04qkin94la19k8y9r4-helios-qshell-circuit-hw-src-d9",
+      "hardware_tree_sha256": "dde3a1019c0502dd4d182da35b1f890dc7616079a68a83f8f7d34ae82fcb8c93",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 368,
+          "qshell_cycles": 379,
+          "native_ns": 1472,
+          "qshell_ns": 1516,
+          "added_ns": 44,
+          "ratio": 1.0298913043478262,
+          "core_cycles": 15,
+          "native_response_hex": "01000f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "nonzero": {
+          "native_cycles": 377,
+          "qshell_cycles": 388,
+          "native_ns": 1508,
+          "qshell_ns": 1552,
+          "added_ns": 44,
+          "ratio": 1.0291777188328912,
+          "core_cycles": 24,
+          "native_response_hex": "010018010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "measurement_rounds": 9,
+      "simulator": "XSim 2025.1",
+      "sample_log_sha256": "f29026a8e45f19b07ee1693901f036706b4982972fc385b34122597bacbf57af",
+      "nonzero_input_hex": "100000000020000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "micro-u280-d3",
+      "family": "MicroBlossom",
+      "board": "U280",
+      "distance": 3,
+      "image_store_path": "/nix/store/clwf63gw53zprn7rahd3x7n4h90577ah-microblossom-circuit-level-d3-qshell-u280-app-0.1.0",
+      "partial_image_sha256": "2269c6fad6aa996aa00799b9ad9bdee140e4d4651b5ac8105ca03ee7e3cc4364",
+      "shell_store_path": "/nix/store/2z9ax6ian5znq597ypbhn59la5ymyns9-qshell-u280-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/jnxvaih9p95pyqlfknyiwk0hr26wjrhr-microblossom-circuit-level-d3-qshell-app-hw-source-v1",
+      "hardware_tree_sha256": "67e8f7896c99a87a76f1f269fe333744bac4346338a43bdc8171f9af7036bc56",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 73,
+          "qshell_cycles": 108,
+          "native_ns": 292,
+          "qshell_ns": 432,
+          "added_ns": 140,
+          "ratio": 1.4794520547945205,
+          "commands": 10,
+          "operations": 8,
+          "defects": [],
+          "correction_edges": [],
+          "weight": 0
+        },
+        "nonzero": {
+          "native_cycles": 125,
+          "qshell_cycles": 178,
+          "native_ns": 500,
+          "qshell_ns": 712,
+          "added_ns": 212,
+          "ratio": 1.424,
+          "commands": 16,
+          "operations": 14,
+          "defects": [
+            0
+          ],
+          "correction_edges": [
+            0
+          ],
+          "weight": 12
+        }
+      },
+      "graph_sha256": "3e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b019",
+      "measurement_rounds": 2,
+      "physical_error_rate": 0.001,
+      "accelerator_clock_ns": 8,
+      "simulator": "Verilator",
+      "native_interface": "MBQ1 frontend and accelerator",
+      "simulator_version": "Verilator 5.040 2025-08-30 rev v5.040",
+      "bridge_binary_sha256": "3fdae5f90b95715e2c31e2142d7aaefa3687f78cd44397ec167080469a29472e",
+      "sample_logs_sha256": {
+        "zero-0.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "zero-1.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "zero-2.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "nonzero-0.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f",
+        "nonzero-1.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f",
+        "nonzero-2.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f"
+      }
+    },
+    {
+      "id": "micro-v80-d3",
+      "family": "MicroBlossom",
+      "board": "V80",
+      "distance": 3,
+      "image_store_path": "/nix/store/3kdmvyrg61mmw5bzxs0cl4085p9b53bk-microblossom-circuit-level-d3-qshell-v80-app-0.1.0",
+      "partial_image_sha256": "2a44690f44cffa358c4208eaa9237559ec95186c4c3bac90220d84c696f0d1bd",
+      "shell_store_path": "/nix/store/is4i7q08jyfk22a80m7dy9qk53yzhlbi-qshell-v80-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/g4q03bcfxyfp9rjh9djd3h6s611b7zba-microblossom-circuit-level-d3-qshell-app-hw-source-v1",
+      "hardware_tree_sha256": "ed1b31d694cec1c0eb9bf05f0946ec57f1c0decbb2ce7282bee221b625d71743",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 73,
+          "qshell_cycles": 108,
+          "native_ns": 292,
+          "qshell_ns": 432,
+          "added_ns": 140,
+          "ratio": 1.4794520547945205,
+          "commands": 10,
+          "operations": 8,
+          "defects": [],
+          "correction_edges": [],
+          "weight": 0
+        },
+        "nonzero": {
+          "native_cycles": 125,
+          "qshell_cycles": 178,
+          "native_ns": 500,
+          "qshell_ns": 712,
+          "added_ns": 212,
+          "ratio": 1.424,
+          "commands": 16,
+          "operations": 14,
+          "defects": [
+            0
+          ],
+          "correction_edges": [
+            0
+          ],
+          "weight": 12
+        }
+      },
+      "graph_sha256": "3e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b019",
+      "measurement_rounds": 2,
+      "physical_error_rate": 0.001,
+      "accelerator_clock_ns": 8,
+      "simulator": "Verilator",
+      "native_interface": "MBQ1 frontend and accelerator",
+      "simulator_version": "Verilator 5.040 2025-08-30 rev v5.040",
+      "bridge_binary_sha256": "875315c4a9078f32579005ebd0b2e335a6ef3c5cad2c28705e862ea0382485d5",
+      "sample_logs_sha256": {
+        "zero-0.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "zero-1.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "zero-2.log": "f9796accfad2fea4c9702b66d851e0cdc0a41ddaad6fe9c5fb64b68f52f4c2d1",
+        "nonzero-0.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f",
+        "nonzero-1.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f",
+        "nonzero-2.log": "bc41fbdd21f33aaad05d368c652586eae008f347cfc2e7f56ee194207969960f"
+      }
+    },
+    {
+      "id": "micro-v80-d9",
+      "family": "MicroBlossom",
+      "board": "V80",
+      "distance": 9,
+      "image_store_path": "/nix/store/5kgl11wvyh6chwmj82g3b597k5v049nm-microblossom-circuit-level-d9-qshell-v80-app-0.1.0",
+      "partial_image_sha256": "5263726a708e3089d8c9fb4a247107b1f03a9cf1efa44d98ff4dcffac11c5958",
+      "shell_store_path": "/nix/store/is4i7q08jyfk22a80m7dy9qk53yzhlbi-qshell-v80-shell-0.1.0",
+      "hardware_source_store_path": "/nix/store/9455pswwc20aj2782pfjqa9a96z6zjwr-microblossom-circuit-level-d9-qshell-app-hw-source-v1",
+      "hardware_tree_sha256": "2f282a410926e2f288d498c92f753af8f38854f9d79a4a1afdb46ae1f114e610",
+      "clock_ns": 4,
+      "selected_case": "nonzero",
+      "repetitions": 3,
+      "cases": {
+        "zero": {
+          "native_cycles": 103,
+          "qshell_cycles": 134,
+          "native_ns": 412,
+          "qshell_ns": 536,
+          "added_ns": 124,
+          "ratio": 1.3009708737864079,
+          "commands": 10,
+          "operations": 8,
+          "defects": [],
+          "correction_edges": [],
+          "weight": 0
+        },
+        "nonzero": {
+          "native_cycles": 193,
+          "qshell_cycles": 234,
+          "native_ns": 772,
+          "qshell_ns": 936,
+          "added_ns": 164,
+          "ratio": 1.2124352331606219,
+          "commands": 16,
+          "operations": 14,
+          "defects": [
+            0
+          ],
+          "correction_edges": [
+            0
+          ],
+          "weight": 12
+        }
+      },
+      "graph_sha256": "9582b1c0539c72a7ea76e1a7ca7290df36ff89f8e84f53f65f77d86899bba41a",
+      "measurement_rounds": 8,
+      "physical_error_rate": 0.001,
+      "accelerator_clock_ns": 8,
+      "simulator": "Verilator",
+      "native_interface": "MBQ1 frontend and accelerator",
+      "simulator_version": "Verilator 5.040 2025-08-30 rev v5.040",
+      "bridge_binary_sha256": "79b4024b0a2fdcaceef39f44e3ad270f5aa4aa2884de6c116d61027465efde65",
+      "sample_logs_sha256": {
+        "zero-0.log": "f9d20c8f1f1834b2b3f153d17d7215a7f15be5cfcc595bf6778f9f02b321aa6c",
+        "zero-1.log": "f9d20c8f1f1834b2b3f153d17d7215a7f15be5cfcc595bf6778f9f02b321aa6c",
+        "zero-2.log": "f9d20c8f1f1834b2b3f153d17d7215a7f15be5cfcc595bf6778f9f02b321aa6c",
+        "nonzero-0.log": "3c67490eb60d386539896b8e592537fd7d56ca896bde9b6a317dbec8fa128126",
+        "nonzero-1.log": "3c67490eb60d386539896b8e592537fd7d56ca896bde9b6a317dbec8fa128126",
+        "nonzero-2.log": "3c67490eb60d386539896b8e592537fd7d56ca896bde9b6a317dbec8fa128126"
+      }
+    }
+  ],
+  "scope": {
+    "common": "Source-matched RTL cycle measurements of native versus QSH2 app adapters; directed workloads, not population averages or measured board round trips.",
+    "helios": "First request handshake through last correction-response handshake on independently instantiated native and wrapped decoders.",
+    "microblossom": "First BeginJob handshake through final EndJob response for the complete actual Rust-primal-driven command sequence; independent native and wrapped cycle schedules, no inserted input-idle cycles. Native baseline includes MBQ1 frontend and accelerator.",
+    "excluded": [
+      "host primal CPU computation",
+      "PCIe and peer transport",
+      "Coyote slot interconnect",
+      "configured routing and scheduling",
+      "contention"
+    ],
+    "micro_clock_model": "Exact final-source simulation divider at 4ns fast/8ns accelerator clock; simulation clocks do not advance during host CPU/IPC activity.",
+    "validation": "Three equal repetitions; complete native/wrapped responses match. Helios directed correction/counter oracles; Micro actual RTL-driven correction syndrome and optimal weight independently checked against serial solver."
+  },
+  "sampler_sha256": "ff3866f99c3ddc28c5387401622364d8b98a5668c9dbafca90beca1eefb596a1",
+  "micro_primal_main_sha256": "6d305c34b80a2ee893b299b9caf96beadacb43e80958fc0b6b38471a36d3ecf9",
+  "helios_testbench_sha256": "e368621063754ddd3eb3b0f4a7f1d6b0fc7905bf9ffed1c0079e48fda0eb1299"
+}

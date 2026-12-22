@@ -1,0 +1,22 @@
+TRANSACTION path=native command=0 opcode=1 offer_cycle=48 start_cycle=48 end_cycle=48 cycles=0
+TRANSACTION path=qshell command=0 opcode=1 offer_cycle=48 start_cycle=48 end_cycle=51 cycles=3
+TRANSACTION path=native command=1 opcode=2 offer_cycle=49 start_cycle=49 end_cycle=52 cycles=3
+TRANSACTION path=qshell command=1 opcode=2 offer_cycle=52 start_cycle=52 end_cycle=58 cycles=6
+TRANSACTION path=native command=2 opcode=3 offer_cycle=53 start_cycle=53 end_cycle=75 cycles=22
+TRANSACTION path=qshell command=2 opcode=3 offer_cycle=59 start_cycle=59 end_cycle=85 cycles=26
+TRANSACTION path=native command=3 opcode=3 offer_cycle=76 start_cycle=76 end_cycle=80 cycles=4
+TRANSACTION path=qshell command=3 opcode=3 offer_cycle=86 start_cycle=86 end_cycle=94 cycles=8
+TRANSACTION path=native command=4 opcode=2 offer_cycle=81 start_cycle=81 end_cycle=83 cycles=2
+TRANSACTION path=qshell command=4 opcode=2 offer_cycle=95 start_cycle=95 end_cycle=100 cycles=5
+TRANSACTION path=native command=5 opcode=2 offer_cycle=84 start_cycle=84 end_cycle=87 cycles=3
+TRANSACTION path=qshell command=5 opcode=2 offer_cycle=101 start_cycle=101 end_cycle=107 cycles=6
+TRANSACTION path=native command=6 opcode=3 offer_cycle=88 start_cycle=88 end_cycle=111 cycles=23
+TRANSACTION path=qshell command=6 opcode=3 offer_cycle=108 start_cycle=108 end_cycle=135 cycles=27
+TRANSACTION path=native command=7 opcode=3 offer_cycle=112 start_cycle=112 end_cycle=116 cycles=4
+TRANSACTION path=qshell command=7 opcode=3 offer_cycle=136 start_cycle=136 end_cycle=144 cycles=8
+TRANSACTION path=native command=8 opcode=2 offer_cycle=117 start_cycle=117 end_cycle=119 cycles=2
+TRANSACTION path=qshell command=8 opcode=2 offer_cycle=145 start_cycle=145 end_cycle=150 cycles=5
+TRANSACTION path=native command=9 opcode=4 offer_cycle=120 start_cycle=120 end_cycle=121 cycles=1
+TRANSACTION path=qshell command=9 opcode=4 offer_cycle=151 start_cycle=151 end_cycle=156 cycles=5
+MICRO_MATCHED_WORKLOAD_PASS commands=10 native_cycles=73 qshell_cycles=108 overhead_cycles=35 native_transaction_cycles=64 qshell_transaction_cycles=99 clock_ns=4 responses_equal=1
+MICRO_PRIMAL_RTL_ORACLE_PASS {"graph_sha256":"3e6bfdfeb3cfdb3d47bf29c5da334d84849aacfc548e0145b8db60d7f992b019","defects":[],"correction_edges":[],"weight":0,"reference_weight":0,"operations":8,"measurement":"FPGA-side service cycles across complete primal-driven workload; CPU and PCIe excluded"}

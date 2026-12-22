@@ -1,0 +1,34 @@
+TRANSACTION path=native command=0 opcode=1 offer_cycle=48 start_cycle=48 end_cycle=48 cycles=0
+TRANSACTION path=qshell command=0 opcode=1 offer_cycle=48 start_cycle=48 end_cycle=51 cycles=3
+TRANSACTION path=native command=1 opcode=2 offer_cycle=49 start_cycle=49 end_cycle=52 cycles=3
+TRANSACTION path=qshell command=1 opcode=2 offer_cycle=52 start_cycle=52 end_cycle=58 cycles=6
+TRANSACTION path=native command=2 opcode=3 offer_cycle=53 start_cycle=53 end_cycle=95 cycles=42
+TRANSACTION path=qshell command=2 opcode=3 offer_cycle=59 start_cycle=59 end_cycle=101 cycles=42
+TRANSACTION path=native command=3 opcode=3 offer_cycle=96 start_cycle=96 end_cycle=100 cycles=4
+TRANSACTION path=qshell command=3 opcode=3 offer_cycle=102 start_cycle=102 end_cycle=110 cycles=8
+TRANSACTION path=native command=4 opcode=2 offer_cycle=101 start_cycle=101 end_cycle=103 cycles=2
+TRANSACTION path=qshell command=4 opcode=2 offer_cycle=111 start_cycle=111 end_cycle=116 cycles=5
+TRANSACTION path=native command=5 opcode=2 offer_cycle=104 start_cycle=104 end_cycle=107 cycles=3
+TRANSACTION path=qshell command=5 opcode=2 offer_cycle=117 start_cycle=117 end_cycle=123 cycles=6
+TRANSACTION path=native command=6 opcode=2 offer_cycle=108 start_cycle=108 end_cycle=111 cycles=3
+TRANSACTION path=qshell command=6 opcode=2 offer_cycle=124 start_cycle=124 end_cycle=130 cycles=6
+TRANSACTION path=native command=7 opcode=3 offer_cycle=112 start_cycle=112 end_cycle=177 cycles=65
+TRANSACTION path=qshell command=7 opcode=3 offer_cycle=131 start_cycle=131 end_cycle=195 cycles=64
+TRANSACTION path=native command=8 opcode=3 offer_cycle=178 start_cycle=178 end_cycle=182 cycles=4
+TRANSACTION path=qshell command=8 opcode=3 offer_cycle=196 start_cycle=196 end_cycle=204 cycles=8
+TRANSACTION path=native command=9 opcode=2 offer_cycle=183 start_cycle=183 end_cycle=185 cycles=2
+TRANSACTION path=qshell command=9 opcode=2 offer_cycle=205 start_cycle=205 end_cycle=210 cycles=5
+TRANSACTION path=native command=10 opcode=2 offer_cycle=186 start_cycle=186 end_cycle=189 cycles=3
+TRANSACTION path=qshell command=10 opcode=2 offer_cycle=211 start_cycle=211 end_cycle=217 cycles=6
+TRANSACTION path=native command=11 opcode=2 offer_cycle=190 start_cycle=190 end_cycle=193 cycles=3
+TRANSACTION path=qshell command=11 opcode=2 offer_cycle=218 start_cycle=218 end_cycle=224 cycles=6
+TRANSACTION path=native command=12 opcode=3 offer_cycle=194 start_cycle=194 end_cycle=231 cycles=37
+TRANSACTION path=qshell command=12 opcode=3 offer_cycle=225 start_cycle=225 end_cycle=261 cycles=36
+TRANSACTION path=native command=13 opcode=3 offer_cycle=232 start_cycle=232 end_cycle=236 cycles=4
+TRANSACTION path=qshell command=13 opcode=3 offer_cycle=262 start_cycle=262 end_cycle=270 cycles=8
+TRANSACTION path=native command=14 opcode=2 offer_cycle=237 start_cycle=237 end_cycle=239 cycles=2
+TRANSACTION path=qshell command=14 opcode=2 offer_cycle=271 start_cycle=271 end_cycle=276 cycles=5
+TRANSACTION path=native command=15 opcode=4 offer_cycle=240 start_cycle=240 end_cycle=241 cycles=1
+TRANSACTION path=qshell command=15 opcode=4 offer_cycle=277 start_cycle=277 end_cycle=282 cycles=5
+MICRO_MATCHED_WORKLOAD_PASS commands=16 native_cycles=193 qshell_cycles=234 overhead_cycles=41 native_transaction_cycles=178 qshell_transaction_cycles=219 clock_ns=4 responses_equal=1
+MICRO_PRIMAL_RTL_ORACLE_PASS {"graph_sha256":"9582b1c0539c72a7ea76e1a7ca7290df36ff89f8e84f53f65f77d86899bba41a","defects":[0],"correction_edges":[0],"weight":12,"reference_weight":12,"operations":14,"measurement":"FPGA-side service cycles across complete primal-driven workload; CPU and PCIe excluded"}

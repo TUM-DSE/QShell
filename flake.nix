@@ -117,6 +117,8 @@
           settings.global.excludes = [
             "app"
             "docs/context/**"
+            # Parked verbatim hardware-session scripts (draft PR only; remove with them).
+            "hardware-session/**"
             "include/qshell/qshell_abi_generated.hpp"
             "tests/generated/**"
             "v80-app"

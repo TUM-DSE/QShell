@@ -1250,17 +1250,17 @@
         "treefmt-nix": "treefmt-nix_7"
       },
       "locked": {
-        "lastModified": 1797962885,
-        "narHash": "sha256-I033DedUvIi5jUmLPJfHeiw7YwQdGMIR6WErOVILwK0=",
+        "lastModified": 1797964102,
+        "narHash": "sha256-P2Zy4VAjuxMILFKG1O9BzgUUSwCWMPT1Vb9Di6aCkoM=",
         "owner": "taugoust",
         "repo": "micro-blossom",
-        "rev": "f1727925ac38d6f572e1f45594368526a176e5fd",
+        "rev": "302f4eada43cc11e570e37d13cbe88f9d8df3267",
         "type": "github"
       },
       "original": {
         "owner": "taugoust",
         "repo": "micro-blossom",
-        "rev": "f1727925ac38d6f572e1f45594368526a176e5fd",
+        "rev": "302f4eada43cc11e570e37d13cbe88f9d8df3267",
         "type": "github"
       }
     },

@@ -22,7 +22,7 @@
     };
     # A72 decoder (aarch64, run under qemu), Verilator accelerator co-simulation, graph
     # conversion and the minimum-weight reference.
-    microblossom.url = "github:taugoust/micro-blossom/f1727925ac38d6f572e1f45594368526a176e5fd";
+    microblossom.url = "github:taugoust/micro-blossom/302f4eada43cc11e570e37d13cbe88f9d8df3267";
   };
 
   outputs =
@@ -38,7 +38,10 @@
       mb = inputs.microblossom.packages.${system};
       sources = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
+        fileset = lib.fileset.unions [
+          (lib.fileset.fileFilter (file: file.hasExt "py") ./.)
+          ./qshell-lane
+        ];
       };
       command =
         name: script: extra:
@@ -56,6 +59,28 @@
             exec python3 -E -s ${sources}/${script} ${extra} "$@"
           '';
         };
+      qshellLane = pkgs.writeShellApplication {
+        name = "lattice-surgery-qshell-lane";
+        runtimeInputs = [
+          python.env
+          pkgs.coreutils
+          pkgs.util-linux
+          pkgs.verilator
+          pkgs.jdk11
+          pkgs.gnumake
+          pkgs.stdenv.cc
+          pkgs.python3
+        ];
+        text = ''
+          export QSHELL_LANE_JAR=${mb.microblossom-scala}/share/java/microblossom.jar
+          export QSHELL_LANE_RTL=${inputs.microblossom}/src/qshell/rtl
+          export QSHELL_LANE_ABI=${
+            inputs.microblossom.inputs.qshell.lib.${system}.qshellAbiSource
+          }/src/abi/hdl/qshell_abi_generated.svh
+          export QSHELL_LANE_DECODER=${mb.microblossom-a72-sim-tools}/bin/microblossom_qshell_bench_decode
+          exec python3 -E -s ${sources}/qshell_lane.py "$@"
+        '';
+      };
       tools = ''--e2e ${mb.microblossom-a72-sim-e2e}/bin/microblossom-a72-sim-e2e --graph-tool ${mb.microblossom-a72-sim-tools}/bin/microblossom_graph_from_initializer'';
     in
     {
@@ -65,6 +90,7 @@
         lattice-surgery-experiment = command "lattice-surgery-experiment" "experiment.py" "";
         lattice-surgery-latency = command "lattice-surgery-latency" "latency.py" "";
         lattice-surgery-report = command "lattice-surgery-report" "report.py" "";
+        lattice-surgery-qshell-lane = qshellLane;
         inherit (mb) microblossom-a72-sim-e2e microblossom-a72-sim-tools;
       };
 

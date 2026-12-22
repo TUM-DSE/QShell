@@ -90,7 +90,9 @@ def load_points(sweep: Path) -> list[dict]:
         score = json.loads(score_path.read_text())
         with open(score_path.parent / "latency.csv") as f:
             rows = list(csv.DictReader(f))
-        points.append({"p": score["p"], "score": score, "latency": rows})
+        lane = score_path.parent / "qshell-score.json"
+        points.append({"p": score["p"], "score": score, "latency": rows,
+                       "qshell_lane": json.loads(lane.read_text()) if lane.exists() else None})
     return sorted(points, key=lambda x: x["p"])
 
 
@@ -110,6 +112,7 @@ def summarize(points: list[dict], overhead: dict) -> list[dict]:
             "shots": point["score"]["shots"],
             "ler": {name: {obs: decoders[name][obs] for obs in OBS} for name in decoders},
             "paired": point["score"].get("paired_vs_microblossom", {}),
+            "qshell_lane": point["qshell_lane"],
             "latency": {
                 "mean_defects": float(np.mean([int(r["defects"]) for r in lat])),
                 "mean_obstacles": float(np.mean([int(r["obstacles"]) for r in lat])),
@@ -182,6 +185,20 @@ def markdown(rows: list[dict], overhead: dict, fit: dict) -> str:
         l = r["latency"]
         lines.append(f"| {r['p']:g} | {l['with_fast_path_ns_p50']/1e3:.2f} / {l['with_fast_path_ns_p99']/1e3:.2f} µs | "
                      f"{l['with_mmio_path_ns_p50']/1e3:.2f} / {l['with_mmio_path_ns_p99']/1e3:.2f} µs |")
+    lines += ["", "## QShell service path in RTL (Fig. 7 bench: native MBQ1 core vs QShell application, "
+              "host primal, CPU time excluded, 4 ns cycles)", "",
+              "| p | shots | observables = A72 run | any-observable failures | native p50 / p99 | QShell p50 / p99 | "
+              "added p50 / p99 | added mean | commands |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        q = r["qshell_lane"]
+        if not q:
+            continue
+        c = q["cycles"]
+        lines.append(
+            f"| {r['p']:g} | {q['shots']} | {q['observables_equal_to_a72']} | {q['ler']['any']['failures']} | "
+            f"{c['native_p50']:.0f} / {c['native_p99']:.0f} | {c['qshell_p50']:.0f} / {c['qshell_p99']:.0f} | "
+            f"{c['overhead_p50']:.0f} / {c['overhead_p99']:.0f} ({c['overhead_p50'] * 4:.0f} / {c['overhead_p99'] * 4:.0f} ns) | "
+            f"{c['overhead_mean']:.1f} | {c['commands_mean']:.1f} |")
     return "\n".join(lines) + "\n"
 
 

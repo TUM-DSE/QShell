@@ -56,6 +56,13 @@ if(N_REGIONS GREATER 1)
     if(N_COPROCESSOR_PORTS GREATER 0 OR EN_V80_R5_PROVIDER)
         message(FATAL_ERROR "Co-processor QShell configurations require one region")
     endif()
+    # The host issues every descriptor on gateway vFPGA 0 and QShell moves
+    # the records to other regions and their corrections back to vFPGA 0.
+    # Coyote's per-vFPGA credits in the application wrappers would hold that
+    # traffic, so the wrappers forward their host streams and QShell provides
+    # the flow control. One region keeps the credits: its wrapper is the
+    # gateway.
+    set(EN_USER_HOST_FORWARD 1)
 endif()
 if(BUILD_STATIC)
     set(EN_PR 0)

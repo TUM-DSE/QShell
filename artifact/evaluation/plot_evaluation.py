@@ -114,7 +114,8 @@ def compare(results: dict, reference: Path) -> list[dict]:
     paper = json.loads((reference / "paper_tables.json").read_text())
     for name, values in results["tables"]["table2_percent"].items():
         add(f"Table 2 {name} LUT/FF/BRAM %", values, paper["table2_percent"][name],
-            values == paper["table2_percent"][name])
+            tables.matches_paper(values, paper["table2_percent"][name],
+                                 paper["table2_decimals"][name]))
     for name, value in results["tables"]["space_overhead"].items():
         add(f"Space overhead {name} (pp of V80 LUTs)", value["lut_pp"],
             paper["space_overhead_pp"][name], round(value["lut_pp"], 1) == paper["space_overhead_pp"][name])

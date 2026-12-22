@@ -77,9 +77,20 @@ def compute(reports: Path) -> dict:
         "MicroBlossom d9": {k: m_resident[k] + m_adapter[k] for k in m_total},
     }
     u280_resident = hierarchy(u280 / "hierarchy.rpt", "inst_external_dynamic_service")
+    v80_resident = hierarchy(reports / "v80-shell" / "hierarchy.rpt", "inst_external_dynamic_service")
+    # The d3 rows are complete routed designs, like the d9 rows: shell, resident QShell and
+    # one decoder service.
+    full = {name: utilization(reports / name / "utilization.rpt")
+            for name in ("v80-helios-d3", "v80-microblossom-d3",
+                         "u280-helios-d3", "u280-microblossom-d3")}
     return {
         "table2_percent": {
             "U280 resident shell": percent(u280_resident, U280),
+            "U280 Helios d3": percent(full["u280-helios-d3"], U280),
+            "U280 MicroBlossom d3": percent(full["u280-microblossom-d3"], U280),
+            "V80 resident shell": percent(v80_resident, V80),
+            "V80 Helios d3": percent(full["v80-helios-d3"], V80),
+            "V80 MicroBlossom d3": percent(full["v80-microblossom-d3"], V80),
             "V80 Helios d9": percent(h_total, V80),
             "V80 MicroBlossom d9": percent(m_total, V80),
         },
@@ -95,6 +106,11 @@ def compute(reports: Path) -> dict:
             "applications": {"Helios d9": vector(h_app), "MicroBlossom d9": vector(m_app)},
         },
     }
+
+
+def matches_paper(values: list[float], paper: list[float], decimals: int) -> bool:
+    """A Table 2 row matches when it rounds to the paper's printed values."""
+    return [round(v, decimals) for v in values] == [round(v, decimals) for v in paper]
 
 
 def check_capacity_inputs(derived: dict, inputs: dict) -> list[str]:

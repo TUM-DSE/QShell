@@ -37,6 +37,7 @@ module tb;
     logic [63:0] committed_records;
     logic [63:0] rejected_records;
     logic idle;
+    logic mgmt_residual_forwarding = 1'b0;
 
     qshell_pauli_frame_store dut (
         .aclk(clk),
@@ -174,11 +175,13 @@ module tb;
         if (mgmt_read_x != 64'h40 || mgmt_read_z != 0)
             $fatal(1, "last-slot lookup mismatch");
         apply_update(32'h23, 0, 0, 0, 0, 0, 3);
-        apply_update(32'h23, 1, 0, 0, 0, 0, 1);
+        // An empty update commits a window without a frame change.
+        apply_update(32'h23, 1, 0, 0, 0, 0, 0);
+        apply_update(32'h23, 1, 5, 0, 0, 0, 1);
         apply_update(32'h99, 0, 0, 0, 0, 0, 2);
         manage(2, 32'h23, 1, 0, 0, 0);
         if (mgmt_read_x != 64'h40)
-            $fatal(1, "lookup rejection changed frame");
+            $fatal(1, "empty update or lookup rejection changed frame");
 
         // Abort at successive cycles while a missing-context lookup is in
         // flight. Flush invalidates all captured state and cannot release a

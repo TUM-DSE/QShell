@@ -644,7 +644,7 @@ module qshell_control_target #(
                 16'd53: command_body_invalid =
                     body_bytes != 16'(QSHELL_INITIALIZE_FRAME_CONTEXT_BYTES) ||
                     execution_command[128 +
-                        QSHELL_INITIALIZE_FRAME_CONTEXT_RESERVED_LSB +: 16] != 0 ||
+                        QSHELL_INITIALIZE_FRAME_CONTEXT_FLAGS_LSB + 1 +: 15] != 0 ||
                     execution_command[128 +
                         QSHELL_INITIALIZE_FRAME_CONTEXT_CONTEXT_ID_LSB +: 32] == 0 ||
                     execution_command[128 +
@@ -2165,6 +2165,8 @@ module qshell_control_target #(
             128 + QSHELL_INITIALIZE_FRAME_CONTEXT_QUBIT_COUNT_LSB +: 16];
         frame_config.word_index = execution_command[
             128 + QSHELL_FRAME_WORD_REQUEST_WORD_INDEX_LSB +: 16];
+        frame_config.residual_forwarding = execution_command[
+            128 + QSHELL_INITIALIZE_FRAME_CONTEXT_FLAGS_LSB];
         frame_config.response_ready = state == STATE_FRAME_RESPONSE;
 
         service_lifecycle_change_pending = '0;

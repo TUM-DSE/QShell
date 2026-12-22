@@ -1,7 +1,14 @@
 `timescale 1ns / 1ps
 
 module qshell_pauli_frame_commit #(
-    parameter int MAX_RECORD_BEATS = 3
+    parameter int MAX_RECORD_BEATS = 3,
+    // Keep residual syndromes per context and hand them to slot inputs.
+    parameter bit RESIDUAL_FORWARDING = 1'b0,
+    parameter int RESIDUAL_PORTS = 1,
+    localparam int CONTEXT_SLOTS = 4,
+    localparam int RESIDUAL_WORDS = 4,
+    localparam int RESIDUAL_INDEX_W = 9,
+    localparam int SLOT_W = $clog2(CONTEXT_SLOTS)
 ) (
     input logic aclk,
     input logic aresetn,
@@ -33,13 +40,34 @@ module qshell_pauli_frame_commit #(
     output logic [31:0] error_context_id,
     output logic [63:0] committed_records,
     output logic [63:0] rejected_records,
-    output logic idle
+    output logic idle,
+
+    // Residual-syndrome store views and claims, one per slot input
+    // (see qshell_residual_syndrome_store).
+    input logic [RESIDUAL_PORTS-1:0][31:0] residual_view_context_id,
+    output logic [RESIDUAL_PORTS-1:0] residual_view_enabled,
+    output logic [RESIDUAL_PORTS-1:0][SLOT_W-1:0] residual_view_slot,
+    output logic [RESIDUAL_PORTS-1:0][1:0] residual_view_state,
+    output logic [RESIDUAL_PORTS-1:0][31:0] residual_view_round,
+    output logic [RESIDUAL_PORTS-1:0][2:0] residual_view_count,
+    output logic [RESIDUAL_PORTS-1:0][RESIDUAL_WORDS*RESIDUAL_INDEX_W-1:0]
+        residual_view_indices,
+    output logic [RESIDUAL_PORTS-1:0][RESIDUAL_WORDS*64-1:0] residual_view_masks,
+    input logic [RESIDUAL_PORTS-1:0] residual_claim_valid,
+    input logic [RESIDUAL_PORTS-1:0][SLOT_W-1:0] residual_claim_slot,
+    input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_context_id,
+    input logic [RESIDUAL_PORTS-1:0][1:0] residual_claim_state,
+    input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_observed_round,
+    input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_round,
+    output logic [RESIDUAL_PORTS-1:0] residual_claim_granted,
+    // Window commits that stored residual syndromes for the next window.
+    output logic residual_commit_valid
 );
     `include "qshell_abi_generated.svh"
 
     localparam int BEAT_W = MAX_RECORD_BEATS <= 1 ? 1 : $clog2(MAX_RECORD_BEATS);
-    typedef enum logic [2:0] {
-        ST_IDLE, ST_BYPASS, ST_CAPTURE, ST_VALIDATE,
+    typedef enum logic [3:0] {
+        ST_IDLE, ST_BYPASS, ST_CAPTURE, ST_VALIDATE, ST_RESIDUAL,
         ST_UPDATE, ST_WAIT, ST_OUTPUT, ST_ERROR
     } state_t;
     state_t state;
@@ -50,6 +78,8 @@ module qshell_pauli_frame_commit #(
     logic [BEAT_W-1:0] capture_index;
     logic [BEAT_W-1:0] output_index;
     logic [31:0] record_context_id;
+    logic [31:0] record_round_id;
+    logic record_end_of_round;
     logic [31:0] record_return_route_slot;
     logic [63:0] record_input_complete_cycle;
     logic return_presentation_recorded;
@@ -66,6 +96,16 @@ module qshell_pauli_frame_commit #(
     logic [255:0] parsed_x_masks;
     logic [255:0] parsed_z_masks;
     logic payload_valid;
+    logic [2:0] parsed_residual_count;
+    logic [RESIDUAL_WORDS*RESIDUAL_INDEX_W-1:0] parsed_residual_indices;
+    logic [RESIDUAL_WORDS*64-1:0] parsed_residual_masks;
+    logic residual_payload_valid;
+    logic residual_lookup_enabled;
+    logic [1:0] residual_lookup_state;
+    logic [31:0] residual_lookup_round;
+    // Registered in ST_VALIDATE: this record commits the window the context
+    // awaits.
+    logic window_commit;
     logic store_idle;
     logic [63:0] store_committed_records;
     logic [63:0] store_rejected_records;
@@ -82,22 +122,45 @@ module qshell_pauli_frame_commit #(
 
     always_comb begin : parse_payload
         logic [15:0] count;
+        logic [15:0] residual_count;
+        logic [31:0] residual_bytes;
+        logic [31:0] frame_payload_bytes;
+        logic [31:0] residual_base;
         logic count_length_valid;
         count = payload_data[32 +: 16];
+        residual_count = payload_data[48 +: 16];
         parsed_entry_count = count[2:0];
+        parsed_residual_count = residual_count[2:0];
         parsed_word_indices = '0;
         parsed_x_masks = '0;
         parsed_z_masks = '0;
-        // The schema admits only four fixed payload lengths. An explicit
-        // decode avoids inferring an unpipelined DSP multiplier for 20*count.
+        parsed_residual_indices = '0;
+        parsed_residual_masks = '0;
+        // Fixed per-count lengths keep 20*count and 12*residual_count from
+        // inferring unpipelined DSP multipliers.
+        case (residual_count)
+            16'd0: residual_bytes = 0;
+            16'd1: residual_bytes = 12;
+            16'd2: residual_bytes = 24;
+            16'd3: residual_bytes = 36;
+            default: residual_bytes = 48;
+        endcase
+        frame_payload_bytes = expected_payload_bytes - residual_bytes;
         case (count)
-            16'd1: count_length_valid = expected_payload_bytes == 28;
-            16'd2: count_length_valid = expected_payload_bytes == 48;
-            16'd3: count_length_valid = expected_payload_bytes == 68;
-            16'd4: count_length_valid = expected_payload_bytes == 88;
+            16'd0: count_length_valid = frame_payload_bytes == 8;
+            16'd1: count_length_valid = frame_payload_bytes == 28;
+            16'd2: count_length_valid = frame_payload_bytes == 48;
+            16'd3: count_length_valid = frame_payload_bytes == 68;
+            16'd4: count_length_valid = frame_payload_bytes == 88;
             default: count_length_valid = 1'b0;
         endcase
-        payload_valid = count_length_valid && payload_data[48 +: 16] == 0;
+        case (count)
+            16'd0: residual_base = 8;
+            16'd1: residual_base = 28;
+            16'd2: residual_base = 48;
+            16'd3: residual_base = 68;
+            default: residual_base = 88;
+        endcase
         for (int entry = 0; entry < 4; entry++) begin
             if (entry < count) begin
                 parsed_word_indices[entry*32 +: 32] =
@@ -108,21 +171,59 @@ module qshell_pauli_frame_commit #(
                     payload_data[(20 + entry*20)*8 +: 64];
             end
         end
+        residual_payload_valid = residual_count == 0 ||
+            (RESIDUAL_FORWARDING && residual_count <= RESIDUAL_WORDS &&
+             record_end_of_round);
+        for (int entry = 0; entry < RESIDUAL_WORDS; entry++) begin
+            logic [31:0] index;
+            logic [31:0] previous;
+            logic [63:0] mask;
+            index = '0;
+            previous = '0;
+            mask = '0;
+            for (int base = 0; base <= 4; base++) begin
+                if (residual_base == 8 + base*20) begin
+                    index = payload_data[(8 + base*20 + entry*12)*8 +: 32];
+                    mask = payload_data[(12 + base*20 + entry*12)*8 +: 64];
+                    if (entry != 0)
+                        previous = payload_data[
+                            (8 + base*20 + (entry-1)*12)*8 +: 32];
+                end
+            end
+            if (entry < residual_count) begin
+                parsed_residual_indices[entry*RESIDUAL_INDEX_W +: RESIDUAL_INDEX_W] =
+                    index[RESIDUAL_INDEX_W-1:0];
+                parsed_residual_masks[entry*64 +: 64] = mask;
+                if (index >= (1 << RESIDUAL_INDEX_W) || mask == 0 ||
+                    (entry != 0 && index <= previous))
+                    residual_payload_valid = 1'b0;
+            end
+        end
+        payload_valid = count_length_valid && residual_payload_valid;
     end
 
     assign release_request = frame_config.op == 3'd4;
-    assign frame_config.ready = frame_store_ready &&
+    // Management waits while a record is between residual validation and
+    // its frame commit, so the residual state it was checked against holds.
+    logic management_fenced;
+    assign management_fenced = RESIDUAL_FORWARDING &&
+        (state == ST_VALIDATE || state == ST_RESIDUAL ||
+         state == ST_UPDATE || state == ST_WAIT);
+    assign frame_config.ready = frame_store_ready && !management_fenced &&
                                 (!release_request || release_check_ready);
 
-    qshell_pauli_frame_store inst_store (
+    qshell_pauli_frame_store #(
+        .RESIDUAL_FORWARDING(RESIDUAL_FORWARDING)
+    ) inst_store (
         .aclk(aclk), .aresetn(aresetn), .flush(flush),
-        .mgmt_valid(frame_config.valid &&
+        .mgmt_valid(frame_config.valid && !management_fenced &&
                     (!release_request || release_check_ready)),
         .mgmt_ready(frame_store_ready),
         .mgmt_op(frame_config.op), .mgmt_context_id(frame_config.context_id),
         .mgmt_frame_generation(frame_config.frame_generation),
         .mgmt_qubit_count(frame_config.qubit_count),
         .mgmt_word_index(frame_config.word_index),
+        .mgmt_residual_forwarding(frame_config.residual_forwarding),
         .release_permitted(release_permitted),
         .mgmt_response_valid(frame_config.response_valid),
         .mgmt_response_ready(frame_config.response_ready),
@@ -146,6 +247,80 @@ module qshell_pauli_frame_commit #(
     );
 
     assign store_update_valid = state == ST_UPDATE;
+
+    if (RESIDUAL_FORWARDING) begin : residual
+        // Completed management on physical frame slots.
+        logic [2:0] management_op;
+        logic [31:0] management_context_id;
+        logic management_forwarding;
+        logic management_done;
+        always_ff @(posedge aclk) begin
+            if (frame_config.valid && frame_config.ready) begin
+                management_op <= frame_config.op;
+                management_context_id <= frame_config.context_id;
+                management_forwarding <= frame_config.residual_forwarding;
+            end
+        end
+        assign management_done = frame_config.response_valid &&
+            frame_config.response_ready && frame_config.result == 0;
+
+        qshell_residual_syndrome_store #(
+            .CONTEXT_SLOTS(CONTEXT_SLOTS),
+            .WORDS(RESIDUAL_WORDS),
+            .INDEX_W(RESIDUAL_INDEX_W),
+            .PORTS(RESIDUAL_PORTS)
+        ) inst_residual_store (
+            .aclk(aclk), .aresetn(aresetn), .flush(flush),
+            .bind_valid(management_done && management_op == 3'd0),
+            .bind_slot(SLOT_W'(frame_config.physical_slot)),
+            .bind_context_id(management_context_id),
+            .bind_enabled(management_forwarding),
+            .open_valid(management_done && management_op == 3'd3),
+            .open_slot(SLOT_W'(frame_config.physical_slot)),
+            .unbind_valid(management_done && management_op == 3'd4),
+            .unbind_slot(SLOT_W'(frame_config.physical_slot)),
+            .lookup_context_id(record_context_id),
+            .lookup_enabled(residual_lookup_enabled),
+            .lookup_state(residual_lookup_state),
+            .lookup_round(residual_lookup_round),
+            .commit_valid(residual_commit_valid),
+            .commit_context_id(record_context_id),
+            .commit_round(record_round_id),
+            .commit_count(parsed_residual_count),
+            .commit_indices(parsed_residual_indices),
+            .commit_masks(parsed_residual_masks),
+            .view_context_id(residual_view_context_id),
+            .view_enabled(residual_view_enabled),
+            .view_slot(residual_view_slot),
+            .view_state(residual_view_state),
+            .view_round(residual_view_round),
+            .view_count(residual_view_count),
+            .view_indices(residual_view_indices),
+            .view_masks(residual_view_masks),
+            .claim_valid(residual_claim_valid),
+            .claim_slot(residual_claim_slot),
+            .claim_context_id(residual_claim_context_id),
+            .claim_state(residual_claim_state),
+            .claim_observed_round(residual_claim_observed_round),
+            .claim_round(residual_claim_round),
+            .claim_granted(residual_claim_granted)
+        );
+        assign residual_commit_valid = state == ST_WAIT && window_commit &&
+            store_update_response_valid && store_update_result == 0;
+    end else begin : no_residual
+        assign residual_lookup_enabled = 1'b0;
+        assign residual_lookup_state = '0;
+        assign residual_lookup_round = '0;
+        assign residual_view_enabled = '0;
+        assign residual_view_slot = '0;
+        assign residual_view_state = '0;
+        assign residual_view_round = '0;
+        assign residual_view_count = '0;
+        assign residual_view_indices = '0;
+        assign residual_view_masks = '0;
+        assign residual_claim_granted = '0;
+        assign residual_commit_valid = 1'b0;
+    end
     assign committed_records = store_committed_records;
     assign rejected_records = saturating_add(store_rejected_records,
                                              adapter_rejected_records);
@@ -253,6 +428,11 @@ module qshell_pauli_frame_commit #(
                             beat_last[0] <= s_tlast;
                             record_context_id <=
                                 s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
+                            record_round_id <=
+                                s_tdata[QSHELL_ROUND_ID_LSB +: 32];
+                            record_end_of_round <=
+                                (s_tdata[QSHELL_FLAGS_LSB +: 16] &
+                                 QSHELL_FLAG_END_OF_ROUND) != 0;
                             record_return_route_slot <= s_return_route_slot;
                             record_input_complete_cycle <= s_input_complete_cycle;
                             return_presentation_recorded <= 1'b0;
@@ -293,7 +473,28 @@ module qshell_pauli_frame_commit #(
                     end
                 end
                 ST_VALIDATE: begin
+                    // The store's state for this context is registered here
+                    // and is stable until the commit: a claim never targets
+                    // an AWAITING context and management is fenced.
+                    window_commit <= residual_lookup_enabled &&
+                        record_end_of_round &&
+                        residual_lookup_state == 2'd1 &&
+                        residual_lookup_round == record_round_id;
                     if (payload_valid) begin
+                        state <= RESIDUAL_FORWARDING ? ST_RESIDUAL : ST_UPDATE;
+                    end else begin
+                        error_valid <= 1'b1;
+                        error_code <= QSHELL_ERROR_MALFORMED_RECORD;
+                        adapter_rejected_records <=
+                            &adapter_rejected_records ? adapter_rejected_records :
+                            adapter_rejected_records + 1'b1;
+                        state <= ST_ERROR;
+                    end
+                end
+                ST_RESIDUAL: begin
+                    // Residual words are accepted only as the commit of the
+                    // window the context awaits.
+                    if (parsed_residual_count == 0 || window_commit) begin
                         state <= ST_UPDATE;
                     end else begin
                         error_valid <= 1'b1;

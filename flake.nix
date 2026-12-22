@@ -31,6 +31,24 @@
     };
 
     doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
+
+    # Python environment of the windowed-decoding experiment
+    # (tools/windowed-decoding/uv.lock: Stim, qLDPC, PyMatching).
+    pyproject-nix = {
+      url = "github:pyproject-nix/pyproject.nix/e3b599ca2e7fcf93d4edf65d7f19bbf6491724f3";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    uv2nix = {
+      url = "github:pyproject-nix/uv2nix/7ae60727d4fc2e41aefd30da665e4f92ba8298f1";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+    };
+    pyproject-build-systems = {
+      url = "github:pyproject-nix/build-system-pkgs/7c06967eca687f3482624250428cc12f43c92523";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.uv2nix.follows = "uv2nix";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+    };
   };
 
   outputs =
@@ -1105,6 +1123,34 @@
             ];
           };
         };
+
+        # Area of residual-syndrome forwarding: the frame commit with its
+        # residual store and two slot-input stages, against the same boundary
+        # built without forwarding.
+        qshellResidualForwardingAreaDefinitions =
+          lib.genAttrs [ "residual-forwarding" "residual-forwarding-baseline" ]
+            (name: {
+              top =
+                if name == "residual-forwarding" then
+                  "qshell_residual_forwarding_timing_top"
+                else
+                  "qshell_residual_forwarding_baseline_timing_top";
+              source = mkQshellModuleTimingSource [
+                ./hw/src/abi/hdl/qshell_abi_generated.svh
+                ./hw/src/control/hdl/qshell_frame_config.sv
+                ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                ./hw/src/shell/hdl/qshell_residual_syndromes.sv
+                ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                ./hw/timing/qshell_residual_forwarding_timing_top.sv
+              ];
+              manifest = [
+                "src/control/hdl/qshell_frame_config.sv"
+                "src/shell/hdl/qshell_pauli_frame_store.sv"
+                "src/shell/hdl/qshell_residual_syndromes.sv"
+                "src/shell/hdl/qshell_pauli_frame_commit.sv"
+                "timing/qshell_residual_forwarding_timing_top.sv"
+              ];
+            });
 
         qshellModuleTimingPlatforms = {
           v80 = {
@@ -2333,6 +2379,7 @@
                   ./hw/src/abi/hdl/qshell_abi_generated.svh
                   ./hw/src/control/hdl/qshell_frame_config.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                  ./hw/src/shell/hdl/qshell_residual_syndromes.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/tests/qshell_pauli_frame_commit_tb.sv
                 ];
@@ -2340,7 +2387,7 @@
             }
             ''
               frame_commit="$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv"
-              grep -F "16'd4: count_length_valid = expected_payload_bytes == 88" \
+              grep -F "16'd4: count_length_valid = frame_payload_bytes == 88" \
                 "$frame_commit" >/dev/null
               if grep -F '20 * count' "$frame_commit" >/dev/null; then
                 echo 'Pauli payload length decode regressed to a DSP multiplier' >&2
@@ -2351,6 +2398,7 @@
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/src/control/hdl/qshell_frame_config.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/src/shell/hdl/qshell_residual_syndromes.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/tests/qshell_pauli_frame_commit_tb.sv"
               ./obj_dir/Vtb
@@ -2455,6 +2503,7 @@
                     ./hw/src/shell/hdl/qshell_record_scheduler.sv
                     ./hw/src/shell/hdl/qshell_correction_router.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                    ./hw/src/shell/hdl/qshell_residual_syndromes.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
                     ./hw/src/shell/hdl/qshell_slot_link.sv
@@ -2492,6 +2541,7 @@
                   "$src/hw/src/shell/hdl/qshell_record_scheduler.sv" \
                   "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                  "$src/hw/src/shell/hdl/qshell_residual_syndromes.sv" \
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
@@ -2661,6 +2711,7 @@
                   ./hw/src/shell/hdl/qshell_round_router.sv
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
+                  ./hw/src/shell/hdl/qshell_residual_syndromes.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/src/shell/hdl/qshell_slot_link.sv
@@ -2819,6 +2870,7 @@
                 "$src/hw/src/shell/hdl/qshell_round_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_correction_router.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_store.sv" \
+                "$src/hw/src/shell/hdl/qshell_residual_syndromes.sv" \
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
@@ -3481,6 +3533,12 @@
           done
           touch "$out"
         '';
+        windowedDecoding = import ./nix/windowed-decoding.nix {
+          inherit pkgs lib coyoteRoot;
+          inherit (inputs) uv2nix;
+          pyproject-nix = inputs."pyproject-nix";
+          pyproject-build-systems = inputs."pyproject-build-systems";
+        };
       in
       if pkgs.stdenv.isDarwin then
         let
@@ -3522,6 +3580,8 @@
           packages = {
             default = qshellHost;
             qshell-host = qshellHost;
+            qshell-windowed-decoding = windowedDecoding.experiment;
+            qshell-windowed-decoding-sim = windowedDecoding.simulator;
             qshell-evaluator = qshellEvaluation;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;
@@ -3537,6 +3597,12 @@
               qshellU280ModuleTimingPackages.correction-router.analysis;
             qshell-u280-correction-router-placement-analysis =
               qshellU280ModuleTimingPackages.correction-router.placement;
+            qshell-v80-residual-forwarding-synthesis-analysis =
+              (mkQshellModuleTimingPackage "residual-forwarding" qshellResidualForwardingAreaDefinitions.residual-forwarding)
+              .analysis;
+            qshell-v80-residual-forwarding-baseline-synthesis-analysis =
+              (mkQshellModuleTimingPackage "residual-forwarding-baseline" qshellResidualForwardingAreaDefinitions.residual-forwarding-baseline)
+              .analysis;
             qshell-u280-route-dispatcher-synthesis-analysis =
               qshellU280ModuleTimingPackages.route-dispatcher.analysis;
             qshell-u280-route-dispatcher-placement-analysis =
@@ -3765,6 +3831,7 @@
             qshell-packed-coyote-path = packedCoyotePathCheck;
             qshell-multislot-coyote-path = multislotCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
+            qshell-windowed-decoding = windowedDecoding.check;
             architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;

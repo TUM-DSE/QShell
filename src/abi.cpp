@@ -501,16 +501,18 @@ decode_route_health_threshold_body(const std::vector<std::uint8_t> &body) {
 
 std::vector<std::uint8_t>
 encode_pauli_frame_update_payload(const pauli_frame_update_payload &value) {
-  if (value.frame_generation == 0 || value.entries.empty() ||
-      value.entries.size() > maximum_pauli_frame_update_entries) {
+  if (value.frame_generation == 0 ||
+      value.entries.size() > maximum_pauli_frame_update_entries ||
+      value.residuals.size() > maximum_pauli_frame_residual_entries) {
     throw codec_error("QShell Pauli-frame update bounds are invalid");
   }
   std::vector<std::uint8_t> payload;
   payload.reserve(pauli_frame_update_prefix_bytes +
-                  value.entries.size() * pauli_frame_update_entry_bytes);
+                  value.entries.size() * pauli_frame_update_entry_bytes +
+                  value.residuals.size() * pauli_frame_residual_entry_bytes);
   append_u32(payload, value.frame_generation);
   append_u16(payload, static_cast<std::uint16_t>(value.entries.size()));
-  append_u16(payload, 0);
+  append_u16(payload, static_cast<std::uint16_t>(value.residuals.size()));
   std::uint32_t previous_index = 0;
   bool first = true;
   for (const auto &entry : value.entries) {
@@ -522,6 +524,18 @@ encode_pauli_frame_update_payload(const pauli_frame_update_payload &value) {
     append_u64(payload, entry.x_mask);
     append_u64(payload, entry.z_mask);
     previous_index = entry.word_index;
+    first = false;
+  }
+  first = true;
+  for (const auto &residual : value.residuals) {
+    if (residual.mask == 0 ||
+        residual.word_index >= maximum_pauli_frame_residual_word_index ||
+        (!first && residual.word_index <= previous_index)) {
+      throw codec_error("QShell residual syndrome entries are not canonical");
+    }
+    append_u32(payload, residual.word_index);
+    append_u64(payload, residual.mask);
+    previous_index = residual.word_index;
     first = false;
   }
   return payload;
@@ -536,13 +550,15 @@ decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload) {
       payload.data(), pauli_frame_update_prefix_offset::frame_generation);
   const auto count = read_le<std::uint16_t>(
       payload.data(), pauli_frame_update_prefix_offset::entry_count);
-  const auto reserved = read_le<std::uint16_t>(
-      payload.data(), pauli_frame_update_prefix_offset::reserved);
-  if (generation == 0 || count == 0 ||
-      count > maximum_pauli_frame_update_entries || reserved != 0 ||
-      payload.size() != pauli_frame_update_prefix_bytes +
-                            static_cast<std::size_t>(count) *
-                                pauli_frame_update_entry_bytes) {
+  const auto residual_count = read_le<std::uint16_t>(
+      payload.data(), pauli_frame_update_prefix_offset::residual_count);
+  if (generation == 0 || count > maximum_pauli_frame_update_entries ||
+      residual_count > maximum_pauli_frame_residual_entries ||
+      payload.size() !=
+          pauli_frame_update_prefix_bytes +
+              static_cast<std::size_t>(count) * pauli_frame_update_entry_bytes +
+              static_cast<std::size_t>(residual_count) *
+                  pauli_frame_residual_entry_bytes) {
     throw codec_error("QShell Pauli-frame update prefix is invalid");
   }
   pauli_frame_update_payload result;
@@ -567,6 +583,28 @@ decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload) {
     }
     previous_index = entry.word_index;
     result.entries.push_back(entry);
+  }
+  const auto residual_base =
+      pauli_frame_update_prefix_bytes +
+      static_cast<std::size_t>(count) * pauli_frame_update_entry_bytes;
+  result.residuals.reserve(residual_count);
+  for (std::size_t index = 0; index < residual_count; ++index) {
+    const auto offset =
+        residual_base + index * pauli_frame_residual_entry_bytes;
+    pauli_frame_residual_entry residual{
+        read_le<std::uint32_t>(
+            payload.data(),
+            offset + pauli_frame_residual_entry_offset::word_index),
+        read_le<std::uint64_t>(
+            payload.data(), offset + pauli_frame_residual_entry_offset::mask),
+    };
+    if (residual.mask == 0 ||
+        residual.word_index >= maximum_pauli_frame_residual_word_index ||
+        (index != 0 && residual.word_index <= previous_index)) {
+      throw codec_error("QShell residual syndrome entries are not canonical");
+    }
+    previous_index = residual.word_index;
+    result.residuals.push_back(residual);
   }
   return result;
 }

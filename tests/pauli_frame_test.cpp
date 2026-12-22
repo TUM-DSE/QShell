@@ -19,9 +19,117 @@ correction(std::uint32_t context_id, std::uint32_t generation,
   return value;
 }
 
+qshell::abi::record syndrome(std::uint32_t context_id, std::uint32_t round_id,
+                             std::uint32_t sequence, std::size_t bytes) {
+  qshell::abi::record value;
+  value.header.type = qshell::abi::record_class::syndrome;
+  value.header.flags = qshell::abi::flag_end_of_round;
+  value.header.context_id = context_id;
+  value.header.round_id = round_id;
+  value.header.record_sequence = sequence;
+  value.header.schema_id = 0x7f010001u;
+  value.payload.assign(bytes, 0);
+  return value;
+}
+
+qshell::abi::record
+window_commit(std::uint32_t context_id, std::uint32_t generation,
+              std::uint32_t round_id,
+              std::vector<qshell::abi::pauli_frame_update_entry> entries,
+              std::vector<qshell::abi::pauli_frame_residual_entry> residuals,
+              bool end_of_round = true) {
+  qshell::abi::record value;
+  value.header.type = qshell::abi::record_class::correction;
+  value.header.flags = end_of_round ? qshell::abi::flag_end_of_round : 0;
+  value.header.context_id = context_id;
+  value.header.round_id = round_id;
+  value.header.schema_id = qshell::abi::schema_pauli_frame_xor;
+  value.payload = qshell::abi::encode_pauli_frame_update_payload(
+      {generation, std::move(entries), std::move(residuals)});
+  return value;
+}
+
+void residual_forwarding() {
+  using qshell::model::frame_error;
+  using qshell::model::pauli_frame_model;
+  using qshell::model::residual_action;
+
+  // Residual entries follow the frame entries; an empty commit is legal.
+  const qshell::abi::pauli_frame_update_payload payload{
+      3, {{0, 1, 0}}, {{1, 0x8000000000000001ULL}, {4, 2}}};
+  const auto encoded = qshell::abi::encode_pauli_frame_update_payload(payload);
+  assert(encoded.size() == 8 + 20 + 24);
+  assert(encoded[4] == 1 && encoded[6] == 2);
+  assert(qshell::abi::decode_pauli_frame_update_payload(encoded) == payload);
+  assert(qshell::abi::encode_pauli_frame_update_payload({3, {}, {}}).size() ==
+         8);
+  for (const auto &bad : std::vector<qshell::abi::pauli_frame_update_payload>{
+           {3, {}, {{1, 0}}},
+           {3, {}, {{2, 1}, {2, 1}}},
+           {3, {}, {{512, 1}}},
+           {3, {}, {{0, 1}, {1, 1}, {2, 1}, {3, 1}, {4, 1}}}}) {
+    bool rejected = false;
+    try {
+      (void)qshell::abi::encode_pauli_frame_update_payload(bad);
+    } catch (const qshell::abi::codec_error &) {
+      rejected = true;
+    }
+    assert(rejected);
+  }
+
+  pauli_frame_model frame;
+  assert(frame.initialize(0x70, 1, true));
+  assert(frame.initialize(0x71, 1, false));
+
+  // Without forwarding a context never holds and never accepts residuals.
+  auto plain = syndrome(0x71, 0, 0, 16);
+  assert(frame.forward_syndrome(plain) == residual_action::pass);
+  assert(frame.forward_syndrome(plain) == residual_action::pass);
+  assert(frame.commit(window_commit(0x71, 1, 0, {}, {{0, 1}})).error ==
+         frame_error::residual_rejected);
+
+  // Window 5 opens the stream; window 6 waits for its commit.
+  auto first = syndrome(0x70, 5, 0, 24);
+  assert(frame.forward_syndrome(first) == residual_action::pass);
+  auto second = syndrome(0x70, 6, 0, 24);
+  second.payload[9] = 0xff;
+  assert(frame.forward_syndrome(second) == residual_action::hold);
+  // Continuation records of a window are never held or modified.
+  auto continuation = syndrome(0x70, 5, 1, 24);
+  assert(frame.forward_syndrome(continuation) == residual_action::pass);
+  // Residuals only on the end-of-round commit of the awaited window.
+  assert(frame.commit(window_commit(0x70, 1, 5, {}, {{1, 1}}, false)).error ==
+         frame_error::residual_rejected);
+  assert(frame.commit(window_commit(0x70, 1, 4, {}, {{1, 1}})).error ==
+         frame_error::residual_rejected);
+  const auto committed = frame.commit(window_commit(
+      0x70, 1, 5, {{0, 1, 0}}, {{1, 0x0000000000000f01ULL}, {5, 1}}));
+  assert(committed.accepted);
+  assert(frame.read_word(0x70, 1, 0)->x == 1);
+  assert(frame.forward_syndrome(second) == residual_action::apply);
+  assert(second.payload[8] == 0x01 && second.payload[9] == 0xf0);
+  assert(second.payload[16] == 0);
+  // Word 5 lies beyond this 24-byte request and is not applied.
+  assert(second.payload.size() == 24);
+
+  // An empty commit releases the next window without changing it.
+  assert(frame.commit(window_commit(0x70, 1, 6, {}, {})).accepted);
+  auto third = syndrome(0x70, 7, 0, 24);
+  const auto before = third.payload;
+  assert(frame.forward_syndrome(third) == residual_action::pass);
+  assert(third.payload == before);
+
+  // Clear releases a held window and discards pending residuals.
+  auto fourth = syndrome(0x70, 8, 0, 24);
+  assert(frame.forward_syndrome(fourth) == residual_action::hold);
+  assert(frame.clear(0x70, 1));
+  assert(frame.forward_syndrome(fourth) == residual_action::pass);
+}
+
 } // namespace
 
 int main() {
+  residual_forwarding();
   using qshell::abi::codec_error;
   using qshell::abi::pauli_frame_update_entry;
   using qshell::abi::pauli_frame_update_payload;

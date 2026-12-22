@@ -3,7 +3,10 @@
 module qshell_pauli_frame_store #(
     parameter int CONTEXT_SLOTS = 4,
     parameter int WORDS_PER_CONTEXT = 4,
-    parameter int MAX_UPDATE_ENTRIES = 4
+    parameter int MAX_UPDATE_ENTRIES = 4,
+    // Contexts may request residual-syndrome forwarding only if the shell
+    // implements it.
+    parameter bit RESIDUAL_FORWARDING = 1'b0
 ) (
     input logic aclk,
     input logic aresetn,
@@ -16,6 +19,7 @@ module qshell_pauli_frame_store #(
     input logic [31:0] mgmt_frame_generation,
     input logic [15:0] mgmt_qubit_count,
     input logic [15:0] mgmt_word_index,
+    input logic mgmt_residual_forwarding,
     input logic release_permitted,
     output logic mgmt_response_valid,
     input logic mgmt_response_ready,
@@ -91,6 +95,7 @@ module qshell_pauli_frame_store #(
     logic [31:0] pending_mgmt_frame_generation;
     logic [15:0] pending_mgmt_qubit_count;
     logic [15:0] pending_mgmt_word_index;
+    logic pending_mgmt_residual_forwarding;
     logic pending_release_permitted;
     logic checked_mgmt_match_valid;
     logic [SLOT_W-1:0] checked_mgmt_match_slot;
@@ -254,6 +259,7 @@ module qshell_pauli_frame_store #(
                 pending_mgmt_frame_generation <= mgmt_frame_generation;
                 pending_mgmt_qubit_count <= mgmt_qubit_count;
                 pending_mgmt_word_index <= mgmt_word_index;
+                pending_mgmt_residual_forwarding <= mgmt_residual_forwarding;
                 pending_release_permitted <= release_permitted;
                 mgmt_phase <= MGMT_LOOKUP;
             end else if (mgmt_phase == MGMT_LOOKUP) begin
@@ -293,7 +299,9 @@ module qshell_pauli_frame_store #(
                         if (pending_mgmt_context_id == 0 ||
                             pending_mgmt_qubit_count == 0 ||
                             32'(pending_mgmt_qubit_count) >
-                                WORDS_PER_CONTEXT * 64) begin
+                                WORDS_PER_CONTEXT * 64 ||
+                            (pending_mgmt_residual_forwarding &&
+                             !RESIDUAL_FORWARDING)) begin
                             mgmt_result <= RESULT_INVALID;
                         end else if (mgmt_match_valid || !mgmt_free_valid) begin
                             mgmt_result <= RESULT_CONFLICT;
@@ -407,14 +415,22 @@ module qshell_pauli_frame_store #(
                         rejected_records <=
                             saturating_increment(rejected_records);
                         update_phase <= UPDATE_IDLE;
-                    end else if (pending_update_entry_count == 0 ||
-                                 32'(pending_update_entry_count) >
+                    end else if (32'(pending_update_entry_count) >
                                      MAX_UPDATE_ENTRIES) begin
                         update_response_valid <= 1'b1;
                         update_result <= RESULT_INVALID;
                         update_physical_slot <= 16'(update_lookup_slot);
                         rejected_records <=
                             saturating_increment(rejected_records);
+                        update_phase <= UPDATE_IDLE;
+                    end else if (pending_update_entry_count == 0) begin
+                        // An empty update closes a window that commits no
+                        // frame change; it changes no frame word.
+                        update_response_valid <= 1'b1;
+                        update_result <= RESULT_SUCCESS;
+                        update_physical_slot <= 16'(update_lookup_slot);
+                        committed_records <=
+                            saturating_increment(committed_records);
                         update_phase <= UPDATE_IDLE;
                     end else begin
                         commit_slot <= update_lookup_slot;

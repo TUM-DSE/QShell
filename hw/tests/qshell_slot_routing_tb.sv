@@ -1556,11 +1556,13 @@ module tb;
         while (!dut.service_available[1]) @(posedge aclk);
         trigger_fallback(32'hbeef, 32'h28, 16'd6);
         install_fallback(32'hbeef, 32'h40, 32'h29);
-        force dut.inst_route_dispatcher.route_change_reason_commits[
+        // The counter state lives in the bank's count_q; its output is a
+        // masked view of it.
+        force dut.inst_route_dispatcher.inst_route_change_counters.count_q[
             QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK] =
             64'hffff_ffff_ffff_ffff;
         @(posedge aclk);
-        release dut.inst_route_dispatcher.route_change_reason_commits[
+        release dut.inst_route_dispatcher.inst_route_change_counters.count_q[
             QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK];
         trigger_fallback(32'hbeef, 32'h1c, 16'd0);
         if (dut.route_change_reason_commits[

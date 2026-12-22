@@ -1180,6 +1180,23 @@ module qshell_route_dispatcher #(
                 health_payload_cycle[r] <= telemetry_cycle;
             end
 
+    // Stored first beat: payload only, no reset (b3-v74: local reset →
+    // decision_stored_beat CE). It is read only after ST_VALIDATE and the
+    // route scan have written it, both of which follow a reset.
+    always_ff @(posedge aclk) begin : decision_stored_beat_load
+        if (state == ST_VALIDATE)
+            decision_stored_beat <= captured_first_beat;
+        if (state == ST_ROUTE_SCAN &&
+            route_valid[ingress_route_scan_index] &&
+            route_capability[ingress_route_scan_index] ==
+                decision_error_capability) begin
+            decision_stored_beat[QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
+                route_active_endpoint[ingress_route_scan_index];
+            decision_stored_beat[QSHELL_ROUTE_VERSION_LSB +: 32] <=
+                route_active_version[ingress_route_scan_index];
+        end
+    end
+
     always_ff @(posedge aclk) begin : health_event_stage
         health_event_valid <= local_aresetn && round_trip_event_valid;
         health_event_route_version <= round_trip_event_route_version;
@@ -2746,7 +2763,6 @@ module qshell_route_dispatcher #(
                 decision_end_of_round <=
                     (first_flags & QSHELL_FLAG_END_OF_ROUND) != 0;
                 decision_accept_cycle <= telemetry_cycle;
-                decision_stored_beat <= captured_first_beat;
                 decision_total_beats <= first_payload_bytes <= 16 ?
                     BEAT_COUNT_W'(1) :
                     BEAT_COUNT_W'(2 + ((first_payload_bytes - 17) >> 6));
@@ -2766,12 +2782,6 @@ module qshell_route_dispatcher #(
                         route_service_generation[route_slot];
                     decision_route_queue_limit <= route_queue_limit[route_slot];
                     decision_route_occupancy <= route_occupancy[route_slot];
-                    decision_stored_beat[
-                        QSHELL_DESTINATION_ENDPOINT_ID_LSB +: 32] <=
-                        route_active_endpoint[route_slot];
-                    decision_stored_beat[
-                        QSHELL_ROUTE_VERSION_LSB +: 32] <=
-                        route_active_version[route_slot];
 
                     if (first_record_class != QSHELL_CLASS_SYNDROME) begin
                         checked_identity_error_code <=

@@ -212,20 +212,30 @@ module qshell_small_event_counter_bank #(
     input  logic [INDEX_W-1:0]                 event_index,
     output logic [COUNTERS-1:0][COUNTER_W-1:0] counters
 );
+    // Reset and clear are registered once per counter, next to it, so a far
+    // reset/clear source drives COUNTERS flops instead of every counter bit
+    // (b3-v71/v74: route-change counters R). While the registered copy is
+    // set the output reads zero, and the counter restarts from the event of
+    // that cycle, so the visible counts equal an undelayed clear.
+    (* dont_touch = "true" *) logic [COUNTERS-1:0] clear_q = '1;
+    logic [COUNTERS-1:0][COUNTER_W-1:0] count_q;
+
+    always_comb
+        for (int counter = 0; counter < COUNTERS; counter++)
+            counters[counter] = clear_q[counter] ? '0 : count_q[counter];
+
     always_ff @(posedge aclk) begin
-        if (!aresetn || clear) begin
-            counters <= '0;
-        end else begin
-            // Keep event selection out of the counter data path. A dynamic
-            // counter read followed by increment and dynamic write creates a
-            // mux/add/demux cone; static per-counter enables leave only the
-            // saturating increment on each counter's data input.
-            for (int counter = 0; counter < COUNTERS; counter++) begin
-                if (event_valid && event_index == INDEX_W'(counter)) begin
-                    counters[counter] <= &counters[counter] ?
-                        {COUNTER_W{1'b1}} : counters[counter] + 1'b1;
-                end
-            end
+        // Keep event selection out of the counter data path: static
+        // per-counter enables leave only the saturating increment on each
+        // counter's data input.
+        for (int counter = 0; counter < COUNTERS; counter++) begin
+            clear_q[counter] <= !aresetn || clear;
+            if (clear_q[counter])
+                count_q[counter] <= COUNTER_W'(
+                    event_valid && event_index == INDEX_W'(counter));
+            else if (event_valid && event_index == INDEX_W'(counter))
+                count_q[counter] <= &count_q[counter] ?
+                    {COUNTER_W{1'b1}} : count_q[counter] + 1'b1;
         end
     end
 endmodule

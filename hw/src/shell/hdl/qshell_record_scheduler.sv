@@ -2,10 +2,12 @@
 
 // A three-entry registered boundary prevents scheduler arbitration, latency,
 // and queue state from reaching the application AXI-stream register slice.
-// The scheduler's payload is first captured by an input stage that feeds
-// only the queue banks, so the route-memory read and the application
-// boundary are two separate placement hops (b2-v56 .. b3-v72: output_route →
-// memory read mux → bank D failed on distance across the service area).
+// The scheduler's payload reaches the banks one cycle after the handshake
+// from registered sources only: each route memory's output register (inside
+// the BRAM) and a registered copy of the bypass stream, selected by a
+// registered source choice. The BRAM clock-to-out and the route-memory mux
+// are no longer one path (b2-v56 .. b3-v74: memory read → mux → bank D /
+// input-stage D failed on distance across the service area).
 // The input stage adds one cycle; the third bank covers the beat in flight,
 // so one beat per cycle is sustained.
 module qshell_scheduler_output_queue #(
@@ -16,8 +18,11 @@ module qshell_scheduler_output_queue #(
     input  logic              aclk,
     input  logic              aresetn,
     input  logic              flush,
-    input  logic [DATA_W-1:0] s_tdata,
-    input  logic [KEEP_W-1:0] s_tkeep,
+    // Payload of the beat offered in the previous cycle, assembled by the
+    // scheduler from registered sources (BRAM output registers and the
+    // registered bypass stream). It is the input stage's payload.
+    input  logic [DATA_W-1:0] s_stage_tdata,
+    input  logic [KEEP_W-1:0] s_stage_tkeep,
     input  logic              s_tlast,
     input  logic              s_tvalid,
     output logic              s_tready,
@@ -42,8 +47,8 @@ module qshell_scheduler_output_queue #(
     output logic              idle
 );
     localparam int SLOTS = 3;
-    // Input stage: payload loads every cycle (no reset); in_valid marks a
-    // beat accepted in the previous cycle. It is committed to the bank at
+    // Input stage: in_valid marks a beat accepted in the previous cycle; its
+    // payload is s_stage_* in this cycle. It is committed to the bank at
     // write_pointer in the following cycle.
     logic [DATA_W-1:0] in_data;
     logic [KEEP_W-1:0] in_keep;
@@ -89,6 +94,9 @@ module qshell_scheduler_output_queue #(
     function automatic logic [1:0] advance(input logic [1:0] pointer);
         return pointer == 2'd2 ? 2'd0 : pointer + 2'd1;
     endfunction
+
+    assign in_data = s_stage_tdata;
+    assign in_keep = s_stage_tkeep;
 
     always_comb begin
         record_active_view = in_valid ? !in_last : input_record_active;
@@ -151,8 +159,6 @@ module qshell_scheduler_output_queue #(
     end
 
     always_ff @(posedge aclk) begin : input_stage
-        in_data <= s_tdata;
-        in_keep <= s_tkeep;
         in_last <= s_tlast;
         in_first <= s_first;
         in_route <= s_route;
@@ -343,6 +349,13 @@ module qshell_record_scheduler #(
     logic [ROUTE_SLOTS-1:0][MEMORY_ADDRESS_W-1:0]
                                                memory_read_address;
     logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data;
+    logic [ROUTE_SLOTS-1:0][RECORD_BEAT_W-1:0] memory_read_data_q;
+    logic [DATA_W-1:0] s_tdata_q;
+    logic [KEEP_W-1:0] s_tkeep_q;
+    logic [SERVICE_SLOTS-1:0] stage_from_memory;
+    logic [SERVICE_SLOTS-1:0][ROUTE_INDEX_W-1:0] stage_route;
+    logic [SERVICE_SLOTS-1:0][DATA_W-1:0] stage_tdata;
+    logic [SERVICE_SLOTS-1:0][KEEP_W-1:0] stage_tkeep;
     logic [SERVICE_INDEX_W-1:0] queue_service [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [31:0] queue_generation [ROUTE_SLOTS][QUEUE_DEPTH];
     logic [63:0] queue_enqueue_cycle [ROUTE_SLOTS][QUEUE_DEPTH];
@@ -519,6 +532,36 @@ module qshell_record_scheduler #(
                 memory[memory_write_address] <= memory_write_data;
             if (memory_read_enable[route])
                 memory_read_data[route] <= memory[memory_read_address[route]];
+            // BRAM output register (no reset, always enabled): the payload
+            // path to the output queues starts here, not at the array read.
+            memory_read_data_q[route] <= memory_read_data[route];
+        end
+    end
+
+    // Registered bypass stream and per-service source choice; together with
+    // memory_read_data_q they give the payload of the beat offered to each
+    // output queue in the previous cycle.
+    always_ff @(posedge aclk) begin : output_payload_sources
+        s_tdata_q <= s_tdata;
+        s_tkeep_q <= s_tkeep;
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            stage_from_memory[service] <= output_active[service] &&
+                !(bypass_active && bypass_service == SERVICE_INDEX_W'(service));
+            stage_route[service] <= output_route[service];
+        end
+    end
+
+    always_comb begin : output_payload_stage
+        for (int service = 0; service < SERVICE_SLOTS; service++) begin
+            if (stage_from_memory[service]) begin
+                stage_tdata[service] = memory_read_data_q[stage_route[service]]
+                    [DATA_W-1:0];
+                stage_tkeep[service] = memory_read_data_q[stage_route[service]]
+                    [DATA_W +: KEEP_W];
+            end else begin
+                stage_tdata[service] = s_tdata_q;
+                stage_tkeep[service] = s_tkeep_q;
+            end
         end
     end
 
@@ -1171,8 +1214,8 @@ module qshell_record_scheduler #(
             .aclk(aclk),
             .aresetn(aresetn),
             .flush(flush),
-            .s_tdata(scheduler_tdata[service]),
-            .s_tkeep(scheduler_tkeep[service]),
+            .s_stage_tdata(stage_tdata[service]),
+            .s_stage_tkeep(stage_tkeep[service]),
             .s_tlast(scheduler_tlast[service]),
             .s_tvalid(scheduler_tvalid[service]),
             .s_tready(scheduler_tready[service]),

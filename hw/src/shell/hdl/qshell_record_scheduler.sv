@@ -58,14 +58,56 @@ module qshell_scheduler_output_queue #(
     (* max_fanout = 32 *) logic read_pointer;
     (* max_fanout = 32 *) logic write_pointer;
     (* max_fanout = 64 *) logic [1:0] count;
+    // Registered push. A pushed beat is captured by the free bank at
+    // write_pointer in its push cycle (free banks load every cycle) and is
+    // committed one cycle later from push_q, which freezes that bank. The
+    // entry is visible while push_q is high, so delivery timing is
+    // unchanged; only the bookkeeping is one cycle lazy. Bank enables,
+    // upstream ready and head selection therefore depend only on
+    // registers: the scheduler's push decision ends at push_q
+    // (b2-v45: token → fill_q L8).
+    (* max_fanout = 64 *) logic push_q;
+    logic push_last_q;
+    logic [1:0] entries;
     logic push;
     logic pop;
     logic drop;
     logic head_authorized;
     logic input_record_active;
     logic completed_record_pending;
+    logic record_active_view;
+    logic completed_pending_view;
+    logic slot0_busy, slot1_busy;
+    logic fill0, fill1;
+    // Bank enables are one LUT of the queue state, but each drives a
+    // 600-bit bank across the service area (b2-v46: read_pointer → bank CE
+    // L1, −1.8 ns on fanout). Each FILL_CHUNK-bit slice of the data bank
+    // therefore gets its own dont_touch copy of the four state bits and its
+    // own enable LUT. The copies load the same next state as the
+    // originals.
+    localparam int FILL_CHUNK = 64;
+    localparam int FILL_CHUNKS = (DATA_W + FILL_CHUNK - 1) / FILL_CHUNK;
+    logic [1:0] count_next;
+    logic read_pointer_next, write_pointer_next, push_q_next;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0][1:0] count_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] read_pointer_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] write_pointer_copy;
+    (* dont_touch = "true" *) logic [FILL_CHUNKS-1:0] push_q_copy;
+    logic [FILL_CHUNKS-1:0] chunk_fill0, chunk_fill1;
 
     always_comb begin
+        entries = count + 2'(push_q);
+        // Committed entries occupy [read_pointer, read_pointer + count);
+        // the entry behind push_q is at write_pointer.
+        slot0_busy = count == 2 || (count == 1 && !read_pointer) ||
+                     (push_q && !write_pointer);
+        slot1_busy = count == 2 || (count == 1 && read_pointer) ||
+                     (push_q && write_pointer);
+        fill0 = !slot0_busy;
+        fill1 = !slot1_busy;
+        record_active_view = push_q ? !push_last_q : input_record_active;
+        completed_pending_view = completed_record_pending ||
+                                 (push_q && push_last_q);
         if (read_pointer) begin
             m_tdata = data_slot1;
             m_tkeep = keep_slot1;
@@ -81,14 +123,14 @@ module qshell_scheduler_output_queue #(
             delivered_enqueue_cycle = enqueue_cycle_slot0;
             head_authorized = generation_slot0 == service_generation;
         end
-        m_tvalid = count != 0 && head_authorized && service_available;
-        drop = count != 0 && !head_authorized;
+        m_tvalid = entries != 0 && head_authorized && service_available;
+        drop = entries != 0 && !head_authorized;
         // Upstream readiness depends only on registered local capacity and
         // local invalidation. Application ready cannot reach scheduler BRAM
         // controls. A queue that was completely full incurs one refill bubble
         // after release; ordinary simultaneous push/pop remains one beat/cycle.
-        s_tready = count != 2 &&
-                   (input_record_active || !completed_record_pending);
+        s_tready = entries != 2 &&
+                   (record_active_view || !completed_pending_view);
         push = s_tvalid && s_tready;
         pop = drop || (m_tvalid && m_tready);
         record_complete = pop && m_tlast;
@@ -97,25 +139,63 @@ module qshell_scheduler_output_queue #(
         first_delivered = delivered_beat &&
                           (read_pointer ? first_slot1 : first_slot0);
         backpressured = m_tvalid && !m_tready;
-        idle = count == 0;
+        idle = entries == 0;
     end
 
-    // Payload banks: no reset, local occupancy-only enables (see
-    // qshell_stream_skid_stage).
-    // Registered, replicated bank enables (next pointer and count), as in
-    // qshell_stream_skid_stage.
-    (* max_fanout = 32 *) logic fill0_q;
-    (* max_fanout = 32 *) logic fill1_q;
+    always_comb begin
+        if (!aresetn || flush) begin
+            count_next = '0;
+            read_pointer_next = 1'b0;
+            write_pointer_next = 1'b0;
+            push_q_next = 1'b0;
+        end else begin
+            push_q_next = push;
+            write_pointer_next = push_q ? !write_pointer : write_pointer;
+            read_pointer_next = pop ? !read_pointer : read_pointer;
+            case ({push_q, pop})
+                2'b10: count_next = count + 1'b1;
+                2'b01: count_next = count - 1'b1;
+                default: count_next = count;
+            endcase
+        end
+    end
+
+    for (genvar chunk = 0; chunk < FILL_CHUNKS; chunk++) begin : fill_chunks
+        localparam int LO = chunk * FILL_CHUNK;
+        localparam int W = DATA_W - LO < FILL_CHUNK ? DATA_W - LO : FILL_CHUNK;
+        always_ff @(posedge aclk) begin
+            count_copy[chunk] <= count_next;
+            read_pointer_copy[chunk] <= read_pointer_next;
+            write_pointer_copy[chunk] <= write_pointer_next;
+            push_q_copy[chunk] <= push_q_next;
+        end
+        always_comb begin
+            chunk_fill0[chunk] = !(count_copy[chunk] == 2 ||
+                (count_copy[chunk] == 1 && !read_pointer_copy[chunk]) ||
+                (push_q_copy[chunk] && !write_pointer_copy[chunk]));
+            chunk_fill1[chunk] = !(count_copy[chunk] == 2 ||
+                (count_copy[chunk] == 1 && read_pointer_copy[chunk]) ||
+                (push_q_copy[chunk] && write_pointer_copy[chunk]));
+        end
+        always_ff @(posedge aclk) begin
+            if (chunk_fill0[chunk])
+                data_slot0[LO +: W] <= s_tdata[LO +: W];
+            if (chunk_fill1[chunk])
+                data_slot1[LO +: W] <= s_tdata[LO +: W];
+        end
+    end
+
 `ifndef SYNTHESIS
     always_ff @(posedge aclk)
-        if (aresetn && !flush &&
-            (fill0_q != (count != 2 && !write_pointer) ||
-             fill1_q != (count != 2 && write_pointer)))
-            $fatal(1, "registered output-queue bank enable mismatch");
+        if (chunk_fill0 != {FILL_CHUNKS{fill0}} ||
+            chunk_fill1 != {FILL_CHUNKS{fill1}})
+            $fatal(1, "output-queue bank enable copies diverged");
 `endif
+
+    // Payload banks: no reset. A free bank loads every cycle; the bank at
+    // write_pointer holds the pushed beat once push_q freezes it.
     always_ff @(posedge aclk) begin
-        if (fill1_q) begin
-            data_slot1 <= s_tdata;
+        if (fill1) begin
             keep_slot1 <= s_tkeep;
             last_slot1 <= s_tlast;
             route_slot1 <= s_route;
@@ -123,8 +203,7 @@ module qshell_scheduler_output_queue #(
             first_slot1 <= s_first;
             enqueue_cycle_slot1 <= s_enqueue_cycle;
         end
-        if (fill0_q) begin
-            data_slot0 <= s_tdata;
+        if (fill0) begin
             keep_slot0 <= s_tkeep;
             last_slot0 <= s_tlast;
             route_slot0 <= s_route;
@@ -134,38 +213,39 @@ module qshell_scheduler_output_queue #(
         end
     end
 
+`ifndef SYNTHESIS
+    // A push always lands in the free bank at the next write position.
+    always_ff @(posedge aclk)
+        if (aresetn && !flush && push &&
+            (push_q ? (write_pointer ? !fill0 : !fill1)
+                    : (write_pointer ? !fill1 : !fill0)))
+            $fatal(1, "output-queue push into an occupied bank");
+`endif
+
     always_ff @(posedge aclk) begin
         if (!aresetn || flush) begin
             read_pointer <= 1'b0;
             write_pointer <= 1'b0;
             count <= '0;
-            fill0_q <= 1'b1;
-            fill1_q <= 1'b0;
+            push_q <= 1'b0;
+            push_last_q <= 1'b0;
             input_record_active <= 1'b0;
             completed_record_pending <= 1'b0;
-        end else begin : advance
-            logic write_pointer_next;
-            logic [1:0] count_next;
-            write_pointer_next = push ? !write_pointer : write_pointer;
-            case ({push, pop})
-                2'b10: count_next = count + 1'b1;
-                2'b01: count_next = count - 1'b1;
-                default: count_next = count;
-            endcase
-            fill0_q <= count_next != 2 && !write_pointer_next;
-            fill1_q <= count_next != 2 && write_pointer_next;
-            if (push) begin
+        end else begin
+            push_q <= push;
+            push_last_q <= s_tlast;
+            if (push_q) begin
                 write_pointer <= !write_pointer;
-                input_record_active <= !s_tlast;
+                input_record_active <= !push_last_q;
             end
             if (pop)
                 read_pointer <= !read_pointer;
-            case ({push, pop})
+            case ({push_q, pop})
                 2'b10: count <= count + 1'b1;
                 2'b01: count <= count - 1'b1;
                 default: count <= count;
             endcase
-            case ({push && s_tlast, pop && m_tlast})
+            case ({push_q && push_last_q, pop && m_tlast})
                 2'b10: completed_record_pending <= 1'b1;
                 2'b01: completed_record_pending <= 1'b0;
                 default: completed_record_pending <=

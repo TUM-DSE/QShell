@@ -181,6 +181,30 @@ module qshell_pauli_frame_store #(
     assign idle = mgmt_phase == MGMT_IDLE && update_phase == UPDATE_IDLE &&
                   !mgmt_response_valid && !update_response_valid;
 
+    // Frame words have no reset and are written outside the reset-gated
+    // state block, so their enables depend only on the registered phases and
+    // selectors (b2-v49/v51: frame_reset copy → frame_x/z R/CE L2 across
+    // every frame word). A write in the cycle reset asserts only touches a
+    // context that reset invalidates; contexts are scrubbed before reuse.
+    always_ff @(posedge aclk) begin : frame_words
+        for (int frame_slot = 0; frame_slot < CONTEXT_SLOTS; frame_slot++)
+            for (int frame_word = 0; frame_word < WORDS_PER_CONTEXT; frame_word++)
+                // Same priority as before: a commit write wins over a scrub.
+                if (update_phase == UPDATE_COMMIT_WRITE &&
+                    SLOT_W'(frame_slot) == commit_slot &&
+                    WORD_W'(frame_word) == commit_command_word) begin
+                    frame_x[frame_slot][frame_word] <= frame_x[frame_slot][frame_word] ^
+                        commit_command_x_mask;
+                    frame_z[frame_slot][frame_word] <= frame_z[frame_slot][frame_word] ^
+                        commit_command_z_mask;
+                end else if (mgmt_phase == MGMT_SCRUB &&
+                             SLOT_W'(frame_slot) == mgmt_scrub_slot &&
+                             WORD_W'(frame_word) == mgmt_scrub_word) begin
+                    frame_x[frame_slot][frame_word] <= '0;
+                    frame_z[frame_slot][frame_word] <= '0;
+                end
+    end
+
     always_ff @(posedge aclk) begin : update_state
         if (!aresetn) begin
             mgmt_response_valid <= 1'b0;
@@ -365,8 +389,6 @@ module qshell_pauli_frame_store #(
                     default: mgmt_result <= RESULT_INVALID;
                 endcase
             end else if (mgmt_phase == MGMT_SCRUB) begin
-                frame_x[mgmt_scrub_slot][mgmt_scrub_word] <= '0;
-                frame_z[mgmt_scrub_slot][mgmt_scrub_word] <= '0;
                 if (mgmt_scrub_word == WORD_W'(WORDS_PER_CONTEXT - 1)) begin
                     if (mgmt_scrub_initialize)
                         context_valid[mgmt_scrub_slot] <= 1'b1;
@@ -492,17 +514,6 @@ module qshell_pauli_frame_store #(
                 commit_command_z_mask <= selected_commit_z_mask;
                 update_phase <= UPDATE_COMMIT_WRITE;
             end else if (update_phase == UPDATE_COMMIT_WRITE) begin
-                for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-                    for (int word = 0; word < WORDS_PER_CONTEXT; word++) begin
-                        if (SLOT_W'(slot) == commit_slot &&
-                            WORD_W'(word) == commit_command_word) begin
-                            frame_x[slot][word] <= frame_x[slot][word] ^
-                                commit_command_x_mask;
-                            frame_z[slot][word] <= frame_z[slot][word] ^
-                                commit_command_z_mask;
-                        end
-                    end
-                end
                 if (commit_entry_index + 1'b1 ==
                     pending_update_entry_count) begin
                     update_response_valid <= 1'b1;

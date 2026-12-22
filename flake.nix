@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/09a9c0bf8e55eea34a49e80d7eb73c4d2a9caffd";
+      url = "github:TUM-DSE/coyote/c96871175ffe85f24d6276f3552f0eced8cdc3c9";
       flake = false;
     };
     coyote-nix = {

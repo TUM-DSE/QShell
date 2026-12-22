@@ -1,16 +1,10 @@
 {
-  "note": "Values printed in the submitted paper for which no measurement record was found (see planning inventory). The artifact plots them unchanged and does not claim to reproduce them.",
+  "note": "Values printed in the submitted paper that the artifact cannot measure. Fig. 1 is plotted unchanged. Table 3 needs a board: its times include the PCIe MMIO round trips between the host runtime and the resident shell.",
   "figure1": {
     "strand_distances": [3, 5, 7, 9, 13, 17, 21],
     "strand_luts": [2.82, 3.05, 3.70, 5.00, 10.03, 21.35, 39.42],
     "gap_labels": ["Decoder kernel", "Host-managed path", "Shell-managed path"],
     "gap_values_ns": [120, 22000, 150]
-  },
-  "table2_unsourced_rows": {
-    "U280 MicroBlossom d3": [16.8, 10.2, 8.4],
-    "V80 resident shell": [1.70, 0.80, 2.50],
-    "V80 Helios d3": [5.2, 4.1, 3.8],
-    "V80 MicroBlossom d3": [7.6, 4.8, 4.2]
   },
   "table3": {
     "reuse_running_service_us": 7,

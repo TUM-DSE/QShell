@@ -51,6 +51,13 @@
       url = "github:taugoust/micro-blossom/b736bd2ad03748af18b1a046dbdb34de41922601";
       flake = false;
     };
+
+    # Coyote revision of this branch's QShell flake: AXI-Lite interface and
+    # host headers of the Table 3 automation bench (nix/automation.nix).
+    coyote = {
+      url = "github:TUM-DSE/coyote/07c5e570871a18a107f3b9e120143103d0dc6736";
+      flake = false;
+    };
   };
 
   outputs =
@@ -69,6 +76,13 @@
         inherit pkgs;
         helios = inputs.helios;
         distance = 9;
+      };
+
+      # The QShell runtime and RTL of this branch (the repository root).
+      automationBench = import ./nix/automation.nix {
+        inherit pkgs;
+        qshell = self.sourceInfo.outPath;
+        coyote = inputs.coyote;
       };
 
       latencyLanes = import ./nix/latency.nix {
@@ -119,6 +133,7 @@
             export QSHELL_ARTIFACT_PROVENANCE=${provenance}
             export QSHELL_HELIOS_SIM=${lib.getExe heliosSim}
             export QSHELL_LATENCY_LANES=${latencyLanes}/share/qshell-artifact/latency-lanes.json
+            export QSHELL_AUTOMATION_BENCH=${automationBench}/bin/automation-bench
             export FONTCONFIG_FILE=${fontsConf}
             export LIBERTINE_FONT_DIR=${pkgs.libertine}/share/fonts/opentype/public
             export MPLCONFIGDIR="''${MPLCONFIGDIR:-''${TMPDIR:-/tmp}/matplotlib}"
@@ -131,10 +146,12 @@
       evaluateRtl = mkCommand "evaluate-rtl" "evaluate_rtl.py";
       plotEvaluation = mkCommand "plot-evaluation" "plot_evaluation.py";
       evaluateLatency = mkCommand "evaluate-latency" "evaluate_latency.py";
+      evaluateAutomation = mkCommand "evaluate-automation" "evaluate_automation.py";
 
       commands = [
         evaluateRtl
         evaluateLatency
+        evaluateAutomation
         plotEvaluation
       ];
 
@@ -158,8 +175,10 @@
           heliosSim
           evaluateRtl
           evaluateLatency
+          evaluateAutomation
           plotEvaluation
           latencyLanes
+          automationBench
           image
           ;
         python = python.env;
@@ -195,6 +214,18 @@
               export QSHELL_LATENCY_LANES=${latencyLanes}/share/qshell-artifact/latency-lanes.json
               python3 ${./evaluation}/evaluate_latency.py --output run --jobs $NIX_BUILD_CORES
               python3 -c 'import json,sys; c=json.load(open("run/latency/comparison.json")); sys.exit(not all(x["match"] for x in c))'
+              touch "$out"
+            '';
+        # The runtime completes reuse and route installation against the resident RTL.
+        automation =
+          pkgs.runCommand "qshell-artifact-automation"
+            {
+              nativeBuildInputs = [ python.env ];
+            }
+            ''
+              export HOME=$TMPDIR QSHELL_ARTIFACT_SHARE=${share}
+              export QSHELL_AUTOMATION_BENCH=${automationBench}/bin/automation-bench
+              python3 ${./evaluation}/evaluate_automation.py --output run --repetitions 20
               touch "$out"
             '';
         # Zero syndrome and every elementary error of the d=9 graph through the RTL.

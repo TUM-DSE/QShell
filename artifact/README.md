@@ -8,8 +8,9 @@ RTL-simulation experiments and models and redraws the paper figures:
 | Fig. 8, §7.4 (logical error rate under load) | Generates the SI1000 syndrome sets with Stim 1.16 and qLDPC 0.3.3, decodes all 350,000 shots with the Verilator model of Helios d=9, runs the workload model |
 | Fig. 9, §7.5 (p99 latency, backlog) | Runs the queueing model on the decoded shots' kernel cycle counts |
 | Fig. 6, §7.2 (capacity) | Runs the capacity model; its stream counts come from Fig. 9 |
-| Table 2 (V80 d=9 rows, U280 resident shell), §7.3 space overhead | Recomputes them from the shipped Vivado implementation reports |
+| Table 2 (all rows), §7.3 space overhead | Recomputes them from the shipped Vivado implementation reports |
 | Fig. 7, §7.3 latency | Simulates the native and QShell versions of each decoder in Verilator (`evaluate-latency`) and draws the eight bars |
+| Table 3, §7.6 (reuse, route installation) | Runs the host runtime against the resident-shell RTL and reports the parts that need no board (`evaluate-automation`); the paper's times include PCIe round trips |
 | Fig. 1 | Draws the values stated in the paper (not rerun, see below) |
 
 Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are needed.
@@ -33,6 +34,7 @@ docker run --rm -it -v "$PWD/runs:/artifacts" "$IMAGE"
 # Inside the container
 evaluate-rtl --help
 evaluate-latency --help
+evaluate-automation --help
 plot-evaluation --help
 ```
 
@@ -68,6 +70,13 @@ Simulate the Fig. 7 latency benches (eight lanes, 45 simulations, under a minute
 ```bash
 docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
   evaluate-latency --output /artifacts/evaluation-001
+```
+
+Measure the Table 3 deployment steps without a board (a few seconds):
+
+```bash
+docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
+  evaluate-automation --output /artifacts/evaluation-001
 ```
 
 Then run the models and draw the figures:
@@ -116,6 +125,26 @@ backlogs. The main values:
   d=9 4998 → 5124. `evaluate-latency` fails if a correction is wrong or the repetitions
   disagree. See `latency/README.md` for the benches.
 
+- Table 2: `results/comparison.md` lists all eight rows. Three equal the paper (U280 resident
+  shell, V80 Helios d=9, V80 MicroBlossom d=9). The other five differ. Four of them had no
+  implementation report behind the paper's values. The U280 Helios d=3 value came from a report
+  that was lost, and the rebuilt image uses 107 more LUTs (182,489). These five images were
+  rebuilt in December 2026 (see `inspection/README.md`):
+
+  | Row (LUT / FF / BRAM %) | Paper | Reports |
+  |---|---|---|
+  | U280 Helios d=3 | 14.00 / 9.56 / 14.53 | 14.01 / 9.56 / 14.53 |
+  | U280 MicroBlossom d=3 | 16.8 / 10.2 / 8.4 | 14.14 / 9.44 / 14.66 |
+  | V80 resident shell | 1.70 / 0.80 / 2.50 | 1.81 / 0.83 / 2.69 |
+  | V80 Helios d=3 | 5.2 / 4.1 / 3.8 | 4.62 / 3.62 / 4.00 |
+  | V80 MicroBlossom d=3 | 7.6 / 4.8 / 4.2 | 4.68 / 3.55 / 4.06 |
+
+- Table 3: `automation/comparison.md` lists, for reusing a running service (paper 7 µs) and
+  installing a route (paper 4 µs), the host software time on the evaluator's machine (about
+  4.5 µs and 1.4 µs on our build host), the ioctls and MMIO accesses a board would perform
+  (24 ioctls with 44 reads for a reuse, 12 with 22 reads for a route) and the shell processing
+  time (360 ns and 248 ns). It does not reproduce the paper's times. See `automation/README.md`.
+
 `metadata/evaluate-rtl.json` and `metadata/plot-evaluation.json` record the tool revisions
 and the SHA-256 of every consumed syndrome set, result and figure.
 
@@ -128,8 +157,9 @@ and the SHA-256 of every consumed syndrome set, result and figure.
   XSim, and `evaluate-latency` runs the same benches in Verilator with the same cycle counts.
 - **FPGA images and implementation reports** are not rebuilt (Vivado, hours per image).
   The reports behind Table 2 and the capacity model are in `inspection/implementation-reports/`.
-- **Fig. 1, the d=3 rows and the V80 resident-shell row of Table 2, and Table 3** are drawn
-  or listed as stated in the paper (`reference/stated_values.json`).
+- **Table 3 times** need a board: they include the PCIe round trips of every control
+  command. `evaluate-automation` measures the rest.
+- **Fig. 1** is drawn from the values stated in the paper (`reference/stated_values.json`).
 
 ## Layout
 
@@ -137,6 +167,8 @@ and the SHA-256 of every consumed syndrome set, result and figure.
 |---|---|
 | `evaluation/` | commands, workload/capacity models, plotting, unit tests |
 | `helios/` | finite-memory patch to Helios, Verilator bench, its description |
+| `latency/` | Fig. 7 latency benches (`evaluate-latency`) |
+| `automation/` | Table 3 bench: host runtime against the resident-shell RTL (`evaluate-automation`) |
 | `python/` | Python dependencies (`uv.lock` pins Stim, qLDPC, PyMatching, Matplotlib) |
 | `reference/` | data behind the paper figures, used for the comparison |
 | `inspection/` | implementation reports, latency simulations, hardware records (`SHA256SUMS`) |
@@ -150,7 +182,7 @@ The image is built with Nix; evaluators do not need Nix.
 cd artifact
 nix build .#image            # result: Docker archive taugoust/qshell-artifact
 docker load < result
-nix flake check              # model unit tests and the RTL elementary-error gate
+nix flake check              # model tests, latency and automation benches, RTL elementary-error gate
 ```
 
 The Helios input is pinned to helios-coyote `be01905`; `helios/finite-memory.patch` adds the

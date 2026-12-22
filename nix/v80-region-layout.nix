@@ -62,6 +62,7 @@ let
     # not place or close as reliably.
     serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y299" ];
     edgeRows = 16;
+    regionEndRows = 12;
   };
   floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [
     regionLayout.floorplan

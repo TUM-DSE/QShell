@@ -60,7 +60,7 @@ let
     # of static rows directly below that slot. Rows 188–299 closed 250 MHz
     # in probe b2-v43 (2026-12-20); the wider 156–315 and 124–315 areas did
     # not place or close as reliably.
-    serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y299" ];
+    serviceRanges = [ "SLICE_X48Y124:SLICE_X203Y315" ];
     edgeRows = 16;
   };
   floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [

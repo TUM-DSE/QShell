@@ -474,6 +474,12 @@ module qshell_dynamic_service #(
     logic [63:0] frame_committed_records;
     logic [63:0] frame_rejected_records;
     logic frame_idle;
+    // Return-path idleness, registered for the dispatcher's CFG_FENCE
+    // check (b3-v64: Pauli store response → frame_idle → retirement_safe →
+    // route_* CE, L6). A fence applies only to a disabled route with no open
+    // corrections, so no return for that route can start in the extra
+    // cycle; the other terms are conservative, as before.
+    logic retirement_safe_q;
     logic frame_release_check_ready;
     logic frame_release_permitted;
     logic correction_input_valid;
@@ -1115,9 +1121,7 @@ module qshell_dynamic_service #(
             dispatcher_authority.scheduler_max_record_beats),
         .route_occupancy(admission_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
-        .retirement_safe(correction_router_idle && frame_idle &&
-                         correction_merge_empty && (&return_empty) && (&return_rx_empty) &&
-                         !(|return_raw_drain)),
+        .retirement_safe(retirement_safe_q),
         .release_context_valid(frame_config.valid && frame_config.op == 3'd4),
         .release_context_id(frame_config.context_id),
         .release_context_ready(frame_release_check_ready),
@@ -1554,6 +1558,11 @@ module qshell_dynamic_service #(
         assign slot_trace_read_valid = 1'b0;
         assign slot_trace_read_record = '0;
     end
+
+    always_ff @(posedge aclk)
+        retirement_safe_q <= correction_router_idle && frame_idle &&
+                             correction_merge_empty && (&return_empty) &&
+                             (&return_rx_empty) && !(|return_raw_drain);
 
     qshell_pauli_frame_commit inst_pauli_frame_commit (
         .aclk(aclk),

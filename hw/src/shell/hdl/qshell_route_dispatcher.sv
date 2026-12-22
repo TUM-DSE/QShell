@@ -159,7 +159,8 @@ module qshell_route_dispatcher #(
         CONFIG_OWNERSHIP_READ,
         CONFIG_OWNERSHIP_CHECK,
         CONFIG_SELECT,
-        CONFIG_EXECUTE
+        CONFIG_EXECUTE,
+        CONFIG_OWNERSHIP_DRAIN
     } config_phase_t;
     config_phase_t config_phase;
     logic configuration_grant;
@@ -322,6 +323,16 @@ module qshell_route_dispatcher #(
     logic ownership_memory_read_enable;
     logic [OWNERSHIP_ADDR_W-1:0] ownership_memory_read_address;
     ownership_record_t ownership_memory_read_data;
+    // Ownership count pipeline (b3-v66: ownership BRAM → compare →
+    // config_open_corrections CE, L6). CONFIG_OWNERSHIP_CHECK registers the
+    // read record, the next cycle registers the authority match, the cycle
+    // after counts it. CONFIG_OWNERSHIP_DRAIN holds two cycles after the
+    // last owner so CONFIG_EXECUTE sees the full count (+2 configuration
+    // cycles).
+    logic owner_check_pending_q, owner_check_live_q, owner_match_q;
+    logic [$bits(ownership_memory_read_data.service_slot)-1:0] owner_slot_q;
+    logic [31:0] owner_generation_q;
+    logic config_drain_second;
     ownership_record_t ownership_lookup_record;
     logic ownership_memory_publish_valid;
     logic [ROUTE_INDEX_W-1:0] ownership_memory_publish_route;
@@ -1121,6 +1132,37 @@ module qshell_route_dispatcher #(
                 $fatal(1, "registered configuration compare diverged from live state");
         end
 `endif
+
+    always_ff @(posedge aclk) begin : ownership_count_pipeline
+        owner_check_pending_q <= local_aresetn &&
+            config_phase == CONFIG_OWNERSHIP_CHECK;
+        owner_check_live_q <=
+            ownership_valid[config_ownership_route][config_ownership_owner] &&
+            ownership_open[config_ownership_route][config_ownership_owner];
+        owner_slot_q <= ownership_memory_read_data.service_slot;
+        owner_generation_q <= ownership_memory_read_data.service_generation;
+        owner_match_q <= local_aresetn && owner_check_pending_q &&
+            owner_check_live_q && owner_slot_q < SERVICE_SLOTS &&
+            service_state_valid[owner_slot_q] &&
+            service_available[owner_slot_q] &&
+            !service_quarantined[owner_slot_q] &&
+            service_generation[owner_slot_q] == owner_generation_q;
+    end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk)
+        if (config_phase == CONFIG_EXECUTE &&
+            (owner_check_pending_q || owner_match_q))
+            $fatal(1, "ownership count pipeline not drained at CONFIG_EXECUTE");
+`endif
+
+    // The first-beat register loads every idle cycle: it is read only after
+    // the FSM leaves ST_IDLE, which happens on the cycle the beat is taken,
+    // so the enable is the idle state instead of the stream handshake
+    // (b3-v66: route_config_pipeline op → captured_first_beat CE, L5).
+    always_ff @(posedge aclk)
+        if (state == ST_IDLE)
+            captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
 
     always_ff @(posedge aclk) begin : health_event_stage
         health_event_valid <= local_aresetn && round_trip_event_valid;
@@ -1961,31 +2003,23 @@ module qshell_route_dispatcher #(
                 config_phase <= CONFIG_EXECUTE;
             end else if (config_phase == CONFIG_OWNERSHIP_READ) begin
                 config_phase <= CONFIG_OWNERSHIP_CHECK;
+            end else if (config_phase == CONFIG_OWNERSHIP_DRAIN) begin
+                config_drain_second <= 1'b1;
+                if (config_drain_second)
+                    config_phase <= CONFIG_EXECUTE;
             end else if (config_phase == CONFIG_OWNERSHIP_CHECK) begin
-                if (ownership_valid[config_ownership_route]
-                                   [config_ownership_owner] &&
-                    ownership_open[config_ownership_route]
-                                  [config_ownership_owner] &&
-                    ownership_memory_read_data.service_slot < SERVICE_SLOTS &&
-                    service_state_valid[
-                        ownership_memory_read_data.service_slot] &&
-                    service_available[
-                        ownership_memory_read_data.service_slot] &&
-                    !service_quarantined[
-                        ownership_memory_read_data.service_slot] &&
-                    service_generation[
-                        ownership_memory_read_data.service_slot] ==
-                        ownership_memory_read_data.service_generation)
-                    config_open_corrections <=
-                        config_open_corrections + 1;
+                config_drain_second <= 1'b0;
                 if (config_ownership_owner ==
                     OWNER_INDEX_W'(OWNERSHIP_SLOTS_PER_ROUTE - 1)) begin
-                    config_phase <= CONFIG_EXECUTE;
+                    config_phase <= CONFIG_OWNERSHIP_DRAIN;
                 end else begin
                     config_ownership_owner <= config_ownership_owner + 1'b1;
                     config_phase <= CONFIG_OWNERSHIP_READ;
                 end
             end
+
+            if (owner_match_q)
+                config_open_corrections <= config_open_corrections + 1;
 
             if (dispatch_latency_pending && m_tvalid) begin
                 dispatch_latency_pending <= 1'b0;
@@ -2593,7 +2627,6 @@ module qshell_route_dispatcher #(
                 ingress_packet_open <= !s_tlast;
                 case (state)
                     ST_IDLE: begin
-                        captured_first_beat <= {s_tlast, s_tkeep, s_tdata};
                         state <= ST_VALIDATE;
                     end
                     ST_CAPTURE: begin end

@@ -9,8 +9,9 @@ Regenerated from the RTL results:
   logical_error_rate.pdf   Fig. 8  (needs all seven error rates)
   routing_fallback.pdf     Fig. 9  (needs p=0.005; rows need qubits x 100 shots)
   capacity_overview.pdf    Fig. 6  (capacity model; streams from Fig. 9)
+  qshell_latency_breakdown.pdf  Fig. 7  (from evaluate-latency results in <input>/latency or
+                                         --latency; otherwise from the submitted measurements)
 Drawn from shipped data, not regenerated:
-  qshell_latency_breakdown.pdf  Fig. 7  (XSim/Verilator latency measurements)
   motivation_gap.pdf            Fig. 1  (values stated in the paper)
 """
 
@@ -25,6 +26,7 @@ import numpy as np
 
 import artifact_common as common
 import capacity_model
+import evaluate_latency
 import tables
 import workload_model
 from publication_statistics import wilson_score_interval
@@ -164,6 +166,9 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, required=True,
                         help="directory written by evaluate-rtl")
+    parser.add_argument("--latency", type=Path,
+                        help="directory written by evaluate-latency (default: --input, if it holds "
+                             "latency/ results; otherwise Fig. 7 uses the submitted measurements)")
     args = parser.parse_args(argv)
     base = common.share()
     reference = base / "reference"
@@ -231,15 +236,28 @@ def main(argv=None) -> int:
         skipped.append("routing_fallback.pdf (Fig. 9) and capacity_overview.pdf (Fig. 6): "
                        "missing p=0.005")
 
-    paper_plots.latency_breakdown(json.loads((reference / "figure7_latency.json").read_text()),
-                                  json.loads((reference / "figure7_r5_latency.json").read_text()),
-                                  figures)
-    produced.append("qshell_latency_breakdown.pdf (Fig. 7, shipped measurements)")
+    latency = (args.latency or run) / "latency"
+    measured = latency / "figure7_latency.json", latency / "figure7_r5_latency.json"
+    latency_checks = []
+    if all(path.exists() for path in measured):
+        host, r5 = (json.loads(path.read_text()) for path in measured)
+        if len(host["points"]) == 6 and len(r5["points"]) == 2:
+            lanes = {p["id"]: p for p in host["points"] + r5["points"]}
+            latency_checks = evaluate_latency.compare(
+                lanes, evaluate_latency.reference_points(reference))
+            paper_plots.latency_breakdown(host, r5, figures)
+            produced.append(f"qshell_latency_breakdown.pdf (Fig. 7, evaluate-latency results in {latency})")
+    if not latency_checks:
+        paper_plots.latency_breakdown(json.loads((reference / "figure7_latency.json").read_text()),
+                                      json.loads((reference / "figure7_r5_latency.json").read_text()),
+                                      figures)
+        produced.append("qshell_latency_breakdown.pdf (Fig. 7, submitted measurements; "
+                        "run evaluate-latency to regenerate)")
     paper_plots.motivation_gap(json.loads((reference / "stated_values.json").read_text())["figure1"],
                                figures)
     produced.append("motivation_gap.pdf (Fig. 1, stated values)")
 
-    checks = compare(results, reference)
+    checks = compare(results, reference) + latency_checks
     write_comparison(results_dir, checks)
     common.write_metadata(run, "plot-evaluation", {
         "input": str(run), "rates": sorted(points, key=float),

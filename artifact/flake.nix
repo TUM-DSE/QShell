@@ -30,9 +30,25 @@
     };
 
     # MicroBlossom revision of the routed V80 d=9 image whose implementation
-    # reports feed the capacity model (inspection only, not built here).
+    # reports feed the capacity model; its RTL is the Fig. 7 V80 d=9 bench.
     microblossom = {
       url = "github:taugoust/micro-blossom/aba2ba6cc07ce136548c72a9cffae8f981bdfdab";
+      flake = false;
+    };
+
+    # MicroBlossom revisions of the other Fig. 7 benches (nix/latency.nix):
+    # the V80 d=3 image (also the U280 d=3 RTL), the Rust primal and graphs,
+    # and the R5 service firmware logic.
+    microblossom-v80-d3 = {
+      url = "github:taugoust/micro-blossom/05789990760da81319f1bbfa7f28d7bcc4a8ba0d";
+      flake = false;
+    };
+    microblossom-host = {
+      url = "github:taugoust/micro-blossom/f7e3ce599cf25017b0f77d67a0ba3b458b22c1a5";
+      flake = false;
+    };
+    microblossom-r5 = {
+      url = "github:taugoust/micro-blossom/b736bd2ad03748af18b1a046dbdb34de41922601";
       flake = false;
     };
   };
@@ -53,6 +69,16 @@
         inherit pkgs;
         helios = inputs.helios;
         distance = 9;
+      };
+
+      latencyLanes = import ./nix/latency.nix {
+        inherit pkgs;
+        inherit (inputs) helios;
+        microblossomV80D3 = inputs.microblossom-v80-d3;
+        microblossomHost = inputs.microblossom-host;
+        microblossomR5 = inputs.microblossom-r5;
+        microblossomD9Rev = inputs.microblossom.rev;
+        microblossomR5Rev = inputs.microblossom-r5.rev;
       };
 
       fontsConf = pkgs.makeFontsConf { fontDirectories = [ pkgs.libertine ]; };
@@ -92,6 +118,7 @@
             export QSHELL_ARTIFACT_SHARE=${share}
             export QSHELL_ARTIFACT_PROVENANCE=${provenance}
             export QSHELL_HELIOS_SIM=${lib.getExe heliosSim}
+            export QSHELL_LATENCY_LANES=${latencyLanes}/share/qshell-artifact/latency-lanes.json
             export FONTCONFIG_FILE=${fontsConf}
             export LIBERTINE_FONT_DIR=${pkgs.libertine}/share/fonts/opentype/public
             export MPLCONFIGDIR="''${MPLCONFIGDIR:-''${TMPDIR:-/tmp}/matplotlib}"
@@ -103,9 +130,11 @@
 
       evaluateRtl = mkCommand "evaluate-rtl" "evaluate_rtl.py";
       plotEvaluation = mkCommand "plot-evaluation" "plot_evaluation.py";
+      evaluateLatency = mkCommand "evaluate-latency" "evaluate_latency.py";
 
       commands = [
         evaluateRtl
+        evaluateLatency
         plotEvaluation
       ];
 
@@ -128,7 +157,9 @@
         inherit
           heliosSim
           evaluateRtl
+          evaluateLatency
           plotEvaluation
+          latencyLanes
           image
           ;
         python = python.env;
@@ -149,6 +180,21 @@
               cp -r ${./inspection/implementation-reports} inspection/implementation-reports
               cd evaluation
               python3 -m pytest -q -p no:cacheprovider tests
+              touch "$out"
+            '';
+        # All eight Fig. 7 lanes reproduce the submitted cycle counts.
+        latency =
+          pkgs.runCommand "qshell-artifact-latency"
+            {
+              nativeBuildInputs = [ python.env ];
+            }
+            ''
+              export HOME=$TMPDIR MPLCONFIGDIR=$TMPDIR/mpl FONTCONFIG_FILE=${fontsConf}
+              export LIBERTINE_FONT_DIR=${pkgs.libertine}/share/fonts/opentype/public
+              export QSHELL_ARTIFACT_SHARE=${share}
+              export QSHELL_LATENCY_LANES=${latencyLanes}/share/qshell-artifact/latency-lanes.json
+              python3 ${./evaluation}/evaluate_latency.py --output run --jobs $NIX_BUILD_CORES
+              python3 -c 'import json,sys; c=json.load(open("run/latency/comparison.json")); sys.exit(not all(x["match"] for x in c))'
               touch "$out"
             '';
         # Zero syndrome and every elementary error of the d=9 graph through the RTL.

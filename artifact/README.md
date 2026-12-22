@@ -9,7 +9,7 @@ RTL-simulation experiments and models and redraws the paper figures:
 | Fig. 9, §7.5 (p99 latency, backlog) | Runs the queueing model on the decoded shots' kernel cycle counts |
 | Fig. 6, §7.2 (capacity) | Runs the capacity model; its stream counts come from Fig. 9 |
 | Table 2 (V80 d=9 rows, U280 resident shell), §7.3 space overhead | Recomputes them from the shipped Vivado implementation reports |
-| Fig. 7, §7.3 latency | Draws the shipped XSim/Verilator measurements (not rerun, see below) |
+| Fig. 7, §7.3 latency | Simulates the native and QShell versions of each decoder in Verilator (`evaluate-latency`) and draws the eight bars |
 | Fig. 1 | Draws the values stated in the paper (not rerun, see below) |
 
 Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are needed.
@@ -32,6 +32,7 @@ docker run --rm -it -v "$PWD/runs:/artifacts" "$IMAGE"
 
 # Inside the container
 evaluate-rtl --help
+evaluate-latency --help
 plot-evaluation --help
 ```
 
@@ -62,6 +63,13 @@ docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
   evaluate-rtl --output /artifacts/evaluation-001
 ```
 
+Simulate the Fig. 7 latency benches (eight lanes, 45 simulations, under a minute):
+
+```bash
+docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
+  evaluate-latency --output /artifacts/evaluation-001
+```
+
 Then run the models and draw the figures:
 
 ```bash
@@ -86,7 +94,7 @@ errors of the d=9 decoding graph. For each error rate `rtl/p<rate>/` holds the s
 |---|---|---|
 | Fig. 1 | `motivation_gap.pdf` | values stated in the paper |
 | Fig. 6 | `capacity_overview.pdf` | capacity model + Fig. 9 model |
-| Fig. 7 | `qshell_latency_breakdown.pdf` | shipped latency measurements |
+| Fig. 7 | `qshell_latency_breakdown.pdf` | `evaluate-latency` results (the submitted measurements if absent) |
 | Fig. 8 | `logical_error_rate.pdf` | RTL results + workload model |
 | Fig. 9 | `routing_fallback.pdf` | RTL kernel counters + queueing model |
 
@@ -102,18 +110,22 @@ backlogs. The main values:
   at 64 qubits Static leaves 4251 jobs unfinished, QShell 0.
 - Fig. 6: ten Helios d=9 services use 50.9 % of V80 LUTs (MicroBlossom 66.4 %); the mixed
   layout fits 8 of 10 services; 16 / 160 / ≈192 streams.
+- Fig. 7: `latency/comparison.md` lists the native and QShell cycle counts of every case; all
+  28 values equal the submitted ones. Helios d=9 takes 377 → 388 cycles (+44 ns), Helios d=3
+  138 → 144 (+24 ns), MicroBlossom d=3 125 → 178, d=9 193 → 234, V80-R5 d=3 1056 → 1188 and
+  d=9 4998 → 5124. `evaluate-latency` fails if a correction is wrong or the repetitions
+  disagree. See `latency/README.md` for the benches.
 
 `metadata/evaluate-rtl.json` and `metadata/plot-evaluation.json` record the tool revisions
 and the SHA-256 of every consumed syndrome set, result and figure.
 
 ## What is not rerun
 
-- **Fig. 7 / §7.3 adapter latency** (44 ns for Helios d=9, 24 ns for d=3) was measured with
-  Vivado XSim, which the image cannot ship. The logs, benches and cycle counts are in
-  `inspection/latency-simulation/`. The camera-ready version replaces these simulated
-  latencies with V80 hardware measurements; their scripts and summaries are in
-  `inspection/hardware-v80/`, the raw records in the separately archived
-  `qshell-v80-hardware-records.tar.zst`.
+- **V80 hardware latency.** The camera-ready version adds adapter latencies measured on a V80.
+  Their scripts and summaries are in `inspection/hardware-v80/`, the raw records in the
+  separately archived `qshell-v80-hardware-records.tar.zst`. The submitted Fig. 7 simulation
+  logs are in `inspection/latency-simulation/`; the paper ran the Helios benches in Vivado
+  XSim, and `evaluate-latency` runs the same benches in Verilator with the same cycle counts.
 - **FPGA images and implementation reports** are not rebuilt (Vivado, hours per image).
   The reports behind Table 2 and the capacity model are in `inspection/implementation-reports/`.
 - **Fig. 1, the d=3 rows and the V80 resident-shell row of Table 2, and Table 3** are drawn

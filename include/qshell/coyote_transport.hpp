@@ -33,8 +33,23 @@ public:
       std::chrono::milliseconds timeout,
       std::chrono::microseconds poll_interval);
 
+  // Stream records to the card, one read per record, without waiting.
+  void send_many(const std::vector<std::vector<std::uint8_t>> &tx_records);
+
+  // Wait for the sends to complete.
+  void wait_sent(std::chrono::milliseconds timeout,
+                 std::chrono::microseconds poll_interval);
+
+  // Receive exactly `bytes` (whole beats) of the card's host output stream.
+  // Records of any length are read beat by beat: Coyote completes a write
+  // after its length, independently of record boundaries.
+  std::vector<std::uint8_t> receive(std::size_t bytes,
+                                    std::chrono::milliseconds timeout,
+                                    std::chrono::microseconds poll_interval);
+
 private:
   coyote::cThread thread_;
+  std::uint32_t sends_posted_ = 0;
   std::vector<std::uint8_t *> batch_src_;
   std::vector<std::uint8_t *> batch_dst_;
   std::size_t batch_capacity_ = 0;

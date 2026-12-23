@@ -988,14 +988,15 @@ control_client::read_datapath_route_change_reason(
 
 resident_frame_context
 control_client::initialize_frame_context(std::uint32_t context_id,
-                                         std::uint16_t qubit_count) {
+                                         std::uint16_t qubit_count,
+                                         bool residual_forwarding) {
   if (context_id == 0 || qubit_count == 0 || qubit_count > 256) {
     throw std::invalid_argument("invalid QShell resident frame context");
   }
   std::vector<std::uint8_t> request;
   append_u32(request, context_id);
   append_u16(request, qubit_count);
-  append_u16(request, 0);
+  append_u16(request, residual_forwarding ? 1 : 0);
   const auto body =
       execute(abi::control_opcode::initialize_frame_context, request);
   if (body.size() != abi::frame_context_bytes ||

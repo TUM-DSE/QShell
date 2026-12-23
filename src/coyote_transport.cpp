@@ -149,6 +149,89 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
   return rx;
 }
 
+void coyote_transport::send_many(
+    const std::vector<std::vector<std::uint8_t>> &tx_records) {
+  if (tx_records.empty()) {
+    throw std::runtime_error("no records to send");
+  }
+  std::size_t largest = 0;
+  for (const auto &tx : tx_records) {
+    if (tx.empty() || tx.size() > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid TX record");
+    }
+    largest = std::max(largest, tx.size());
+  }
+  if (batch_src_.size() < tx_records.size() || batch_capacity_ < largest) {
+    const auto bytes = static_cast<std::uint32_t>(largest);
+    batch_src_.clear();
+    batch_dst_.clear();
+    for (std::size_t i = 0; i < tx_records.size(); ++i) {
+      batch_src_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      batch_dst_.push_back(nullptr);
+      if (!batch_src_.back()) {
+        throw std::runtime_error("Failed to allocate Coyote buffers");
+      }
+    }
+    batch_capacity_ = largest;
+  }
+  thread_.clearCompleted();
+  sends_posted_ = 0;
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    std::memcpy(batch_src_[i], tx_records[i].data(), tx_records[i].size());
+    coyote::localSg sg = {.addr = batch_src_[i],
+                          .len =
+                              static_cast<std::uint32_t>(tx_records[i].size()),
+                          .stream = 1,
+                          .dest = 0};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_READ, sg);
+    ++sends_posted_;
+  }
+}
+
+void coyote_transport::wait_sent(std::chrono::milliseconds timeout,
+                                 std::chrono::microseconds poll_interval) {
+  const auto start = std::chrono::steady_clock::now();
+  while (static_cast<std::uint32_t>(thread_.checkCompleted(
+             coyote::CoyoteOper::LOCAL_READ)) < sends_posted_) {
+    if (std::chrono::steady_clock::now() - start > timeout) {
+      throw std::runtime_error("Timed out waiting for LOCAL_READ completions");
+    }
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+}
+
+std::vector<std::uint8_t>
+coyote_transport::receive(std::size_t bytes, std::chrono::milliseconds timeout,
+                          std::chrono::microseconds poll_interval) {
+  constexpr std::size_t beat_bytes = 64;
+  if (bytes == 0 || bytes % beat_bytes != 0 ||
+      bytes > std::numeric_limits<std::uint32_t>::max()) {
+    throw std::runtime_error("receive length must be whole beats");
+  }
+  ensure_capacity(bytes);
+  std::memset(dst_mem_, 0, bytes);
+  const auto before = thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE);
+  coyote::localSg sg = {.addr = dst_mem_,
+                        .len = static_cast<std::uint32_t>(bytes),
+                        .stream = 1,
+                        .dest = 0};
+  thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, sg);
+  const auto start = std::chrono::steady_clock::now();
+  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) <= before) {
+    if (std::chrono::steady_clock::now() - start > timeout) {
+      throw std::runtime_error(
+          "Timed out waiting for a LOCAL_WRITE completion");
+    }
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+  return {dst_mem_, dst_mem_ + bytes};
+}
+
 std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(
     const std::vector<std::vector<std::uint8_t>> &tx_records,
     const std::vector<std::uint8_t> &rx_initial_contents,

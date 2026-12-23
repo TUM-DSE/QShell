@@ -775,6 +775,15 @@ module tb;
         if (dut.frame_rejected_records != 0 || dut.corrections_rejected != 0)
             $fatal(1, "the shell rejected %0d frame and %0d correction records",
                    dut.frame_rejected_records, dut.corrections_rejected);
+        // Teardown as qshell windowed-replay does it: the frame context is
+        // released only after its route is removed and fenced.
+        initialize_command(16'd3, QSHELL_REMOVE_ROUTE_BYTES);
+        command[128 +: 32] = CAPABILITY;
+        submit(QSHELL_REMOVE_ROUTE_BYTES, 16'd0);
+        initialize_command(16'd59, 16'd4);
+        command[128 +: 32] = CAPABILITY;
+        submit(16'd4, 16'd0);
+        frame_key_command(16'd57, CONTEXT, generation);
         $display("QSHELL_WINDOWED_DECODING_PEER_PASS windows=%0d", windows_sent);
     endtask
 

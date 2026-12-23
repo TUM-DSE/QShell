@@ -432,9 +432,13 @@ int windowed_replay(int argc, char **argv) {
     out << (i ? "," : "") << '"' << drained[i] << '"';
   }
   out << "]}\n";
-
-  client.release_frame_context(context, frame.frame_generation);
   out.close();
+
+  // A frame context is released only once its route has stopped and no longer
+  // owns corrections.
+  client.remove_route(capability);
+  client.fence_route(capability);
+  client.release_frame_context(context, frame.frame_generation);
   std::cout << "replayed " << shots.size() << " shots to " << output_file
             << '\n';
   return 0;

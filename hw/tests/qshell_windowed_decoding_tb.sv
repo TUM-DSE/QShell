@@ -33,8 +33,10 @@ module tb;
     localparam logic [31:0] PLAIN_DECODER = 32'h30;
     localparam logic [31:0] SOURCE = 32'h20;
     localparam logic [31:0] DECODER = 32'h40;
-    localparam logic [31:0] CORRECTION = 32'h50;
-    localparam logic [31:0] SYNDROME_SCHEMA = 32'h7f01_0001;
+    // A peer decoder may name its own correction endpoint and window
+    // request schema (+CORRECTION_ENDPOINT=<hex>, +SYNDROME_SCHEMA=<hex>).
+    logic [31:0] CORRECTION = 32'h50;
+    logic [31:0] SYNDROME_SCHEMA = 32'h7f01_0001;
     localparam int DECODER_SLOT = 1;
 
     logic aclk = 1'b0;
@@ -758,6 +760,10 @@ module tb;
         aresetn = 1'b1;
         repeat (8) @(posedge aclk);
 
+        if ($test$plusargs("PEER")) begin
+            void'($value$plusargs("CORRECTION_ENDPOINT=%h", CORRECTION));
+            void'($value$plusargs("SYNDROME_SCHEMA=%h", SYNDROME_SCHEMA));
+        end
         set_service(PLAIN_DECODER);
         set_service(DECODER);
         install_route(CAPABILITY, CONTEXT);

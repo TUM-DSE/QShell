@@ -68,3 +68,30 @@ it. PyMatching runs behind the decoder-slot interface and the prediction is
 read back from the shell's Pauli frame; every shot is also checked against a
 software model of the shell. `nix flake check` runs a short version
 (`checks.qshell-windowed-decoding`) and the directed testbench.
+
+### Helios as the decoder
+
+`--decoder helios` runs the Helios RTL instead of PyMatching: the
+`helios_qshell_window_adapter` of helios-coyote (branch with the
+`WINDOW_ENDS` core option, see its `docs/window-ends.md`), built for d=5 as
+two Verilator peers, `helios-window-peer-window` (10-layer windows, 5
+committed) and `helios-window-peer-whole` (one 20-layer window):
+
+```
+nix run .#qshell-windowed-decoding -- --decoder helios --distance 5 --rounds 19 \
+  --helios-window-peer <helios-coyote>#helios-window-peer-window/bin/... \
+  --helios-whole-peer <helios-coyote>#helios-window-peer-whole/bin/... \
+  --simulator <this flake>#qshell-windowed-decoding-sim/bin/qshell-windowed-decoding-sim
+```
+
+The adapter decodes each window with a closed past face and, except for the
+last window, an open future face, and returns the committed observable flip
+and residual words itself. Its request payload is `u32 frame_generation |
+u16 window | u16 flags` followed by the window's Z-detector bitmap in Helios
+grid order; the testbench route then takes the Helios window schema and the
+adapter's correction endpoint (`+SYNDROME_SCHEMA`, `+CORRECTION_ENDPOINT`).
+The tool checks every window twice: the native Helios corrections must
+explain the syndrome the decoder was given, and the observable flip and
+residual words recomputed from them must equal the adapter's correction.
+Rounds must make the detector layers tile into 10-layer windows that
+advance by 5 (19 rounds give 20 layers and three windows).

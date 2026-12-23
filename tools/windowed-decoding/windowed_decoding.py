@@ -8,12 +8,14 @@ for the paper's corpora) is decoded three ways:
              its commit boundary and QShell XORs them into the next window;
   noforward  the same sliding windows without residual syndromes.
 
-The software decoder is PyMatching behind the QShell decoder contract: it
-receives the window request exactly as QShell presents it to the decoder
-slot and returns a `pauli_frame_xor` correction. With --simulator the
-records pass through the resident QShell RTL (Verilator); the predicted
-observable is read back from the shell's Pauli frame. Without it the same
-decoder runs against a software model of the shell.
+The decoder sits behind the QShell decoder contract: it receives the window
+request exactly as QShell presents it to the decoder slot and returns a
+`pauli_frame_xor` correction. It is either PyMatching (--decoder pymatching)
+or the Helios RTL with selectable window ends (--decoder helios), run in
+Verilator as an external process (helios-coyote `helios-window-peer-*`). With
+--simulator the records pass through the resident QShell RTL (Verilator); the
+predicted observable is read back from the shell's Pauli frame. Without it the
+same decoder runs against a software model of the shell.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ CAPABILITY = 0xCAFE
 CONTEXT = 0x10
 SOURCE = 0x20
 CORRECTION_ENDPOINT = 0x50
+DECODER_ENDPOINT = 0x40
 SYNDROME_SCHEMA = 0x7F010001
 # Request payload: u32 window index, u32 reserved, then the window's detector
 # bitmap from payload word 1.
@@ -174,6 +177,31 @@ def request_payload(window: Window, syndrome: np.ndarray) -> bytes:
     )
 
 
+class PyMatchingService:
+    """PyMatching behind the decoder contract, on the request layout of
+    request_payload()."""
+
+    syndrome_schema = SYNDROME_SCHEMA
+
+    def __init__(self, experiment: Experiment, windows: list, residuals: bool):
+        self.windows = windows
+        self.decoder = WindowDecoder(experiment, windows, residuals)
+
+    def payload(self, window, syndrome: np.ndarray) -> bytes:
+        return request_payload(window, syndrome)
+
+    @staticmethod
+    def window_index(payload: bytes) -> int:
+        return struct.unpack_from("<I", payload, 0)[0]
+
+    def respond(self, request: bytes, generation: int) -> bytes:
+        flip, residuals = self.decoder.decode(request[HEADER_BYTES:])
+        return correction_record(request, generation, flip, residuals)
+
+    def close(self) -> None:
+        pass
+
+
 class WindowDecoder:
     def __init__(self, experiment: Experiment, windows: list[Window], residuals: bool):
         self.experiment = experiment
@@ -221,6 +249,291 @@ class WindowDecoder:
         if len(entries) > MAX_RESIDUAL_WORDS:
             raise ValueError("residual syndromes exceed the shell's four words")
         return flip, entries
+
+
+# ---------------------------------------------------------------------------
+# Helios behind the decoder contract (helios-coyote helios_qshell_window_adapter)
+# ---------------------------------------------------------------------------
+
+HELIOS_SYNDROME_SCHEMA = 0x00010003
+HELIOS_FINAL = 1
+HELIOS_RESIDUALS = 2
+GENERATION = 1  # the testbench binds the first frame generation
+
+
+@dataclass
+class LayerWindow:
+    index: int
+    start: int  # first detector layer
+    layers: int
+    final: bool
+
+
+def plan_layer_windows(
+    layers: int, window_layers: int, commit_layers: int
+) -> list[LayerWindow]:
+    """Windows of exactly window_layers layers that advance by commit_layers;
+    the last one ends at the last layer."""
+    if (layers - window_layers) % commit_layers:
+        raise SystemExit(
+            f"{layers} detector layers do not tile into {window_layers}-layer "
+            f"windows advancing by {commit_layers}"
+        )
+    starts = range(0, layers - window_layers + 1, commit_layers)
+    return [
+        LayerWindow(index, start, window_layers, start + window_layers == layers)
+        for index, start in enumerate(starts)
+    ]
+
+
+class HeliosGraph:
+    """Detector layout and native correction slots of the circuit-noise
+    Helios graph (single_FPGA_decoding_graph_dynamic_rsc.sv; the same slot
+    table as helios-coyote scripts/window_ends_vectors.py)."""
+
+    def __init__(self, experiment: Experiment):
+        d = experiment.distance
+        self.x, self.z = d + 1, (d - 1) // 2
+        self.pu = self.x * self.z
+        x, z = self.x, self.z
+        self.node_of = {}  # Stim detector -> (layer, node)
+        for (
+            detector,
+            coordinates,
+        ) in experiment.circuit.get_detector_coordinates().items():
+            cx, cy, t = (int(round(v)) for v in coordinates)
+            a = cx // 2
+            if (a + cy // 2) % 2:
+                continue  # X checks are not used by the memory-Z decoder
+            i = d - a
+            j = cy // 4 - 1 if a % 2 == 0 else (cy - 2) // 4
+            self.node_of[detector] = (t, z * i + j)
+        self.layers = int(experiment.layer.max()) + 1
+        if len(self.node_of) != self.layers * self.pu:
+            raise SystemExit("Z detectors do not map onto the Helios grid")
+        ns, ew, ud = (x - 1) * z, (x - 1) * z + 1, x * z
+        dns, dew, hook = (x - 1) * z - z, (x - 1) * z - (z + 1), (x - 2) * (z - 1)
+        self.bits = ns + ew + ud + dns + dew + hook
+        self.frame_bytes = (self.bits + 7) // 8
+        # slot -> (kind, observable, nodes in [(layer offset, node)])
+        slots = {}
+
+        def n(i, j):
+            return z * i + j
+
+        for i in range(1, x):
+            for j in range(1, z + 1):
+                if i % 2:
+                    nodes = [(0, n(i - 1, j - 1)), (0, n(i, j - 1))]
+                elif j < z:
+                    nodes = [(0, n(i - 1, j - 1)), (0, n(i, j))]
+                else:
+                    nodes = [(0, n(i - 1, j - 1))]
+                slots[(i - 1) * z + j - 1] = ("spatial", False, nodes)
+        for i in range(1, x):
+            for j in range(z):
+                if i % 2 == 0:
+                    entry = ("spatial", False, [(0, n(i - 1, j)), (0, n(i, j))])
+                elif j == 0:
+                    entry = ("spatial", True, [(0, n(i - 1, 0))])
+                else:
+                    entry = ("spatial", False, [(0, n(i - 1, j)), (0, n(i, j - 1))])
+                slots[ns + (i - 1) * z + j] = entry
+        slots[ns + ew - 1] = ("spatial", False, [(0, n(x - 1, z - 1))])
+        for i in range(x):
+            for j in range(z):
+                slots[ns + ew + n(i, j)] = (
+                    "vertical",
+                    False,
+                    [(-1, n(i, j)), (0, n(i, j))],
+                )
+        base = ns + ew + ud
+        for i in range(1, x):
+            for j in range(1, z + 1):
+                if i % 2:
+                    slots[base + (i - 1) * z + (j - i // 2) - 1] = (
+                        "forward",
+                        False,
+                        [(0, n(i - 1, j - 1)), (1, n(i, j - 1))],
+                    )
+                elif j < z:
+                    slots[base + (i - 1) * z + (j - (i - 1) // 2) - 1] = (
+                        "forward",
+                        False,
+                        [(0, n(i - 1, j - 1)), (1, n(i, j))],
+                    )
+        base += dns
+        for i in range(1, x):
+            for j in range(z):
+                if i % 2 == 0:
+                    slots[base + (i - 1) * z + (j - (i - 1) // 2) - 1] = (
+                        "forward",
+                        False,
+                        [(0, n(i - 1, j)), (1, n(i, j))],
+                    )
+                elif j > 0:
+                    slots[base + (i - 1) * z + (j - i // 2) - 1] = (
+                        "forward",
+                        False,
+                        [(0, n(i - 1, j)), (1, n(i, j - 1))],
+                    )
+        base += dew
+        for i in range(1, x - 1):
+            for j in range(1, z):
+                slots[base + (i - 1) * (z - 1) + (j - 1)] = (
+                    "forward",
+                    False,
+                    [(0, n(i, j - 1)), (1, n(i, j))],
+                )
+        if sorted(slots) != list(range(self.bits)):
+            raise SystemExit("Helios correction slot table is incomplete")
+        self.slots = slots
+
+    def bitmap(self, syndrome: np.ndarray, start: int, layers: int) -> bytes:
+        bits = np.zeros(((layers * self.pu + 7) // 8) * 8, dtype=np.uint8)
+        for detector, (t, node) in self.node_of.items():
+            if start <= t < start + layers and syndrome[detector]:
+                bits[(t - start) * self.pu + node] = 1
+        return np.packbits(bits, bitorder="little").tobytes()
+
+
+class HeliosService:
+    """The Helios window adapter RTL in Verilator behind the decoder contract.
+
+    Every response is checked twice: the native corrections must explain the
+    syndrome the decoder was given (all layers if the window's future face is
+    closed, all but the last otherwise), and the committed observable flip and
+    residual words recomputed from them must equal the RTL's correction."""
+
+    syndrome_schema = HELIOS_SYNDROME_SCHEMA
+
+    def __init__(
+        self,
+        experiment: Experiment,
+        windows: list[LayerWindow],
+        residuals: bool,
+        peer: Path,
+        commit_layers: int,
+    ):
+        self.graph = HeliosGraph(experiment)
+        self.windows = windows
+        self.residuals = residuals
+        self.commit = commit_layers
+        self.cycles: list[int] = []
+        self.process = subprocess.Popen(
+            [str(peer)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+
+    def payload(self, window: LayerWindow, syndrome: np.ndarray) -> bytes:
+        flags = (HELIOS_FINAL if window.final else 0) | (
+            HELIOS_RESIDUALS if self.residuals else 0
+        )
+        return struct.pack("<IHH", GENERATION, window.index, flags) + self.graph.bitmap(
+            syndrome, window.start, window.layers
+        )
+
+    @staticmethod
+    def window_index(payload: bytes) -> int:
+        return struct.unpack_from("<H", payload, 4)[0]
+
+    def _read(self, count: int) -> bytes:
+        data = self.process.stdout.read(count)
+        if len(data) != count:
+            raise RuntimeError(f"Helios peer exited ({self.process.wait()})")
+        return data
+
+    def respond(self, request: bytes, generation: int) -> bytes:
+        if generation != GENERATION:
+            raise ValueError("unexpected frame generation")
+        self.process.stdin.write(struct.pack("<I", len(request)) + request)
+        self.process.stdin.flush()
+        (length,) = struct.unpack("<I", self._read(4))
+        record = self._read(length)
+        (length,) = struct.unpack("<I", self._read(4))
+        native = self._read(length)
+        (cycles,) = struct.unpack("<Q", self._read(8))
+        if not record:
+            raise RuntimeError("the Helios adapter dropped a window request")
+        self.cycles.append(cycles)
+        self._check(request[HEADER_BYTES:], native, record)
+        return record
+
+    def _check(self, payload: bytes, native: bytes, record: bytes) -> None:
+        g = self.graph
+        window = self.windows[self.window_index(payload)]
+        u = window.layers
+        bits = np.unpackbits(
+            np.frombuffer(payload[8:], dtype=np.uint8), bitorder="little"
+        )
+        syndrome = int("".join(str(b) for b in bits[: u * g.pu][::-1]) or "0", 2)
+        explained = flip = 0
+        residual = 0
+        padding = g.frame_bytes * 8 - g.bits
+        for r in range(u):
+            frame = (
+                int.from_bytes(
+                    native[3 + r * g.frame_bytes : 3 + (r + 1) * g.frame_bytes], "big"
+                )
+                >> padding
+            )
+            for slot in range(g.bits):
+                if not frame >> slot & 1:
+                    continue
+                kind, observable, nodes = g.slots[slot]
+                if (kind == "vertical" and r == 0) or (
+                    kind == "forward" and r == u - 1
+                ):
+                    raise RuntimeError(f"Helios corrected a missing edge (round {r})")
+                for offset, node in nodes:
+                    explained ^= 1 << ((r + offset) * g.pu + node)
+                if kind == "vertical":
+                    committed = window.final or r - 1 < self.commit
+                    crosses = r == self.commit
+                else:
+                    committed = window.final or r < self.commit
+                    crosses = kind == "forward" and r == self.commit - 1
+                if committed and observable:
+                    flip ^= 1
+                if committed and crosses and not window.final:
+                    residual ^= 1 << nodes[-1][1]
+        compared = (1 << ((u if window.final else u - 1) * g.pu)) - 1
+        if (explained ^ syndrome) & compared:
+            raise RuntimeError("Helios corrections do not explain the window syndrome")
+        expected = []
+        if self.residuals and not window.final:
+            for word in range((g.pu + 63) // 64):
+                mask = (residual >> (64 * word)) & ((1 << 64) - 1)
+                if mask:
+                    expected.append((BITMAP_WORD + word, mask))
+        if parse_correction(record) != (flip, expected):
+            raise RuntimeError(
+                f"Helios adapter translation differs: {parse_correction(record)} != {(flip, expected)}"
+            )
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait()
+
+
+def parse_correction(record: bytes) -> tuple[int, list[tuple[int, int]]]:
+    """Frame flip of qubit 0 and residual words of a pauli_frame_xor record."""
+    (schema,) = struct.unpack_from("<I", record, 24)
+    if schema != PAULI_FRAME_XOR:
+        raise ValueError("not a pauli_frame_xor correction")
+    payload = record[HEADER_BYTES:]
+    _, entries, residual_count = struct.unpack_from("<IHH", payload, 0)
+    flip = 0
+    offset = 8
+    for _ in range(entries):
+        word, x_mask, _ = struct.unpack_from("<IQQ", payload, offset)
+        if word == 0:
+            flip ^= x_mask & 1
+        offset += 20
+    residuals = []
+    for _ in range(residual_count):
+        residuals.append(struct.unpack_from("<IQ", payload, offset))
+        offset += 12
+    return flip, residuals
 
 
 def header(
@@ -285,22 +598,29 @@ def correction_record(
 # ---------------------------------------------------------------------------
 
 
-def decode_software(
-    experiment: Experiment, windows: list[Window], forwarding: bool
-) -> np.ndarray:
-    decoder = WindowDecoder(experiment, windows, forwarding)
+def decode_software(experiment: Experiment, service) -> np.ndarray:
     predictions = np.zeros(len(experiment.detectors), dtype=np.uint8)
     for shot, detectors in enumerate(experiment.detectors):
         syndrome = detectors.astype(np.uint8)
         frame = 0
         pending: list[tuple[int, int]] = []
-        for window in windows:
-            payload = bytearray(request_payload(window, syndrome))
+        for window in service.windows:
+            payload = bytearray(service.payload(window, syndrome))
             for word, mask in pending:
                 for byte in range(8):
                     if 8 * word + byte < len(payload):
                         payload[8 * word + byte] ^= (mask >> (8 * byte)) & 0xFF
-            flip, pending = decoder.decode(bytes(payload))
+            request = header(
+                SYNDROME,
+                END_OF_ROUND,
+                bytes(payload),
+                0,
+                service.syndrome_schema,
+                SOURCE,
+                DECODER_ENDPOINT,
+                0,
+            )
+            flip, pending = parse_correction(service.respond(request, GENERATION))
             frame ^= flip
         predictions[shot] = frame
     return predictions
@@ -361,16 +681,17 @@ class PeerLink:
 
 def decode_through_shell(
     experiment: Experiment,
-    windows: list[Window],
+    service,
     forwarding: bool,
     simulator: Path,
     in_flight: int,
+    plusargs: list[str],
 ) -> tuple[np.ndarray, dict]:
-    decoder = WindowDecoder(experiment, windows, forwarding)
+    windows = service.windows
     shots = len(experiment.detectors)
     predictions = np.zeros(shots, dtype=np.uint8)
-    link = PeerLink(simulator, [])
-    generation = 1  # the testbench binds the first frame generation
+    link = PeerLink(simulator, plusargs)
+    generation = GENERATION
     round_id = 0
     shot = 0
     next_window = 0
@@ -394,9 +715,9 @@ def decode_through_shell(
                     record = header(
                         SYNDROME,
                         END_OF_ROUND,
-                        request_payload(window, syndrome),
+                        service.payload(window, syndrome),
                         round_id,
-                        SYNDROME_SCHEMA,
+                        service.syndrome_schema,
                         SOURCE,
                         0,
                         0,
@@ -411,11 +732,9 @@ def decode_through_shell(
                 request_cycle, return_cycle = struct.unpack_from("<QQ", message, 0)
                 request = message[16:]
                 payload = request[HEADER_BYTES:]
-                (window_index,) = struct.unpack_from("<I", payload, 0)
-                if forwarding and window_index != 0:
+                if forwarding and service.window_index(payload) != 0:
                     handoff.append(request_cycle - return_cycle)
-                flip, residuals = decoder.decode(payload)
-                link.send("C", correction_record(request, generation, flip, residuals))
+                link.send("C", service.respond(request, generation))
             elif kind == "R":
                 frame_x, _ = struct.unpack("<QQ", message)
                 predictions[shot] = frame_x & 1
@@ -517,17 +836,60 @@ def main() -> None:
         default=2,
         help="windows the producer sends ahead of their commits",
     )
+    parser.add_argument(
+        "--decoder", choices=["pymatching", "helios"], default="pymatching"
+    )
+    parser.add_argument(
+        "--helios-window-peer",
+        type=Path,
+        help="helios-coyote helios-window-peer-window (commit+buffer layers)",
+    )
+    parser.add_argument(
+        "--helios-whole-peer",
+        type=Path,
+        help="helios-coyote helios-window-peer-whole (all detector layers)",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     commit = args.commit_layers or args.distance
     buffer = args.buffer_layers or args.distance
+    if args.decoder == "helios" and not (
+        args.helios_window_peer and args.helios_whole_peer
+    ):
+        parser.error(
+            "--decoder helios needs --helios-window-peer and --helios-whole-peer"
+        )
 
     experiment = make_experiment(
         args.distance, args.rounds, args.p, args.shots, args.seed
     )
     truth = experiment.observables[:, 0].astype(np.uint8)
-    whole = plan_windows(experiment, None, 0)
-    sliding = plan_windows(experiment, commit, buffer)
+    layers = int(experiment.layer.max()) + 1
+    plusargs: list[str] = []
+    if args.decoder == "pymatching":
+        whole = plan_windows(experiment, None, 0)
+        sliding = plan_windows(experiment, commit, buffer)
+
+        def make_service(mode: str, exp: Experiment):
+            windows = whole if mode == "whole" else sliding
+            return PyMatchingService(exp, windows, mode == "forward")
+    else:
+        whole = plan_layer_windows(layers, layers, 1)
+        sliding = plan_layer_windows(layers, commit + buffer, commit)
+        # The adapter answers to the request's source endpoint; the
+        # testbench route takes the Helios window schema.
+        plusargs = [
+            f"+CORRECTION_ENDPOINT={SOURCE:x}",
+            f"+SYNDROME_SCHEMA={HELIOS_SYNDROME_SCHEMA:x}",
+        ]
+
+        def make_service(mode: str, exp: Experiment):
+            if mode == "whole":
+                return HeliosService(exp, whole, False, args.helios_whole_peer, layers)
+            return HeliosService(
+                exp, sliding, mode == "forward", args.helios_window_peer, commit
+            )
+
     report = {
         "circuit": "surface_code:rotated_memory_z",
         "noise_model": "qldpc.circuits.noise_model.SI1000NoiseModel",
@@ -535,6 +897,7 @@ def main() -> None:
         "rounds": args.rounds,
         "p": args.p,
         "seed": args.seed,
+        "decoder": args.decoder,
         "commit_layers": commit,
         "buffer_layers": buffer,
         "windows": len(sliding),
@@ -543,11 +906,20 @@ def main() -> None:
         "paired": {},
         "rtl": {},
     }
-    software = {
-        "whole": decode_software(experiment, whole, False),
-        "forward": decode_software(experiment, sliding, True),
-        "noforward": decode_software(experiment, sliding, False),
-    }
+    software = {}
+    for mode in ("whole", "forward", "noforward"):
+        service = make_service(mode, experiment)
+        software[mode] = decode_software(experiment, service)
+        service.close()
+        if isinstance(service, HeliosService):
+            cycles = np.array(service.cycles)
+            report.setdefault("decoder_cycles", {})[mode] = {
+                "request_first_beat_to_correction_last_beat_mean": float(cycles.mean()),
+                "p50": float(np.percentile(cycles, 50)),
+                "p99": float(np.percentile(cycles, 99)),
+                "max": int(cycles.max()),
+                "windows": len(cycles),
+            }
     predictions = dict(software)
     if args.simulator:
         count = args.simulated_shots or args.shots
@@ -558,14 +930,16 @@ def main() -> None:
                 "observables": experiment.observables[:count],
             }
         )
-        for mode, windows, forwarding in (
-            ("whole", whole, False),
-            ("forward", sliding, True),
-            ("noforward", sliding, False),
+        for mode, forwarding in (
+            ("whole", False),
+            ("forward", True),
+            ("noforward", False),
         ):
+            service = make_service(mode, subset)
             rtl, timing = decode_through_shell(
-                subset, windows, forwarding, args.simulator, args.in_flight
+                subset, service, forwarding, args.simulator, args.in_flight, plusargs
             )
+            service.close()
             mismatches = int(np.sum(rtl != software[mode][:count]))
             report["rtl"][mode] = {
                 "shots": count,

@@ -149,6 +149,61 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
   return rx;
 }
 
+void coyote_transport::stream_open(std::size_t ring_beats) {
+  constexpr std::size_t beat_bytes = 64;
+  if (ring_beats == 0 || ring_beats * beat_bytes > (1u << 20)) {
+    throw std::runtime_error("invalid receive ring size");
+  }
+  ring_ = reinterpret_cast<std::uint8_t *>(
+      thread_.getMem({coyote::CoyoteAllocType::HPF,
+                      static_cast<std::uint32_t>(ring_beats * beat_bytes)}));
+  if (!ring_) {
+    throw std::runtime_error("Failed to allocate the receive ring");
+  }
+  ring_beats_ = ring_beats;
+  beats_posted_ = beats_taken_ = sends_posted_ = 0;
+  thread_.clearCompleted();
+}
+
+void coyote_transport::post_beat() {
+  constexpr std::size_t beat_bytes = 64;
+  if (ring_ == nullptr || beats_outstanding() >= ring_beats_) {
+    throw std::runtime_error("receive ring is full or not open");
+  }
+  auto *slot = ring_ + (beats_posted_ % ring_beats_) * beat_bytes;
+  std::memset(slot, 0, beat_bytes);
+  coyote::localSg sg = {.addr = slot,
+                        .len = static_cast<std::uint32_t>(beat_bytes),
+                        .stream = 1,
+                        .dest = 0};
+  thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, sg);
+  ++beats_posted_;
+}
+
+std::vector<std::uint8_t>
+coyote_transport::next_beat(std::chrono::milliseconds timeout,
+                            std::chrono::microseconds poll_interval) {
+  constexpr std::size_t beat_bytes = 64;
+  if (beats_outstanding() == 0) {
+    throw std::runtime_error("no receive is outstanding");
+  }
+  const auto start = std::chrono::steady_clock::now();
+  while (static_cast<std::uint64_t>(static_cast<std::uint32_t>(
+             thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE))) <=
+         (beats_taken_ & 0xffffffffu)) {
+    if (std::chrono::steady_clock::now() - start > timeout) {
+      throw std::runtime_error(
+          "Timed out waiting for a LOCAL_WRITE completion");
+    }
+    if (poll_interval.count() > 0) {
+      std::this_thread::sleep_for(poll_interval);
+    }
+  }
+  const auto *slot = ring_ + (beats_taken_ % ring_beats_) * beat_bytes;
+  ++beats_taken_;
+  return {slot, slot + beat_bytes};
+}
+
 void coyote_transport::send_many(
     const std::vector<std::vector<std::uint8_t>> &tx_records) {
   if (tx_records.empty()) {
@@ -160,6 +215,11 @@ void coyote_transport::send_many(
       throw std::runtime_error("invalid TX record");
     }
     largest = std::max(largest, tx.size());
+  }
+  if (static_cast<std::uint64_t>(static_cast<std::uint32_t>(
+          thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ))) !=
+      (sends_posted_ & 0xffffffffu)) {
+    throw std::runtime_error("previous sends are still in flight");
   }
   if (batch_src_.size() < tx_records.size() || batch_capacity_ < largest) {
     const auto bytes = static_cast<std::uint32_t>(largest);
@@ -175,8 +235,6 @@ void coyote_transport::send_many(
     }
     batch_capacity_ = largest;
   }
-  thread_.clearCompleted();
-  sends_posted_ = 0;
   for (std::size_t i = 0; i < tx_records.size(); ++i) {
     std::memcpy(batch_src_[i], tx_records[i].data(), tx_records[i].size());
     coyote::localSg sg = {.addr = batch_src_[i],
@@ -192,8 +250,9 @@ void coyote_transport::send_many(
 void coyote_transport::wait_sent(std::chrono::milliseconds timeout,
                                  std::chrono::microseconds poll_interval) {
   const auto start = std::chrono::steady_clock::now();
-  while (static_cast<std::uint32_t>(thread_.checkCompleted(
-             coyote::CoyoteOper::LOCAL_READ)) < sends_posted_) {
+  while (static_cast<std::uint64_t>(static_cast<std::uint32_t>(
+             thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ))) !=
+         (sends_posted_ & 0xffffffffu)) {
     if (std::chrono::steady_clock::now() - start > timeout) {
       throw std::runtime_error("Timed out waiting for LOCAL_READ completions");
     }
@@ -201,35 +260,6 @@ void coyote_transport::wait_sent(std::chrono::milliseconds timeout,
       std::this_thread::sleep_for(poll_interval);
     }
   }
-}
-
-std::vector<std::uint8_t>
-coyote_transport::receive(std::size_t bytes, std::chrono::milliseconds timeout,
-                          std::chrono::microseconds poll_interval) {
-  constexpr std::size_t beat_bytes = 64;
-  if (bytes == 0 || bytes % beat_bytes != 0 ||
-      bytes > std::numeric_limits<std::uint32_t>::max()) {
-    throw std::runtime_error("receive length must be whole beats");
-  }
-  ensure_capacity(bytes);
-  std::memset(dst_mem_, 0, bytes);
-  const auto before = thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE);
-  coyote::localSg sg = {.addr = dst_mem_,
-                        .len = static_cast<std::uint32_t>(bytes),
-                        .stream = 1,
-                        .dest = 0};
-  thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, sg);
-  const auto start = std::chrono::steady_clock::now();
-  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) <= before) {
-    if (std::chrono::steady_clock::now() - start > timeout) {
-      throw std::runtime_error(
-          "Timed out waiting for a LOCAL_WRITE completion");
-    }
-    if (poll_interval.count() > 0) {
-      std::this_thread::sleep_for(poll_interval);
-    }
-  }
-  return {dst_mem_, dst_mem_ + bytes};
 }
 
 std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(

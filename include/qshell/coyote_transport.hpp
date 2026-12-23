@@ -33,23 +33,41 @@ public:
       std::chrono::milliseconds timeout,
       std::chrono::microseconds poll_interval);
 
-  // Stream records to the card, one read per record, without waiting.
+  // Streaming mode: records of any length on the host output stream.
+  //
+  // Coyote releases a host write only once the application has produced its
+  // length, and then passes exactly that many beats on. Records of unknown
+  // length are therefore received through one-beat writes, of which the
+  // caller keeps at least as many outstanding as the longest record has
+  // beats. Streaming mode owns the completion counters: no other transfer
+  // method may be used on this transport afterwards.
+  void stream_open(std::size_t ring_beats);
+
+  // Post one one-beat receive.
+  void post_beat();
+
+  // Wait for the oldest posted receive and return its beat.
+  std::vector<std::uint8_t> next_beat(std::chrono::milliseconds timeout,
+                                      std::chrono::microseconds poll_interval);
+
+  // Send records, one read each, without waiting for their completion.
   void send_many(const std::vector<std::vector<std::uint8_t>> &tx_records);
 
-  // Wait for the sends to complete.
+  // Wait for every record sent so far.
   void wait_sent(std::chrono::milliseconds timeout,
                  std::chrono::microseconds poll_interval);
 
-  // Receive exactly `bytes` (whole beats) of the card's host output stream.
-  // Records of any length are read beat by beat: Coyote completes a write
-  // after its length, independently of record boundaries.
-  std::vector<std::uint8_t> receive(std::size_t bytes,
-                                    std::chrono::milliseconds timeout,
-                                    std::chrono::microseconds poll_interval);
+  std::uint64_t beats_outstanding() const {
+    return beats_posted_ - beats_taken_;
+  }
 
 private:
   coyote::cThread thread_;
-  std::uint32_t sends_posted_ = 0;
+  std::uint8_t *ring_ = nullptr;
+  std::size_t ring_beats_ = 0;
+  std::uint64_t beats_posted_ = 0;
+  std::uint64_t beats_taken_ = 0;
+  std::uint64_t sends_posted_ = 0;
   std::vector<std::uint8_t *> batch_src_;
   std::vector<std::uint8_t *> batch_dst_;
   std::size_t batch_capacity_ = 0;

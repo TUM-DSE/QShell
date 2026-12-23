@@ -437,6 +437,14 @@ class HeliosService:
     def window_index(payload: bytes) -> int:
         return struct.unpack_from("<H", payload, 4)[0]
 
+    def drain_payload(self) -> bytes:
+        """A final window without detection events: its correction is an
+        empty commit of one beat."""
+        layers = self.windows[0].layers
+        return struct.pack("<IHH", GENERATION, 0, HELIOS_FINAL) + bytes(
+            (layers * self.graph.pu + 7) // 8
+        )
+
     def _read(self, count: int) -> bytes:
         data = self.process.stdout.read(count)
         if len(data) != count:
@@ -982,6 +990,10 @@ def main() -> None:
             directory = args.export / mode
             directory.mkdir(exist_ok=True)
             export_payloads(directory / "payloads.txt", experiment, service)
+            if hasattr(service, "drain_payload"):
+                (directory / "drain.txt").write_text(
+                    service.drain_payload().hex() + "\n"
+                )
             export_records(directory / "software.jsonl", records)
         if isinstance(service, HeliosService):
             cycles = np.array(service.cycles)

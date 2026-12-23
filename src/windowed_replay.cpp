@@ -9,8 +9,13 @@
 // endpoint and context identifiers default to those of the windowed-decoding
 // testbench, so the records can be compared byte for byte with its run.
 //
-// Corrections have different lengths, so the host output stream is read one
-// beat at a time and split at each record's length.
+// Corrections have different lengths. Coyote passes an application's host
+// output on only against host writes of the same length, and the shell
+// forwards a correction only once it has received all of it, so the command
+// keeps --receive-beats one-beat writes outstanding (at least the longest
+// correction's beats) and splits the beats at each record's length. At the
+// end it sends that many --drain-payload windows, whose corrections are
+// single-beat empty commits, so no write is left outstanding.
 
 #include "qshell/abi.hpp"
 #include "qshell/control.hpp"
@@ -133,6 +138,8 @@ int windowed_replay(int argc, char **argv) {
   std::uint32_t syndrome_schema = 0x00010003;
   std::uint32_t route_version = 7;
   std::uint32_t qubits = 64;
+  std::uint32_t receive_beats = 2;
+  std::string drain_hex;
   bool forwarding = false;
   bool spin = false;
   std::uint32_t device = 0;
@@ -167,6 +174,12 @@ int windowed_replay(int argc, char **argv) {
       "route-version",
       po::value<std::uint32_t>(&route_version)->default_value(7),
       "initial route version")(
+      "drain-payload", po::value<std::string>(&drain_hex)->required(),
+      "hex payload of a window whose correction is one beat (an empty "
+      "commit), sent to complete the outstanding receives")(
+      "receive-beats",
+      po::value<std::uint32_t>(&receive_beats)->default_value(2),
+      "one-beat receives kept outstanding; at least the longest correction")(
       "spin", po::bool_switch(&spin),
       "busy-poll for completions instead of sleeping between polls")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -187,6 +200,10 @@ int windowed_replay(int argc, char **argv) {
   const auto shots = read_shots(payload_file, limit);
   if (shots.empty()) {
     throw std::runtime_error("no shots to replay");
+  }
+  const auto drain_payload = qshell::parse_hex_bytes(drain_hex);
+  if (receive_beats == 0 || receive_beats > 8) {
+    throw std::runtime_error("receive-beats must be between 1 and 8");
   }
 
   qshell::coyote_control_io io(device);
@@ -283,25 +300,66 @@ int windowed_replay(int argc, char **argv) {
   const auto timeout = std::chrono::milliseconds(timeout_ms);
   const auto poll =
       spin ? std::chrono::microseconds(0) : std::chrono::microseconds(50);
-  auto before = read_banks();
   std::uint32_t round_id = 0;
+  const auto make_record = [&](const std::vector<std::uint8_t> &payload) {
+    qshell::abi::record record;
+    record.header.type = qshell::abi::record_class::syndrome;
+    record.header.flags = qshell::abi::flag_end_of_round;
+    record.header.context_id = context;
+    record.header.round_id = round_id++;
+    record.header.schema_id = syndrome_schema;
+    record.header.source_endpoint_id = source;
+    record.header.route_capability_id = capability;
+    record.header.route_version = 0;
+    record.header.record_sequence = 0;
+    record.payload = payload;
+    return flatten(qshell::abi::encode_record(record));
+  };
+  // Receives one correction; every consumed beat is replaced by a new
+  // outstanding receive while `replace` holds.
+  const auto receive_record = [&](bool replace) {
+    auto record = transport.next_beat(timeout, poll);
+    if (replace) {
+      transport.post_beat();
+    }
+    if (read_u32(record, qshell::abi::offset::magic) != qshell::abi::magic) {
+      throw std::runtime_error("received beat does not start a record");
+    }
+    const std::size_t total =
+        qshell::abi::header_bytes +
+        read_u32(record, qshell::abi::offset::payload_bytes);
+    if (total > receive_beats * qshell::abi::beat_bytes) {
+      throw std::runtime_error("correction of " + std::to_string(total) +
+                               " bytes exceeds --receive-beats");
+    }
+    while (record.size() < total) {
+      const auto beat = transport.next_beat(timeout, poll);
+      if (replace) {
+        transport.post_beat();
+      }
+      record.insert(record.end(), beat.begin(), beat.end());
+    }
+    return to_hex(record.data(), total);
+  };
+  const auto report_counters = [&](const std::string &where) {
+    const auto snapshot = client.snapshot_datapath();
+    std::cerr << where << ": ingress accepted=" << snapshot.ingress_accepted
+              << " rejected=" << snapshot.ingress_rejected
+              << " corrections accepted=" << snapshot.corrections_accepted
+              << " rejected=" << snapshot.corrections_rejected << '\n';
+  };
+
+  transport.stream_open(16);
+  for (std::uint32_t i = 0; i < receive_beats; ++i) {
+    transport.post_beat();
+  }
+  auto before = read_banks();
 
   for (std::size_t shot = 0; shot < shots.size(); ++shot) {
     const auto &windows = shots[shot];
     std::vector<std::vector<std::uint8_t>> tx;
     for (const auto &payload : windows) {
-      qshell::abi::record record;
-      record.header.type = qshell::abi::record_class::syndrome;
-      record.header.flags = qshell::abi::flag_end_of_round;
-      record.header.context_id = context;
-      record.header.round_id = round_id++;
-      record.header.schema_id = syndrome_schema;
-      record.header.source_endpoint_id = source;
-      record.header.route_capability_id = capability;
-      record.header.route_version = 0;
-      record.header.record_sequence = 0;
-      record.payload = payload;
-      tx.push_back(flatten(qshell::abi::encode_record(record)));
+      tx.push_back(make_record(payload));
     }
 
     const auto t0 = std::chrono::steady_clock::now();
@@ -309,28 +367,11 @@ int windowed_replay(int argc, char **argv) {
     try {
       transport.send_many(tx);
       while (corrections.size() < windows.size()) {
-        auto record = transport.receive(qshell::abi::beat_bytes, timeout, poll);
-        if (read_u32(record, qshell::abi::offset::magic) !=
-            qshell::abi::magic) {
-          throw std::runtime_error("received beat does not start a record");
-        }
-        const auto total = qshell::abi::header_bytes +
-                           read_u32(record, qshell::abi::offset::payload_bytes);
-        while (record.size() < total) {
-          const auto beat =
-              transport.receive(qshell::abi::beat_bytes, timeout, poll);
-          record.insert(record.end(), beat.begin(), beat.end());
-        }
-        corrections.push_back(to_hex(record.data(), total));
+        corrections.push_back(receive_record(true));
       }
       transport.wait_sent(timeout, poll);
     } catch (const std::exception &) {
-      const auto snapshot = client.snapshot_datapath();
-      std::cerr << "shot " << shot
-                << ": ingress accepted=" << snapshot.ingress_accepted
-                << " rejected=" << snapshot.ingress_rejected
-                << " corrections accepted=" << snapshot.corrections_accepted
-                << " rejected=" << snapshot.corrections_rejected << '\n';
+      report_counters("shot " + std::to_string(shot));
       throw;
     }
     const auto host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -360,6 +401,27 @@ int windowed_replay(int argc, char **argv) {
     out << "]}\n";
     before = after;
   }
+
+  // Complete the outstanding receives with single-beat empty commits.
+  std::vector<std::string> drained;
+  try {
+    while (transport.beats_outstanding() != 0) {
+      transport.send_many({make_record(drain_payload)});
+      drained.push_back(receive_record(false));
+      transport.wait_sent(timeout, poll);
+    }
+  } catch (const std::exception &) {
+    report_counters("drain");
+    throw;
+  }
+  const auto word = client.read_frame_word(context, frame.frame_generation, 0);
+  client.clear_frame_context(context, frame.frame_generation);
+  out << "{\"kind\":\"drain\",\"frame_x\":" << word.x_value
+      << ",\"corrections\":[";
+  for (std::size_t i = 0; i < drained.size(); ++i) {
+    out << (i ? "," : "") << '"' << drained[i] << '"';
+  }
+  out << "]}\n";
 
   client.release_frame_context(context, frame.frame_generation);
   out.close();

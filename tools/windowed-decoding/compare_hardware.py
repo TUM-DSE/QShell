@@ -88,6 +88,17 @@ def compare(reference: list[dict], run: list[dict]) -> dict:
     }
 
 
+def empty_commit(record_hex: str) -> bool:
+    """A pauli_frame_xor record without frame entries or residual words."""
+    record = bytes.fromhex(record_hex)
+    return (
+        len(record) == 56
+        and int.from_bytes(record[12:16], "little") == 8
+        and int.from_bytes(record[24:28], "little") == 0x00030001
+        and record[52:56] == bytes(4)
+    )
+
+
 def latency(run: list[dict]) -> dict:
     """Shell latency banks summed over the run, per sample (window), in shell
     cycles (4 ns); host time per shot in ns."""
@@ -97,6 +108,10 @@ def latency(run: list[dict]) -> dict:
         cycles = sum(shot[bank][1] for shot in run)
         result[f"{bank}_cycles_per_window"] = cycles / samples if samples else None
         result[f"{bank}_samples"] = samples
+    for bank in ("dispatch", "queue", "return", "service"):
+        per_shot = [shot[bank][1] / shot[bank][0] for shot in run if shot[bank][0]]
+        result[f"{bank}_cycles_per_window_shot_p50"] = percentile(per_shot, 50)
+        result[f"{bank}_cycles_per_window_shot_p99"] = percentile(per_shot, 99)
     host = [shot["host_ns"] for shot in run]
     result["host_ns_per_shot_p50"] = percentile(host, 50)
     result["host_ns_per_shot_p99"] = percentile(host, 99)
@@ -118,12 +133,14 @@ def main() -> int:
 
     truth = [int(line) for line in (args.export / "truth.txt").read_text().split()]
     runs = {}
+    drains = {}
     for item in args.mode:
         mode, _, path = item.partition("=")
         if mode not in MODES:
             parser.error(f"unknown mode {mode}")
         lines = read_jsonl(Path(path))
-        runs[mode] = [line for line in lines if line.get("kind") != "setup"]
+        runs[mode] = [line for line in lines if "shot" in line]
+        drains[mode] = [line for line in lines if line.get("kind") == "drain"]
 
     report: dict = {"modes": {}, "paired": {}, "byte_exact": True}
     predictions = {}
@@ -136,10 +153,17 @@ def main() -> int:
         shots = len(run)
         versus_software = compare(software, run)
         versus_rtl = compare(rtl, run)
+        # The run ends with single-beat empty commits that complete the
+        # outstanding host receives; the frame must be unchanged by them.
+        drained = [record for line in drains[mode] for record in line["corrections"]]
+        drain_ok = all(empty_commit(record) for record in drained) and all(
+            line["frame_x"] == 0 for line in drains[mode]
+        )
         exact = (
             versus_software["mismatched_shots"] == 0
             and versus_rtl["mismatched_shots"] == 0
             and shots <= len(software)
+            and drain_ok
         )
         report["byte_exact"] &= exact
         predicted = [shot["frame_x"] & 1 for shot in run]
@@ -150,6 +174,8 @@ def main() -> int:
             "byte_exact": exact,
             "versus_software_model": versus_software,
             "versus_qshell_rtl": versus_rtl,
+            "drain_empty_commits": len(drained),
+            "drain_ok": drain_ok,
             "failures": failures,
             "ler": failures / shots if shots else None,
             "wilson95": wilson(failures, shots),

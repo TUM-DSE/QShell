@@ -9,7 +9,10 @@ import lynxTypes::*;
 // tools/windowed-decoding): the peer produces syndrome windows and runs the
 // software decoder behind the decoder-slot interface, while syndrome routing,
 // the residual hold/XOR, correction validation and the Pauli frame are the
-// RTL under test.
+// RTL under test. A peer run also returns the applied correction records
+// the host receives, so it can serve as the reference of a hardware run.
+// With one region (N_REGIONS=1, the single-region shell) the decoder is in
+// slot 0 and only the peer run is available.
 module tb;
     `include "qshell_abi_generated.svh"
 
@@ -37,7 +40,7 @@ module tb;
     // request schema (+CORRECTION_ENDPOINT=<hex>, +SYNDROME_SCHEMA=<hex>).
     logic [31:0] CORRECTION = 32'h50;
     logic [31:0] SYNDROME_SCHEMA = 32'h7f01_0001;
-    localparam int DECODER_SLOT = 1;
+    localparam int DECODER_SLOT = N_REGIONS - 1;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -400,10 +403,36 @@ module tb;
         if (dut.residual_commit_valid)
             residual_commit_cycle = dut.telemetry_cycle;
     initial axis_host_out_shell[0].tready = 1'b1;
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : g_idle
+        initial begin
+            axis_host_in_shell[slot].tvalid = 1'b0;
+            axis_host_in_user[slot].tready = 1'b0;
+            axis_host_out_user[slot].tvalid = 1'b0;
+            if (slot != 0)
+                axis_host_out_shell[slot].tready = 1'b0;
+        end
+    end
     always @(posedge aclk)
         if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready &&
             axis_host_out_shell[0].tlast)
             applied_updates++;
+    // Applied records as the host receives them, since the last frame
+    // readout of a peer run.
+    bytes_t applied_bytes;
+    int applied_lengths[$];
+    int applied_open_bytes = 0;
+    always @(posedge aclk)
+        if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready) begin
+            for (int lane = 0; lane < 64; lane++)
+                if (axis_host_out_shell[0].tkeep[lane]) begin
+                    applied_bytes.push_back(axis_host_out_shell[0].tdata[lane * 8 +: 8]);
+                    applied_open_bytes++;
+                end
+            if (axis_host_out_shell[0].tlast) begin
+                applied_lengths.push_back(applied_open_bytes);
+                applied_open_bytes = 0;
+            end
+        end
 
     function automatic bytes_t window_commit(input logic [31:0] capability,
                                              input logic [31:0] context_id,
@@ -705,11 +734,21 @@ module tb;
                     while (applied_updates == seen) @(posedge aclk);
                 end
                 "F": begin
+                    automatic int offset = 0;
                     expect_applied(windows_sent);
                     read_frame_x(CONTEXT, generation, frame_x);
                     peer_begin("R");
                     put_u64(frame_x);
                     put_u64(dut.telemetry_cycle);
+                    foreach (applied_lengths[record]) begin
+                        for (int index = 0; index < 4; index++)
+                            peer_put(applied_lengths[record] >> (8 * index));
+                        for (int index = 0; index < applied_lengths[record]; index++)
+                            peer_put(applied_bytes[offset + index]);
+                        offset += applied_lengths[record];
+                    end
+                    applied_lengths = {};
+                    applied_bytes = {};
                     length = peer_call();
                     frame_key_command(16'd56, CONTEXT, generation);
                 end
@@ -748,13 +787,6 @@ module tb;
         control.wdata = '0;
         control.wstrb = '0;
         control.wvalid = 1'b0;
-        axis_host_in_shell[0].tvalid = 1'b0;
-        axis_host_in_shell[1].tvalid = 1'b0;
-        axis_host_in_user[0].tready = 1'b0;
-        axis_host_in_user[1].tready = 1'b0;
-        axis_host_out_user[0].tvalid = 1'b0;
-        axis_host_out_user[1].tvalid = 1'b0;
-        axis_host_out_shell[1].tready = 1'b0;
         repeat (3) @(posedge aclk);
         @(negedge aclk);
         aresetn = 1'b1;
@@ -764,15 +796,19 @@ module tb;
             void'($value$plusargs("CORRECTION_ENDPOINT=%h", CORRECTION));
             void'($value$plusargs("SYNDROME_SCHEMA=%h", SYNDROME_SCHEMA));
         end
-        set_service(PLAIN_DECODER);
+        if (N_REGIONS > 1)
+            set_service(PLAIN_DECODER);
         set_service(DECODER);
         install_route(CAPABILITY, CONTEXT);
-        install_route(PLAIN_CAPABILITY, PLAIN_CONTEXT);
+        if (N_REGIONS > 1)
+            install_route(PLAIN_CAPABILITY, PLAIN_CONTEXT);
         $display("services and routes installed");
         if ($test$plusargs("PEER"))
             peer_run();
-        else
+        else if (N_REGIONS > 1)
             directed();
+        else
+            $fatal(1, "the directed test needs two regions");
         $finish;
     end
 endmodule

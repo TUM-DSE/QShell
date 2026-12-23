@@ -1,0 +1,172 @@
+"""Check a hardware windowed-decoding run against its Verilator reference.
+
+`windowed_decoding.py --export DIR` writes, per mode (whole, forward,
+noforward), the window payloads of every shot, the records of the software
+shell model with the Helios RTL decoder (software.jsonl, every shot) and, for
+the shots run through the resident QShell RTL, the applied records and frame
+word that run returned (rtl.jsonl). `qshell windowed-replay` writes the same
+per shot from the board. Every hardware shot must equal both references byte
+for byte: the applied pauli_frame_xor records (observable flip and residual
+words) and the frame's X word. The report gives the logical error rate of
+each mode with Wilson intervals, paired comparisons, and the shell's latency
+banks per window.
+
+    compare_hardware.py --export DIR --mode MODE=RUN.jsonl ... [--output report.json]
+
+Standard library only, so it runs with any Python 3 on the test host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+MODES = ("whole", "forward", "noforward")
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    with path.open() as lines:
+        return [json.loads(line) for line in lines if line.strip()]
+
+
+def wilson(failures: int, shots: int, z: float = 1.959963984540054) -> list[float]:
+    if shots == 0:
+        return [0.0, 1.0]
+    phat = failures / shots
+    denominator = 1 + z * z / shots
+    centre = (phat + z * z / (2 * shots)) / denominator
+    half = (
+        z
+        * math.sqrt(phat * (1 - phat) / shots + z * z / (4 * shots * shots))
+        / denominator
+    )
+    return [max(0.0, centre - half), min(1.0, centre + half)]
+
+
+def mcnemar(a: list[int], b: list[int], truth: list[int]) -> dict:
+    a_only = sum(x == t and y != t for x, y, t in zip(a, b, truth))
+    b_only = sum(y == t and x != t for x, y, t in zip(a, b, truth))
+    n = a_only + b_only
+    tail = (
+        sum(math.comb(n, k) for k in range(min(a_only, b_only) + 1)) / 2**n
+        if n
+        else 1.0
+    )
+    return {
+        "first_only_correct": a_only,
+        "second_only_correct": b_only,
+        "p_value": min(1.0, 2 * tail),
+    }
+
+
+def percentile(values: list[float], q: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return float("nan")
+    position = (len(ordered) - 1) * q / 100
+    low = math.floor(position)
+    high = math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def compare(reference: list[dict], run: list[dict]) -> dict:
+    """Shots of `run` that differ from `reference` (same shot index)."""
+    mismatches = []
+    for expected, observed in zip(reference, run):
+        if (
+            expected["frame_x"] != observed["frame_x"]
+            or expected["corrections"] != observed["corrections"]
+        ):
+            mismatches.append(observed["shot"])
+    return {
+        "shots": min(len(reference), len(run)),
+        "mismatched_shots": len(mismatches),
+        "first_mismatches": mismatches[:5],
+    }
+
+
+def latency(run: list[dict]) -> dict:
+    """Shell latency banks summed over the run, per sample (window), in shell
+    cycles (4 ns); host time per shot in ns."""
+    result = {}
+    for bank in ("dispatch", "queue", "return", "service"):
+        samples = sum(shot[bank][0] for shot in run)
+        cycles = sum(shot[bank][1] for shot in run)
+        result[f"{bank}_cycles_per_window"] = cycles / samples if samples else None
+        result[f"{bank}_samples"] = samples
+    host = [shot["host_ns"] for shot in run]
+    result["host_ns_per_shot_p50"] = percentile(host, 50)
+    result["host_ns_per_shot_p99"] = percentile(host, 99)
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export", type=Path, required=True)
+    parser.add_argument(
+        "--mode",
+        action="append",
+        default=[],
+        metavar="MODE=RUN",
+        help="hardware output of qshell windowed-replay for a mode",
+    )
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+
+    truth = [int(line) for line in (args.export / "truth.txt").read_text().split()]
+    runs = {}
+    for item in args.mode:
+        mode, _, path = item.partition("=")
+        if mode not in MODES:
+            parser.error(f"unknown mode {mode}")
+        lines = read_jsonl(Path(path))
+        runs[mode] = [line for line in lines if line.get("kind") != "setup"]
+
+    report: dict = {"modes": {}, "paired": {}, "byte_exact": True}
+    predictions = {}
+    for mode, run in runs.items():
+        software = read_jsonl(args.export / mode / "software.jsonl")
+        rtl_path = args.export / mode / "rtl.jsonl"
+        rtl = read_jsonl(rtl_path) if rtl_path.exists() else []
+        if any(shot["shot"] != index for index, shot in enumerate(run)):
+            raise SystemExit(f"{mode}: hardware shots are not numbered from 0")
+        shots = len(run)
+        versus_software = compare(software, run)
+        versus_rtl = compare(rtl, run)
+        exact = (
+            versus_software["mismatched_shots"] == 0
+            and versus_rtl["mismatched_shots"] == 0
+            and shots <= len(software)
+        )
+        report["byte_exact"] &= exact
+        predicted = [shot["frame_x"] & 1 for shot in run]
+        predictions[mode] = predicted
+        failures = sum(p != t for p, t in zip(predicted, truth))
+        report["modes"][mode] = {
+            "shots": shots,
+            "byte_exact": exact,
+            "versus_software_model": versus_software,
+            "versus_qshell_rtl": versus_rtl,
+            "failures": failures,
+            "ler": failures / shots if shots else None,
+            "wilson95": wilson(failures, shots),
+            "latency": latency(run),
+        }
+    for first, second in (("whole", "forward"), ("whole", "noforward")):
+        if first in predictions and second in predictions:
+            count = min(len(predictions[first]), len(predictions[second]))
+            report["paired"][f"{first}_vs_{second}"] = mcnemar(
+                predictions[first][:count], predictions[second][:count], truth[:count]
+            )
+    text = json.dumps(report, indent=2)
+    print(text)
+    if args.output:
+        args.output.write_text(text + "\n")
+    return 0 if report["byte_exact"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

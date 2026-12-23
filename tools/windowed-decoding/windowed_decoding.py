@@ -47,6 +47,7 @@ CONTEXT = 0x10
 SOURCE = 0x20
 CORRECTION_ENDPOINT = 0x50
 DECODER_ENDPOINT = 0x40
+ROUTE_VERSION = 7  # the testbench's installed route version
 SYNDROME_SCHEMA = 0x7F010001
 # Request payload: u32 window index, u32 reserved, then the window's detector
 # bitmap from payload word 1.
@@ -598,9 +599,18 @@ def correction_record(
 # ---------------------------------------------------------------------------
 
 
-def decode_software(experiment: Experiment, service) -> np.ndarray:
+def decode_software(
+    experiment: Experiment, service, records: list | None = None
+) -> np.ndarray:
+    """Predictions of the software shell model. With `records`, appends each
+    shot's correction records, which the shell would apply and pass on to the
+    host unchanged."""
     predictions = np.zeros(len(experiment.detectors), dtype=np.uint8)
+    # Requests carry the header fields the shell stamps: one round per
+    # window, numbered across shots, and the route version.
+    round_id = 0
     for shot, detectors in enumerate(experiment.detectors):
+        shot_records = []
         syndrome = detectors.astype(np.uint8)
         frame = 0
         pending: list[tuple[int, int]] = []
@@ -614,15 +624,20 @@ def decode_software(experiment: Experiment, service) -> np.ndarray:
                 SYNDROME,
                 END_OF_ROUND,
                 bytes(payload),
-                0,
+                round_id,
                 service.syndrome_schema,
                 SOURCE,
                 DECODER_ENDPOINT,
-                0,
+                ROUTE_VERSION,
             )
-            flip, pending = parse_correction(service.respond(request, GENERATION))
+            round_id += 1
+            record = service.respond(request, GENERATION)
+            shot_records.append(record)
+            flip, pending = parse_correction(record)
             frame ^= flip
         predictions[shot] = frame
+        if records is not None:
+            records.append((frame, shot_records))
     return predictions
 
 
@@ -686,6 +701,7 @@ def decode_through_shell(
     simulator: Path,
     in_flight: int,
     plusargs: list[str],
+    records: list | None = None,
 ) -> tuple[np.ndarray, dict]:
     windows = service.windows
     shots = len(experiment.detectors)
@@ -736,8 +752,16 @@ def decode_through_shell(
                     handoff.append(request_cycle - return_cycle)
                 link.send("C", service.respond(request, generation))
             elif kind == "R":
-                frame_x, _ = struct.unpack("<QQ", message)
+                frame_x, _ = struct.unpack_from("<QQ", message, 0)
                 predictions[shot] = frame_x & 1
+                if records is not None:
+                    applied = []
+                    offset = 16
+                    while offset < len(message):
+                        (length,) = struct.unpack_from("<I", message, offset)
+                        applied.append(message[offset + 4 : offset + 4 + length])
+                        offset += 4 + length
+                    records.append((frame_x, applied))
                 link.send("A")
                 shot += 1
                 next_window = 0
@@ -811,6 +835,37 @@ def mcnemar(a: np.ndarray, b: np.ndarray, truth: np.ndarray) -> dict:
     }
 
 
+def export_records(path: Path, records: list) -> None:
+    """One JSON line per shot: the frame's X word and the applied correction
+    records in the order the host receives them."""
+    with path.open("w") as out:
+        for shot, (frame_x, shot_records) in enumerate(records):
+            out.write(
+                json.dumps(
+                    {
+                        "shot": shot,
+                        "frame_x": int(frame_x),
+                        "corrections": [record.hex() for record in shot_records],
+                    }
+                )
+                + "\n"
+            )
+
+
+def export_payloads(path: Path, experiment: Experiment, service) -> None:
+    """One line per shot: the window request payloads, in hex."""
+    with path.open("w") as out:
+        for detectors in experiment.detectors:
+            syndrome = detectors.astype(np.uint8)
+            out.write(
+                " ".join(
+                    service.payload(window, syndrome).hex()
+                    for window in service.windows
+                )
+                + "\n"
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -850,6 +905,12 @@ def main() -> None:
         help="helios-coyote helios-window-peer-whole (all detector layers)",
     )
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--export",
+        type=Path,
+        help="directory for a hardware run: per mode the window payloads, the "
+        "software model's and the RTL's records per shot; and the truth",
+    )
     args = parser.parse_args()
     commit = args.commit_layers or args.distance
     buffer = args.buffer_layers or args.distance
@@ -907,10 +968,21 @@ def main() -> None:
         "rtl": {},
     }
     software = {}
+    if args.export:
+        args.export.mkdir(parents=True, exist_ok=True)
+        (args.export / "truth.txt").write_text(
+            "".join(f"{int(bit)}\n" for bit in truth)
+        )
     for mode in ("whole", "forward", "noforward"):
         service = make_service(mode, experiment)
-        software[mode] = decode_software(experiment, service)
+        records = [] if args.export else None
+        software[mode] = decode_software(experiment, service, records)
         service.close()
+        if args.export:
+            directory = args.export / mode
+            directory.mkdir(exist_ok=True)
+            export_payloads(directory / "payloads.txt", experiment, service)
+            export_records(directory / "software.jsonl", records)
         if isinstance(service, HeliosService):
             cycles = np.array(service.cycles)
             report.setdefault("decoder_cycles", {})[mode] = {
@@ -936,10 +1008,19 @@ def main() -> None:
             ("noforward", False),
         ):
             service = make_service(mode, subset)
+            records = [] if args.export else None
             rtl, timing = decode_through_shell(
-                subset, service, forwarding, args.simulator, args.in_flight, plusargs
+                subset,
+                service,
+                forwarding,
+                args.simulator,
+                args.in_flight,
+                plusargs,
+                records,
             )
             service.close()
+            if args.export:
+                export_records(args.export / mode / "rtl.jsonl", records)
             mismatches = int(np.sum(rtl != software[mode][:count]))
             report["rtl"][mode] = {
                 "shots": count,

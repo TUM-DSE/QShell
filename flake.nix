@@ -3596,6 +3596,7 @@
             qshell-host = qshellHost;
             qshell-windowed-decoding = windowedDecoding.experiment;
             qshell-windowed-decoding-sim = windowedDecoding.simulator;
+            qshell-windowed-decoding-sim-single-region = windowedDecoding.simulatorSingleRegion;
             qshell-evaluator = qshellEvaluation;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
             qshell-paper-evaluation-results = paperEvaluationResults;

@@ -662,6 +662,7 @@
             enforceTiming ? false,
             packedHostReturn ? false,
             slotTraceFifo ? false,
+            residualForwarding ? false,
             staticPath ? (if board == "v80" then "${coyoteRoot}/hw/checkpoints" else null),
           }:
           if packedHostReturn && board != "v80" then
@@ -680,7 +681,7 @@
               hwSource = qshellShellHwSource;
               pname = "qshell-${board}${
                 if regionConfiguration == null then "" else "-regions"
-              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}-shell";
+              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}${pkgs.lib.optionalString residualForwarding "-residual-forwarding"}-shell";
               version = "0.1.0";
               # Region count does not require regenerating the V80 static IP.
               # Callers can select another compatible checkpoint directory.
@@ -688,7 +689,8 @@
               cmakeFlags =
                 (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
                 ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON"
-                ++ pkgs.lib.optional slotTraceFifo "-DQSHELL_SLOT_TRACE_FIFO:BOOL=ON";
+                ++ pkgs.lib.optional slotTraceFifo "-DQSHELL_SLOT_TRACE_FIFO:BOOL=ON"
+                ++ pkgs.lib.optional residualForwarding "-DQSHELL_RESIDUAL_FORWARDING:BOOL=ON";
               synthesisAnalysis = {
                 enable = true;
                 enforce = false;
@@ -712,6 +714,11 @@
               };
               provenance = {
                 inherit qshellRevision packedHostReturn slotTraceFifo;
+              }
+              // pkgs.lib.optionalAttrs residualForwarding {
+                inherit residualForwarding;
+              }
+              // {
                 hardwareTraceObserver = slotTraceFifo;
                 slotTraceBackend = if slotTraceFifo then "in-order-per-slot-fifo" else "disabled";
                 service = "qshell";
@@ -753,6 +760,13 @@
           board = "v80";
           regionConfiguration = qshellV80RegionConfiguration;
           strict = true;
+        };
+
+        # Single-region V80 shell whose resident service forwards residual
+        # syndromes between decoding windows (docs/windowed-decoding.md).
+        qshellV80ResidualForwardingShell = mkQshellShellPackage {
+          board = "v80";
+          residualForwarding = true;
         };
 
         qshellV80PackedShell = mkQshellShellPackage {
@@ -3646,6 +3660,7 @@
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-regions-shell = qshellV80RegionShell;
             qshell-v80-packed-shell = qshellV80PackedShell;
+            qshell-v80-residual-forwarding-shell = qshellV80ResidualForwardingShell;
             qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
             qshell-v80-regions-packed-trace-fifo-shell = qshellV80RegionPackedTraceFifoShell;
             qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
@@ -3880,6 +3895,7 @@
             shellPackages = qshellShells // {
               v80-regions = qshellV80RegionShell;
               v80-packed = qshellV80PackedShell;
+              v80-residual-forwarding = qshellV80ResidualForwardingShell;
               v80-regions-packed = qshellV80RegionPackedShell;
               v80-regions-packed-trace-fifo = qshellV80RegionPackedTraceFifoShell;
             };

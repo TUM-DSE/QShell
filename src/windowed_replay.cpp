@@ -139,6 +139,7 @@ int windowed_replay(int argc, char **argv) {
   std::uint32_t route_version = 7;
   std::uint32_t qubits = 64;
   std::uint32_t receive_beats = 2;
+  std::uint32_t frame_generation = 1;
   std::string drain_hex;
   bool forwarding = false;
   bool spin = false;
@@ -177,6 +178,10 @@ int windowed_replay(int argc, char **argv) {
       "drain-payload", po::value<std::string>(&drain_hex)->required(),
       "hex payload of a window whose correction is one beat (an empty "
       "commit), sent to complete the outstanding receives")(
+      "frame-generation",
+      po::value<std::uint32_t>(&frame_generation)->default_value(1),
+      "frame generation the window payloads carry; the bound context must "
+      "have it")(
       "receive-beats",
       po::value<std::uint32_t>(&receive_beats)->default_value(2),
       "one-beat receives kept outstanding; at least the longest correction")(
@@ -252,6 +257,11 @@ int windowed_replay(int argc, char **argv) {
 
   const auto frame = client.initialize_frame_context(
       context, static_cast<std::uint16_t>(qubits), forwarding);
+  if (frame.frame_generation != frame_generation) {
+    throw std::runtime_error("bound frame generation " +
+                             std::to_string(frame.frame_generation) +
+                             " differs from the payloads' generation");
+  }
 
   const auto read_banks = [&]() {
     banks b;

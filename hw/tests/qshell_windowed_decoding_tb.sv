@@ -57,11 +57,46 @@ module tb;
     logic [63:0] value;
     logic [31:0] next_request_id = 32'h100;
 
+`ifdef HELIOS_WINDOW_ADAPTER
+    // The decoder slot is helios_qshell_window_adapter itself (Helios RTL),
+    // cycle by cycle, instead of the pipe peer. Its streams replace the
+    // testbench-driven user streams, which then stay unconnected.
+    AXI4S axis_decoder_in[N_REGIONS](aclk, aresetn);
+    AXI4S axis_decoder_out[N_REGIONS](aclk, aresetn);
+    helios_qshell_window_adapter #(
+        .GRID_WIDTH_X(6),
+        .GRID_WIDTH_Z(2),
+        .GRID_WIDTH_U(`HELIOS_WINDOW_LAYERS),
+        .COMMIT_LAYERS(`HELIOS_COMMIT_LAYERS),
+        .DATA_W(512)
+    ) helios (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .in_tdata(axis_decoder_in[DECODER_SLOT].tdata),
+        .in_tkeep(axis_decoder_in[DECODER_SLOT].tkeep),
+        .in_tlast(axis_decoder_in[DECODER_SLOT].tlast),
+        .in_tvalid(axis_decoder_in[DECODER_SLOT].tvalid),
+        .in_tready(axis_decoder_in[DECODER_SLOT].tready),
+        .out_tdata(axis_decoder_out[DECODER_SLOT].tdata),
+        .out_tkeep(axis_decoder_out[DECODER_SLOT].tkeep),
+        .out_tlast(axis_decoder_out[DECODER_SLOT].tlast),
+        .out_tvalid(axis_decoder_out[DECODER_SLOT].tvalid),
+        .out_tready(axis_decoder_out[DECODER_SLOT].tready),
+        .stage(),
+        .native_response()
+    );
+    `define TB_DECODER_IN axis_decoder_in
+    `define TB_DECODER_OUT axis_decoder_out
+`else
+    `define TB_DECODER_IN axis_host_in_user
+    `define TB_DECODER_OUT axis_host_out_user
+`endif
+
     qshell_dynamic_service #(.RESIDUAL_FORWARDING(FORWARDING_BUILT)) dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
-        .m_axis_host_in(axis_host_in_user),
-        .s_axis_host_out(axis_host_out_user),
+        .m_axis_host_in(`TB_DECODER_IN),
+        .s_axis_host_out(`TB_DECODER_OUT),
         .m_axis_host_out(axis_host_out_shell),
         .s_slot_decoupled(slot_decoupled),
         .aclk(aclk),
@@ -402,9 +437,9 @@ module tb;
     logic applied_record_open = 1'b0;
     logic [63:0] last_return_latency = '0;
     always @(posedge aclk) begin
-        if (axis_host_out_user[DECODER_SLOT].tvalid &&
-            axis_host_out_user[DECODER_SLOT].tready &&
-            axis_host_out_user[DECODER_SLOT].tlast)
+        if (`TB_DECODER_OUT[DECODER_SLOT].tvalid &&
+            `TB_DECODER_OUT[DECODER_SLOT].tready &&
+            `TB_DECODER_OUT[DECODER_SLOT].tlast)
             return_last_cycle = dut.telemetry_cycle;
         if (axis_host_out_shell[0].tvalid && !applied_record_open) begin
             last_return_latency = dut.telemetry_cycle - return_last_cycle;
@@ -771,7 +806,9 @@ module tb;
         length = peer_call();
         forwarding = peer_get(0);
         initialize_frame(CONTEXT, forwarding[0], 16'd0, generation);
+`ifndef HELIOS_WINDOW_ADAPTER
         fork peer_decoder(); join_none
+`endif
         forever begin
             peer_begin("N");
             put_u64(dut.telemetry_cycle);

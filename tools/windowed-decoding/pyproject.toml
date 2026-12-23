@@ -11,3 +11,6 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[tool.setuptools]
+py-modules = ["windowed_decoding", "compare_hardware"]

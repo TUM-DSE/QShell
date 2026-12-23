@@ -50,22 +50,28 @@ module qshell_residual_syndrome_store #(
     input logic [WORDS*INDEX_W-1:0] commit_indices,
     input logic [WORDS*64-1:0] commit_masks,
 
-    // Slot-input views and claims. A claim moves an OPEN or READY context to
+    // Slot-input views and claims. A view looks up the entry of
+    // view_context_id; view_ready says that its residual words apply to
+    // window view_window_round. A claim moves an OPEN or READY context to
     // AWAITING(claim_round); it is granted only if the context is still in
-    // the state the claimant observed and no other port claims it.
+    // the state the claimant observed and no other port claims it. The
+    // claimant observes the view one cycle before it claims; the store
+    // grants the claim only if no write reached that entry in between, so
+    // the grant does not compare the entry's fields again. A management
+    // operation on the claimed entry in the claim's own cycle takes effect
+    // after the claim.
     input logic [PORTS-1:0][31:0] view_context_id,
+    input logic [PORTS-1:0][31:0] view_window_round,
     output logic [PORTS-1:0] view_enabled,
     output logic [PORTS-1:0][SLOT_W-1:0] view_slot,
     output logic [PORTS-1:0][1:0] view_state,
-    output logic [PORTS-1:0][31:0] view_round,
+    output logic [PORTS-1:0] view_ready,
     output logic [PORTS-1:0][2:0] view_count,
     output logic [PORTS-1:0][WORDS*INDEX_W-1:0] view_indices,
     output logic [PORTS-1:0][WORDS*64-1:0] view_masks,
     input logic [PORTS-1:0] claim_valid,
     input logic [PORTS-1:0][SLOT_W-1:0] claim_slot,
-    input logic [PORTS-1:0][31:0] claim_context_id,
     input logic [PORTS-1:0][1:0] claim_state,
-    input logic [PORTS-1:0][31:0] claim_observed_round,
     input logic [PORTS-1:0][31:0] claim_round,
     output logic [PORTS-1:0] claim_granted
 );
@@ -81,6 +87,16 @@ module qshell_residual_syndrome_store #(
     logic [2:0] count[CONTEXT_SLOTS];
     logic [WORDS*INDEX_W-1:0] indices[CONTEXT_SLOTS];
     logic [WORDS*64-1:0] masks[CONTEXT_SLOTS];
+    // The entry was written at the last clock edge.
+    logic written[CONTEXT_SLOTS];
+    logic commit_match[CONTEXT_SLOTS];
+
+    always_comb begin
+        for (int slot = 0; slot < CONTEXT_SLOTS; slot++)
+            commit_match[slot] = commit_valid && bound[slot] && enabled[slot] &&
+                context_id[slot] == commit_context_id &&
+                state[slot] == AWAITING && round[slot] == commit_round;
+    end
 
     always_comb begin
         lookup_enabled = 1'b0;
@@ -100,16 +116,19 @@ module qshell_residual_syndrome_store #(
             view_enabled[port] = 1'b0;
             view_slot[port] = '0;
             view_state[port] = OPEN;
-            view_round[port] = '0;
+            view_ready[port] = 1'b0;
             view_count[port] = '0;
             view_indices[port] = '0;
             view_masks[port] = '0;
             for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+                // The context and round comparisons of every entry run in
+                // parallel; only their results are selected.
                 if (bound[slot] && context_id[slot] == view_context_id[port]) begin
                     view_enabled[port] = enabled[slot];
                     view_slot[port] = SLOT_W'(slot);
                     view_state[port] = state[slot];
-                    view_round[port] = round[slot];
+                    view_ready[port] = enabled[slot] && state[slot] == READY &&
+                        round[slot] == view_window_round[port];
                     view_count[port] = count[slot];
                     view_indices[port] = indices[slot];
                     view_masks[port] = masks[slot];
@@ -118,9 +137,6 @@ module qshell_residual_syndrome_store #(
         end
     end
 
-    logic management;
-    assign management = bind_valid || open_valid || unbind_valid;
-
     always_comb begin
         for (int port = 0; port < PORTS; port++) begin
             logic taken;
@@ -128,13 +144,27 @@ module qshell_residual_syndrome_store #(
             for (int other = 0; other < port; other++)
                 if (claim_valid[other] && claim_slot[other] == claim_slot[port])
                     taken = 1'b1;
-            claim_granted[port] = claim_valid[port] && !management && !taken &&
-                bound[claim_slot[port]] && enabled[claim_slot[port]] &&
-                context_id[claim_slot[port]] == claim_context_id[port] &&
-                state[claim_slot[port]] == claim_state[port] &&
-                claim_state[port] != AWAITING &&
-                (claim_state[port] != READY ||
-                 round[claim_slot[port]] == claim_observed_round[port]);
+            claim_granted[port] = claim_valid[port] && !taken &&
+                !written[claim_slot[port]] && claim_state[port] != AWAITING;
+        end
+    end
+
+    always_ff @(posedge aclk) begin
+        if (!aresetn || flush) begin
+            for (int slot = 0; slot < CONTEXT_SLOTS; slot++)
+                written[slot] <= 1'b1;
+        end else begin
+            for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+                logic write;
+                write = commit_match[slot] ||
+                    (bind_valid && bind_slot == SLOT_W'(slot)) ||
+                    (open_valid && open_slot == SLOT_W'(slot)) ||
+                    (unbind_valid && unbind_slot == SLOT_W'(slot));
+                for (int port = 0; port < PORTS; port++)
+                    if (claim_granted[port] && claim_slot[port] == SLOT_W'(slot))
+                        write = 1'b1;
+                written[slot] <= write;
+            end
         end
     end
 
@@ -158,17 +188,13 @@ module qshell_residual_syndrome_store #(
             end
             // A commit only targets an AWAITING context, which no claim can
             // be granted for, so the two never write the same entry.
-            if (commit_valid) begin
-                for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
-                    if (bound[slot] && enabled[slot] &&
-                        context_id[slot] == commit_context_id &&
-                        state[slot] == AWAITING && round[slot] == commit_round) begin
-                        state[slot] <= READY;
-                        round[slot] <= commit_round + 1'b1;
-                        count[slot] <= commit_count;
-                        indices[slot] <= commit_indices;
-                        masks[slot] <= commit_masks;
-                    end
+            for (int slot = 0; slot < CONTEXT_SLOTS; slot++) begin
+                if (commit_match[slot]) begin
+                    state[slot] <= READY;
+                    round[slot] <= commit_round + 1'b1;
+                    count[slot] <= commit_count;
+                    indices[slot] <= commit_indices;
+                    masks[slot] <= commit_masks;
                 end
             end
             if (bind_valid) begin
@@ -222,18 +248,17 @@ module qshell_residual_syndrome_apply #(
     input logic m_tready,
 
     output logic [31:0] view_context_id,
+    output logic [31:0] view_window_round,
     input logic view_enabled,
     input logic [SLOT_W-1:0] view_slot,
     input logic [1:0] view_state,
-    input logic [31:0] view_round,
+    input logic view_ready,
     input logic [2:0] view_count,
     input logic [WORDS*INDEX_W-1:0] view_indices,
     input logic [WORDS*64-1:0] view_masks,
     output logic claim_valid,
     output logic [SLOT_W-1:0] claim_slot,
-    output logic [31:0] claim_context_id,
     output logic [1:0] claim_state,
-    output logic [31:0] claim_observed_round,
     output logic [31:0] claim_round,
     input logic claim_granted,
 
@@ -259,13 +284,12 @@ module qshell_residual_syndrome_apply #(
         s_tdata[QSHELL_RECORD_CLASS_LSB +: 8] == QSHELL_CLASS_SYNDROME &&
         s_tdata[QSHELL_RECORD_SEQUENCE_LSB +: 32] == 0;
     assign view_context_id = s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
+    assign view_window_round = s_tdata[QSHELL_ROUND_ID_LSB +: 32];
 
     // Snapshot of the head window's store entry.
     logic seen_enabled;
     logic [SLOT_W-1:0] seen_slot;
     logic [1:0] seen_state;
-    logic [31:0] seen_round;
-    logic [31:0] seen_context_id;
     logic [31:0] window_round;
     logic word_valid[WORDS];
     logic [BEAT_W-1:0] word_beat[WORDS];
@@ -290,9 +314,7 @@ module qshell_residual_syndrome_apply #(
         needs_claim = seen_enabled && seen_state != AWAITING;
         claim_valid = state == ST_DECIDE && s_tvalid && needs_claim;
         claim_slot = seen_slot;
-        claim_context_id = seen_context_id;
         claim_state = seen_state;
-        claim_observed_round = seen_round;
         claim_round = window_round;
         proceed = state == ST_DECIDE && s_tvalid &&
                   (!seen_enabled || (needs_claim && claim_granted));
@@ -336,14 +358,9 @@ module qshell_residual_syndrome_apply #(
 
     always_ff @(posedge aclk) begin
         if (state == ST_FIRST) begin
-            logic apply_words;
-            apply_words = view_enabled && view_state == READY &&
-                          view_round == s_tdata[QSHELL_ROUND_ID_LSB +: 32];
             seen_enabled <= view_enabled;
             seen_slot <= view_slot;
             seen_state <= view_state;
-            seen_round <= view_round;
-            seen_context_id <= s_tdata[QSHELL_CONTEXT_ID_LSB +: 32];
             window_round <= s_tdata[QSHELL_ROUND_ID_LSB +: 32];
             for (int word = 0; word < WORDS; word++) begin
                 logic [INDEX_W-1:0] index;
@@ -352,7 +369,7 @@ module qshell_residual_syndrome_apply #(
                 position = (INDEX_W+1)'(index) + (INDEX_W+1)'(HEADER_WORDS);
                 // A record that passes from ST_FIRST clears the words, so
                 // its later beats are not modified.
-                word_valid[word] <= window_start && apply_words &&
+                word_valid[word] <= window_start && view_ready &&
                                     3'(word) < view_count;
                 word_beat[word] <= BEAT_W'(position >> 3);
                 word_lane[word] <= position[2:0];

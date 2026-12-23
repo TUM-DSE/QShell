@@ -72,15 +72,14 @@ module qshell_residual_forwarding_area #(
     logic [SLOTS-1:0] view_enabled;
     logic [SLOTS-1:0][1:0] view_slot;
     logic [SLOTS-1:0][1:0] view_state;
-    logic [SLOTS-1:0][31:0] view_round;
+    logic [SLOTS-1:0][31:0] view_window_round;
+    logic [SLOTS-1:0] view_ready;
     logic [SLOTS-1:0][2:0] view_count;
     logic [SLOTS-1:0][4*9-1:0] view_indices;
     logic [SLOTS-1:0][4*64-1:0] view_masks;
     logic [SLOTS-1:0] claim_valid;
     logic [SLOTS-1:0][1:0] claim_slot;
-    logic [SLOTS-1:0][31:0] claim_context_id;
     logic [SLOTS-1:0][1:0] claim_state;
-    logic [SLOTS-1:0][31:0] claim_observed_round;
     logic [SLOTS-1:0][31:0] claim_round;
     logic [SLOTS-1:0] claim_granted;
 
@@ -106,15 +105,14 @@ module qshell_residual_forwarding_area #(
         .residual_view_enabled(view_enabled),
         .residual_view_slot(view_slot),
         .residual_view_state(view_state),
-        .residual_view_round(view_round),
+        .residual_view_window_round(view_window_round),
+        .residual_view_ready(view_ready),
         .residual_view_count(view_count),
         .residual_view_indices(view_indices),
         .residual_view_masks(view_masks),
         .residual_claim_valid(claim_valid),
         .residual_claim_slot(claim_slot),
-        .residual_claim_context_id(claim_context_id),
         .residual_claim_state(claim_state),
-        .residual_claim_observed_round(claim_observed_round),
         .residual_claim_round(claim_round),
         .residual_claim_granted(claim_granted),
         .residual_commit_valid()
@@ -134,15 +132,14 @@ module qshell_residual_forwarding_area #(
                 .view_enabled(view_enabled[slot]),
                 .view_slot(view_slot[slot]),
                 .view_state(view_state[slot]),
-                .view_round(view_round[slot]),
+                .view_window_round(view_window_round[slot]),
+                .view_ready(view_ready[slot]),
                 .view_count(view_count[slot]),
                 .view_indices(view_indices[slot]),
                 .view_masks(view_masks[slot]),
                 .claim_valid(claim_valid[slot]),
                 .claim_slot(claim_slot[slot]),
-                .claim_context_id(claim_context_id[slot]),
                 .claim_state(claim_state[slot]),
-                .claim_observed_round(claim_observed_round[slot]),
                 .claim_round(claim_round[slot]),
                 .claim_granted(claim_granted[slot]),
                 .held(), .applied()
@@ -154,11 +151,10 @@ module qshell_residual_forwarding_area #(
             assign request_m_tvalid[slot] = request_s_tvalid[slot];
             assign request_s_tready[slot] = request_m_tready[slot];
             assign view_context_id[slot] = '0;
+            assign view_window_round[slot] = '0;
             assign claim_valid[slot] = 1'b0;
             assign claim_slot[slot] = '0;
-            assign claim_context_id[slot] = '0;
             assign claim_state[slot] = '0;
-            assign claim_observed_round[slot] = '0;
             assign claim_round[slot] = '0;
         end
     end

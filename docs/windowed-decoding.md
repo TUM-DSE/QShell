@@ -44,17 +44,19 @@ properties of the decoder service; the shell needs only the round boundary.
 With forwarding built, the first beat of each window's first syndrome record
 spends one extra cycle at the slot input (registered store lookup), and
 every `pauli_frame_xor` commit spends one extra cycle in the frame commit
-(residual check). From the frame commit of window `k`, window `k+1` reaches
-the decoder slot after 7 cycles.
+(the payload checks are registered, then the commit is decided). From the
+frame commit of window `k`, window `k+1` reaches the decoder slot after 7
+cycles.
 
 On the V80 (out-of-context synthesis, frame commit plus two slot stages,
 `qshell-v80-residual-forwarding{,-baseline}-synthesis-analysis`), forwarding
-adds about 5.6k LUTs and 2.7k flip-flops: 2.6k LUTs and 1.5k FFs for the
-four-context residual store, about 1.2k LUTs and 0.4k FFs per decoder slot
-for the 512-bit XOR stage, and the rest for residual parsing in the frame
-commit. The residual parsing lengthens the frame commit's worst path at
-333 MHz (WNS −0.66 ns against −0.16 ns without forwarding); it has not been
-pipelined.
+adds about 4.9k LUTs and 2.9k flip-flops (11,349 against 6,484 LUTs, 9,800
+against 6,862 FFs): 1.7k LUTs and 1.5k FFs for the four-context residual
+store, about 1.2k LUTs and 0.35k FFs per decoder slot for the 512-bit XOR
+stage, and the rest for residual parsing in the frame commit. Both builds
+meet 333 MHz in this out-of-context synthesis (WNS +0.028 ns with
+forwarding, +0.199 ns without); the worst path with forwarding is the
+existing frame-store entry check, not a residual path.
 
 ## Experiment
 

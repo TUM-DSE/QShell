@@ -2387,7 +2387,7 @@
             }
             ''
               frame_commit="$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv"
-              grep -F "16'd4: count_length_valid = frame_payload_bytes == 88" \
+              grep -F "default: frame_length = 88;" \
                 "$frame_commit" >/dev/null
               if grep -F '20 * count' "$frame_commit" >/dev/null; then
                 echo 'Pauli payload length decode regressed to a DSP multiplier' >&2

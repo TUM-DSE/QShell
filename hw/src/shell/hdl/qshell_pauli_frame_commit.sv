@@ -48,16 +48,15 @@ module qshell_pauli_frame_commit #(
     output logic [RESIDUAL_PORTS-1:0] residual_view_enabled,
     output logic [RESIDUAL_PORTS-1:0][SLOT_W-1:0] residual_view_slot,
     output logic [RESIDUAL_PORTS-1:0][1:0] residual_view_state,
-    output logic [RESIDUAL_PORTS-1:0][31:0] residual_view_round,
+    input logic [RESIDUAL_PORTS-1:0][31:0] residual_view_window_round,
+    output logic [RESIDUAL_PORTS-1:0] residual_view_ready,
     output logic [RESIDUAL_PORTS-1:0][2:0] residual_view_count,
     output logic [RESIDUAL_PORTS-1:0][RESIDUAL_WORDS*RESIDUAL_INDEX_W-1:0]
         residual_view_indices,
     output logic [RESIDUAL_PORTS-1:0][RESIDUAL_WORDS*64-1:0] residual_view_masks,
     input logic [RESIDUAL_PORTS-1:0] residual_claim_valid,
     input logic [RESIDUAL_PORTS-1:0][SLOT_W-1:0] residual_claim_slot,
-    input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_context_id,
     input logic [RESIDUAL_PORTS-1:0][1:0] residual_claim_state,
-    input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_observed_round,
     input logic [RESIDUAL_PORTS-1:0][31:0] residual_claim_round,
     output logic [RESIDUAL_PORTS-1:0] residual_claim_granted,
     // Window commits that stored residual syndromes for the next window.
@@ -100,6 +99,14 @@ module qshell_pauli_frame_commit #(
     logic [RESIDUAL_WORDS*RESIDUAL_INDEX_W-1:0] parsed_residual_indices;
     logic [RESIDUAL_WORDS*64-1:0] parsed_residual_masks;
     logic residual_payload_valid;
+    logic count_length_valid;
+    // Registered in ST_VALIDATE so that residual validation and the commit
+    // decision are separate cycles.
+    logic checked_length_valid;
+    logic checked_residual_valid;
+    logic [2:0] checked_residual_count;
+    logic [RESIDUAL_WORDS*RESIDUAL_INDEX_W-1:0] checked_residual_indices;
+    logic [RESIDUAL_WORDS*64-1:0] checked_residual_masks;
     logic residual_lookup_enabled;
     logic [1:0] residual_lookup_state;
     logic [31:0] residual_lookup_round;
@@ -123,10 +130,8 @@ module qshell_pauli_frame_commit #(
     always_comb begin : parse_payload
         logic [15:0] count;
         logic [15:0] residual_count;
-        logic [31:0] residual_bytes;
-        logic [31:0] frame_payload_bytes;
-        logic [31:0] residual_base;
-        logic count_length_valid;
+        logic [7:0] frame_length;
+        logic [7:0] residual_length;
         count = payload_data[32 +: 16];
         residual_count = payload_data[48 +: 16];
         parsed_entry_count = count[2:0];
@@ -136,31 +141,26 @@ module qshell_pauli_frame_commit #(
         parsed_z_masks = '0;
         parsed_residual_indices = '0;
         parsed_residual_masks = '0;
-        // Fixed per-count lengths keep 20*count and 12*residual_count from
-        // inferring unpipelined DSP multipliers.
-        case (residual_count)
-            16'd0: residual_bytes = 0;
-            16'd1: residual_bytes = 12;
-            16'd2: residual_bytes = 24;
-            16'd3: residual_bytes = 36;
-            default: residual_bytes = 48;
+        // The schema admits one length per (count, residual_count) pair.
+        // Explicit per-count lengths keep 20*count and 12*residual_count
+        // from inferring unpipelined DSP multipliers, and the header length
+        // is compared once against their small sum.
+        case (count[2:0])
+            3'd0: frame_length = 8;
+            3'd1: frame_length = 28;
+            3'd2: frame_length = 48;
+            3'd3: frame_length = 68;
+            default: frame_length = 88;
         endcase
-        frame_payload_bytes = expected_payload_bytes - residual_bytes;
-        case (count)
-            16'd0: count_length_valid = frame_payload_bytes == 8;
-            16'd1: count_length_valid = frame_payload_bytes == 28;
-            16'd2: count_length_valid = frame_payload_bytes == 48;
-            16'd3: count_length_valid = frame_payload_bytes == 68;
-            16'd4: count_length_valid = frame_payload_bytes == 88;
-            default: count_length_valid = 1'b0;
+        case (residual_count[2:0])
+            3'd0: residual_length = 0;
+            3'd1: residual_length = 12;
+            3'd2: residual_length = 24;
+            3'd3: residual_length = 36;
+            default: residual_length = 48;
         endcase
-        case (count)
-            16'd0: residual_base = 8;
-            16'd1: residual_base = 28;
-            16'd2: residual_base = 48;
-            16'd3: residual_base = 68;
-            default: residual_base = 88;
-        endcase
+        count_length_valid = count <= 4 && residual_count <= RESIDUAL_WORDS &&
+            expected_payload_bytes == 32'(frame_length + residual_length);
         for (int entry = 0; entry < 4; entry++) begin
             if (entry < count) begin
                 parsed_word_indices[entry*32 +: 32] =
@@ -181,8 +181,10 @@ module qshell_pauli_frame_commit #(
             index = '0;
             previous = '0;
             mask = '0;
+            // Residual entries follow the frame entries; only lengths that
+            // pass count_length_valid matter, so select on count alone.
             for (int base = 0; base <= 4; base++) begin
-                if (residual_base == 8 + base*20) begin
+                if (count[2:0] == 3'(base)) begin
                     index = payload_data[(8 + base*20 + entry*12)*8 +: 32];
                     mask = payload_data[(12 + base*20 + entry*12)*8 +: 64];
                     if (entry != 0)
@@ -194,8 +196,11 @@ module qshell_pauli_frame_commit #(
                 parsed_residual_indices[entry*RESIDUAL_INDEX_W +: RESIDUAL_INDEX_W] =
                     index[RESIDUAL_INDEX_W-1:0];
                 parsed_residual_masks[entry*64 +: 64] = mask;
-                if (index >= (1 << RESIDUAL_INDEX_W) || mask == 0 ||
-                    (entry != 0 && index <= previous))
+                // The previous index is itself range-checked, so the order
+                // check needs only the in-range bits.
+                if (index[31:RESIDUAL_INDEX_W] != 0 || mask == 0 ||
+                    (entry != 0 && index[RESIDUAL_INDEX_W-1:0] <=
+                                   previous[RESIDUAL_INDEX_W-1:0]))
                     residual_payload_valid = 1'b0;
             end
         end
@@ -286,22 +291,21 @@ module qshell_pauli_frame_commit #(
             .commit_valid(residual_commit_valid),
             .commit_context_id(record_context_id),
             .commit_round(record_round_id),
-            .commit_count(parsed_residual_count),
-            .commit_indices(parsed_residual_indices),
-            .commit_masks(parsed_residual_masks),
+            .commit_count(checked_residual_count),
+            .commit_indices(checked_residual_indices),
+            .commit_masks(checked_residual_masks),
             .view_context_id(residual_view_context_id),
             .view_enabled(residual_view_enabled),
             .view_slot(residual_view_slot),
             .view_state(residual_view_state),
-            .view_round(residual_view_round),
+            .view_window_round(residual_view_window_round),
+            .view_ready(residual_view_ready),
             .view_count(residual_view_count),
             .view_indices(residual_view_indices),
             .view_masks(residual_view_masks),
             .claim_valid(residual_claim_valid),
             .claim_slot(residual_claim_slot),
-            .claim_context_id(residual_claim_context_id),
             .claim_state(residual_claim_state),
-            .claim_observed_round(residual_claim_observed_round),
             .claim_round(residual_claim_round),
             .claim_granted(residual_claim_granted)
         );
@@ -314,7 +318,7 @@ module qshell_pauli_frame_commit #(
         assign residual_view_enabled = '0;
         assign residual_view_slot = '0;
         assign residual_view_state = '0;
-        assign residual_view_round = '0;
+        assign residual_view_ready = '0;
         assign residual_view_count = '0;
         assign residual_view_indices = '0;
         assign residual_view_masks = '0;
@@ -374,6 +378,18 @@ module qshell_pauli_frame_commit #(
             end
             default: begin end
         endcase
+    end
+
+    // Validation results of the captured record, read only in the states
+    // after ST_VALIDATE.
+    always_ff @(posedge aclk) begin
+        if (state == ST_VALIDATE) begin
+            checked_length_valid <= count_length_valid;
+            checked_residual_valid <= residual_payload_valid;
+            checked_residual_count <= parsed_residual_count;
+            checked_residual_indices <= parsed_residual_indices;
+            checked_residual_masks <= parsed_residual_masks;
+        end
     end
 
     // Captured payload is read only after the complete record has been
@@ -480,8 +496,12 @@ module qshell_pauli_frame_commit #(
                         record_end_of_round &&
                         residual_lookup_state == 2'd1 &&
                         residual_lookup_round == record_round_id;
-                    if (payload_valid) begin
-                        state <= RESIDUAL_FORWARDING ? ST_RESIDUAL : ST_UPDATE;
+                    // With forwarding, the payload checks are registered
+                    // here and decided in ST_RESIDUAL.
+                    if (RESIDUAL_FORWARDING) begin
+                        state <= ST_RESIDUAL;
+                    end else if (payload_valid) begin
+                        state <= ST_UPDATE;
                     end else begin
                         error_valid <= 1'b1;
                         error_code <= QSHELL_ERROR_MALFORMED_RECORD;
@@ -494,7 +514,8 @@ module qshell_pauli_frame_commit #(
                 ST_RESIDUAL: begin
                     // Residual words are accepted only as the commit of the
                     // window the context awaits.
-                    if (parsed_residual_count == 0 || window_commit) begin
+                    if (checked_length_valid && checked_residual_valid &&
+                        (checked_residual_count == 0 || window_commit)) begin
                         state <= ST_UPDATE;
                     end else begin
                         error_valid <= 1'b1;

@@ -444,15 +444,14 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] residual_view_enabled;
     logic [N_REGIONS-1:0][1:0] residual_view_slot;
     logic [N_REGIONS-1:0][1:0] residual_view_state;
-    logic [N_REGIONS-1:0][31:0] residual_view_round;
+    logic [N_REGIONS-1:0][31:0] residual_view_window_round;
+    logic [N_REGIONS-1:0] residual_view_ready;
     logic [N_REGIONS-1:0][2:0] residual_view_count;
     logic [N_REGIONS-1:0][4*9-1:0] residual_view_indices;
     logic [N_REGIONS-1:0][4*64-1:0] residual_view_masks;
     logic [N_REGIONS-1:0] residual_claim_valid;
     logic [N_REGIONS-1:0][1:0] residual_claim_slot;
-    logic [N_REGIONS-1:0][31:0] residual_claim_context_id;
     logic [N_REGIONS-1:0][1:0] residual_claim_state;
-    logic [N_REGIONS-1:0][31:0] residual_claim_observed_round;
     logic [N_REGIONS-1:0][31:0] residual_claim_round;
     logic [N_REGIONS-1:0] residual_claim_granted;
     logic [N_REGIONS-1:0] residual_held;
@@ -1367,15 +1366,14 @@ module qshell_dynamic_service #(
                 .view_enabled(residual_view_enabled[slot]),
                 .view_slot(residual_view_slot[slot]),
                 .view_state(residual_view_state[slot]),
-                .view_round(residual_view_round[slot]),
+                .view_window_round(residual_view_window_round[slot]),
+                .view_ready(residual_view_ready[slot]),
                 .view_count(residual_view_count[slot]),
                 .view_indices(residual_view_indices[slot]),
                 .view_masks(residual_view_masks[slot]),
                 .claim_valid(residual_claim_valid[slot]),
                 .claim_slot(residual_claim_slot[slot]),
-                .claim_context_id(residual_claim_context_id[slot]),
                 .claim_state(residual_claim_state[slot]),
-                .claim_observed_round(residual_claim_observed_round[slot]),
                 .claim_round(residual_claim_round[slot]),
                 .claim_granted(residual_claim_granted[slot]),
                 .held(residual_held[slot]),
@@ -1388,11 +1386,10 @@ module qshell_dynamic_service #(
             assign slot_request_valid[slot] = scheduler_m_valid[slot];
             assign scheduler_m_ready[slot] = slot_request_ready[slot];
             assign residual_view_context_id[slot] = '0;
+            assign residual_view_window_round[slot] = '0;
             assign residual_claim_valid[slot] = 1'b0;
             assign residual_claim_slot[slot] = '0;
-            assign residual_claim_context_id[slot] = '0;
             assign residual_claim_state[slot] = '0;
-            assign residual_claim_observed_round[slot] = '0;
             assign residual_claim_round[slot] = '0;
             assign residual_held[slot] = 1'b0;
             assign residual_applied[slot] = 1'b0;
@@ -1654,15 +1651,14 @@ module qshell_dynamic_service #(
         .residual_view_enabled(residual_view_enabled),
         .residual_view_slot(residual_view_slot),
         .residual_view_state(residual_view_state),
-        .residual_view_round(residual_view_round),
+        .residual_view_window_round(residual_view_window_round),
+        .residual_view_ready(residual_view_ready),
         .residual_view_count(residual_view_count),
         .residual_view_indices(residual_view_indices),
         .residual_view_masks(residual_view_masks),
         .residual_claim_valid(residual_claim_valid),
         .residual_claim_slot(residual_claim_slot),
-        .residual_claim_context_id(residual_claim_context_id),
         .residual_claim_state(residual_claim_state),
-        .residual_claim_observed_round(residual_claim_observed_round),
         .residual_claim_round(residual_claim_round),
         .residual_claim_granted(residual_claim_granted),
         .residual_commit_valid(residual_commit_valid)

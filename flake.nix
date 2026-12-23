@@ -2932,6 +2932,50 @@
               touch "$out"
             '';
 
+        # Multi-region shells forward application host streams by default;
+        # an explicit OFF must reach Coyote, and one region keeps the credits.
+        hostForwardConfigurationCheck =
+          let
+            configure =
+              name: shell: extraFlags:
+              let
+                flags = shell.coyoteTwoStage.shellCmakeFlags ++ extraFlags;
+              in
+              ''
+                cmake -S ${qshellShellHwSource} -B "$TMPDIR/${name}" \
+                  -DCYT_DIR:PATH=${coyoteRoot} \
+                  ${lib.escapeShellArgs flags} >/dev/null
+              '';
+            expect = name: value: ''
+              grep -E '^set cfg\(en_user_host_forward\)[[:space:]]+${value}$' \
+                "$TMPDIR/${name}/base.tcl" >/dev/null || {
+                echo "${name}: expected en_user_host_forward ${value}" >&2
+                exit 1
+              }
+            '';
+          in
+          pkgs.runCommand "qshell-host-forward-configuration"
+            {
+              COYOTE_ROOT = coyoteRoot;
+              nativeBuildInputs = [
+                pkgs.cmake
+                pkgs.gnumake
+                pkgs.stdenv.cc
+                (pkgs.python3.withPackages (ps: [ ps.jinja2 ]))
+                qshellFakeXilinxTools
+              ];
+            }
+            ''
+              set -euo pipefail
+              ${configure "regions" qshellV80RegionShell [ ]}
+              ${expect "regions" "1"}
+              ${configure "regions-off" qshellV80RegionShell [ "-DEN_USER_HOST_FORWARD:BOOL=OFF" ]}
+              ${expect "regions-off" "0"}
+              ${configure "single" qshellShells.v80 [ ]}
+              ${expect "single" "0"}
+              touch "$out"
+            '';
+
         requiredImmutableShellStages = [
           "synthesisAnalysis"
           "synthesisGate"
@@ -3779,6 +3823,7 @@
                 '';
             qshell-record-scheduler-synthesis = recordSchedulerSynthesisCheck;
             qshell-coprocessor-static-source-render = coprocessorStaticSourceRenderCheck;
+            qshell-host-forward-configuration = hostForwardConfigurationCheck;
             qshell-quick-timecheck-app-contract = quickTimecheckAppContractCheck;
             qshell-module-timing-package-api = moduleTimingPackageApiCheck;
             qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;

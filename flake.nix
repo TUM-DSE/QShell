@@ -2437,6 +2437,7 @@
                     ./hw/src/shell/hdl/qshell_correction_router.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                     ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                    ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                     ./hw/src/shell/hdl/qshell_dynamic_service.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                     ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
@@ -2474,6 +2475,7 @@
                   "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                   "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                  "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                   "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                   "$src/hw/src/app/service/hdl/qshell_loopback_service.sv" \
                   "$src/hw/tests/${builtins.baseNameOf testbench}"
@@ -2491,6 +2493,24 @@
             5
           ];
         };
+        streamSkidStageCheck = pkgs.runCommand "qshell-stream-skid-stage-check"
+          {
+            nativeBuildInputs = [ pkgs.python3 pkgs.stdenv.cc pkgs.verilator ];
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
+                ./hw/tests/qshell_stream_skid_stage_tb.sv
+              ];
+            };
+          }
+          ''
+            verilator --binary --timing --top-module tb -Wno-fatal \
+              "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
+              "$src/hw/tests/qshell_stream_skid_stage_tb.sv"
+            ./obj_dir/Vtb
+            touch "$out"
+          '';
         recordLatencySystemVerilogCheck = mkResidentStreamCheck {
           name = "qshell-record-latency-systemverilog-check";
           testbench = ./hw/tests/qshell_record_latency_tb.sv;
@@ -2572,6 +2592,7 @@
                   ./hw/src/shell/hdl/qshell_correction_router.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_store.sv
                   ./hw/src/shell/hdl/qshell_pauli_frame_commit.sv
+                  ./hw/src/shell/hdl/qshell_stream_skid_stage.sv
                   ./hw/src/shell/hdl/qshell_dynamic_service.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace.sv
                   ./hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv
@@ -2730,6 +2751,7 @@
                 "$src/hw/src/shell/hdl/qshell_pauli_frame_commit.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace.sv" \
                 "$src/hw/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv" \
+                "$src/hw/src/shell/hdl/qshell_stream_skid_stage.sv" \
                 "$src/hw/src/shell/hdl/qshell_dynamic_service.sv" \
                 "$src/hw/tests/qshell_control_target_tb.sv"
               ./obj_dir/Vtb
@@ -3664,6 +3686,7 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
+            qshell-stream-skid-stage = streamSkidStageCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
             qshell-packed-coyote-path = packedCoyotePathCheck;

@@ -823,6 +823,58 @@ module tb;
         end
     endtask
 
+    task automatic set_host_input_ready(input int slot, input logic ready);
+        case (slot)
+            0: axis_host_in_user[0].tready = ready;
+            1: axis_host_in_user[1].tready = ready;
+`ifdef TEST_REGIONS_3
+            2: axis_host_in_user[2].tready = ready;
+`endif
+`ifdef TEST_REGIONS_5
+            2: axis_host_in_user[2].tready = ready;
+            3: axis_host_in_user[3].tready = ready;
+            4: axis_host_in_user[4].tready = ready;
+`endif
+            default: $fatal(1, "invalid host input slot %0d", slot);
+        endcase
+    endtask
+
+    task automatic sample_host_input(input int slot,
+                                     output logic valid,
+                                     output logic [511:0] data);
+        case (slot)
+            0: begin
+                valid = axis_host_in_user[0].tvalid;
+                data = axis_host_in_user[0].tdata;
+            end
+            1: begin
+                valid = axis_host_in_user[1].tvalid;
+                data = axis_host_in_user[1].tdata;
+            end
+`ifdef TEST_REGIONS_3
+            2: begin
+                valid = axis_host_in_user[2].tvalid;
+                data = axis_host_in_user[2].tdata;
+            end
+`endif
+`ifdef TEST_REGIONS_5
+            2: begin
+                valid = axis_host_in_user[2].tvalid;
+                data = axis_host_in_user[2].tdata;
+            end
+            3: begin
+                valid = axis_host_in_user[3].tvalid;
+                data = axis_host_in_user[3].tdata;
+            end
+            4: begin
+                valid = axis_host_in_user[4].tvalid;
+                data = axis_host_in_user[4].tdata;
+            end
+`endif
+            default: $fatal(1, "invalid host input slot %0d", slot);
+        endcase
+    endtask
+
     initial begin
         control.araddr = '0;
         control.arprot = '0;
@@ -1331,6 +1383,199 @@ module tb;
             send_correction(N_REGIONS-1, 32'hd00d, 32'h13,
                             last_endpoint, 32'h53, 32'd4,
                             32'd9, 1'b1);
+        end
+
+        begin : held_output_quiesce_epoch_case
+            logic [511:0] request_data;
+            logic [511:0] held_output;
+            logic held_valid;
+            logic [31:0] held_round;
+            int target_slot;
+            int reset_slot;
+
+            held_round =
+                dut.inst_route_dispatcher.route_expected_round[d00d_route_index];
+            request_data = record_header(QSHELL_CLASS_SYNDROME,
+                32'hd00d, 32'h13, 32'h23, 0, 32'h10001, held_round, 0);
+            request_data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            request_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] =
+                dut.inst_route_dispatcher.route_expected_sequence[d00d_route_index];
+            target_slot = -1;
+            for (int slot = 0; slot < N_REGIONS; slot++)
+                if (dut.service_endpoint_id[slot] ==
+                    dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index])
+                    target_slot = slot;
+            if (target_slot < 0)
+                $fatal(1, "held-output route has no active service slot");
+            set_host_input_ready(target_slot, 1'b0);
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = request_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            sample_host_input(target_slot, held_valid, held_output);
+            while (!held_valid) begin
+                @(negedge aclk);
+                sample_host_input(target_slot, held_valid, held_output);
+            end
+
+            // Real control-plane quiesce is acknowledged while the held beat
+            // remains stable, then the record is drained before epoch reset.
+            initialize_command(16'd34, 32'h3f, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b1;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h3f, 16'd0);
+            initialize_command(16'd33, 32'h3f1, 16'd0);
+            submit(16'd16, 32'h3f1, 16'd0);
+            read64(64'h190, value);
+            if (value[48] != 1'b1)
+                $fatal(1, "quiesce response did not publish quiesced status");
+            repeat (3) begin
+                @(posedge aclk);
+                #1;
+                sample_host_input(target_slot, held_valid, request_data);
+                if (!held_valid || request_data != held_output)
+                    $fatal(1, "quiesce lost or hid held staged traffic");
+            end
+            initialize_command(16'd34, 32'h40, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b0;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h40, 16'd0);
+            initialize_command(16'd33, 32'h401, 16'd0);
+            submit(16'd16, 32'h401, 16'd0);
+            read64(64'h190, value);
+            if (value[48] != 1'b0)
+                $fatal(1, "quiesce release did not publish running status");
+            remove_route(32'hd00d, 32'h42);
+            initialize_command(16'd59, 32'h43, 16'd4);
+            command[128 +: 32] = 32'hd00d;
+            submit(16'd20, 32'h43, 16'd6);
+            sample_host_input(target_slot, held_valid, request_data);
+            if (!held_valid || request_data != held_output)
+                $fatal(1, "route removal disturbed held stream output");
+            set_host_input_ready(target_slot, 1'b1);
+            @(posedge aclk);
+            @(negedge aclk);
+            set_host_input_ready(target_slot, 1'b0);
+            sample_host_input(target_slot, held_valid, request_data);
+            if (held_valid)
+                $fatal(1, "drained stream beat remained visible at service boundary");
+
+            // Hold a routed beat from the current epoch across quiesce and
+            // the reset-epoch command; no buffered traffic may escape after
+            // service readiness is reopened.
+            install_route(32'hf00d, 32'h15, 32'h25,
+                          32'h40, 32'h55, 32'd0, 32'h407);
+            request_data = record_header(QSHELL_CLASS_SYNDROME,
+                32'hf00d, 32'h15, 32'h25, 0, 32'h10001, 32'd0, 0);
+            request_data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            request_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 32'd0;
+            axis_host_in_user[1].tready = 1'b0;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = request_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            while (!axis_host_in_user[1].tvalid) @(negedge aclk);
+            held_output = axis_host_in_user[1].tdata;
+            initialize_command(16'd34, 32'h407, QSHELL_SET_QUIESCE_BYTES);
+            command[128] = 1'b1;
+            submit(16 + QSHELL_SET_QUIESCE_BYTES, 32'h407, 16'd0);
+            initialize_command(16'd33, 32'h408, 16'd0);
+            submit(16'd16, 32'h408, 16'd0);
+            read64(64'h190, value);
+            if (value[48] != 1'b1 || !axis_host_in_user[1].tvalid ||
+                axis_host_in_user[1].tdata != held_output)
+                $fatal(1, "routed buffered beat did not survive quiesce");
+            initialize_command(16'd255, 32'h41, 16'd0);
+            submit(16'd16, 32'h41, 16'd0);
+            read64(64'h190, value);
+            if (value[31:0] != 32'd1)
+                $fatal(1, "reset epoch acknowledgement did not advance epoch");
+            axis_host_in_user[1].tready = 1'b1;
+            for (reset_slot = 0; reset_slot < N_REGIONS; reset_slot++) begin
+                @(posedge aclk);
+                #1;
+                sample_host_input(reset_slot, held_valid, request_data);
+                if (held_valid)
+                    $fatal(1, "stale stream traffic survived reset epoch");
+            end
+
+            // Enforcement is disabled after reset. An unrelated missing-route
+            // threshold read must return NOT_FOUND without draining a legacy
+            // beat; release/drain it before the first new route install.
+            set_host_input_ready(0, 1'b0);
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = 512'hbead;
+            axis_host_in_shell[0].tkeep = 64'hff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            while (!axis_host_in_user[0].tvalid) @(negedge aclk);
+            held_output = axis_host_in_user[0].tdata;
+            initialize_command(16'd42, 32'h409,
+                               QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES);
+            command[128 +: 32] = 32'hc0de;
+            submit(16 + QSHELL_ROUTE_HEALTH_THRESHOLD_KEY_BYTES,
+                   32'h409, 16'd5);
+            sample_host_input(0, held_valid, request_data);
+            if (!held_valid || request_data != held_output)
+                $fatal(1, "unrelated route diagnostic disturbed legacy buffered beat");
+            set_host_input_ready(0, 1'b1);
+            @(posedge aclk);
+            @(negedge aclk);
+            set_host_input_ready(0, 1'b0);
+            sample_host_input(0, held_valid, request_data);
+            if (held_valid)
+                $fatal(1, "legacy buffered beat did not drain before first install");
+
+            set_service(32'h30, 32'h47);
+            while (!dut.service_available[0]) @(posedge aclk);
+            set_service(32'h40, 32'h48);
+            while (!dut.service_available[1]) @(posedge aclk);
+
+            // A management service update advances generation without slot
+            // decouple/global reset. A held output from that generation must
+            // disappear before ready is reopened.
+            install_route(32'hc0de, 32'h14, 32'h24,
+                          32'h40, 32'h54, 32'd0, 32'h45);
+            request_data = record_header(QSHELL_CLASS_SYNDROME,
+                32'hc0de, 32'h14, 32'h24, 0, 32'h10001, 32'd0, 0);
+            request_data[QSHELL_FLAGS_LSB +: 16] = QSHELL_FLAG_END_OF_ROUND;
+            request_data[QSHELL_RECORD_SEQUENCE_LSB +: 32] = 32'd0;
+            axis_host_in_user[1].tready = 1'b0;
+            @(negedge aclk);
+            axis_host_in_shell[0].tdata = request_data;
+            axis_host_in_shell[0].tkeep = 64'h0000_ffff_ffff_ffff;
+            axis_host_in_shell[0].tlast = 1'b1;
+            axis_host_in_shell[0].tvalid = 1'b1;
+            do @(posedge aclk); while (!axis_host_in_shell[0].tready);
+            @(negedge aclk);
+            axis_host_in_shell[0].tvalid = 1'b0;
+            while (!axis_host_in_user[1].tvalid) @(negedge aclk);
+            held_output = axis_host_in_user[1].tdata;
+            repeat (2) begin
+                @(posedge aclk);
+                #1;
+                if (!axis_host_in_user[1].tvalid ||
+                    axis_host_in_user[1].tdata != held_output)
+                    $fatal(1, "management-generation test beat was not held");
+            end
+            set_service_state(32'h40, 1'b0, 1'b0, 32'h46);
+            axis_host_in_user[1].tready = 1'b1;
+            repeat (3) begin
+                @(posedge aclk);
+                #1;
+                if (axis_host_in_user[1].tvalid)
+                    $fatal(1, "old-generation beat escaped after management update");
+            end
+
         end
 
         $display("qshell_slot_routing_tb: PASS");

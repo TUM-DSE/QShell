@@ -24,6 +24,7 @@ sources=(
   "$hw_dir/src/shell/hdl/qshell_pauli_frame_commit.sv"
   "$hw_dir/src/shell/hdl/qshell_slot_boundary_trace.sv"
   "$hw_dir/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv"
+  "$hw_dir/src/shell/hdl/qshell_stream_skid_stage.sv"
   "$hw_dir/src/shell/hdl/qshell_dynamic_service.sv"
   "$hw_dir/src/app/service/hdl/qshell_loopback_service.sv"
   "$hw_dir/tests/qshell_record_latency_tb.sv"

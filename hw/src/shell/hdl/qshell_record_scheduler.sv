@@ -190,6 +190,7 @@ module qshell_record_scheduler #(
     output logic [SERVICE_SLOTS-1:0][KEEP_W-1:0]      m_tkeep,
     output logic [SERVICE_SLOTS-1:0]                  m_tlast,
     output logic [SERVICE_SLOTS-1:0]                  m_tvalid,
+    output logic [SERVICE_SLOTS-1:0][((ROUTE_SLOTS <= 1) ? 1 : $clog2(ROUTE_SLOTS))-1:0] m_route_slot,
     input  logic [SERVICE_SLOTS-1:0]                  m_tready
 );
     localparam int ROUTE_INDEX_W = ROUTE_SLOTS <= 1 ? 1 : $clog2(ROUTE_SLOTS);
@@ -369,6 +370,8 @@ module qshell_record_scheduler #(
                 memory_read_data[route] <= memory[memory_read_address[route]];
         end
     end
+
+    assign m_route_slot = output_queue_completed_route;
 
     always_comb begin : input_metadata
         input_route_valid = s_route_slot < ROUTE_SLOTS;

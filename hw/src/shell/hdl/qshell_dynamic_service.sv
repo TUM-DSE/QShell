@@ -210,6 +210,7 @@ module qshell_dynamic_service #(
     logic [31:0] dispatcher_route_slot;
     logic [3:0][31:0] scheduler_route_occupancy;
     logic [3:0] scheduler_route_idle;
+    logic [3:0] scheduler_route_idle_raw;
     logic [3:0][31:0] scheduler_route_high_water_occupancy;
     logic [3:0][63:0] scheduler_route_enqueued_records;
     logic [3:0][63:0] scheduler_route_dequeued_records;
@@ -347,6 +348,18 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] host_in_m_last;
     logic [N_REGIONS-1:0] host_in_m_valid;
     logic [N_REGIONS-1:0] host_in_m_ready;
+    logic [N_REGIONS-1:0][511:0] host_in_stage_data;
+    logic [N_REGIONS-1:0][63:0] host_in_stage_keep;
+    logic [N_REGIONS-1:0] host_in_stage_last;
+    logic [N_REGIONS-1:0] host_in_stage_valid;
+    logic [N_REGIONS-1:0] host_in_stage_ready;
+    logic [N_REGIONS-1:0] host_in_stage_legacy_busy;
+    logic [N_REGIONS-1:0][3:0] host_in_stage_busy_routes;
+    logic [3:0] host_in_stage_busy_by_route;
+    logic legacy_stage_busy;
+    logic [N_REGIONS-1:0][1:0] scheduler_m_route_slot;
+    logic [N_REGIONS-1:0][1:0] host_in_m_route_slot;
+    logic [N_REGIONS-1:0] host_in_m_legacy;
     logic [N_REGIONS-1:0][511:0] host_out_s_data;
     logic [N_REGIONS-1:0][63:0] host_out_s_keep;
     logic [N_REGIONS-1:0] host_out_s_last;
@@ -364,11 +377,34 @@ module qshell_dynamic_service #(
         assign host_in_s_last[slot] = s_axis_host_in[slot].tlast;
         assign host_in_s_valid[slot] = s_axis_host_in[slot].tvalid;
         assign s_axis_host_in[slot].tready = host_in_s_ready[slot];
-        assign m_axis_host_in[slot].tdata = host_in_m_data[slot];
-        assign m_axis_host_in[slot].tkeep = host_in_m_keep[slot];
-        assign m_axis_host_in[slot].tlast = host_in_m_last[slot];
-        assign m_axis_host_in[slot].tvalid = host_in_m_valid[slot];
-        assign host_in_m_ready[slot] = m_axis_host_in[slot].tready;
+        assign m_axis_host_in[slot].tdata = host_in_stage_data[slot];
+        assign m_axis_host_in[slot].tkeep = host_in_stage_keep[slot];
+        assign m_axis_host_in[slot].tlast = host_in_stage_last[slot];
+        assign m_axis_host_in[slot].tvalid = host_in_stage_valid[slot];
+        assign host_in_m_ready[slot] = host_in_stage_ready[slot];
+
+        qshell_stream_skid_stage inst_host_in_stage (
+            .aclk(aclk),
+            .aresetn(aresetn),
+            .invalidate(s_slot_decoupled[slot] || scheduler_flush),
+            .service_generation(service_generation[slot]),
+            .s_data(host_in_m_data[slot]),
+            .s_keep(host_in_m_keep[slot]),
+            .s_last(host_in_m_last[slot]),
+            .s_route(host_in_m_route_slot[slot]),
+            .s_legacy(host_in_m_legacy[slot]),
+            .s_valid(host_in_m_valid[slot]),
+            .s_ready(host_in_stage_ready[slot]),
+            .m_data(host_in_stage_data[slot]),
+            .m_keep(host_in_stage_keep[slot]),
+            .m_last(host_in_stage_last[slot]),
+            .m_route(),
+            .m_valid(host_in_stage_valid[slot]),
+            .m_ready(m_axis_host_in[slot].tready),
+            .empty(),
+            .busy_routes(host_in_stage_busy_routes[slot]),
+            .legacy_busy(host_in_stage_legacy_busy[slot])
+        );
 
         assign host_out_s_data[slot] = s_axis_host_out[slot].tdata;
         assign host_out_s_keep[slot] = s_axis_host_out[slot].tkeep;
@@ -557,13 +593,14 @@ module qshell_dynamic_service #(
         dispatcher_configuration_reserved ||
         ((control_route_config.valid || dispatcher_route_config.valid) &&
          control_route_config.op != 4'd4);
-    assign configuration_safe = correction_ownership.validation_active ||
-                                (!passthrough_record_active &&
-                                 (configuration_request_fence ||
-                                  !s_axis_host_in[0].tvalid) &&
-                                 !passthrough_correction_active &&
-                                 (configuration_request_fence ||
-                                  !s_axis_host_out[0].tvalid));
+    assign configuration_safe =
+        (dispatcher_route_config.op != 4'd0 ||
+         dispatcher_route_config.table_nonempty || !legacy_stage_busy) &&
+        (correction_ownership.validation_active ||
+         (!passthrough_record_active &&
+          (configuration_request_fence || !s_axis_host_in[0].tvalid) &&
+          !passthrough_correction_active &&
+          (configuration_request_fence || !s_axis_host_out[0].tvalid)));
 
     qshell_route_dispatcher #(
         .SERVICE_SLOTS(N_REGIONS)
@@ -653,6 +690,14 @@ module qshell_dynamic_service #(
         .route_change_reason_commits(route_change_reason_commits)
     );
 
+    always_comb begin
+        host_in_stage_busy_by_route = '0;
+        legacy_stage_busy = host_in_stage_legacy_busy[0];
+        for (int slot = 0; slot < N_REGIONS; slot++)
+            host_in_stage_busy_by_route |= host_in_stage_busy_routes[slot];
+    end
+    assign scheduler_route_idle = scheduler_route_idle_raw &
+                                  ~host_in_stage_busy_by_route;
     assign scheduler_flush = reset_generation != scheduler_reset_generation;
 
     always_ff @(posedge aclk) begin
@@ -679,7 +724,7 @@ module qshell_dynamic_service #(
         .service_available(service_available & {N_REGIONS{!quiesced}}),
         .service_generation(service_generation),
         .route_occupancy(scheduler_route_occupancy),
-        .route_idle(scheduler_route_idle),
+        .route_idle(scheduler_route_idle_raw),
         .route_high_water_occupancy(scheduler_route_high_water_occupancy),
         .route_enqueued_records(scheduler_route_enqueued_records),
         .route_dequeued_records(scheduler_route_dequeued_records),
@@ -705,6 +750,7 @@ module qshell_dynamic_service #(
         .m_tkeep(scheduler_m_keep),
         .m_tlast(scheduler_m_last),
         .m_tvalid(scheduler_m_valid),
+        .m_route_slot(scheduler_m_route_slot),
         .m_tready(scheduler_m_ready)
     );
 
@@ -716,6 +762,8 @@ module qshell_dynamic_service #(
             host_in_m_keep[slot] = '0;
             host_in_m_last[slot] = 1'b0;
             host_in_m_valid[slot] = 1'b0;
+            host_in_m_route_slot[slot] = '0;
+            host_in_m_legacy[slot] = 1'b0;
         end
 
         if (correction_ownership.validation_active ||
@@ -726,6 +774,7 @@ module qshell_dynamic_service #(
                 host_in_m_keep[slot] = scheduler_m_keep[slot];
                 host_in_m_last[slot] = scheduler_m_last[slot];
                 host_in_m_valid[slot] = scheduler_m_valid[slot];
+                host_in_m_route_slot[slot] = scheduler_m_route_slot[slot];
                 scheduler_m_ready[slot] = host_in_m_ready[slot];
             end
         end else if (service_zero_usable &&
@@ -736,6 +785,7 @@ module qshell_dynamic_service #(
             host_in_m_keep[0] = host_in_s_keep[0];
             host_in_m_last[0] = host_in_s_last[0];
             host_in_m_valid[0] = host_in_s_valid[0];
+            host_in_m_legacy[0] = host_in_s_valid[0];
         end
     end
 

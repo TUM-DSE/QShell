@@ -140,6 +140,7 @@ int windowed_replay(int argc, char **argv) {
   std::uint32_t qubits = 64;
   std::uint32_t receive_beats = 2;
   std::uint32_t frame_generation = 1;
+  bool serial = false;
   std::string drain_hex;
   bool forwarding = false;
   bool spin = false;
@@ -185,6 +186,9 @@ int windowed_replay(int argc, char **argv) {
       "receive-beats",
       po::value<std::uint32_t>(&receive_beats)->default_value(2),
       "one-beat receives kept outstanding; at least the longest correction")(
+      "serial", po::bool_switch(&serial),
+      "send each window only after the previous window's correction has "
+      "arrived, so the decoder holds one window at a time")(
       "spin", po::bool_switch(&spin),
       "busy-poll for completions instead of sleeping between polls")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -298,7 +302,9 @@ int windowed_replay(int argc, char **argv) {
     throw std::runtime_error("failed to open output file: " + output_file);
   }
   out << "{\"kind\":\"setup\",\"forwarding\":"
-      << (forwarding ? "true" : "false") << ",\"endpoint\":" << endpoint
+      << (forwarding ? "true" : "false")
+      << ",\"serial\":" << (serial ? "true" : "false")
+      << ",\"endpoint\":" << endpoint
       << ",\"service_slot\":" << binding.physical_slot
       << ",\"service_generation\":" << binding.service_generation
       << ",\"route_slot\":" << route_slot
@@ -351,12 +357,37 @@ int windowed_replay(int argc, char **argv) {
     }
     return to_hex(record.data(), total);
   };
-  const auto report_counters = [&](const std::string &where) {
+  // Where a stalled record stopped: shell ingress, the route queue, the
+  // decoder service (requests delivered, correction beats returned) or the
+  // correction router.
+  const auto report_counters = [&](const std::string &where,
+                                   std::size_t received) {
+    std::cerr << where << ": corrections received by the host=" << received
+              << " host receives outstanding=" << transport.beats_outstanding()
+              << '\n';
     const auto snapshot = client.snapshot_datapath();
+    const auto generation = snapshot.snapshot_generation;
     std::cerr << where << ": ingress accepted=" << snapshot.ingress_accepted
               << " rejected=" << snapshot.ingress_rejected
               << " corrections accepted=" << snapshot.corrections_accepted
               << " rejected=" << snapshot.corrections_rejected << '\n';
+    const auto route = client.read_datapath_route(generation, route_slot);
+    std::cerr << where << ": route occupancy=" << route.current_occupancy
+              << " high-water=" << route.high_water_occupancy
+              << " enqueued=" << route.enqueued_records
+              << " dequeued=" << route.dequeued_records
+              << " overflow=" << route.overflow_attempts
+              << " input-backpressure-cycles=" << route.backpressure_cycles
+              << '\n';
+    const auto service =
+        client.read_datapath_service(generation, binding.physical_slot,
+                                     endpoint, binding.service_generation);
+    std::cerr << where
+              << ": service lifecycle=" << static_cast<int>(service.lifecycle)
+              << " requests delivered=" << service.request_records
+              << " correction beats returned=" << service.output_beats
+              << " output-backpressure-cycles=" << service.backpressure_cycles
+              << " invalidated=" << service.invalidated_records << '\n';
   };
 
   transport.stream_open(16);
@@ -375,13 +406,21 @@ int windowed_replay(int argc, char **argv) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::string> corrections;
     try {
-      transport.send_many(tx);
-      while (corrections.size() < windows.size()) {
-        corrections.push_back(receive_record(true));
+      if (serial) {
+        for (const auto &record : tx) {
+          transport.send_many({record});
+          corrections.push_back(receive_record(true));
+          transport.wait_sent(timeout, poll);
+        }
+      } else {
+        transport.send_many(tx);
+        while (corrections.size() < windows.size()) {
+          corrections.push_back(receive_record(true));
+        }
+        transport.wait_sent(timeout, poll);
       }
-      transport.wait_sent(timeout, poll);
     } catch (const std::exception &) {
-      report_counters("shot " + std::to_string(shot));
+      report_counters("shot " + std::to_string(shot), corrections.size());
       throw;
     }
     const auto host_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -421,7 +460,7 @@ int windowed_replay(int argc, char **argv) {
       transport.wait_sent(timeout, poll);
     }
   } catch (const std::exception &) {
-    report_counters("drain");
+    report_counters("drain", drained.size());
     throw;
   }
   const auto word = client.read_frame_word(context, frame.frame_generation, 0);

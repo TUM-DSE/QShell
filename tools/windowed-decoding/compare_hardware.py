@@ -134,12 +134,16 @@ def main() -> int:
     truth = [int(line) for line in (args.export / "truth.txt").read_text().split()]
     runs = {}
     drains = {}
+    serial = {}
     for item in args.mode:
         mode, _, path = item.partition("=")
         if mode not in MODES:
             parser.error(f"unknown mode {mode}")
         lines = read_jsonl(Path(path))
         runs[mode] = [line for line in lines if "shot" in line]
+        serial[mode] = any(
+            line.get("kind") == "setup" and line.get("serial") for line in lines
+        )
         drains[mode] = [line for line in lines if line.get("kind") == "drain"]
 
     report: dict = {"modes": {}, "paired": {}, "byte_exact": True}
@@ -180,6 +184,10 @@ def main() -> int:
             "ler": failures / shots if shots else None,
             "wilson95": wilson(failures, shots),
             "latency": latency(run),
+            # Serial runs wait for each correction before sending the next
+            # window: their host time includes one host round trip per window.
+            "serial": serial[mode],
+            "host_time_comparable": not serial[mode],
         }
     for first, second in (("whole", "forward"), ("whole", "noforward")):
         if first in predictions and second in predictions:

@@ -163,6 +163,22 @@ module tb;
         submit(QSHELL_SET_SERVICE_STATE_BYTES, 16'd0);
     endtask
 
+    // The scheduler policy of qshell windowed-replay: exclusive, one stream
+    // of up to four records of up to 16 beats.
+    task automatic configure_scheduler(input logic [31:0] endpoint);
+        initialize_command(16'd16, QSHELL_SET_SERVICE_STATE_BYTES);
+        command[128 +: 32] = endpoint;
+        submit(QSHELL_SET_SERVICE_STATE_BYTES, 16'd0);
+        initialize_command(16'd18, QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] = endpoint;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] = 8'd0;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd4;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] = 32'd16;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd1;
+        submit(QSHELL_SERVICE_SCHEDULER_POLICY_BYTES, 16'd0);
+    endtask
+
     task automatic install_route(input logic [31:0] capability,
                                  input logic [31:0] context_id);
         initialize_command(16'd1, QSHELL_INSTALL_ROUTE_BYTES);
@@ -798,6 +814,8 @@ module tb;
         end
         if (N_REGIONS > 1)
             set_service(PLAIN_DECODER);
+        else
+            configure_scheduler(DECODER);
         set_service(DECODER);
         install_route(CAPABILITY, CONTEXT);
         if (N_REGIONS > 1)

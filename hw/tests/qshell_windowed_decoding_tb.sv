@@ -418,7 +418,34 @@ module tb;
     always @(posedge aclk)
         if (dut.residual_commit_valid)
             residual_commit_cycle = dut.telemetry_cycle;
-    initial axis_host_out_shell[0].tready = 1'b1;
+    // The host output is always ready unless +HOST_CREDITS=<n> models a host
+    // that keeps n one-beat receives outstanding and reposts each one
+    // +HOST_CREDIT_DELAY=<cycles> after its beat arrived.
+    int host_credits = 0;
+    int host_credit_delay = 0;
+    logic [63:0] credit_return_cycles[$];
+    initial begin
+        void'($value$plusargs("HOST_CREDITS=%d", host_credits));
+        void'($value$plusargs("HOST_CREDIT_DELAY=%d", host_credit_delay));
+        axis_host_out_shell[0].tready = 1'b1;
+        if (host_credits > 0) begin
+            axis_host_out_shell[0].tready = 1'b0;
+            forever begin
+                @(posedge aclk);
+                if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready) begin
+                    host_credits--;
+                    credit_return_cycles.push_back(dut.telemetry_cycle + host_credit_delay);
+                end
+                while (credit_return_cycles.size() != 0 &&
+                       credit_return_cycles[0] <= dut.telemetry_cycle) begin
+                    void'(credit_return_cycles.pop_front());
+                    host_credits++;
+                end
+                @(negedge aclk);
+                axis_host_out_shell[0].tready = host_credits > 0;
+            end
+        end
+    end
     for (genvar slot = 0; slot < N_REGIONS; slot++) begin : g_idle
         initial begin
             axis_host_in_shell[slot].tvalid = 1'b0;
@@ -510,13 +537,17 @@ module tb;
         return data;
     endfunction
 
+    // +APPLIED_TIMEOUT=<cycles> widens the wait for runs with slow
+    // decoders or a throttled host output.
     task automatic expect_applied(input int count);
-        int timeout;
+        int timeout, limit;
         timeout = 0;
+        limit = 2000;
+        void'($value$plusargs("APPLIED_TIMEOUT=%d", limit));
         while (applied_updates != count) begin
             @(posedge aclk);
             timeout++;
-            if (timeout > 2000)
+            if (timeout > limit)
                 $fatal(1, "applied updates %0d, expected %0d", applied_updates, count);
         end
     endtask
@@ -704,9 +735,15 @@ module tb;
     int windows_sent = 0;
     logic peer_done = 1'b0;
 
+    // +DECODE_DELAY_MIN/MAX=<cycles>: a decoder that takes that many cycles
+    // per window instead of answering at once.
     task automatic peer_decoder;
         bytes_t request, correction;
         int length;
+        int delay_min = 0, delay_max = 0;
+        void'($value$plusargs("DECODE_DELAY_MIN=%d", delay_min));
+        void'($value$plusargs("DECODE_DELAY_MAX=%d", delay_max));
+        if (delay_max < delay_min) delay_max = delay_min;
         forever begin
             receive_request(request);
             peer_begin("Q");
@@ -718,6 +755,8 @@ module tb;
             if (peer_kind() != "C")
                 $fatal(1, "peer did not return a correction");
             correction = reply_bytes(length);
+            if (delay_max > 0)
+                repeat ($urandom_range(delay_max, delay_min)) @(posedge aclk);
             send_return(correction);
         end
     endtask

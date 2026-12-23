@@ -894,6 +894,17 @@ def main() -> None:
         help="shots run through the RTL (default: all); the rest use the software shell model",
     )
     parser.add_argument(
+        "--rtl-modes",
+        default="whole,forward,noforward",
+        help="comma-separated modes run through the simulator",
+    )
+    parser.add_argument(
+        "--sim-plusarg",
+        action="append",
+        default=[],
+        help="extra simulator plusarg, e.g. +HOST_CREDITS=2 (repeatable)",
+    )
+    parser.add_argument(
         "--in-flight",
         type=int,
         default=2,
@@ -959,6 +970,8 @@ def main() -> None:
                 exp, sliding, mode == "forward", args.helios_window_peer, commit
             )
 
+    plusargs += args.sim_plusarg
+
     report = {
         "circuit": "surface_code:rotated_memory_z",
         "noise_model": "qldpc.circuits.noise_model.SI1000NoiseModel",
@@ -1019,6 +1032,8 @@ def main() -> None:
             ("forward", True),
             ("noforward", False),
         ):
+            if mode not in args.rtl_modes.split(","):
+                continue
             service = make_service(mode, subset)
             records = [] if args.export else None
             rtl, timing = decode_through_shell(

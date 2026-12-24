@@ -766,7 +766,7 @@
           strict = true;
         };
 
-        qshellV80CoprocessorPcieGeneration = 5;
+        qshellV80CoprocessorPcieGeneration = 4;
         qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
           inherit
             pkgs
@@ -2917,7 +2917,7 @@
                 -DSCLK_F:STRING=333 \
                 -DEN_V80_R5_PLATFORM:STRING=1 \
                 -DEN_V80_R5_PROVIDER:STRING=1 \
-                -DPCIE_GEN:STRING=5 \
+                -DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration} \
                 -DQSHELL_STATIC_ONLY_BUILD:BOOL=ON
               cmake --build "$TMPDIR/static" --target help \
                 > "$TMPDIR/static-targets.txt"
@@ -3004,7 +3004,7 @@
             == "coyote-nix.placement-portfolio/v1";
           assert qshellLoopbackApps.v80.coyoteTwoStage.physical.placementPortfolio.routeCandidates == [ ];
           assert toString qshellV80CoprocessorStaticBuild.src == toString qshellV80CoprocessorStaticHwSource;
-          assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
+          assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == qshellV80CoprocessorPcieGeneration;
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
           assert

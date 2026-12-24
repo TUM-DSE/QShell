@@ -16,7 +16,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
+      url = "github:TUM-DSE/coyote-nix/74f24d95c466d4fb1d05a2f4f11cbef28dc3ba9d";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";

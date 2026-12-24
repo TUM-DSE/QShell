@@ -19,18 +19,19 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1798107961,
-        "narHash": "sha256-7Asgr+h4K5IT1z1irZXBPAfKOnZ+U48Q0viClI6Sjas=",
-        "owner": "TUM-DSE",
-        "repo": "coyote",
-        "rev": "167fe9832f29bee24c2e044930c53be90a2eaa02",
-        "type": "github"
+        "lastModified": 1798116323,
+        "narHash": "sha256-Ytr3V2r6jXMp64gglgzcvjsoZE4kFc8ZN2ui6V4rFaE=",
+        "ref": "fix/versal-h2c-inflight-limit",
+        "rev": "139400fe6abfb5cdf326590dc1d19ff2f9e5693f",
+        "revCount": 1060,
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/coyote.git"
       },
       "original": {
-        "owner": "TUM-DSE",
-        "repo": "coyote",
-        "rev": "167fe9832f29bee24c2e044930c53be90a2eaa02",
-        "type": "github"
+        "ref": "fix/versal-h2c-inflight-limit",
+        "rev": "139400fe6abfb5cdf326590dc1d19ff2f9e5693f",
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/coyote.git"
       }
     },
     "coyote-nix": {

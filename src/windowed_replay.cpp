@@ -12,10 +12,12 @@
 // Corrections have different lengths. Coyote passes an application's host
 // output on only against host writes of the same length, and the shell
 // forwards a correction only once it has received all of it, so the command
-// keeps --receive-beats one-beat writes outstanding (at least the longest
-// correction's beats) and splits the beats at each record's length. At the
-// end it sends that many --drain-payload windows, whose corrections are
-// single-beat empty commits, so no write is left outstanding.
+// posts one-beat writes and splits the beats at each record's length. It keeps
+// enough writes posted for the corrections of every window in flight at their
+// longest (qshell::abi::correction_receive_beats): with fewer, Coyote can hold
+// back a completion the host waits for until the host posts another write. At
+// the end it sends one --drain-payload window per posted write, whose
+// corrections are single-beat empty commits, so no write is left outstanding.
 
 #include "qshell/abi.hpp"
 #include "qshell/control.hpp"
@@ -24,6 +26,7 @@
 
 #include <boost/program_options.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -138,7 +141,7 @@ int windowed_replay(int argc, char **argv) {
   std::uint32_t syndrome_schema = 0x00010003;
   std::uint32_t route_version = 7;
   std::uint32_t qubits = 64;
-  std::uint32_t receive_beats = 2;
+  std::uint32_t receive_beats = 0;
   std::uint32_t frame_generation = 1;
   bool serial = false;
   bool paced_sends = false;
@@ -186,8 +189,9 @@ int windowed_replay(int argc, char **argv) {
       "frame generation the window payloads carry; the bound context must "
       "have it")(
       "receive-beats",
-      po::value<std::uint32_t>(&receive_beats)->default_value(2),
-      "one-beat receives kept outstanding; at least the longest correction")(
+      po::value<std::uint32_t>(&receive_beats)->default_value(0),
+      "one-beat receives kept outstanding (0: as many as the corrections of "
+      "all windows in flight can need; a larger value is allowed)")(
       "serial", po::bool_switch(&serial),
       "send each window only after the previous window's correction has "
       "arrived, so the decoder holds one window at a time")(
@@ -220,11 +224,32 @@ int windowed_replay(int argc, char **argv) {
     throw std::runtime_error("no shots to replay");
   }
   const auto drain_payload = qshell::parse_hex_bytes(drain_hex);
-  if (receive_beats == 0 || receive_beats > 8) {
-    throw std::runtime_error("receive-beats must be between 1 and 8");
-  }
   if (serial && paced_sends) {
     throw std::runtime_error("--serial and --paced-sends exclude each other");
+  }
+  // Windows whose corrections can be on their way to the host at once: a
+  // serial replay waits for each correction; otherwise a shot's windows are
+  // all sent before its corrections are received.
+  std::size_t windows_in_flight = 1;
+  if (!serial) {
+    for (const auto &windows : shots) {
+      windows_in_flight = std::max(windows_in_flight, windows.size());
+    }
+  }
+  const auto longest_correction_beats =
+      qshell::abi::maximum_pauli_frame_update_record_beats(qubits, forwarding);
+  const auto required_receive_beats = qshell::abi::correction_receive_beats(
+      windows_in_flight, qubits, forwarding);
+  if (receive_beats == 0) {
+    receive_beats = static_cast<std::uint32_t>(required_receive_beats);
+  } else if (receive_beats < required_receive_beats) {
+    throw std::runtime_error(
+        "--receive-beats " + std::to_string(receive_beats) + " is below the " +
+        std::to_string(required_receive_beats) +
+        " the corrections of the windows in flight can need");
+  }
+  if (receive_beats > 1024) {
+    throw std::runtime_error("too many receives to keep posted");
   }
 
   qshell::coyote_control_io io(device);
@@ -318,7 +343,7 @@ int windowed_replay(int argc, char **argv) {
       << ",\"serial\":" << (serial ? "true" : "false")
       << ",\"paced_sends\":" << (paced_sends ? "true" : "false")
       << ",\"send_gap_us\":" << (paced_sends ? send_gap_us : 0)
-      << ",\"endpoint\":" << endpoint
+      << ",\"receive_beats\":" << receive_beats << ",\"endpoint\":" << endpoint
       << ",\"service_slot\":" << binding.physical_slot
       << ",\"service_generation\":" << binding.service_generation
       << ",\"route_slot\":" << route_slot
@@ -358,9 +383,9 @@ int windowed_replay(int argc, char **argv) {
     const std::size_t total =
         qshell::abi::header_bytes +
         read_u32(record, qshell::abi::offset::payload_bytes);
-    if (total > receive_beats * qshell::abi::beat_bytes) {
+    if (total > longest_correction_beats * qshell::abi::beat_bytes) {
       throw std::runtime_error("correction of " + std::to_string(total) +
-                               " bytes exceeds --receive-beats");
+                               " bytes is longer than the shell passes on");
     }
     while (record.size() < total) {
       const auto beat = transport.next_beat(timeout, poll);
@@ -404,7 +429,7 @@ int windowed_replay(int argc, char **argv) {
               << " invalidated=" << service.invalidated_records << '\n';
   };
 
-  transport.stream_open(16);
+  transport.stream_open(std::max<std::size_t>(16, receive_beats));
   for (std::uint32_t i = 0; i < receive_beats; ++i) {
     transport.post_beat();
   }

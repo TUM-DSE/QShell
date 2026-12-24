@@ -594,6 +594,16 @@
           ];
         };
 
+        # Source for the static of a shell without coprocessor ports (Gen4 variants). Its fixture has no
+        # coprocessor interface; the R5 static keeps qshellV80CoprocessorStaticHwSource.
+        qshellV80H2cLimiterStaticHwSource = lib.fileset.toSource {
+          root = ./hw;
+          fileset = lib.fileset.unions [
+            ./hw/CMakeLists.txt
+            ./hw/static-fixture-host-only
+          ];
+        };
+
         qshellLoopbackAppHwSource = lib.fileset.toSource {
           root = ./hw;
           fileset = lib.fileset.unions [
@@ -690,7 +700,7 @@
                 ;
               pnamePrefix = "${name}-static";
               xilinxShell = doctor.xilinxShell;
-              hwSource = qshellV80CoprocessorStaticHwSource;
+              hwSource = qshellV80H2cLimiterStaticHwSource;
               projectName = "qshell-fpga";
               requiresVitisHls = false;
               boards.v80 = {
@@ -707,6 +717,7 @@
                   "-DSCLK_F:STRING=333"
                   "-DPCIE_GEN:STRING=4"
                   "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
+                  "-DQSHELL_APPLICATION_SOURCE_DIRS:STRING=static-fixture-host-only"
                 ]
                 ++ limiterCmakeFlags;
               };

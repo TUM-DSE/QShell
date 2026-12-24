@@ -674,47 +674,67 @@
           v80 = mkQshellShellPackage "v80";
         };
 
-        # Non-R5 Gen4x16 V80 static built from source, with the Coyote H2C in-flight limiter.
-        # The shell links against it instead of the shipped coyote hw/checkpoints static.
-        qshellV80H2cLimiterStaticPackages = coyoteNix.lib.mkCoyoteBoardPackages {
-          inherit
-            pkgs
-            tools
-            coyoteRoot
-            xilinxShareRoot
-            ;
-          pnamePrefix = "qshell-v80-h2c-limiter-static";
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellV80CoprocessorStaticHwSource;
-          projectName = "qshell-fpga";
-          requiresVitisHls = false;
-          boards.v80 = {
-            xilinxVersion = qshellBoards.v80.xilinxVersion;
-            staticBuild = true;
-            finalPname = "qshell-v80-h2c-limiter-static-build";
-            cmakeFlags = [
-              "-DCYT_DIR:PATH=${coyoteRoot}"
-              "-DBUILD_APP:STRING=0"
-              "-DBUILD_STATIC:STRING=1"
-              "-DBUILD_SHELL:STRING=0"
-              "-DEN_PR:STRING=0"
-              "-DEN_SHELL_PBLOCK:STRING=1"
-              "-DSCLK_F:STRING=333"
-              "-DPCIE_GEN:STRING=4"
-              "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
-            ];
+        # Non-R5 Gen4x16 V80 static built from source, with and without the Coyote H2C in-flight limiter.
+        # Each variant's shell links against its own static instead of the shipped coyote hw/checkpoints
+        # static. The limiter is on by default for Versal; the off variant passes EN_H2C_INFLIGHT_LIMIT=0.
+        mkQshellV80Gen4H2cVariant =
+          { name, limiterCmakeFlags }:
+          let
+            staticBuildPackage = "${name}-static-build";
+            staticPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+              inherit
+                pkgs
+                tools
+                coyoteRoot
+                xilinxShareRoot
+                ;
+              pnamePrefix = "${name}-static";
+              xilinxShell = doctor.xilinxShell;
+              hwSource = qshellV80CoprocessorStaticHwSource;
+              projectName = "qshell-fpga";
+              requiresVitisHls = false;
+              boards.v80 = {
+                xilinxVersion = qshellBoards.v80.xilinxVersion;
+                staticBuild = true;
+                finalPname = staticBuildPackage;
+                cmakeFlags = [
+                  "-DCYT_DIR:PATH=${coyoteRoot}"
+                  "-DBUILD_APP:STRING=0"
+                  "-DBUILD_STATIC:STRING=1"
+                  "-DBUILD_SHELL:STRING=0"
+                  "-DEN_PR:STRING=0"
+                  "-DEN_SHELL_PBLOCK:STRING=1"
+                  "-DSCLK_F:STRING=333"
+                  "-DPCIE_GEN:STRING=4"
+                  "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
+                ]
+                ++ limiterCmakeFlags;
+              };
+            };
+            static = coyoteNix.lib.mkCoyoteV80StaticCheckpointPackage {
+              inherit pkgs;
+              staticPackage = staticPackages.${staticBuildPackage};
+              pcieGeneration = 4;
+              pname = "${name}-static";
+            };
+          in
+          {
+            inherit static;
+            shell = mkQshellShellPackageWith {
+              pname = "${name}-shell";
+              staticPath = "${static}/checkpoints";
+            } "v80";
           };
+        qshellV80H2cLimiter = mkQshellV80Gen4H2cVariant {
+          name = "qshell-v80-h2c-limiter";
+          limiterCmakeFlags = [ ];
         };
-        qshellV80H2cLimiterStatic = coyoteNix.lib.mkCoyoteV80StaticCheckpointPackage {
-          inherit pkgs;
-          staticPackage = qshellV80H2cLimiterStaticPackages.qshell-v80-h2c-limiter-static-build;
-          pcieGeneration = 4;
-          pname = "qshell-v80-h2c-limiter-static";
+        qshellV80H2cLimiterOff = mkQshellV80Gen4H2cVariant {
+          name = "qshell-v80-h2c-limiter-off";
+          limiterCmakeFlags = [ "-DEN_H2C_INFLIGHT_LIMIT:STRING=0" ];
         };
-        qshellV80H2cLimiterShell = mkQshellShellPackageWith {
-          pname = "qshell-v80-h2c-limiter-shell";
-          staticPath = "${qshellV80H2cLimiterStatic}/checkpoints";
-        } "v80";
+        qshellV80H2cLimiterStatic = qshellV80H2cLimiter.static;
+        qshellV80H2cLimiterShell = qshellV80H2cLimiter.shell;
 
         qshellV80CoprocessorPcieGeneration = 5;
         qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
@@ -3347,6 +3367,8 @@
             qshell-v80-shell = qshellShells.v80;
             qshell-v80-h2c-limiter-static = qshellV80H2cLimiterStatic;
             qshell-v80-h2c-limiter-shell = qshellV80H2cLimiterShell;
+            qshell-v80-h2c-limiter-off-static = qshellV80H2cLimiterOff.static;
+            qshell-v80-h2c-limiter-off-shell = qshellV80H2cLimiterOff.shell;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =

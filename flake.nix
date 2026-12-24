@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/master";
+      url = "git+ssh://git@github.com/TUM-DSE/coyote.git?ref=fix/versal-h2c-inflight-limit&rev=139400fe6abfb5cdf326590dc1d19ff2f9e5693f";
       flake = false;
     };
     coyote-nix = {
@@ -612,9 +612,11 @@
           };
         };
 
-        mkQshellShellPackage =
+        mkQshellShellPackageWith =
+          overrides:
           board:
-          coyoteNix.lib.mkCoyoteShellPackage {
+          coyoteNix.lib.mkCoyoteShellPackage (
+          {
             inherit
               pkgs
               tools
@@ -662,12 +664,58 @@
                 ];
               };
             };
-          };
+          }
+          // overrides
+          );
+        mkQshellShellPackage = mkQshellShellPackageWith { };
 
         qshellShells = {
           u280 = mkQshellShellPackage "u280";
           v80 = mkQshellShellPackage "v80";
         };
+
+        # Non-R5 Gen4x16 V80 static built from source, with the Coyote H2C in-flight limiter.
+        # The shell links against it instead of the shipped coyote hw/checkpoints static.
+        qshellV80H2cLimiterStaticPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
+          pnamePrefix = "qshell-v80-h2c-limiter-static";
+          xilinxShell = doctor.xilinxShell;
+          hwSource = qshellV80CoprocessorStaticHwSource;
+          projectName = "qshell-fpga";
+          requiresVitisHls = false;
+          boards.v80 = {
+            xilinxVersion = qshellBoards.v80.xilinxVersion;
+            staticBuild = true;
+            finalPname = "qshell-v80-h2c-limiter-static-build";
+            cmakeFlags = [
+              "-DCYT_DIR:PATH=${coyoteRoot}"
+              "-DBUILD_APP:STRING=0"
+              "-DBUILD_STATIC:STRING=1"
+              "-DBUILD_SHELL:STRING=0"
+              "-DEN_PR:STRING=0"
+              "-DEN_SHELL_PBLOCK:STRING=1"
+              "-DSCLK_F:STRING=333"
+              "-DPCIE_GEN:STRING=4"
+              "-DEN_H2C_INFLIGHT_LIMIT:STRING=1"
+              "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
+            ];
+          };
+        };
+        qshellV80H2cLimiterStatic = coyoteNix.lib.mkCoyoteV80StaticCheckpointPackage {
+          inherit pkgs;
+          staticPackage = qshellV80H2cLimiterStaticPackages.qshell-v80-h2c-limiter-static-build;
+          pcieGeneration = 4;
+          pname = "qshell-v80-h2c-limiter-static";
+        };
+        qshellV80H2cLimiterShell = mkQshellShellPackageWith {
+          pname = "qshell-v80-h2c-limiter-shell";
+          staticPath = "${qshellV80H2cLimiterStatic}/checkpoints";
+        } "v80";
 
         qshellV80CoprocessorPcieGeneration = 5;
         qshellV80CoprocessorProjectPreflight = coyoteNix.lib.mkCoyoteHwStagePackage {
@@ -3298,6 +3346,8 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-h2c-limiter-static = qshellV80H2cLimiterStatic;
+            qshell-v80-h2c-limiter-shell = qshellV80H2cLimiterShell;
             qshell-v80-coprocessor-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-coprocessor-static-synth = qshellV80CoprocessorStaticSynthesis;
             qshell-v80-coprocessor-static-route =

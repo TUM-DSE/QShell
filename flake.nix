@@ -10,7 +10,7 @@
     };
 
     coyote = {
-      url = "git+ssh://git@github.com/TUM-DSE/coyote.git?ref=fix/versal-h2c-inflight-limit&rev=139400fe6abfb5cdf326590dc1d19ff2f9e5693f";
+      url = "git+ssh://git@github.com/TUM-DSE/coyote.git?ref=fix/versal-h2c-inflight-limit&rev=7b1bd19365376f59a3f3c6148cf55b8c9f65a918";
       flake = false;
     };
     coyote-nix = {
@@ -701,7 +701,6 @@
               "-DEN_SHELL_PBLOCK:STRING=1"
               "-DSCLK_F:STRING=333"
               "-DPCIE_GEN:STRING=4"
-              "-DEN_H2C_INFLIGHT_LIMIT:STRING=1"
               "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
             ];
           };

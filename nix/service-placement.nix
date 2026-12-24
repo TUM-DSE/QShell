@@ -12,6 +12,11 @@
 # its boundary nets partition pins, so their static routes are fixed in the
 # shell. Such a band also holds the slot's host-stream decoupler gates,
 # whose valid/ready nets cross the same boundary.
+#
+# A region may also get a separate return band (`returnBandRanges`). It
+# holds the boundary stage's return registers and the slot's outbound
+# decoupler gate, so the slot's inbound and outbound streams take partition
+# pins on different edges.
 {
   lib,
   regions,
@@ -19,6 +24,8 @@
   edgeRows,
   # Region index (as a string) -> explicit SLICE range of its band.
   bandRanges ? { },
+  # Region index (as a string) -> SLICE range of a separate return band.
+  returnBandRanges ? { },
   servicePath ? "inst_shell/inst_dynamic/inst_external_dynamic_service",
   # Hierarchy below the service that holds a slot's boundary stage. "?"
   # matches the generate-array brackets, which are glob syntax otherwise.
@@ -26,9 +33,13 @@
   edgeExclusion ? "*.inst_slot_edge/*",
   # Lane relay registers are placed freely between the two ends.
   relayExclusion ? "*.inst_slot_relay_*",
+  # Return registers of a region's boundary stage.
+  returnCell ? index: "*/stream_array_adapter?${toString index}?.inst_slot_edge/ret_*",
   # Host-stream decoupler gates of a region, placed with an explicit band.
-  gateCells ? index: [
+  inboundGateCells ? index: [
     "inst_shell/inst_dynamic/inst_host_dcpl_in/channels?${toString index}?.inst_gate/*"
+  ],
+  outboundGateCells ? index: [
     "inst_shell/inst_dynamic/inst_host_dcpl_out/channels?${toString index}?.inst_gate/*"
   ],
 }:
@@ -70,6 +81,7 @@ let
           inherit (region) region;
           range = explicit;
           withGates = true;
+          returnRange = returnBandRanges.${toString region.region} or null;
         }
     else if r.y0 < edgeRows then
       throw "region ${toString region.region} has no room for a ${toString edgeRows}-row boundary band"
@@ -78,21 +90,42 @@ let
         inherit (region) region;
         range = "SLICE_X${toString r.x0}Y${toString (r.y0 - edgeRows)}:SLICE_X${toString r.x1}Y${toString (r.y0 - 1)}";
         withGates = false;
+        returnRange = null;
       };
   bands = map edgeBand regions;
   placeable = "IS_PRIMITIVE == 1 && PRIMITIVE_GROUP != CLOCK && REF_NAME != GND && REF_NAME != VCC";
   bandXdc =
     band:
+    let
+      name = "pblock_qshell_slot_edge_${toString band.region}";
+      returnName = "pblock_qshell_slot_return_${toString band.region}";
+      split = band.returnRange != null;
+      returnFilter = "${servicePath}/${returnCell band.region}";
+      addCells = pblock: pattern: extra: ''
+        add_cells_to_pblock [get_pblocks ${pblock}] [get_cells -quiet -hierarchical -filter {NAME =~ "${pattern}"${extra} && ${placeable}}]
+      '';
+    in
     ''
-      create_pblock pblock_qshell_slot_edge_${toString band.region}
-      resize_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] -add {${band.range}}
-      set_property IS_SOFT FALSE [get_pblocks pblock_qshell_slot_edge_${toString band.region}]
-      add_cells_to_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/${edgeCell band.region}" && ${placeable}}]
+      create_pblock ${name}
+      resize_pblock [get_pblocks ${name}] -add {${band.range}}
+      set_property IS_SOFT FALSE [get_pblocks ${name}]
     ''
+    + addCells name "${servicePath}/${edgeCell band.region}" (
+      lib.optionalString split " && NAME !~ \"${returnFilter}\""
+    )
     + lib.optionalString band.withGates (
-      lib.concatMapStrings (gate: ''
-        add_cells_to_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${gate}" && ${placeable}}]
-      '') (gateCells band.region)
+      lib.concatMapStrings (gate: addCells name gate "") (
+        inboundGateCells band.region ++ lib.optionals (!split) (outboundGateCells band.region)
+      )
+    )
+    + lib.optionalString split (
+      ''
+        create_pblock ${returnName}
+        resize_pblock [get_pblocks ${returnName}] -add {${band.returnRange}}
+        set_property IS_SOFT FALSE [get_pblocks ${returnName}]
+      ''
+      + addCells returnName returnFilter ""
+      + lib.concatMapStrings (gate: addCells returnName gate "") (outboundGateCells band.region)
     );
 in
 {

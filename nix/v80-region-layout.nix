@@ -62,12 +62,14 @@ let
     # not place or close as reliably.
     serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y299" ];
     edgeRows = 16;
-    # The medium slot's band sits east of the slot, outside the slot's DFX
-    # column footprint (static ends from SLICE X168 eastwards get partition
-    # pins for this slot). Below the slot, its boundary nets had no partition
-    # pins, and application builds could not route them through the locked
-    # static routing of the dense band.
-    bandRanges."1" = "SLICE_X170Y300:SLICE_X203Y347";
+    # The medium slot's band sits beside the slot's east edge, outside the
+    # slot's DFX column footprint (static ends from SLICE X168 eastwards get
+    # partition pins for this slot). Below the slot, its boundary nets had no
+    # partition pins, and application builds could not route them through the
+    # locked static routing of the dense band. The band spans 104 rows of the
+    # edge, above the slot's lower corner, so its partition pins spread along
+    # the edge instead of crowding the corner tiles.
+    bandRanges."1" = "SLICE_X170Y340:SLICE_X203Y443";
   };
   floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [
     regionLayout.floorplan

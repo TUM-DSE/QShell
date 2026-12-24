@@ -141,6 +141,8 @@ int windowed_replay(int argc, char **argv) {
   std::uint32_t receive_beats = 2;
   std::uint32_t frame_generation = 1;
   bool serial = false;
+  bool paced_sends = false;
+  std::uint32_t send_gap_us = 20;
   std::string drain_hex;
   bool forwarding = false;
   bool spin = false;
@@ -189,6 +191,13 @@ int windowed_replay(int argc, char **argv) {
       "serial", po::bool_switch(&serial),
       "send each window only after the previous window's correction has "
       "arrived, so the decoder holds one window at a time")(
+      "paced-sends", po::bool_switch(&paced_sends),
+      "send a shot's windows as separate host reads, each after the "
+      "previous one has completed and --send-gap-us has passed, so no two "
+      "host-to-card packets overlap; the windows still reach the decoder "
+      "without waiting for corrections")(
+      "send-gap-us", po::value<std::uint32_t>(&send_gap_us)->default_value(20),
+      "pause between paced sends in microseconds")(
       "spin", po::bool_switch(&spin),
       "busy-poll for completions instead of sleeping between polls")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -213,6 +222,9 @@ int windowed_replay(int argc, char **argv) {
   const auto drain_payload = qshell::parse_hex_bytes(drain_hex);
   if (receive_beats == 0 || receive_beats > 8) {
     throw std::runtime_error("receive-beats must be between 1 and 8");
+  }
+  if (serial && paced_sends) {
+    throw std::runtime_error("--serial and --paced-sends exclude each other");
   }
 
   qshell::coyote_control_io io(device);
@@ -304,6 +316,8 @@ int windowed_replay(int argc, char **argv) {
   out << "{\"kind\":\"setup\",\"forwarding\":"
       << (forwarding ? "true" : "false")
       << ",\"serial\":" << (serial ? "true" : "false")
+      << ",\"paced_sends\":" << (paced_sends ? "true" : "false")
+      << ",\"send_gap_us\":" << (paced_sends ? send_gap_us : 0)
       << ",\"endpoint\":" << endpoint
       << ",\"service_slot\":" << binding.physical_slot
       << ",\"service_generation\":" << binding.service_generation
@@ -411,6 +425,20 @@ int windowed_replay(int argc, char **argv) {
           transport.send_many({record});
           corrections.push_back(receive_record(true));
           transport.wait_sent(timeout, poll);
+        }
+      } else if (paced_sends) {
+        for (std::size_t i = 0; i < tx.size(); ++i) {
+          if (i != 0) {
+            const auto until = std::chrono::steady_clock::now() +
+                               std::chrono::microseconds(send_gap_us);
+            while (std::chrono::steady_clock::now() < until) {
+            }
+          }
+          transport.send_many({tx[i]});
+          transport.wait_sent(timeout, poll);
+        }
+        while (corrections.size() < windows.size()) {
+          corrections.push_back(receive_record(true));
         }
       } else {
         transport.send_many(tx);

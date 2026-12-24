@@ -135,6 +135,7 @@ def main() -> int:
     runs = {}
     drains = {}
     serial = {}
+    paced = {}
     for item in args.mode:
         mode, _, path = item.partition("=")
         if mode not in MODES:
@@ -143,6 +144,9 @@ def main() -> int:
         runs[mode] = [line for line in lines if "shot" in line]
         serial[mode] = any(
             line.get("kind") == "setup" and line.get("serial") for line in lines
+        )
+        paced[mode] = any(
+            line.get("kind") == "setup" and line.get("paced_sends") for line in lines
         )
         drains[mode] = [line for line in lines if line.get("kind") == "drain"]
 
@@ -187,7 +191,9 @@ def main() -> int:
             # Serial runs wait for each correction before sending the next
             # window: their host time includes one host round trip per window.
             "serial": serial[mode],
-            "host_time_comparable": not serial[mode],
+            # Paced runs send each window as its own host read after a pause.
+            "paced_sends": paced[mode],
+            "host_time_comparable": not (serial[mode] or paced[mode]),
         }
     for first, second in (("whole", "forward"), ("whole", "noforward")):
         if first in predictions and second in predictions:

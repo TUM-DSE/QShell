@@ -75,6 +75,16 @@
           inherit pkgs coyoteRoot xilinxShareRoot;
           platforms = systems;
         };
+        # The same tools with the Vivado 2025.1 xilplmi sparse-IPI repair declared as
+        # tool data. Only the R5 shell image stage uses it (mkQshellV80CoprocessorShell).
+        plmTools = coyoteNix.lib.mkTools {
+          inherit pkgs coyoteRoot xilinxShareRoot;
+          platforms = systems;
+          toolDataOverlay = {
+            version = "2025.1";
+            root = coyoteNix.packages.${system}.xilplmi-sparse-ipi-tool-data;
+          };
+        };
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
           inherit pkgs coyoteRoot;
         };
@@ -912,6 +922,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
             pname = "qshell-v80-coprocessor-shell";
+            imageTools = plmTools;
             requiresVitisHls = false;
             board = "v80";
             xilinxVersion = qshellBoards.v80.xilinxVersion;

@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "git+ssh://git@github.com/TUM-DSE/coyote.git?ref=feat/v80-r5-combined&rev=c57100cfe78413a34ab59ccf37266fa668b8184c";
+      url = "git+ssh://git@github.com/TUM-DSE/coyote.git?ref=feat/r5-combined-provider-tx-defaults&rev=902ab7e665e08298497fd556435bb204802111ce";
       flake = false;
     };
     coyote-nix = {

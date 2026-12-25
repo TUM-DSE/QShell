@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/5262ac42402b5f1f9be2769e59c281782c8c3977";
+      url = "github:TUM-DSE/coyote/0f0826732a97f6eed7d96b53d6323655bff9fe97";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/74f24d95c466d4fb1d05a2f4f11cbef28dc3ba9d";
+      url = "github:TUM-DSE/coyote-nix/e05fa6b4605ea8270f1c21493665bba2da0af0b2";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -792,6 +792,7 @@
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
             "-DEN_RPU_DIRECT_CTRL:STRING=1"
+            "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           buildCommands = [
@@ -856,6 +857,7 @@
                 "-DEN_V80_R5_PLATFORM:STRING=1"
                 "-DEN_V80_R5_PROVIDER:STRING=1"
                 "-DEN_RPU_DIRECT_CTRL:STRING=1"
+                "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
                 "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
                 "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
               ];
@@ -935,6 +937,7 @@
               "-DEN_V80_R5_PROVIDER:STRING=1"
               "-DEN_V80_R5_PLATFORM:STRING=0"
               "-DEN_RPU_DIRECT_CTRL:STRING=1"
+              "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
             inherit implementation;

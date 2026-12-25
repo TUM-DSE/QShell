@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/0f0826732a97f6eed7d96b53d6323655bff9fe97";
+      url = "github:TUM-DSE/coyote/c00383d3fb5bbdf6ec21b45142048598c2c49d9c";
       flake = false;
     };
     coyote-nix = {
@@ -938,6 +938,7 @@
               "-DEN_V80_R5_PLATFORM:STRING=0"
               "-DEN_RPU_DIRECT_CTRL:STRING=1"
               "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
+              "-DEN_V80_R5_PROVIDER_MOVER_SHORT_PULL:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
             inherit implementation;

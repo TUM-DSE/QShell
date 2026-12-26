@@ -81,11 +81,15 @@ def build(experiment, commit_layers, buffer_layers, max_half_weight):
         for u, v, a in edges:
             left = vertex_of[(window.index, u)]
             if v is None:
-                if left not in virtual_of:
-                    virtual_of[left] = regular + len(virtual_of)
+                # One boundary vertex per window and layer keeps the graph within
+                # the decoder's 10-bit node index (and the R5's tightly coupled
+                # memory); a boundary vertex absorbs any number of matches.
+                key = (window.index, int(layer[window.first + u]))
+                if key not in virtual_of:
+                    virtual_of[key] = regular + len(virtual_of)
                     x, y, t = positions[left]
-                    positions.append([x + 0.5, y + 0.5, t])
-                right = virtual_of[left]
+                    positions.append([20.0 * window.index - 2.0, -2.0, t])
+                right = virtual_of[key]
             else:
                 right = vertex_of[(window.index, v)]
             weighted.append([left, right, quantise(a["weight"])])

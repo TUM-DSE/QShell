@@ -11,7 +11,6 @@ RTL-simulation experiments and models and redraws the paper figures:
 | Table 2 (all rows), §7.3 space overhead | Recomputes them from the shipped Vivado implementation reports |
 | Fig. 7, §7.3 latency | Simulates the native and QShell versions of each decoder in Verilator (`evaluate-latency`) and draws the eight bars |
 | Table 3, §7.6 (reuse, route installation) | Runs the host runtime against the resident-shell RTL and reports the parts that need no board (`evaluate-automation`); the paper's times include PCIe round trips |
-| Fig. 1 | Draws the values stated in the paper (not rerun, see below) |
 
 Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are needed.
 
@@ -101,7 +100,6 @@ errors of the d=9 decoding graph. For each error rate `rtl/p<rate>/` holds the s
 
 | Figure | File | Source |
 |---|---|---|
-| Fig. 1 | `motivation_gap.pdf` | values stated in the paper |
 | Fig. 6 | `capacity_overview.pdf` | capacity model + Fig. 9 model |
 | Fig. 7 | `qshell_latency_breakdown.pdf` | `evaluate-latency` results (the submitted measurements if absent) |
 | Fig. 8 | `logical_error_rate.pdf` | RTL results + workload model |
@@ -159,7 +157,6 @@ and the SHA-256 of every consumed syndrome set, result and figure.
   The reports behind Table 2 and the capacity model are in `inspection/implementation-reports/`.
 - **Table 3 times** need a board: they include the PCIe round trips of every control
   command. `evaluate-automation` measures the rest.
-- **Fig. 1** is drawn from the values stated in the paper (`reference/stated_values.json`).
 
 ## Layout
 

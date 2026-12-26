@@ -136,121 +136,6 @@ def save_pdf(fig, filename, *, fixed_canvas=False):
     plt.close(fig)
 
 
-
-
-def motivation_gap(constants, out):
-    """Fig. 1 (stated values, see reference/stated_values.json)."""
-    gap_labels = ["Decoder kernel", "Host-managed path", "Shell-managed path"]
-    gap_values_ns = constants["gap_values_ns"]
-    gap_annotations = ["120 ns", "22 µs", "150 ns"]
-    gap_colors = [PALETTE_REGULAR[2], PALETTE_REGULAR[3], PALETTE_REGULAR[0]]
-
-    strand_distances = [rf"$d{{=}}{d}$" for d in (3, 5, 7, 9, 13, 17, 21)]
-    strand_luts = constants["strand_luts"]
-
-    fig, axes = plt.subplots(2, 1, figsize=(3.3, 1.7),
-                             gridspec_kw={"height_ratios": [1, 0.8]})
-    fig.subplots_adjust(left=0.24, right=0.97, top=0.91, bottom=0.12, hspace=0.52)
-
-    # Panel (b): lollipop plot on a log axis, with the round budget as a shaded region.
-    ax = axes[1]
-    y_positions = list(range(len(gap_labels)))
-    ax.axvspan(10, 1_000, color=pastel[2], alpha=0.20, zorder=0)
-    ax.axvline(1_000, color="red", linestyle=":", linewidth=LINE_WIDTH, zorder=1)
-    ax.text(
-        1_400,
-        -0.45,
-        "1 µs budget",
-        color="red",
-        fontsize=5,
-        ha="left",
-        va="center",
-    )
-    for y_pos, value, color, note in zip(y_positions, gap_values_ns, gap_colors, gap_annotations):
-        ax.hlines(y_pos, 10, value, color="0.65", linewidth=0.7, zorder=2)
-        ax.plot(
-            value,
-            y_pos,
-            marker="o",
-            markersize=4.2,
-            color=color,
-            markeredgecolor="black",
-            markeredgewidth=0.45,
-            zorder=3,
-        )
-        ax.text(value * 2.6, y_pos, note, va="center", fontsize=5)
-    apply_paper_axis_style(ax, grid_axis="x")
-    ax.set_title("(b) Shell management preserves the round budget", fontsize=6, pad=3)
-    ax.set_xscale("log")
-    ax.set_xlim(10, 1e5)
-    ax.set_xticks([1e2, 1e3, 1e4, 1e5])
-    ax.set_xticklabels(["100 ns", "1 µs", "10 µs", "100 µs"])
-    ax.set_xticks([], minor=True)
-    ax.set_ylim(-0.8, len(gap_labels) - 0.4)
-    ax.set_yticks(y_positions)
-    ax.set_yticklabels(gap_labels)
-    ax.invert_yaxis()
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-
-    # Panel (a): stacked used/stranded bars, so the stranded mass is the visual message.
-    ax = axes[0]
-    x_positions = list(range(len(strand_distances)))
-    stranded = [100 - value for value in strand_luts]
-    ax.bar(
-        x_positions,
-        strand_luts,
-        width=0.6,
-        color=pastel[0],
-        hatch=HATCHES[1],
-        label="Used by decoder",
-        edgecolor=BAR_EDGECOLOR,
-        linewidth=BORDER_LINE_WIDTH,
-        alpha=BAR_ALPHA,
-    )
-    ax.bar(
-        x_positions,
-        stranded,
-        bottom=strand_luts,
-        width=0.6,
-        color=pastel[7],
-        label="Stranded",
-        edgecolor=BAR_EDGECOLOR,
-        linewidth=BORDER_LINE_WIDTH,
-        alpha=0.55,
-    )
-    for x_pos, used_value, stranded_value in zip(x_positions, strand_luts, stranded):
-        ax.text(
-            x_pos,
-            used_value + 50 - used_value / 2,
-            f"{stranded_value:.0f}%",
-            ha="center",
-            va="center",
-            fontsize=5,
-            color="0.25",
-        )
-    apply_paper_axis_style(ax, ylabel="V80 LUTs (%)", grid_axis="y")
-    ax.set_title("(a) Static full-device allocation strands the fabric", fontsize=6, pad=3)
-    ax.set_ylim(0, 100)
-    ax.set_yticks(range(0, 101, 25))
-    ax.set_xticks(x_positions)
-    ax.set_xticklabels(strand_distances)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.legend(
-        loc="upper left",
-        frameon=True,
-        framealpha=0.95,
-        edgecolor="0.8",
-        fontsize=5,
-        handlelength=0.9,
-        borderpad=0.3,
-    )
-    save_pdf(fig, out / "motivation_gap.pdf")
-
-
-
-
 def capacity_overview(capacity_data, out):
     """Fig. 6 from the capacity model."""
     categories = ["Static", "+Slots", "+Timesharing"]
@@ -407,8 +292,6 @@ def capacity_overview(capacity_data, out):
     save_pdf(fig, out / "capacity_overview.pdf")
 
 
-
-
 def latency_breakdown(figure7_latency, figure7_r5_latency, out):
     """Fig. 7 from the shipped XSim/Verilator latency measurements.
 
@@ -479,8 +362,6 @@ def latency_breakdown(figure7_latency, figure7_r5_latency, out):
                loc="upper center", bbox_to_anchor=(ax.get_position().x0 + ax.get_position().width / 2, 1),
                ncol=2, frameon=False, fontsize=6)
     save_pdf(fig, out / "qshell_latency_breakdown.pdf")
-
-
 
 
 def routing_fallback(figure9_data, out):
@@ -600,8 +481,6 @@ def routing_fallback(figure9_data, out):
     ax_backlog_high.set_title("(b) Backlog", pad=5, y=1.0)
     paired_evaluation_legend(fig, ax_routes)
     save_pdf(fig, out / "routing_fallback.pdf", fixed_canvas=True)
-
-
 
 
 def logical_error_rate(figure8_data, decoder_only, out):

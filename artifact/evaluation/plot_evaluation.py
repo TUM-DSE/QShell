@@ -11,8 +11,6 @@ Regenerated from the RTL results:
   capacity_overview.pdf    Fig. 6  (capacity model; streams from Fig. 9)
   qshell_latency_breakdown.pdf  Fig. 7  (from evaluate-latency results in <input>/latency or
                                          --latency; otherwise from the submitted measurements)
-Drawn from shipped data, not regenerated:
-  motivation_gap.pdf            Fig. 1  (values stated in the paper)
 """
 
 from __future__ import annotations
@@ -254,9 +252,6 @@ def main(argv=None) -> int:
                                       figures)
         produced.append("qshell_latency_breakdown.pdf (Fig. 7, submitted measurements; "
                         "run evaluate-latency to regenerate)")
-    paper_plots.motivation_gap(json.loads((reference / "stated_values.json").read_text())["figure1"],
-                               figures)
-    produced.append("motivation_gap.pdf (Fig. 1, stated values)")
 
     checks = compare(results, reference) + latency_checks
     write_comparison(results_dir, checks)

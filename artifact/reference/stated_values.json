@@ -1,11 +1,5 @@
 {
-  "note": "Values printed in the submitted paper that the artifact cannot measure. Fig. 1 is plotted unchanged. Table 3 needs a board: its times include the PCIe MMIO round trips between the host runtime and the resident shell.",
-  "figure1": {
-    "strand_distances": [3, 5, 7, 9, 13, 17, 21],
-    "strand_luts": [2.82, 3.05, 3.70, 5.00, 10.03, 21.35, 39.42],
-    "gap_labels": ["Decoder kernel", "Host-managed path", "Shell-managed path"],
-    "gap_values_ns": [120, 22000, 150]
-  },
+  "note": "Values printed in the submitted paper that the artifact cannot measure. Table 3 needs a board: its times include the PCIe MMIO round trips between the host runtime and the resident shell.",
   "table3": {
     "reuse_running_service_us": 7,
     "install_route_us": 4

@@ -102,6 +102,27 @@
         "type": "github"
       }
     },
+    "nix2container": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1767173987,
+        "narHash": "sha256-b0noZyDSDAjct+9Jy64NjyUPn4zKRuFwwRIXlnCFUwU=",
+        "owner": "nlewo",
+        "repo": "nix2container",
+        "rev": "1271f0b785a74d44a01a81d32eece568e0a1296d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nlewo",
+        "repo": "nix2container",
+        "rev": "1271f0b785a74d44a01a81d32eece568e0a1296d",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1777077449,
@@ -174,6 +195,7 @@
         "microblossom-host": "microblossom-host",
         "microblossom-r5": "microblossom-r5",
         "microblossom-v80-d3": "microblossom-v80-d3",
+        "nix2container": "nix2container",
         "nixpkgs": "nixpkgs",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",

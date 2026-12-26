@@ -17,7 +17,7 @@ Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are ne
 ## Requirements
 
 - Docker on x86-64 Linux.
-- Disk: the image is a 0.4 GB download and 1.2 GB unpacked; a full run writes 0.6 GB.
+- Disk: the image is a 0.4 GB download and 1.3 GB unpacked; a full run writes 0.6 GB.
 - Time: the smoke test takes about a minute on 16 cores. A full campaign takes about
   18 CPU-hours (28 minutes with 40 parallel simulators); the RTL simulation runs one
   simulator per core.
@@ -26,7 +26,7 @@ Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are ne
 
 ```bash
 export IMAGE=taugoust/qshell-artifact
-docker pull "$IMAGE"           # or: docker load < qshell-artifact.tar.gz
+docker pull "$IMAGE"
 mkdir -p runs
 docker run --rm -it -v "$PWD/runs:/artifacts" "$IMAGE"
 
@@ -177,8 +177,8 @@ The image is built with Nix; evaluators do not need Nix.
 
 ```bash
 cd artifact
-nix build .#image            # result: Docker archive taugoust/qshell-artifact
-docker load < result
+nix run .#load-docker-artifact   # copies taugoust/qshell-artifact:<rev> into the local Docker daemon
+nix run .#push-docker-artifact   # copies it to docker.io (uses the Docker login)
 nix flake check              # model tests, latency and automation benches, RTL elementary-error gate
 ```
 

@@ -52,6 +52,12 @@
       flake = false;
     };
 
+    # Docker image builder (layers copied straight to Docker or a registry).
+    nix2container = {
+      url = "github:nlewo/nix2container/1271f0b785a74d44a01a81d32eece568e0a1296d";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Coyote revision of this branch's QShell flake: AXI-Lite interface and
     # host headers of the Table 3 automation bench (nix/automation.nix).
     coyote = {
@@ -155,15 +161,17 @@
         plotEvaluation
       ];
 
-      image = import ./nix/docker-image.nix {
+      docker = import ./nix/docker-image.nix {
         inherit
           pkgs
           commands
           fontsConf
           self
           ;
+        nix2container = inputs.nix2container.packages.${system}.nix2container;
         heliosRev = inputs.helios.rev;
       };
+      inherit (docker) image;
     in
     {
       packages.${system} = {
@@ -181,6 +189,8 @@
           automationBench
           image
           ;
+        load-docker-artifact = docker.load;
+        push-docker-artifact = docker.push;
         python = python.env;
       };
 

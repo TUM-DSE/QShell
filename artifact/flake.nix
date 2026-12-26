@@ -169,6 +169,13 @@
           self
           ;
         nix2container = inputs.nix2container.packages.${system}.nix2container;
+        runtime = [
+          python.env
+          heliosSim
+          latencyLanes
+          automationBench
+          pkgs.libertine
+        ];
         heliosRev = inputs.helios.rev;
       };
       inherit (docker) image;

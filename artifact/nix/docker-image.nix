@@ -8,6 +8,7 @@
   pkgs,
   nix2container,
   commands,
+  runtime,
   fontsConf,
   self,
   heliosRev,
@@ -34,8 +35,8 @@ let
     mkdir -p "$out/artifacts" "$out/tmp"
   '';
   # The runtime closures (Python, Verilator models, fonts) change rarely, so they
-  # get their own layer below the command wrappers.
-  dependencies = nix2container.buildLayer { deps = commands ++ tools; };
+  # get their own layer. The command wrappers record the commit and stay on top.
+  dependencies = nix2container.buildLayer { deps = runtime ++ tools; };
   image = nix2container.buildImage {
     name = "taugoust/qshell-artifact";
     inherit tag;

@@ -1131,6 +1131,23 @@ def main() -> None:
         help="micro-blossom microblossom-stim-whole-d5-window-peer binary",
     )
     parser.add_argument(
+        "--microblossom-window-rtl-peer",
+        type=Path,
+        help="micro-blossom microblossom-stim-window-d5-window-rtl-peer (accelerator RTL)",
+    )
+    parser.add_argument(
+        "--microblossom-whole-rtl-peer",
+        type=Path,
+        help="micro-blossom microblossom-stim-whole-d5-window-rtl-peer (accelerator RTL)",
+    )
+    parser.add_argument(
+        "--microblossom-rtl-shots",
+        type=int,
+        default=0,
+        help="shots also decoded with the accelerator RTL; their correction records "
+        "must equal the software accelerator's byte for byte",
+    )
+    parser.add_argument(
         "--microblossom-window-graph",
         type=Path,
         help="graph fixture directory of the window graph (graph.json, window-table.json)",
@@ -1200,14 +1217,14 @@ def main() -> None:
         ]
         microblossom_stats = {}
 
-        def make_service(mode: str, exp: Experiment):
+        def make_service(mode: str, exp: Experiment, rtl: bool = False):
             if mode == "whole":
-                service = MicroBlossomService(
-                    whole, False, args.microblossom_whole_peer, whole_graph
-                )
+                peer = args.microblossom_whole_rtl_peer if rtl else args.microblossom_whole_peer
+                service = MicroBlossomService(whole, False, peer, whole_graph)
             else:
+                peer = args.microblossom_window_rtl_peer if rtl else args.microblossom_window_peer
                 service = MicroBlossomService(
-                    sliding, mode == "forward", args.microblossom_window_peer, window_graph
+                    sliding, mode == "forward", peer, window_graph
                 )
             microblossom_stats.setdefault(mode, []).append(service.stats)
             return service
@@ -1275,6 +1292,35 @@ def main() -> None:
                 "max": int(cycles.max()),
                 "windows": len(cycles),
             }
+    if args.decoder == "microblossom" and args.microblossom_rtl_shots:
+        count = args.microblossom_rtl_shots
+        subset = Experiment(
+            **{
+                **experiment.__dict__,
+                "detectors": experiment.detectors[:count],
+                "observables": experiment.observables[:count],
+            }
+        )
+        reference = {}
+        for mode in ("whole", "forward", "noforward"):
+            model = make_service(mode, subset)
+            model_records: list = []
+            decode_software(subset, model, model_records)
+            model.close()
+            rtl_service = make_service(mode, subset, rtl=True)
+            rtl_records: list = []
+            decode_software(subset, rtl_service, rtl_records)
+            rtl_service.close()
+            differing = sum(a != b for a, b in zip(model_records, rtl_records))
+            reference[mode] = {"shots": count, "record_mismatches": int(differing)}
+            print(json.dumps({"microblossom_rtl": mode, **reference[mode]}), flush=True)
+            if differing:
+                raise SystemExit(
+                    f"{mode}: accelerator RTL and software accelerator differ on {differing} shots"
+                )
+            if args.export:
+                export_records(args.export / mode / "microblossom-rtl.jsonl", rtl_records)
+        report["microblossom_rtl"] = reference
     predictions = dict(software)
     if args.simulator:
         count = args.simulated_shots or args.shots

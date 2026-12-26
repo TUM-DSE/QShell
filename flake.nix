@@ -15,6 +15,12 @@
       url = "github:TUM-DSE/coyote/b2cb35111098196f7e06117db8bc6dd116a505c8";
       flake = false;
     };
+    # Coyote for the co-processor static build only: the summary shell base 1dc7a5db, so the static
+    # checkpoint is the summary image's. b2cb3511 adds the short pull, which is shell scope only.
+    coyote-static = {
+      url = "github:TUM-DSE/coyote/1dc7a5dbae17e1b5451ebf3ee9ea42a2309b8c02";
+      flake = false;
+    };
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/e05fa6b4605ea8270f1c21493665bba2da0af0b2";
       inputs.coyote.follows = "coyote";
@@ -56,6 +62,7 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
+        coyoteStaticRoot = inputs."coyote-static";
         inputRevision =
           input:
           if input ? rev then
@@ -835,10 +842,10 @@
             inherit
               pkgs
               tools
-              coyoteRoot
               xilinxShareRoot
               pnamePrefix
               ;
+            coyoteRoot = coyoteStaticRoot;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellV80CoprocessorStaticHwSource;
             projectName = "qshell-fpga";
@@ -848,7 +855,7 @@
               staticBuild = true;
               inherit finalPname routedCmakeFlags;
               cmakeFlags = [
-                "-DCYT_DIR:PATH=${coyoteRoot}"
+                "-DCYT_DIR:PATH=${coyoteStaticRoot}"
                 "-DBUILD_APP:STRING=0"
                 "-DBUILD_STATIC:STRING=1"
                 "-DBUILD_SHELL:STRING=0"

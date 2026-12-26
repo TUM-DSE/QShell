@@ -70,6 +70,23 @@
         "type": "github"
       }
     },
+    "coyote-static": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798217583,
+        "narHash": "sha256-hz+z72mxKBaYZ3H6uwo5sfCLMZkkI5xXoQci6GDHgxY=",
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "1dc7a5dbae17e1b5451ebf3ee9ea42a2309b8c02",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "1dc7a5dbae17e1b5451ebf3ee9ea42a2309b8c02",
+        "type": "github"
+      }
+    },
     "coyoteDeltaBase": {
       "flake": false,
       "locked": {
@@ -880,6 +897,7 @@
       "inputs": {
         "coyote": "coyote",
         "coyote-nix": "coyote-nix",
+        "coyote-static": "coyote-static",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",
         "flake-utils": "flake-utils_2",
         "nixpkgs": "nixpkgs_2",

@@ -938,6 +938,7 @@
               "-DEN_V80_R5_PLATFORM:STRING=0"
               "-DEN_RPU_DIRECT_CTRL:STRING=1"
               "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
+              "-DEN_V80_R5_PROVIDER_MOVER_READOUT_RECORD:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
             inherit implementation;

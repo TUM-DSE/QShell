@@ -12,6 +12,13 @@
     };
 
     coyote = {
+      url = "github:TUM-DSE/coyote/d3f8291ccf09495bc20972934b1caaa1007c2dce";
+      flake = false;
+    };
+    # Coyote for the co-processor static build only: 80a94ee7, so the static checkpoint is the one the
+    # request-route image p3jhv9m2 was built on. d3f8291c changes only the shell scope (the request
+    # window, the host header and the driver).
+    coyote-static = {
       url = "github:TUM-DSE/coyote/80a94ee761afd1968a7a3a8682a9f6b2d512be35";
       flake = false;
     };
@@ -56,6 +63,7 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
+        coyoteStaticRoot = inputs."coyote-static";
         inputRevision =
           input:
           if input ? rev then
@@ -834,10 +842,10 @@
             inherit
               pkgs
               tools
-              coyoteRoot
               xilinxShareRoot
               pnamePrefix
               ;
+            coyoteRoot = coyoteStaticRoot;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellV80CoprocessorStaticHwSource;
             projectName = "qshell-fpga";
@@ -847,7 +855,7 @@
               staticBuild = true;
               inherit finalPname routedCmakeFlags;
               cmakeFlags = [
-                "-DCYT_DIR:PATH=${coyoteRoot}"
+                "-DCYT_DIR:PATH=${coyoteStaticRoot}"
                 "-DBUILD_APP:STRING=0"
                 "-DBUILD_STATIC:STRING=1"
                 "-DBUILD_SHELL:STRING=0"

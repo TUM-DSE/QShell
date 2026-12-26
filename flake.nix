@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/c96871175ffe85f24d6276f3552f0eced8cdc3c9";
+      url = "github:TUM-DSE/coyote/0f0826732a97f6eed7d96b53d6323655bff9fe97";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
+      url = "github:TUM-DSE/coyote-nix/e05fa6b4605ea8270f1c21493665bba2da0af0b2";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -92,6 +92,16 @@
         tools = coyoteNix.lib.mkTools {
           inherit pkgs coyoteRoot xilinxShareRoot;
           platforms = systems;
+        };
+        # The same tools with the Vivado 2025.1 xilplmi sparse-IPI repair declared as
+        # tool data. Only the R5 shell image stage uses it (mkQshellV80CoprocessorShell).
+        plmTools = coyoteNix.lib.mkTools {
+          inherit pkgs coyoteRoot xilinxShareRoot;
+          platforms = systems;
+          toolDataOverlay = {
+            version = "2025.1";
+            root = coyoteNix.packages.${system}.xilplmi-sparse-ipi-tool-data;
+          };
         };
         coyoteSourceChecks = coyoteNix.lib.mkCoyoteSourceChecks {
           inherit pkgs coyoteRoot;
@@ -813,6 +823,8 @@
             "-DSCLK_F:STRING=333"
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
+            "-DEN_RPU_DIRECT_CTRL:STRING=1"
+            "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           buildCommands = [
@@ -876,6 +888,8 @@
                 "-DSCLK_F:STRING=333"
                 "-DEN_V80_R5_PLATFORM:STRING=1"
                 "-DEN_V80_R5_PROVIDER:STRING=1"
+                "-DEN_RPU_DIRECT_CTRL:STRING=1"
+                "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
                 "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
                 "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
               ];
@@ -944,6 +958,7 @@
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
             pname = "qshell-v80-coprocessor-shell";
+            imageTools = plmTools;
             requiresVitisHls = false;
             board = "v80";
             xilinxVersion = qshellBoards.v80.xilinxVersion;
@@ -953,6 +968,8 @@
               "-DSCLK_F:STRING=333"
               "-DEN_V80_R5_PROVIDER:STRING=1"
               "-DEN_V80_R5_PLATFORM:STRING=0"
+              "-DEN_RPU_DIRECT_CTRL:STRING=1"
+              "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
             inherit implementation;

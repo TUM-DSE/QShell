@@ -80,4 +80,8 @@ always_comb begin
     axis_coprocessor_send[0].tie_off_m();
     axis_coprocessor_recv[0].tready = 1'b1;
     s_axi_coprocessor_mmio[0].tie_off_s();
+    // No readout record stream: the provider's record input stays inactive.
+    coprocessor_record_valid = 1'b0;
+    coprocessor_record_data = '0;
+    coprocessor_record_address = '0;
 end

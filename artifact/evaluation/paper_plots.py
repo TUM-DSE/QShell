@@ -447,7 +447,7 @@ def latency_breakdown(figure7_latency, figure7_r5_latency, out):
     # Nonzero input comparison only; retain zero-input data above for provenance.
     # Contrasting teal and coral, with redundant hatches for grayscale readability.
     distance_styles = {3: ("#66B2A5", "//"), 9: ("#EF927B", "oo")}
-    fig, ax = plt.subplots(figsize=(3.4, 1.96))
+    fig, ax = plt.subplots(figsize=(3.4, 2.0))
     fig.subplots_adjust(left=0.37, right=0.97, bottom=0.20, top=0.84)
     y_positions = [0, 1, 2, 3.2, 4.2, 5.2, 6.2, 7.2]
     for y, config in zip(y_positions, overhead_configs):

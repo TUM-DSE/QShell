@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/c00383d3fb5bbdf6ec21b45142048598c2c49d9c";
+      url = "github:TUM-DSE/coyote/96b843730ba289b4752f33d665bb258ac9d3c277";
       flake = false;
     };
     coyote-nix = {
@@ -914,7 +914,10 @@
             finalRoute = "";
           };
         };
-        mkQshellV80CoprocessorShell =
+        # requestRoute adds the R5 provider request window (EN_V80_R5_PROVIDER_REQUEST_ROUTE) to the
+        # coprocessor shell; the default shell is unchanged.
+        mkQshellV80CoprocessorShellVariant =
+          { requestRoute }:
           implementation:
           coyoteNix.lib.mkCoyoteShellPackage {
             inherit
@@ -925,7 +928,8 @@
               ;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
-            pname = "qshell-v80-coprocessor-shell";
+            pname =
+              if requestRoute then "qshell-v80-coprocessor-request-route-shell" else "qshell-v80-coprocessor-shell";
             imageTools = plmTools;
             requiresVitisHls = false;
             board = "v80";
@@ -940,7 +944,7 @@
               "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
               "-DEN_V80_R5_PROVIDER_MOVER_SHORT_PULL:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
-            ];
+            ] ++ lib.optionals requestRoute [ "-DEN_V80_R5_PROVIDER_REQUEST_ROUTE:STRING=1" ];
             inherit implementation;
             synthesisAnalysis = {
               enable = true;
@@ -987,7 +991,11 @@
               staticPackage = toString qshellV80CoprocessorStatic;
             };
           };
+        mkQshellV80CoprocessorShell = mkQshellV80CoprocessorShellVariant { requestRoute = false; };
+        mkQshellV80CoprocessorRequestRouteShell = mkQshellV80CoprocessorShellVariant { requestRoute = true; };
         qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation;
+        qshellV80CoprocessorRequestRouteShell =
+          mkQshellV80CoprocessorRequestRouteShell qshellV80CoprocessorImplementation;
         qshellV80CoprocessorNonstrictProfile = {
           id = "non-strict-4ns";
           enforceTiming = false;
@@ -1637,6 +1645,15 @@
           name = "qshell-xdb-v80";
           board = "v80";
           package = xdb.packages.${system}.xdb-versal;
+        };
+
+        # The driver with the R5 provider request window mapping (driver flag EN_V80_R5_PROVIDER_REQUEST_ROUTE),
+        # to pair with the request-route shell.
+        coyoteDriverRequestRoutePackages = coyoteNix.lib.mkCoyoteDriverPackages {
+          inherit pkgs coyoteRoot;
+          inherit (doctor) driverKernels targetPlatforms;
+          pnamePrefix = "coyote-driver-request-route";
+          extraMakeFlags = [ "EN_V80_R5_PROVIDER_REQUEST_ROUTE=1" ];
         };
 
         coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
@@ -3613,6 +3630,7 @@
               qshellV80CoprocessorStaticSpreadPackages.qshell-v80-coprocessor-static-spread-v80-routed;
             qshell-v80-coprocessor-static = qshellV80CoprocessorStatic;
             qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
+            qshell-v80-coprocessor-request-route-shell = qshellV80CoprocessorRequestRouteShell;
             qshell-v80-r5-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-r5-static = qshellV80CoprocessorStatic;
             qshell-v80-r5-shell-resident-synth =
@@ -3652,7 +3670,8 @@
             qshell-xdb-u280 = qshellXdbU280;
             qshell-xdb-v80 = qshellXdbV80;
           }
-          // coyoteDriverPackages;
+          // coyoteDriverPackages
+          // coyoteDriverRequestRoutePackages;
 
           apps = {
             default = {

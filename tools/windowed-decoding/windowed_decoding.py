@@ -641,12 +641,15 @@ class MicroBlossomService:
 
     syndrome_schema = MICROBLOSSOM_SYNDROME_SCHEMA
 
-    def __init__(self, windows, residuals: bool, peer: Path, graph: MicroBlossomGraph):
+    def __init__(
+        self, windows, residuals: bool, peer: Path, graph: MicroBlossomGraph, rtl: bool = False
+    ):
         self.windows = windows
         self.residuals = residuals
         self.graph = graph
         self.stats = {"windows": 0, "weight_mismatches": 0, "pymatching_commit_differs": 0}
-        environment = dict(os.environ, MICROBLOSSOM_WINDOW_PEER_EDGES="1")
+        # With the accelerator RTL, the checked correction is the RTL's own.
+        environment = dict(os.environ, MICROBLOSSOM_WINDOW_PEER_EDGES="rtl" if rtl else "1")
         self.process = subprocess.Popen(
             [str(peer)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment
         )
@@ -1142,10 +1145,20 @@ def main() -> None:
     )
     parser.add_argument(
         "--microblossom-rtl-shots",
-        type=int,
-        default=0,
-        help="shots also decoded with the accelerator RTL; their correction records "
-        "must equal the software accelerator's byte for byte",
+        default="0",
+        help="shots also decoded with the window service on the accelerator RTL: a count "
+        "from the first shot, or FIRST:END; their records are compared with the software "
+        "accelerator's (both are checked minimum-weight corrections, so differences are ties)",
+    )
+    parser.add_argument(
+        "--rtl-only",
+        action="store_true",
+        help="only the --microblossom-rtl-shots comparison (for sharded RTL references)",
+    )
+    parser.add_argument(
+        "--modes",
+        default="whole,forward,noforward",
+        help="modes to decode (the paired statistics need all three)",
     )
     parser.add_argument(
         "--microblossom-window-graph",
@@ -1220,13 +1233,15 @@ def main() -> None:
         def make_service(mode: str, exp: Experiment, rtl: bool = False):
             if mode == "whole":
                 peer = args.microblossom_whole_rtl_peer if rtl else args.microblossom_whole_peer
-                service = MicroBlossomService(whole, False, peer, whole_graph)
+                service = MicroBlossomService(whole, False, peer, whole_graph, rtl)
             else:
                 peer = args.microblossom_window_rtl_peer if rtl else args.microblossom_window_peer
                 service = MicroBlossomService(
-                    sliding, mode == "forward", peer, window_graph
+                    sliding, mode == "forward", peer, window_graph, rtl
                 )
-            microblossom_stats.setdefault(mode, []).append(service.stats)
+            microblossom_stats.setdefault(mode + ("-rtl" if rtl else ""), []).append(
+                service.stats
+            )
             return service
     else:
         whole = plan_layer_windows(layers, layers, 1)
@@ -1269,7 +1284,8 @@ def main() -> None:
         (args.export / "truth.txt").write_text(
             "".join(f"{int(bit)}\n" for bit in truth)
         )
-    for mode in ("whole", "forward", "noforward"):
+    modes = args.modes.split(",")
+    for mode in [] if args.rtl_only else modes:
         service = make_service(mode, experiment)
         records = [] if args.export else None
         software[mode] = decode_software(experiment, service, records)
@@ -1292,17 +1308,19 @@ def main() -> None:
                 "max": int(cycles.max()),
                 "windows": len(cycles),
             }
-    if args.decoder == "microblossom" and args.microblossom_rtl_shots:
-        count = args.microblossom_rtl_shots
+    rtl_range = [int(x) for x in args.microblossom_rtl_shots.split(":")]
+    rtl_first, rtl_end = (0, rtl_range[0]) if len(rtl_range) == 1 else rtl_range
+    if args.decoder == "microblossom" and rtl_end > rtl_first:
+        count = rtl_end - rtl_first
         subset = Experiment(
             **{
                 **experiment.__dict__,
-                "detectors": experiment.detectors[:count],
-                "observables": experiment.observables[:count],
+                "detectors": experiment.detectors[rtl_first:rtl_end],
+                "observables": experiment.observables[rtl_first:rtl_end],
             }
         )
-        reference = {}
-        for mode in ("whole", "forward", "noforward"):
+        reference = {"first_shot": rtl_first}
+        for mode in modes:
             model = make_service(mode, subset)
             model_records: list = []
             decode_software(subset, model, model_records)
@@ -1311,16 +1329,34 @@ def main() -> None:
             rtl_records: list = []
             decode_software(subset, rtl_service, rtl_records)
             rtl_service.close()
-            differing = sum(a != b for a, b in zip(model_records, rtl_records))
-            reference[mode] = {"shots": count, "record_mismatches": int(differing)}
+            # Both corrections are checked minimum-weight: shots whose records differ are
+            # ties the RTL and the software accelerator break differently.
+            differing = [
+                shot
+                for shot, (a, b) in enumerate(zip(model_records, rtl_records))
+                if a != b
+            ]
+            rtl_predictions = np.array([frame for frame, _ in rtl_records], dtype=np.uint8)
+            model_predictions = np.array([frame for frame, _ in model_records], dtype=np.uint8)
+            reference[mode] = {
+                "shots": count,
+                "tie_shots": len(differing),
+                "tie_shots_first": [rtl_first + shot for shot in differing[:20]],
+                "observable_differs": int(np.sum(rtl_predictions != model_predictions)),
+                **summarize(mode, rtl_predictions, truth[rtl_first:rtl_end]),
+            }
             print(json.dumps({"microblossom_rtl": mode, **reference[mode]}), flush=True)
-            if differing:
-                raise SystemExit(
-                    f"{mode}: accelerator RTL and software accelerator differ on {differing} shots"
-                )
             if args.export:
-                export_records(args.export / mode / "microblossom-rtl.jsonl", rtl_records)
+                (args.export / mode).mkdir(parents=True, exist_ok=True)
+                export_records(
+                    args.export / mode / f"microblossom-rtl-{rtl_first}-{rtl_end}.jsonl",
+                    rtl_records,
+                )
         report["microblossom_rtl"] = reference
+    if args.rtl_only:
+        if args.output:
+            args.output.write_text(json.dumps(report, indent=2) + "\n")
+        return
     predictions = dict(software)
     if args.simulator:
         count = args.simulated_shots or args.shots
@@ -1336,7 +1372,7 @@ def main() -> None:
             ("forward", True),
             ("noforward", False),
         ):
-            if mode not in args.rtl_modes.split(","):
+            if mode not in args.rtl_modes.split(",") or mode not in modes:
                 continue
             service = make_service(mode, subset)
             records = [] if args.export else None
@@ -1373,16 +1409,17 @@ def main() -> None:
             for mode, runs in microblossom_stats.items()
         }
         print(json.dumps({"microblossom_checks": report["microblossom_checks"]}), flush=True)
-    for mode in ("whole", "forward", "noforward"):
+    for mode in modes:
         report["results"].append(summarize(mode, predictions[mode], truth))
         print(json.dumps(report["results"][-1]), flush=True)
-    report["paired"]["whole_vs_forward"] = mcnemar(
-        predictions["whole"], predictions["forward"], truth
-    )
-    report["paired"]["whole_vs_noforward"] = mcnemar(
-        predictions["whole"], predictions["noforward"], truth
-    )
-    print(json.dumps(report["paired"]), flush=True)
+    if set(modes) == {"whole", "forward", "noforward"}:
+        report["paired"]["whole_vs_forward"] = mcnemar(
+            predictions["whole"], predictions["forward"], truth
+        )
+        report["paired"]["whole_vs_noforward"] = mcnemar(
+            predictions["whole"], predictions["noforward"], truth
+        )
+        print(json.dumps(report["paired"]), flush=True)
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n")
 

@@ -513,9 +513,10 @@ module tb;
         payload = rng % 200;
         if (rng[9:8] == 2'b00) payload = rng % 3000;
         if (fixed_payload != 32'hffff_ffff) payload = fixed_payload;
+        salt = salt + 1;
         f = make_record(QSHELL_CLASS_SYNDROME, 32'hc0 + ctx, 32'h10 + ctx, claimed_source,
-                        next_round[ctx], payload, salt++);
-        next_round[ctx]++;
+                        next_round[ctx], payload, salt);
+        next_round[ctx] = next_round[ctx] + 1;
         w = f;
         expected[ctx].push_back(w);
         partner_queue.push_back(f);
@@ -624,6 +625,15 @@ module tb;
     logic [63:0] rejected_before;
     int total;
 
+    // Every rejected record is reported with its reason.
+    always @(posedge aclk)
+        if (dut.inst_dynamic_service.dispatcher_error_valid)
+            $display("REJECT t=%0t code=%h capability=%h observed=%h expected=%h",
+                     $time, dut.inst_dynamic_service.dispatcher_error_code,
+                     dut.inst_dynamic_service.dispatcher_error_capability,
+                     dut.inst_dynamic_service.dispatcher_error_observed,
+                     dut.inst_dynamic_service.dispatcher_error_expected);
+
     initial begin
         control.araddr = '0; control.arprot = '0; control.arqos = '0; control.arregion = '0;
         control.arvalid = 1'b0; control.awaddr = '0; control.awprot = '0; control.awqos = '0;
@@ -675,7 +685,8 @@ module tb;
         install_route(32'hd0, 32'h20, HOST_ENDPOINT, HOST_ENDPOINT, 0);
         for (int n = 0; n < 10; n++) begin
             frame_t h;
-            h = make_record(QSHELL_CLASS_SYNDROME, 32'hd0, 32'h20, HOST_ENDPOINT, n, 64 * n, salt++);
+            salt = salt + 1;
+            h = make_record(QSHELL_CLASS_SYNDROME, 32'hd0, 32'h20, HOST_ENDPOINT, n, 64 * n, salt);
             while (host_expected.size() >= WINDOW) @(posedge aclk);
             host_expected.push_back(h);
             host_queue.push_back(h);
@@ -688,11 +699,14 @@ module tb;
         rejected_before = dut.inst_dynamic_service.ingress_rejected;
         begin
             frame_t f;
-            f = make_record(QSHELL_CLASS_SYNDROME, 32'hc9, 32'h99, PEER_ENDPOINT, 0, 16, salt++);
+            salt = salt + 1;
+            f = make_record(QSHELL_CLASS_SYNDROME, 32'hc9, 32'h99, PEER_ENDPOINT, 0, 16, salt);
             partner_queue.push_back(f);
-            f = make_record(QSHELL_CLASS_SYNDROME, 32'hd0, 32'h20, HOST_ENDPOINT, 10, 16, salt++);
+            salt = salt + 1;
+            f = make_record(QSHELL_CLASS_SYNDROME, 32'hd0, 32'h20, HOST_ENDPOINT, 10, 16, salt);
             partner_queue.push_back(f);
-            f = make_record(QSHELL_CLASS_SYNDROME, 32'hc3, 32'h13, PEER_ENDPOINT, next_round[3], 16, salt++);
+            salt = salt + 1;
+            f = make_record(QSHELL_CLASS_SYNDROME, 32'hc3, 32'h13, PEER_ENDPOINT, next_round[3], 16, salt);
             partner_queue.push_back(f);
         end
         expect_quiet("authorization", 6000);

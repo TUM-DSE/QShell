@@ -85,6 +85,7 @@ add_library(qshell_host STATIC
   src/admission_executor.cpp
   src/control_plane_driver.cpp
   src/coyote_transport.cpp
+  src/peer.cpp
   src/replay_validation.cpp
   src/replay_manifest.cpp)
 target_include_directories(qshell_host PUBLIC
@@ -105,7 +106,7 @@ target_link_libraries(qshell_evaluation PUBLIC qshell_host PRIVATE nlohmann_json
 set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
-  add_executable(qshell src/main.cpp src/replay.cpp src/mixed_replay.cpp)
+  add_executable(qshell src/main.cpp src/replay.cpp src/mixed_replay.cpp src/peer_cli.cpp)
   target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
   add_executable(qshell-evaluate src/evaluate.cpp)
   target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)
@@ -133,6 +134,11 @@ if(BUILD_TESTING)
   target_include_directories(qshell-abi-test PRIVATE tests/generated)
   target_link_libraries(qshell-abi-test PRIVATE qshell_host)
   add_test(NAME qshell-abi-test COMMAND qshell-abi-test)
+
+  add_executable(qshell-peer-test tests/peer_test.cpp)
+  target_compile_options(qshell-peer-test PRIVATE -UNDEBUG)
+  target_link_libraries(qshell-peer-test PRIVATE qshell_host)
+  add_test(NAME qshell-peer-test COMMAND qshell-peer-test)
 
   add_executable(qshell-control-test tests/control_test.cpp)
   target_link_libraries(qshell-control-test PRIVATE qshell_host)

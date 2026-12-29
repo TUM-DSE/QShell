@@ -16,7 +16,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
+      url = "github:TUM-DSE/coyote-nix/a1190f59ef8ed5d5dc9f2dda3269aa6978fb3482";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -2566,7 +2566,7 @@
           pkgs.runCommand "qshell-peer-path-check"
             {
               nativeBuildInputs = [
-                pkgs.verilator
+                coyotePathVerilator
                 pkgs.stdenv.cc
                 pkgs.python3
                 pkgs.gnumake
@@ -3851,6 +3851,12 @@
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-stream-skid-stage = streamSkidStageCheck;
             qshell-peer-path = peerPathCheck;
+            # The pinned Coyote's peer transport behavior and wire contract.
+            coyote-peer-transport =
+              (coyoteNix.lib.mkCoyoteSourceChecks {
+                pkgs = pkgs // { verilator = coyotePathVerilator; };
+                inherit coyoteRoot;
+              }).peerTransportSimulation;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;

@@ -702,6 +702,20 @@ int peer_partner_command(int argc, char **argv) {
                                       correction.header.round_id);
       const auto want = expected.find(key);
       const auto sent = in_flight.find(key);
+      if (want != expected.end() && sent != in_flight.end()) {
+        // Device-side round trip on the bridge clock: the record's first
+        // transmitted beat to the correction's first and last received beat.
+        const auto tx_cycle =
+            bridge.tx_entry(static_cast<std::uint32_t>(sent->second.log_index));
+        const auto rx_cycles =
+            bridge.rx_entry(static_cast<std::uint32_t>(rx_index));
+        round_trip_first.push_back(
+            static_cast<double>(rx_cycles.first - tx_cycle) * 1000.0 /
+            clock_mhz);
+        round_trip_last.push_back(
+            static_cast<double>(rx_cycles.second - tx_cycle) * 1000.0 /
+            clock_mhz);
+      }
       if (want == expected.end() || sent == in_flight.end()) {
         ++mismatches;
         std::cerr << "unexpected correction context=" << key.first
@@ -748,16 +762,6 @@ int peer_partner_command(int argc, char **argv) {
                     << " round=" << key.second << '\n';
         }
         ++checked;
-        const auto tx_cycle =
-            bridge.tx_entry(static_cast<std::uint32_t>(sent->second.log_index));
-        const auto rx_cycles =
-            bridge.rx_entry(static_cast<std::uint32_t>(rx_index));
-        round_trip_first.push_back(
-            static_cast<double>(rx_cycles.first - tx_cycle) * 1000.0 /
-            clock_mhz);
-        round_trip_last.push_back(
-            static_cast<double>(rx_cycles.second - tx_cycle) * 1000.0 /
-            clock_mhz);
         in_flight.erase(sent);
       }
       ++rx_index;

@@ -10,7 +10,6 @@ RTL-simulation experiments and models and redraws the paper figures:
 | Fig. 6, §7.2 (capacity) | Runs the capacity model; its stream counts come from Fig. 9 |
 | Table 2 (all rows), §7.3 space overhead | Recomputes them from the shipped Vivado implementation reports |
 | Fig. 7, §7.3 latency | Simulates the native and QShell versions of each decoder in Verilator (`evaluate-latency`) and draws the eight bars |
-| Table 3, §7.6 (reuse, route installation) | Runs the host runtime against the resident-shell RTL and reports the parts that need no board (`evaluate-automation`); the paper's times include PCIe round trips |
 
 Everything runs in Docker on one x86-64 Linux host. No FPGA and no Vivado are needed.
 
@@ -33,7 +32,6 @@ docker run --rm -it -v "$PWD/runs:/artifacts" "$IMAGE"
 # Inside the container
 evaluate-rtl --help
 evaluate-latency --help
-evaluate-automation --help
 plot-evaluation --help
 ```
 
@@ -69,13 +67,6 @@ Simulate the Fig. 7 latency benches (eight lanes, 45 simulations, under a minute
 ```bash
 docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
   evaluate-latency --output /artifacts/evaluation-001
-```
-
-Measure the Table 3 deployment steps without a board (a few seconds):
-
-```bash
-docker run --rm -v "$PWD/runs:/artifacts" "$IMAGE" \
-  evaluate-automation --output /artifacts/evaluation-001
 ```
 
 Then run the models and draw the figures:
@@ -137,12 +128,6 @@ backlogs. The main values:
   | V80 Helios d=3 | 5.2 / 4.1 / 3.8 | 4.62 / 3.62 / 4.00 |
   | V80 MicroBlossom d=3 | 7.6 / 4.8 / 4.2 | 4.68 / 3.55 / 4.06 |
 
-- Table 3: `automation/comparison.md` lists, for reusing a running service (paper 7 µs) and
-  installing a route (paper 4 µs), the host software time on the evaluator's machine (about
-  4.5 µs and 1.4 µs on our build host), the ioctls and MMIO accesses a board would perform
-  (24 ioctls with 44 reads for a reuse, 12 with 22 reads for a route) and the shell processing
-  time (360 ns and 248 ns). It does not reproduce the paper's times. See `automation/README.md`.
-
 `metadata/evaluate-rtl.json` and `metadata/plot-evaluation.json` record the tool revisions
 and the SHA-256 of every consumed syndrome set, result and figure.
 
@@ -155,8 +140,6 @@ and the SHA-256 of every consumed syndrome set, result and figure.
   XSim, and `evaluate-latency` runs the same benches in Verilator with the same cycle counts.
 - **FPGA images and implementation reports** are not rebuilt (Vivado, hours per image).
   The reports behind Table 2 and the capacity model are in `inspection/implementation-reports/`.
-- **Table 3 times** need a board: they include the PCIe round trips of every control
-  command. `evaluate-automation` measures the rest.
 
 ## Layout
 
@@ -165,7 +148,6 @@ and the SHA-256 of every consumed syndrome set, result and figure.
 | `evaluation/` | commands, workload/capacity models, plotting, unit tests |
 | `helios/` | finite-memory patch to Helios, Verilator bench, its description |
 | `latency/` | Fig. 7 latency benches (`evaluate-latency`) |
-| `automation/` | Table 3 bench: host runtime against the resident-shell RTL (`evaluate-automation`) |
 | `python/` | Python dependencies (`uv.lock` pins Stim, qLDPC, PyMatching, Matplotlib) |
 | `reference/` | data behind the paper figures, used for the comparison |
 | `inspection/` | implementation reports, latency simulations, hardware records (`SHA256SUMS`) |

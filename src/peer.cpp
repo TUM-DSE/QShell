@@ -99,6 +99,14 @@ std::uint32_t qshell_control_base(const qshell_status &status) {
   return control & ~(control_reset_request | control_clear_faults);
 }
 
+std::uint32_t bridge_control_base(const bridge_status &status) {
+  constexpr std::uint32_t defined = 0x11fu;
+  const std::uint32_t control =
+      (status.control & ~defined) != 0 ? 0u : status.control;
+  return control &
+         ~(control_reset_request | control_clear_faults | control_clear_logs);
+}
+
 void qshell_registers::write_control(std::uint32_t value) {
   write_word(io_, base_ + 0x80, value);
 }

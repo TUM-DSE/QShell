@@ -96,6 +96,8 @@ inline constexpr std::uint32_t control_clear_logs = 1u << 8;     // bridge
 // control value (an error completion reads as all ones); then the ingress bit
 // comes from the status word and loopback is off.
 std::uint32_t qshell_control_base(const qshell_status &status);
+// The same for the bridge: an invalid readback gives 0 (loopback off).
+std::uint32_t bridge_control_base(const bridge_status &status);
 
 class qshell_registers {
 public:

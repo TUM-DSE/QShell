@@ -36,6 +36,11 @@ void qshell_control_base_values() {
   status.ingress_enabled = true;
   assert(qshell::peer::qshell_control_base(status) ==
          qshell::peer::control_ingress_enable);
+  qshell::peer::bridge_status bridge;
+  bridge.control = 0x11fu;
+  assert(qshell::peer::bridge_control_base(bridge) == 0x1cu);
+  bridge.control = 0xffffffffu;
+  assert(qshell::peer::bridge_control_base(bridge) == 0u);
 }
 
 void qshell_register_layout() {

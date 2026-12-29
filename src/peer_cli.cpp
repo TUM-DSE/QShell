@@ -137,15 +137,8 @@ int peer_control_command(int argc, char **argv) {
   // control value; QShell's falls back to the status word (qshell_control_base).
   std::uint32_t control = 0;
   if (partner) {
-    control = qshell::peer::bridge_registers(io).read().control;
-    if ((control & ~0x1fu) != 0) {
-      std::ostringstream message;
-      message << "bridge control readback 0x" << std::hex << control
-              << " has undefined bits set; not writing";
-      throw std::runtime_error(message.str());
-    }
-    control &= ~(qshell::peer::control_reset_request |
-                 qshell::peer::control_clear_faults);
+    control = qshell::peer::bridge_control_base(
+        qshell::peer::bridge_registers(io).read());
   } else {
     control = qshell::peer::qshell_control_base(
         qshell::peer::qshell_registers(io).read());
@@ -399,15 +392,7 @@ int peer_partner_command(int argc, char **argv) {
     throw std::runtime_error("peer link is not operational: " +
                              qshell::peer::to_json(start));
   }
-  if ((start.control & ~0x1fu) != 0) {
-    std::ostringstream message;
-    message << "bridge control readback 0x" << std::hex << start.control
-            << " has undefined bits set; not writing";
-    throw std::runtime_error(message.str());
-  }
-  const std::uint32_t bridge_control =
-      start.control & ~(qshell::peer::control_reset_request |
-                        qshell::peer::control_clear_faults);
+  const std::uint32_t bridge_control = qshell::peer::bridge_control_base(start);
   bridge.write_control(bridge_control | qshell::peer::control_clear_logs);
   bridge.write_control(bridge_control);
 

@@ -771,25 +771,35 @@
           "-DPEER_BACKEND:STRING=aurora_gtm"
           "-DPEER_QSFP:STRING=3"
         ];
-        qshellV80PeerPackages = coyoteNix.lib.mkCoyoteBoardPackages {
-          inherit
-            pkgs
-            tools
-            coyoteRoot
-            xilinxShareRoot
-            ;
-          xilinxShell = doctor.xilinxShell;
-          hwSource = qshellShellHwSource;
-          pnamePrefix = "qshell-v80-peer";
-          projectName = "qshell-fpga";
-          requiresVitisHls = false;
-          boards.v80 = {
-            xilinxVersion = qshellBoards.v80.xilinxVersion;
-            staticBuild = true;
-            finalPname = "qshell-v80-peer";
-            cmakeFlags = qshellV80PeerCmakeFlags;
+        # Flat peer image of the QShell hardware tree `hwSource`; an
+        # application composed into that tree selects itself through
+        # QSHELL_APPLICATION_SOURCE_DIRS in `cmakeFlags`.
+        mkQshellV80PeerPackages =
+          {
+            pname,
+            hwSource ? qshellShellHwSource,
+            cmakeFlags ? [ ],
+          }:
+          coyoteNix.lib.mkCoyoteBoardPackages {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              hwSource
+              ;
+            xilinxShell = doctor.xilinxShell;
+            pnamePrefix = pname;
+            projectName = "qshell-fpga";
+            requiresVitisHls = false;
+            boards.v80 = {
+              xilinxVersion = qshellBoards.v80.xilinxVersion;
+              staticBuild = true;
+              finalPname = pname;
+              cmakeFlags = qshellV80PeerCmakeFlags ++ cmakeFlags;
+            };
           };
-        };
+        qshellV80PeerPackages = mkQshellV80PeerPackages { pname = "qshell-v80-peer"; };
         qshellV80PeerPartnerPackages = coyoteNix.lib.mkCoyoteBoardPackages {
           inherit
             pkgs
@@ -3854,7 +3864,9 @@
             # The pinned Coyote's peer transport behavior and wire contract.
             coyote-peer-transport =
               (coyoteNix.lib.mkCoyoteSourceChecks {
-                pkgs = pkgs // { verilator = coyotePathVerilator; };
+                pkgs = pkgs // {
+                  verilator = coyotePathVerilator;
+                };
                 inherit coyoteRoot;
               }).peerTransportSimulation;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
@@ -3890,6 +3902,7 @@
               mkQshellShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage
+              mkQshellV80PeerPackages
               qshellAbiSource
               qshellContractSource
               qshellLoopbackAppHwSource

@@ -16,7 +16,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/f23bdca9c5e7ab024d6d391a78176fa1248bcef7";
+      url = "github:TUM-DSE/coyote-nix/c18f419ea0d6ec2193a89ecaec2c68c4a3f0a3cd";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -663,10 +663,18 @@
             packedHostReturn ? false,
             slotTraceFifo ? false,
             residualForwarding ? false,
-            staticPath ? (if board == "v80" then "${coyoteRoot}/hw/checkpoints" else null),
+            # The V80 A72 lives in the static layer. A region shell then
+            # regenerates its static synthesis with the A72 instead of reusing
+            # the shipped checkpoint, which has no A72.
+            a72 ? false,
+            staticPath ? (if board == "v80" && !a72 then "${coyoteRoot}/hw/checkpoints" else null),
           }:
           if packedHostReturn && board != "v80" then
             throw "QShell packed host return is supported only for V80"
+          else if a72 && (board != "v80" || regionConfiguration == null) then
+            throw "QShell A72 shells require a V80 region configuration"
+          else if a72 && staticPath != null then
+            throw "QShell A72 shells generate their own static synthesis"
           else
             coyoteNix.lib.mkCoyoteShellPackage {
               inherit
@@ -681,7 +689,7 @@
               hwSource = qshellShellHwSource;
               pname = "qshell-${board}${
                 if regionConfiguration == null then "" else "-regions"
-              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}${pkgs.lib.optionalString residualForwarding "-residual-forwarding"}-shell";
+              }${pkgs.lib.optionalString packedHostReturn "-packed"}${pkgs.lib.optionalString slotTraceFifo "-trace-fifo"}${pkgs.lib.optionalString residualForwarding "-residual-forwarding"}${pkgs.lib.optionalString a72 "-a72"}-shell";
               version = "0.1.0";
               # Region count does not require regenerating the V80 static IP.
               # Callers can select another compatible checkpoint directory.
@@ -690,7 +698,8 @@
                 (if regionConfiguration == null then [ ] else regionConfiguration.layout.cmakeFlags)
                 ++ pkgs.lib.optional packedHostReturn "-DQSHELL_PACKED_HOST_RETURN:BOOL=ON"
                 ++ pkgs.lib.optional slotTraceFifo "-DQSHELL_SLOT_TRACE_FIFO:BOOL=ON"
-                ++ pkgs.lib.optional residualForwarding "-DQSHELL_RESIDUAL_FORWARDING:BOOL=ON";
+                ++ pkgs.lib.optional residualForwarding "-DQSHELL_RESIDUAL_FORWARDING:BOOL=ON"
+                ++ pkgs.lib.optionals a72 qshellV80A72.shellCmakeFlags;
               synthesisAnalysis = {
                 enable = true;
                 enforce = false;
@@ -713,7 +722,12 @@
                 topology = regionConfiguration.layout.topology;
               };
               provenance = {
-                inherit qshellRevision packedHostReturn slotTraceFifo;
+                inherit
+                  qshellRevision
+                  packedHostReturn
+                  slotTraceFifo
+                  a72
+                  ;
               }
               // pkgs.lib.optionalAttrs residualForwarding {
                 inherit residualForwarding;
@@ -778,6 +792,26 @@
           board = "v80";
           regionConfiguration = qshellV80RegionConfiguration;
           packedHostReturn = true;
+          strict = true;
+        };
+        # The A72 reaches each slot's 64 KiB Coyote user window through the
+        # same control fabric as host BAR4: vFPGA i's control block starts at
+        # 0x100000 + i * 0x40000 and its user window 0x20000 above that. The
+        # A72 sees BAR4 offset x at 0x4_0000_0000 + x.
+        qshellV80A72 = {
+          shellCmakeFlags = [ "-DEN_APU:STRING=1" ];
+          slotWindows = map (region: {
+            region = region.region;
+            hostBar4Offset = 1048576 + region.region * 262144 + 131072;
+            a72Address = 17179869184 + 1048576 + region.region * 262144 + 131072;
+            bytes = 65536;
+          }) qshellV80RegionConfiguration.slotDescriptors;
+        };
+        qshellV80RegionPackedA72Shell = mkQshellShellPackage {
+          board = "v80";
+          regionConfiguration = qshellV80RegionConfiguration;
+          packedHostReturn = true;
+          a72 = true;
           strict = true;
         };
         qshellV80RegionPackedTraceFifoShell = mkQshellShellPackage {
@@ -3707,6 +3741,7 @@
             qshell-v80-packed-shell = qshellV80PackedShell;
             qshell-v80-residual-forwarding-shell = qshellV80ResidualForwardingShell;
             qshell-v80-regions-packed-shell = qshellV80RegionPackedShell;
+            qshell-v80-regions-packed-a72-shell = qshellV80RegionPackedA72Shell;
             qshell-v80-regions-packed-trace-fifo-shell = qshellV80RegionPackedTraceFifoShell;
             qshell-v80-regions-shell-synth = qshellV80RegionShell.coyoteTwoStage.stages.synth;
             qshell-v80-regions-shell-timing-oracle = qshellV80RegionShell.coyoteTwoStage.stages.timingOracle;
@@ -3943,9 +3978,11 @@
               v80-packed = qshellV80PackedShell;
               v80-residual-forwarding = qshellV80ResidualForwardingShell;
               v80-regions-packed = qshellV80RegionPackedShell;
+              v80-regions-packed-a72 = qshellV80RegionPackedA72Shell;
               v80-regions-packed-trace-fifo = qshellV80RegionPackedTraceFifoShell;
             };
             regionConfigurations.v80 = qshellV80RegionConfiguration;
+            a72.v80 = qshellV80A72;
           };
 
           formatter = treefmtEval.config.build.wrapper;

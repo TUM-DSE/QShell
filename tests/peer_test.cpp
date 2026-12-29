@@ -24,6 +24,20 @@ public:
   }
 };
 
+// The control word a read-modify-write starts from: one-shot bits removed;
+// an error-completion readback (all ones) falls back to the status word.
+void qshell_control_base_values() {
+  qshell::peer::qshell_status status;
+  status.control = 0x11fu;
+  assert(qshell::peer::qshell_control_base(status) == 0x11cu);
+  status.control = 0xffffffffu;
+  status.ingress_enabled = false;
+  assert(qshell::peer::qshell_control_base(status) == 0u);
+  status.ingress_enabled = true;
+  assert(qshell::peer::qshell_control_base(status) ==
+         qshell::peer::control_ingress_enable);
+}
+
 void qshell_register_layout() {
   fake_io io;
   const std::uint32_t base = qshell::peer::qshell_register_base;
@@ -153,6 +167,7 @@ void latency_summary() {
 
 int main() {
   qshell_register_layout();
+  qshell_control_base_values();
   bridge_register_layout();
   loopback_correction_bytes();
   latency_summary();

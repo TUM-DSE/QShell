@@ -91,6 +91,12 @@ inline constexpr std::uint32_t control_clear_faults = 1u << 1;
 inline constexpr std::uint32_t control_ingress_enable = 1u << 8; // QShell
 inline constexpr std::uint32_t control_clear_logs = 1u << 8;     // bridge
 
+// The QShell control word to base a read-modify-write on, with the one-shot
+// reset and clear bits removed. A readback with undefined bits set is not a
+// control value (an error completion reads as all ones); then the ingress bit
+// comes from the status word and loopback is off.
+std::uint32_t qshell_control_base(const qshell_status &status);
+
 class qshell_registers {
 public:
   explicit qshell_registers(control_io &io,

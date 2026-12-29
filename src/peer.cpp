@@ -90,6 +90,15 @@ qshell_status qshell_registers::read() {
   return status;
 }
 
+std::uint32_t qshell_control_base(const qshell_status &status) {
+  constexpr std::uint32_t defined = 0x11fu;
+  std::uint32_t control = status.control;
+  if ((control & ~defined) != 0) {
+    control = status.ingress_enabled ? control_ingress_enable : 0u;
+  }
+  return control & ~(control_reset_request | control_clear_faults);
+}
+
 void qshell_registers::write_control(std::uint32_t value) {
   write_word(io_, base_ + 0x80, value);
 }

@@ -133,25 +133,23 @@ int peer_control_command(int argc, char **argv) {
     return 0;
   }
   qshell::coyote_control_io io(device);
-  // Read-modify-write keeps the other fields; a readback with undefined bits
-  // set is not a control value and must not be written back.
+  // Read-modify-write keeps the other fields. The bridge readback must be a
+  // control value; QShell's falls back to the status word (qshell_control_base).
   std::uint32_t control = 0;
-  const std::uint32_t defined = partner ? 0x1fu : 0x11fu;
   if (partner) {
-    qshell::peer::bridge_registers registers(io);
-    control = registers.read().control;
+    control = qshell::peer::bridge_registers(io).read().control;
+    if ((control & ~0x1fu) != 0) {
+      std::ostringstream message;
+      message << "bridge control readback 0x" << std::hex << control
+              << " has undefined bits set; not writing";
+      throw std::runtime_error(message.str());
+    }
+    control &= ~(qshell::peer::control_reset_request |
+                 qshell::peer::control_clear_faults);
   } else {
-    qshell::peer::qshell_registers registers(io);
-    control = registers.read().control;
+    control = qshell::peer::qshell_control_base(
+        qshell::peer::qshell_registers(io).read());
   }
-  if ((control & ~defined) != 0) {
-    std::ostringstream message;
-    message << "control register readback 0x" << std::hex << control
-            << " has undefined bits set; not writing";
-    throw std::runtime_error(message.str());
-  }
-  control &= ~(qshell::peer::control_reset_request |
-               qshell::peer::control_clear_faults);
   if (!ingress.empty()) {
     if (partner) {
       throw std::runtime_error("--ingress applies to QShell, not the bridge");
@@ -257,8 +255,8 @@ int peer_admit_command(int argc, char **argv) {
     throw std::runtime_error("peer identity does not match: " +
                              qshell::peer::to_json(before));
   }
-  registers.write_control(before.control & ~qshell::peer::control_ingress_enable &
-                          0x11fu);
+  const auto control_base = qshell::peer::qshell_control_base(before);
+  registers.write_control(control_base & ~qshell::peer::control_ingress_enable);
   if (retire) {
     for (std::uint32_t index = 0; index < contexts; ++index) {
       client.remove_route(capability0 + index);
@@ -305,8 +303,7 @@ int peer_admit_command(int argc, char **argv) {
     route.queue_limit_records = queue_limit;
     client.install_route(route);
   }
-  registers.write_control((before.control & 0x1fu) |
-                          qshell::peer::control_ingress_enable);
+  registers.write_control(control_base | qshell::peer::control_ingress_enable);
   const auto after = registers.read();
   std::cout << "{\"admitted_contexts\":" << contexts
             << ",\"epoch\":" << after.link.epoch
@@ -402,9 +399,17 @@ int peer_partner_command(int argc, char **argv) {
     throw std::runtime_error("peer link is not operational: " +
                              qshell::peer::to_json(start));
   }
-  bridge.write_control((start.control & 0x1fu) |
-                       qshell::peer::control_clear_logs);
-  bridge.write_control(start.control & 0x1fu);
+  if ((start.control & ~0x1fu) != 0) {
+    std::ostringstream message;
+    message << "bridge control readback 0x" << std::hex << start.control
+            << " has undefined bits set; not writing";
+    throw std::runtime_error(message.str());
+  }
+  const std::uint32_t bridge_control =
+      start.control & ~(qshell::peer::control_reset_request |
+                        qshell::peer::control_clear_faults);
+  bridge.write_control(bridge_control | qshell::peer::control_clear_logs);
+  bridge.write_control(bridge_control);
 
   qshell::coyote_transport transport(0, device);
   std::mt19937 rng(seed);

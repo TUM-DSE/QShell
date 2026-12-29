@@ -480,8 +480,13 @@ module tb;
 
     localparam logic [63:0] PEER_REGS = 64'h800;
 
+    // The host tool read-modify-writes the control word, so it must read back.
     task automatic peer_ingress_enable(input logic enable);
+        logic [63:0] readback;
         write64(PEER_REGS + 64'h080, {55'd0, enable, 8'd0});
+        read64(PEER_REGS + 64'h080, readback);
+        if (readback != {55'd0, enable, 8'd0})
+            $fatal(1, "peer control readback %h after writing ingress %0d", readback, enable);
     endtask
 
     // ------------------------------------------------------------------

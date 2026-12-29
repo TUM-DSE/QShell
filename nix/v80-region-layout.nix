@@ -1,6 +1,14 @@
 # Deployment configuration. Runtime slot handling derives its dimensions from
 # this list; the names are catalog labels, not built-in placement policies.
-{ pkgs, mkCoyoteRegionLayout }:
+{
+  pkgs,
+  mkCoyoteRegionLayout,
+  # Service placement of the A72 shell. Its static layer holds the A72, and
+  # it was placed and tested with a taller shared area and a band for the
+  # region ends of Coyote's control pipelines instead of the medium slot's
+  # east-edge band.
+  a72 ? false,
+}:
 let
   declarations = [
     {
@@ -52,25 +60,37 @@ let
     board = "v80";
     regions = map (region: builtins.removeAttrs region [ "label" ]) declarations;
   };
-  servicePlacement = import ./service-placement.nix {
-    inherit (pkgs) lib;
-    regions = regionLayout.description.regions;
-    # Shared service logic stays in one compact static area south of the
-    # application regions. Each slot's boundary stage is placed in a band
-    # of static rows directly below that slot. Rows 188–299 closed 250 MHz
-    # in probe b2-v43 (2026-12-20); the wider 156–315 and 124–315 areas did
-    # not place or close as reliably.
-    serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y299" ];
-    edgeRows = 16;
-    # The medium slot's band sits beside the slot's east edge, outside the
-    # slot's DFX column footprint (static ends from SLICE X168 eastwards get
-    # partition pins for this slot). Below the slot, its boundary nets had no
-    # partition pins, and application builds could not route them through the
-    # locked static routing of the dense band. The band spans 104 rows of the
-    # edge, above the slot's lower corner, so its partition pins spread along
-    # the edge instead of crowding the corner tiles.
-    bandRanges."1" = "SLICE_X170Y340:SLICE_X203Y443";
-  };
+  servicePlacement = import ./service-placement.nix (
+    {
+      inherit (pkgs) lib;
+      regions = regionLayout.description.regions;
+      # Shared service logic stays in one compact static area south of the
+      # application regions. Each slot's boundary stage is placed in a band
+      # of static rows directly below that slot. Rows 188–299 closed 250 MHz
+      # in probe b2-v43 (2026-12-20); the wider 156–315 and 124–315 areas did
+      # not place or close as reliably without the A72's region-end band.
+      edgeRows = 16;
+    }
+    // (
+      if a72 then
+        {
+          serviceRanges = [ "SLICE_X48Y124:SLICE_X203Y315" ];
+          regionEndRows = 24;
+        }
+      else
+        {
+          serviceRanges = [ "SLICE_X48Y188:SLICE_X203Y299" ];
+          # The medium slot's band sits beside the slot's east edge, outside the
+          # slot's DFX column footprint (static ends from SLICE X168 eastwards get
+          # partition pins for this slot). Below the slot, its boundary nets had no
+          # partition pins, and application builds could not route them through the
+          # locked static routing of the dense band. The band spans 104 rows of the
+          # edge, above the slot's lower corner, so its partition pins spread along
+          # the edge instead of crowding the corner tiles.
+          bandRanges."1" = "SLICE_X170Y340:SLICE_X203Y443";
+        }
+    )
+  );
   floorplan = pkgs.concatText "qshell-v80-region-floorplan.xdc" [
     regionLayout.floorplan
     (pkgs.writeText "qshell-v80-service-placement.xdc" servicePlacement.xdc)

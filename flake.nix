@@ -770,6 +770,12 @@
           inherit pkgs;
           inherit (coyoteNix.lib) mkCoyoteRegionLayout;
         };
+        # The A72 shell's slots are the same; only its service placement differs.
+        qshellV80A72RegionConfiguration = import ./nix/v80-region-layout.nix {
+          inherit pkgs;
+          inherit (coyoteNix.lib) mkCoyoteRegionLayout;
+          a72 = true;
+        };
         qshellV80RegionShell = mkQshellShellPackage {
           board = "v80";
           regionConfiguration = qshellV80RegionConfiguration;
@@ -805,11 +811,11 @@
             hostBar4Offset = 1048576 + region.region * 262144 + 131072;
             a72Address = 17179869184 + 1048576 + region.region * 262144 + 131072;
             bytes = 65536;
-          }) qshellV80RegionConfiguration.slotDescriptors;
+          }) qshellV80A72RegionConfiguration.slotDescriptors;
         };
         qshellV80RegionPackedA72Shell = mkQshellShellPackage {
           board = "v80";
-          regionConfiguration = qshellV80RegionConfiguration;
+          regionConfiguration = qshellV80A72RegionConfiguration;
           packedHostReturn = true;
           a72 = true;
           strict = true;
@@ -3982,6 +3988,7 @@
               v80-regions-packed-trace-fifo = qshellV80RegionPackedTraceFifoShell;
             };
             regionConfigurations.v80 = qshellV80RegionConfiguration;
+            regionConfigurations.v80-a72 = qshellV80A72RegionConfiguration;
             a72.v80 = qshellV80A72;
           };
 

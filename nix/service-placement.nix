@@ -31,6 +31,27 @@
     "inst_shell/inst_dynamic/inst_host_dcpl_in/channels?${toString index}?.inst_gate/*"
     "inst_shell/inst_dynamic/inst_host_dcpl_out/channels?${toString index}?.inst_gate/*"
   ],
+  # Optional second band directly below each boundary band for the
+  # region-side ends of Coyote's per-region control pipelines and the
+  # region's decoupling bits. Without it the placer may keep a whole
+  # pipeline near the host side, which leaves a full-chip route between the
+  # pipeline and the application wrapper. 0 disables the band.
+  regionEndRows ? 0,
+  dynamicPath ? "inst_shell/inst_dynamic",
+  # Register stage of each pipeline that faces the region: requests and
+  # notifications enter the pipeline from the region (first stage), host
+  # requests, completions and control leave towards it (last stage).
+  regionEndStages ? lastStage: index: [
+    "region_control_pipeline?${toString index}?.inst_read_sq/stages?0?.*"
+    "region_control_pipeline?${toString index}?.inst_write_sq/stages?0?.*"
+    "region_control_pipeline?${toString index}?.inst_notify/stages?0?.*"
+    "region_control_pipeline?${toString index}?.inst_host_sq/stages?${toString lastStage}?.*"
+    "region_control_pipeline?${toString index}?.inst_read_cq/stages?${toString lastStage}?.*"
+    "region_control_pipeline?${toString index}?.inst_write_cq/stages?${toString lastStage}?.*"
+    "inst_decouple_copy_*/decouple_q_reg?${toString index}?"
+  ],
+  # Coyote's N_REG_DYN_HOST_S1 - 1.
+  pipelineLastStage ? 2,
 }:
 let
   sliceRectangle =
@@ -80,6 +101,20 @@ let
         withGates = false;
       };
   bands = map edgeBand regions;
+  regionEndBand =
+    region:
+    let
+      r = firstSlice region;
+      top = r.y0 - edgeRows;
+    in
+    if top < regionEndRows then
+      throw "region ${toString region.region} has no room for a ${toString regionEndRows}-row region-end band"
+    else
+      {
+        inherit (region) region;
+        range = "SLICE_X${toString r.x0}Y${toString (top - regionEndRows)}:SLICE_X${toString r.x1}Y${toString (top - 1)}";
+      };
+  regionEndBands = if regionEndRows == 0 then [ ] else map regionEndBand regions;
   placeable = "IS_PRIMITIVE == 1 && PRIMITIVE_GROUP != CLOCK && REF_NAME != GND && REF_NAME != VCC";
   bandXdc =
     band:
@@ -94,9 +129,19 @@ let
         add_cells_to_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${gate}" && ${placeable}}]
       '') (gateCells band.region)
     );
+  regionEndXdc =
+    band:
+    ''
+      create_pblock pblock_coyote_region_end_${toString band.region}
+      resize_pblock [get_pblocks pblock_coyote_region_end_${toString band.region}] -add {${band.range}}
+      set_property IS_SOFT FALSE [get_pblocks pblock_coyote_region_end_${toString band.region}]
+    ''
+    + lib.concatMapStrings (pattern: ''
+      add_cells_to_pblock [get_pblocks pblock_coyote_region_end_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${dynamicPath}/${pattern}" && ${placeable}}]
+    '') (regionEndStages pipelineLastStage band.region);
 in
 {
-  inherit bands;
+  inherit bands regionEndBands;
   xdc = ''
 
     # Resident QShell service placement.
@@ -105,5 +150,6 @@ in
     set_property IS_SOFT FALSE [get_pblocks pblock_qshell_service]
     add_cells_to_pblock [get_pblocks pblock_qshell_service] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/*" && NAME !~ "${edgeExclusion}" && NAME !~ "${relayExclusion}" && ${placeable}}]
   ''
-  + lib.concatMapStrings bandXdc bands;
+  + lib.concatMapStrings bandXdc bands
+  + lib.concatMapStrings regionEndXdc regionEndBands;
 }

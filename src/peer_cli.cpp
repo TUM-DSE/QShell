@@ -292,6 +292,8 @@ int peer_partner_command(int argc, char **argv) {
   double clock_mhz = 250.0;
   std::uint32_t timeout_ms = 1000;
   std::string output;
+  std::string claimed_source;
+  bool send_only = false;
   po::options_description opts("qshell peer-partner options");
   opts.add_options()("help,h", "show help")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -329,7 +331,12 @@ int peer_partner_command(int argc, char **argv) {
       "bridge timestamp clock")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(1000),
       "timeout for one window of corrections")(
-      "output", po::value<std::string>(&output), "write the result JSON here");
+      "output", po::value<std::string>(&output), "write the result JSON here")(
+      "claimed-source", po::value<std::string>(&claimed_source),
+      "source endpoint the records claim (QShell overwrites it); default "
+      "the peer endpoint")(
+      "send-only", po::bool_switch(&send_only),
+      "send the records without receiving (records QShell must reject)");
   po::variables_map vm;
   if (!parse_common(opts, argc, argv, vm)) {
     return 0;
@@ -341,6 +348,8 @@ int peer_partner_command(int argc, char **argv) {
   const auto capability0 = parse_u32(capability_base);
   const auto context0 = parse_u32(context_base);
   const auto peer_id = parse_u32(peer_endpoint);
+  const auto source_id =
+      claimed_source.empty() ? peer_id : parse_u32(claimed_source);
 
   qshell::coyote_control_io io(device);
   qshell::peer::bridge_registers bridge(io);
@@ -390,7 +399,7 @@ int peer_partner_command(int argc, char **argv) {
         syndrome.header.context_id = context0 + c;
         syndrome.header.round_id = initial_round + round_offset + r;
         syndrome.header.schema_id = qshell::abi::schema_opaque_loopback;
-        syndrome.header.source_endpoint_id = peer_id;
+        syndrome.header.source_endpoint_id = source_id;
         syndrome.header.route_capability_id = capability0 + c;
         syndrome.payload.resize(length(rng));
         for (auto &value : syndrome.payload) {
@@ -404,6 +413,10 @@ int peer_partner_command(int argc, char **argv) {
                           syndrome.header.round_id, tx_index++};
         batch.push_back(qshell::peer::record_bytes(syndrome));
       }
+    }
+    if (send_only) {
+      transport.send_many(batch, std::chrono::milliseconds(timeout_ms));
+      continue;
     }
     const auto received = transport.roundtrip_many(
         batch, largest, std::chrono::milliseconds(timeout_ms),
@@ -468,6 +481,15 @@ int peer_partner_command(int argc, char **argv) {
   if (!output.empty()) {
     std::ofstream out(output);
     out << result.str() << '\n';
+  }
+  if (send_only) {
+    // The records must not come back: nothing arrives within the timeout.
+    std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
+    const auto later = bridge.read();
+    std::cout << "{\"send_only\":true,\"sent\":" << tx_index
+              << ",\"received\":" << (later.link.rx_frames - start.link.rx_frames)
+              << ",\"bridge\":" << qshell::peer::to_json(later) << "}\n";
+    return later.link.rx_frames == start.link.rx_frames ? 0 : 1;
   }
   return (mismatches == 0 && in_flight.empty() &&
           end.link.epoch == start.link.epoch)

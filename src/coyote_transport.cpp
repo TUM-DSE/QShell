@@ -149,6 +149,53 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::roundtrip_many(
   return rx;
 }
 
+void coyote_transport::send_many(
+    const std::vector<std::vector<std::uint8_t>> &tx_records,
+    std::chrono::milliseconds timeout) {
+  if (tx_records.empty()) {
+    return;
+  }
+  std::size_t largest = 0;
+  for (const auto &tx : tx_records) {
+    if (tx.empty() || tx.size() > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid TX record");
+    }
+    largest = std::max(largest, tx.size());
+  }
+  if (batch_src_.size() < tx_records.size() || batch_capacity_ < largest) {
+    const auto bytes = static_cast<std::uint32_t>(largest);
+    batch_src_.clear();
+    batch_dst_.clear();
+    for (std::size_t i = 0; i < tx_records.size(); ++i) {
+      batch_src_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      batch_dst_.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      if (!batch_src_.back() || !batch_dst_.back()) {
+        throw std::runtime_error("Failed to allocate Coyote buffers");
+      }
+    }
+    batch_capacity_ = largest;
+  }
+  thread_.clearCompleted();
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    std::memcpy(batch_src_[i], tx_records[i].data(), tx_records[i].size());
+    coyote::localSg tx_sg = {
+        .addr = batch_src_[i],
+        .len = static_cast<std::uint32_t>(tx_records[i].size()),
+        .stream = 1,
+        .dest = 0};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_READ, tx_sg);
+  }
+  const auto expected = static_cast<int>(tx_records.size());
+  const auto start = std::chrono::steady_clock::now();
+  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) < expected) {
+    if (std::chrono::steady_clock::now() - start > timeout) {
+      throw std::runtime_error("Timed out waiting for LOCAL_READ completion");
+    }
+  }
+}
+
 std::vector<std::uint8_t> coyote_transport::roundtrip_packed_many(
     const std::vector<std::vector<std::uint8_t>> &tx_records,
     const std::vector<std::uint8_t> &rx_initial_contents,

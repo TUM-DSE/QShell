@@ -26,6 +26,11 @@ public:
                  std::size_t rx_window_bytes, std::chrono::milliseconds timeout,
                  std::chrono::microseconds poll_interval);
 
+  // Host -> FPGA only: one read transfer per record, no receive posted.
+  // Returns after every read completed.
+  void send_many(const std::vector<std::vector<std::uint8_t>> &tx_records,
+                 std::chrono::milliseconds timeout);
+
   // Aggregate aligned response records on Coyote's QShell host-output channel.
   std::vector<std::uint8_t> roundtrip_packed_many(
       const std::vector<std::vector<std::uint8_t>> &tx_records,

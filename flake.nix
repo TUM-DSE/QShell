@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/f518e2d45567c2ccbe75988a1561ccd70f0e3db8";
+      url = "github:TUM-DSE/coyote/7c36a58633dd5c3232e02c2d1fa13fdf4b4a3667";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/c18f419ea0d6ec2193a89ecaec2c68c4a3f0a3cd";
+      url = "github:TUM-DSE/coyote-nix/5d660bc462cc83e1a1a8ea7a7722b58071d72057";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";

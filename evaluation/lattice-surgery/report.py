@@ -30,8 +30,13 @@ import numpy as np  # noqa: E402
 
 T_CLK_NS = 4.0
 OBS = ("ZZ", "Z_A", "Z_B", "patches", "any")
-LABEL = {"ZZ": "ZZ outcome", "Z_A": "patch A ($Z_A$)", "Z_B": "patch B ($Z_B$)",
-         "patches": "either patch", "any": "any observable"}
+LABEL = {
+    "ZZ": "ZZ outcome",
+    "Z_A": "patch A ($Z_A$)",
+    "Z_B": "patch B ($Z_B$)",
+    "patches": "either patch",
+    "any": "any observable",
+}
 
 
 def fields(line: str) -> dict:
@@ -42,14 +47,20 @@ def qshell_overhead(directory: Path, fit: dict) -> dict:
     fast = {}
     for lane in ("micro-v80-d3", "micro-v80-d9"):
         for case in ("zero", "nonzero"):
-            rows = [fields(l) | {"path": l.split("path=")[1].split()[0]}
-                    for l in (directory / lane / f"{case}-0.log").read_text().splitlines()
-                    if l.startswith("TRANSACTION ")]
+            rows = [
+                fields(l) | {"path": l.split("path=")[1].split()[0]}
+                for l in (directory / lane / f"{case}-0.log").read_text().splitlines()
+                if l.startswith("TRANSACTION ")
+            ]
             last = max(r["command"] for r in rows)
             added = 0
             for command in (0, last):  # BeginJob (request) and EndJob (response)
-                n = next(r for r in rows if r["command"] == command and r["path"] == "native")
-                q = next(r for r in rows if r["command"] == command and r["path"] == "qshell")
+                n = next(
+                    r for r in rows if r["command"] == command and r["path"] == "native"
+                )
+                q = next(
+                    r for r in rows if r["command"] == command and r["path"] == "qshell"
+                )
                 added += q["cycles"] - n["cycles"]
             fast[f"{lane}/{case}"] = added
     mmio = {}
@@ -57,11 +68,21 @@ def qshell_overhead(directory: Path, fit: dict) -> dict:
         for case in ("zero", "nonzero"):
             passes = {}
             for mode in ("native", "qshell"):
-                line = next(l for l in (directory / lane / f"{case}-{mode}-0.log").read_text().splitlines()
-                            if l.startswith("R5_SERVICE_PL_PASS "))
+                line = next(
+                    l
+                    for l in (directory / lane / f"{case}-{mode}-0.log")
+                    .read_text()
+                    .splitlines()
+                    if l.startswith("R5_SERVICE_PL_PASS ")
+                )
                 passes[mode] = fields(line)
-            reads = passes["qshell"]["provider_reads"] - passes["native"]["provider_reads"]
-            writes = passes["qshell"]["provider_writes"] - passes["native"]["provider_writes"]
+            reads = (
+                passes["qshell"]["provider_reads"] - passes["native"]["provider_reads"]
+            )
+            writes = (
+                passes["qshell"]["provider_writes"]
+                - passes["native"]["provider_writes"]
+            )
             mmio[f"{lane}/{case}"] = {
                 "reads": reads,
                 "writes": writes,
@@ -73,7 +94,10 @@ def qshell_overhead(directory: Path, fit: dict) -> dict:
     # Provider registers answer without accelerator stalls: 3 bus cycles per read, as the
     # accelerator's non-obstacle registers in the trace.
     worst = max(mmio.values(), key=lambda m: (m["reads"], m["writes"]))
-    mmio_ns = worst["reads"] * (fit["a_ns_per_read"] + 3 * T_CLK_NS) + worst["writes"] * fit["b_ns_per_write"]
+    mmio_ns = (
+        worst["reads"] * (fit["a_ns_per_read"] + 3 * T_CLK_NS)
+        + worst["writes"] * fit["b_ns_per_write"]
+    )
     return {
         "fast_path_cycles": cycles,
         "fast_path_ns": cycles * T_CLK_NS,
@@ -91,8 +115,14 @@ def load_points(sweep: Path) -> list[dict]:
         with open(score_path.parent / "latency.csv") as f:
             rows = list(csv.DictReader(f))
         lane = score_path.parent / "qshell-score.json"
-        points.append({"p": score["p"], "score": score, "latency": rows,
-                       "qshell_lane": json.loads(lane.read_text()) if lane.exists() else None})
+        points.append(
+            {
+                "p": score["p"],
+                "score": score,
+                "latency": rows,
+                "qshell_lane": json.loads(lane.read_text()) if lane.exists() else None,
+            }
+        )
     return sorted(points, key=lambda x: x["p"])
 
 
@@ -107,29 +137,37 @@ def summarize(points: list[dict], overhead: dict) -> list[dict]:
         lat = point["latency"]
         decode = np.array([float(r["decode_ns"]) for r in lat])
         cycles = np.array([int(r["decode_read_cycles"]) for r in lat])
-        out.append({
-            "p": point["p"],
-            "shots": point["score"]["shots"],
-            "ler": {name: {obs: decoders[name][obs] for obs in OBS} for name in decoders},
-            "paired": point["score"].get("paired_vs_microblossom", {}),
-            "qshell_lane": point["qshell_lane"],
-            "latency": {
-                "mean_defects": float(np.mean([int(r["defects"]) for r in lat])),
-                "mean_obstacles": float(np.mean([int(r["obstacles"]) for r in lat])),
-                "mean_reads": float(np.mean([int(r["decode_reads"]) for r in lat])),
-                "mean_writes": float(np.mean([int(r["decode_writes"]) for r in lat])),
-                "accelerator_read_cycles_p50": pct(cycles, 50),
-                "accelerator_read_cycles_p99": pct(cycles, 99),
-                "decode_ns_p50": pct(decode, 50),
-                "decode_ns_p99": pct(decode, 99),
-                "decode_ns_mean": float(decode.mean()),
-                "decode_ns_max": float(decode.max()),
-                "with_fast_path_ns_p50": pct(decode, 50) + overhead["fast_path_ns"],
-                "with_fast_path_ns_p99": pct(decode, 99) + overhead["fast_path_ns"],
-                "with_mmio_path_ns_p50": pct(decode, 50) + overhead["mmio_path_ns"],
-                "with_mmio_path_ns_p99": pct(decode, 99) + overhead["mmio_path_ns"],
-            },
-        })
+        out.append(
+            {
+                "p": point["p"],
+                "shots": point["score"]["shots"],
+                "ler": {
+                    name: {obs: decoders[name][obs] for obs in OBS} for name in decoders
+                },
+                "paired": point["score"].get("paired_vs_microblossom", {}),
+                "qshell_lane": point["qshell_lane"],
+                "latency": {
+                    "mean_defects": float(np.mean([int(r["defects"]) for r in lat])),
+                    "mean_obstacles": float(
+                        np.mean([int(r["obstacles"]) for r in lat])
+                    ),
+                    "mean_reads": float(np.mean([int(r["decode_reads"]) for r in lat])),
+                    "mean_writes": float(
+                        np.mean([int(r["decode_writes"]) for r in lat])
+                    ),
+                    "accelerator_read_cycles_p50": pct(cycles, 50),
+                    "accelerator_read_cycles_p99": pct(cycles, 99),
+                    "decode_ns_p50": pct(decode, 50),
+                    "decode_ns_p99": pct(decode, 99),
+                    "decode_ns_mean": float(decode.mean()),
+                    "decode_ns_max": float(decode.max()),
+                    "with_fast_path_ns_p50": pct(decode, 50) + overhead["fast_path_ns"],
+                    "with_fast_path_ns_p99": pct(decode, 99) + overhead["fast_path_ns"],
+                    "with_mmio_path_ns_p50": pct(decode, 50) + overhead["mmio_path_ns"],
+                    "with_mmio_path_ns_p99": pct(decode, 99) + overhead["mmio_path_ns"],
+                },
+            }
+        )
     return out
 
 
@@ -139,56 +177,105 @@ def fmt_ler(x: dict) -> str:
 
 
 def markdown(rows: list[dict], overhead: dict, fit: dict) -> str:
-    lines = ["## Logical error rate per shot (MicroBlossom RTL, 95% Wilson intervals, failures)", "",
-             "| p | shots | ZZ outcome | patch A | patch B | either patch | any |", "|---|---:|---|---|---|---|---|"]
+    lines = [
+        "## Logical error rate per shot (MicroBlossom RTL, 95% Wilson intervals, failures)",
+        "",
+        "| p | shots | ZZ outcome | patch A | patch B | either patch | any |",
+        "|---|---:|---|---|---|---|---|",
+    ]
     for r in rows:
         mb = r["ler"]["microblossom-rtl"]
-        lines.append(f"| {r['p']:g} | {r['shots']} | " + " | ".join(fmt_ler(mb[o]) for o in OBS) + " |")
-    lines += ["", "## Cross-check: failures per decoder on the same shots", "",
-              "| p | decoder | ZZ | Z_A | Z_B | either patch | any |", "|---|---|---:|---:|---:|---:|---:|"]
+        lines.append(
+            f"| {r['p']:g} | {r['shots']} | "
+            + " | ".join(fmt_ler(mb[o]) for o in OBS)
+            + " |"
+        )
+    lines += [
+        "",
+        "## Cross-check: failures per decoder on the same shots",
+        "",
+        "| p | decoder | ZZ | Z_A | Z_B | either patch | any |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
     for r in rows:
-        for name in ("microblossom-rtl", "fusion-blossom-integer", "pymatching-integer", "pymatching-dem"):
+        for name in (
+            "microblossom-rtl",
+            "fusion-blossom-integer",
+            "pymatching-integer",
+            "pymatching-dem",
+        ):
             if name in r["ler"]:
-                lines.append(f"| {r['p']:g} | {name} | " + " | ".join(str(r["ler"][name][o]["failures"]) for o in OBS) + " |")
-    lines += ["", "## Paired comparison on the same shots (any observable wrong): shots only MicroBlossom fails / "
-              "only the reference fails, exact McNemar p-value", "",
-              "| p | vs fusion-blossom (same integer graph) | vs PyMatching (same integer graph) | vs PyMatching (DEM weights) |",
-              "|---|---|---|---|"]
+                lines.append(
+                    f"| {r['p']:g} | {name} | "
+                    + " | ".join(str(r["ler"][name][o]["failures"]) for o in OBS)
+                    + " |"
+                )
+    lines += [
+        "",
+        "## Paired comparison on the same shots (any observable wrong): shots only MicroBlossom fails / "
+        "only the reference fails, exact McNemar p-value",
+        "",
+        "| p | vs fusion-blossom (same integer graph) | vs PyMatching (same integer graph) | vs PyMatching (DEM weights) |",
+        "|---|---|---|---|",
+    ]
     for r in rows:
         cells = []
         for name in ("fusion-blossom-integer", "pymatching-integer", "pymatching-dem"):
             x = r["paired"].get(name, {}).get("any")
-            cells.append(f"{x['only_microblossom_fails']} / {x['only_reference_fails']} (p = {x['p_value']:.3f})" if x else "–")
+            cells.append(
+                f"{x['only_microblossom_fails']} / {x['only_reference_fails']} (p = {x['p_value']:.3f})"
+                if x
+                else "–"
+            )
         lines.append(f"| {r['p']:g} | " + " | ".join(cells) + " |")
-    lines += ["", "## Decode latency, modeled from rose A72 measurements (r02), 4 ns accelerator clock", "",
-              "| p | defects | obstacles | MMIO reads | MMIO writes | accel. read cycles p50 / p99 | decode p50 | decode p99 | mean | max |",
-              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines += [
+        "",
+        "## Decode latency, modeled from rose A72 measurements (r02), 4 ns accelerator clock",
+        "",
+        "| p | defects | obstacles | MMIO reads | MMIO writes | accel. read cycles p50 / p99 | decode p50 | decode p99 | mean | max |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
     for r in rows:
         l = r["latency"]
         lines.append(
             f"| {r['p']:g} | {l['mean_defects']:.1f} | {l['mean_obstacles']:.1f} | {l['mean_reads']:.1f} | "
             f"{l['mean_writes']:.1f} | {l['accelerator_read_cycles_p50']:.0f} / {l['accelerator_read_cycles_p99']:.0f} | "
-            f"{l['decode_ns_p50']/1e3:.2f} µs | {l['decode_ns_p99']/1e3:.2f} µs | {l['decode_ns_mean']/1e3:.2f} µs | "
-            f"{l['decode_ns_max']/1e3:.2f} µs |")
-    lines += ["", "Model: t = a·reads + b·writes + c + 4 ns · accelerator cycles of the reads, with "
-              f"a = {fit['a_ns_per_read']:.1f} ns, b = {fit['b_ns_per_write']:.1f} ns, c = {fit['c_ns']:.1f} ns "
-              f"(fit to {fit['cases_used']}/{fit['cases']} r02 cases, R² = {fit['r2_used']:.4f}). Defects, "
-              "reads and writes are means per shot.", "",
-              "## QShell overhead", "",
-              f"* Fast path (service adapter, PL): +{overhead['fast_path_cycles']} cycles = "
-              f"{overhead['fast_path_ns']:.0f} ns per job (request + response record).",
-              f"* MMIO record path (records moved by the CPU through the packet-queue provider): "
-              f"+{overhead['mmio_path_accesses']['reads']} reads, +{overhead['mmio_path_accesses']['writes']} writes "
-              f"= {overhead['mmio_path_ns']/1e3:.2f} µs per job at A72 costs.", "",
-              "| p | decode + fast path p50 / p99 | decode + MMIO path p50 / p99 |", "|---|---:|---:|"]
+            f"{l['decode_ns_p50'] / 1e3:.2f} µs | {l['decode_ns_p99'] / 1e3:.2f} µs | {l['decode_ns_mean'] / 1e3:.2f} µs | "
+            f"{l['decode_ns_max'] / 1e3:.2f} µs |"
+        )
+    lines += [
+        "",
+        "Model: t = a·reads + b·writes + c + 4 ns · accelerator cycles of the reads, with "
+        f"a = {fit['a_ns_per_read']:.1f} ns, b = {fit['b_ns_per_write']:.1f} ns, c = {fit['c_ns']:.1f} ns "
+        f"(fit to {fit['cases_used']}/{fit['cases']} r02 cases, R² = {fit['r2_used']:.4f}). Defects, "
+        "reads and writes are means per shot.",
+        "",
+        "## QShell overhead",
+        "",
+        f"* Fast path (service adapter, PL): +{overhead['fast_path_cycles']} cycles = "
+        f"{overhead['fast_path_ns']:.0f} ns per job (request + response record).",
+        f"* MMIO record path (records moved by the CPU through the packet-queue provider): "
+        f"+{overhead['mmio_path_accesses']['reads']} reads, +{overhead['mmio_path_accesses']['writes']} writes "
+        f"= {overhead['mmio_path_ns'] / 1e3:.2f} µs per job at A72 costs.",
+        "",
+        "| p | decode + fast path p50 / p99 | decode + MMIO path p50 / p99 |",
+        "|---|---:|---:|",
+    ]
     for r in rows:
         l = r["latency"]
-        lines.append(f"| {r['p']:g} | {l['with_fast_path_ns_p50']/1e3:.2f} / {l['with_fast_path_ns_p99']/1e3:.2f} µs | "
-                     f"{l['with_mmio_path_ns_p50']/1e3:.2f} / {l['with_mmio_path_ns_p99']/1e3:.2f} µs |")
-    lines += ["", "## QShell service path in RTL (Fig. 7 bench: native MBQ1 core vs QShell application, "
-              "host primal, CPU time excluded, 4 ns cycles)", "",
-              "| p | shots | observables = A72 run | any-observable failures | native p50 / p99 | QShell p50 / p99 | "
-              "added p50 / p99 | added mean | commands |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        lines.append(
+            f"| {r['p']:g} | {l['with_fast_path_ns_p50'] / 1e3:.2f} / {l['with_fast_path_ns_p99'] / 1e3:.2f} µs | "
+            f"{l['with_mmio_path_ns_p50'] / 1e3:.2f} / {l['with_mmio_path_ns_p99'] / 1e3:.2f} µs |"
+        )
+    lines += [
+        "",
+        "## QShell service path in RTL (Fig. 7 bench: native MBQ1 core vs QShell application, "
+        "host primal, CPU time excluded, 4 ns cycles)",
+        "",
+        "| p | shots | observables = A72 run | any-observable failures | native p50 / p99 | QShell p50 / p99 | "
+        "added p50 / p99 | added mean | commands |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
     for r in rows:
         q = r["qshell_lane"]
         if not q:
@@ -198,7 +285,8 @@ def markdown(rows: list[dict], overhead: dict, fit: dict) -> str:
             f"| {r['p']:g} | {q['shots']} | {q['observables_equal_to_a72']} | {q['ler']['any']['failures']} | "
             f"{c['native_p50']:.0f} / {c['native_p99']:.0f} | {c['qshell_p50']:.0f} / {c['qshell_p99']:.0f} | "
             f"{c['overhead_p50']:.0f} / {c['overhead_p99']:.0f} ({c['overhead_p50'] * 4:.0f} / {c['overhead_p99'] * 4:.0f} ns) | "
-            f"{c['overhead_mean']:.1f} | {c['commands_mean']:.1f} |")
+            f"{c['overhead_mean']:.1f} | {c['commands_mean']:.1f} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -213,8 +301,16 @@ def figure(rows: list[dict], points: list[dict], out: Path) -> None:
         low = np.array([m["wilson95"][0] for m in mb])
         high = np.array([m["wilson95"][1] for m in mb])
         ok = y > 0
-        ax.errorbar(p[ok], y[ok], yerr=[y[ok] - low[ok], high[ok] - y[ok]], fmt="o", ms=3, color=color,
-                    capsize=2, label=f"{LABEL[obs]}, MicroBlossom RTL")
+        ax.errorbar(
+            p[ok],
+            y[ok],
+            yerr=[y[ok] - low[ok], high[ok] - y[ok]],
+            fmt="o",
+            ms=3,
+            color=color,
+            capsize=2,
+            label=f"{LABEL[obs]}, MicroBlossom RTL",
+        )
         ref = np.array([r["ler"]["pymatching-dem"][obs]["ler"] for r in rows])
         ax.plot(p[ref > 0], ref[ref > 0], "--", color=color, lw=0.8)
     ax.plot([], [], "k--", lw=0.8, label="PyMatching (same DEM)")
@@ -244,7 +340,9 @@ def figure(rows: list[dict], points: list[dict], out: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--sweep", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--qshell-overhead", type=Path, required=True)
@@ -255,17 +353,42 @@ def main() -> None:
     overhead = qshell_overhead(args.qshell_overhead, fit)
     points = load_points(args.sweep)
     rows = summarize(points, overhead)
-    (args.out / "results.json").write_text(json.dumps(
-        {"calibration": fit, "qshell_overhead": overhead, "points": rows}, indent=1) + "\n")
+    (args.out / "results.json").write_text(
+        json.dumps(
+            {"calibration": fit, "qshell_overhead": overhead, "points": rows}, indent=1
+        )
+        + "\n"
+    )
     (args.out / "results.md").write_text(markdown(rows, overhead, fit))
     with open(args.out / "ler.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["p", "shots", "decoder", "observable", "failures", "ler", "wilson95_low", "wilson95_high"])
+        w.writerow(
+            [
+                "p",
+                "shots",
+                "decoder",
+                "observable",
+                "failures",
+                "ler",
+                "wilson95_low",
+                "wilson95_high",
+            ]
+        )
         for r in rows:
             for name, values in r["ler"].items():
                 for obs in OBS:
                     v = values[obs]
-                    w.writerow([r["p"], r["shots"], name, obs, v["failures"], v["ler"], *v["wilson95"]])
+                    w.writerow(
+                        [
+                            r["p"],
+                            r["shots"],
+                            name,
+                            obs,
+                            v["failures"],
+                            v["ler"],
+                            *v["wilson95"],
+                        ]
+                    )
     with open(args.out / "latency.csv", "w", newline="") as f:
         w = csv.writer(f)
         keys = list(rows[0]["latency"])

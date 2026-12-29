@@ -37,13 +37,17 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n")
 
 
-def wilson(failures: int, shots: int, z: float = 1.959963984540054) -> tuple[float, float]:
+def wilson(
+    failures: int, shots: int, z: float = 1.959963984540054
+) -> tuple[float, float]:
     if shots == 0:
         return (0.0, 1.0)
     phat = failures / shots
     denom = 1 + z * z / shots
     centre = (phat + z * z / (2 * shots)) / denom
-    half = z * math.sqrt(phat * (1 - phat) / shots + z * z / (4 * shots * shots)) / denom
+    half = (
+        z * math.sqrt(phat * (1 - phat) / shots + z * z / (4 * shots * shots)) / denom
+    )
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
@@ -101,7 +105,9 @@ def write_defects(path: Path, detectors: np.ndarray) -> None:
 
 
 def generate(args: argparse.Namespace) -> None:
-    program = Program(distance=args.distance, pre=args.pre, merge=args.merge, post=args.post)
+    program = Program(
+        distance=args.distance, pre=args.pre, merge=args.merge, post=args.post
+    )
     circuit, layout = build(program)
     noisy = SI1000NoiseModel(p=args.p).noisy_circuit(circuit)
     dem = noisy.detector_error_model(decompose_errors=True)
@@ -184,11 +190,17 @@ def reference(args: argparse.Namespace) -> None:
     for edge in graph["edges"]:
         u, v = edge["endpoints"]
         if v in virtual:
-            integer.add_boundary_edge(u, weight=edge["weight"], fault_ids=set(edge["observables"]))
+            integer.add_boundary_edge(
+                u, weight=edge["weight"], fault_ids=set(edge["observables"])
+            )
         else:
-            integer.add_edge(u, v, weight=edge["weight"], fault_ids=set(edge["observables"]))
+            integer.add_edge(
+                u, v, weight=edge["weight"], fault_ids=set(edge["observables"])
+            )
     predictions = {
-        "pymatching-dem": pymatching.Matching.from_detector_error_model(dem).decode_batch(detectors),
+        "pymatching-dem": pymatching.Matching.from_detector_error_model(
+            dem
+        ).decode_batch(detectors),
         "pymatching-integer": integer.decode_batch(detectors),
     }
     write_json(
@@ -202,7 +214,9 @@ def reference(args: argparse.Namespace) -> None:
     )
 
 
-def corrections_to_observables(graph: dict, detectors: np.ndarray, lines: list[dict], key: str) -> np.ndarray:
+def corrections_to_observables(
+    graph: dict, detectors: np.ndarray, lines: list[dict], key: str
+) -> np.ndarray:
     edges = graph["edges"]
     real = detectors.shape[1]
     predicted = np.zeros((len(lines), len(OBSERVABLES)), dtype=bool)
@@ -230,7 +244,12 @@ def rates(predicted: np.ndarray, truth: np.ndarray) -> dict:
     for name, column in columns.items():
         failures, shots = int(column.sum()), len(column)
         low, high = wilson(failures, shots)
-        out[name] = {"failures": failures, "shots": shots, "ler": failures / shots, "wilson95": [low, high]}
+        out[name] = {
+            "failures": failures,
+            "shots": shots,
+            "ler": failures / shots,
+            "wilson95": [low, high],
+        }
     return out
 
 
@@ -273,7 +292,9 @@ def score(args: argparse.Namespace) -> None:
             "microblossom-rtl": rates(microblossom, truth),
             "fusion-blossom-integer": rates(fusion, truth),
         },
-        "paired_vs_microblossom": {"fusion-blossom-integer": paired(microblossom, fusion, truth)},
+        "paired_vs_microblossom": {
+            "fusion-blossom-integer": paired(microblossom, fusion, truth)
+        },
     }
     if args.reference:
         ref = json.loads(args.reference.read_text())

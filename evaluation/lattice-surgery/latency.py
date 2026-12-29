@@ -29,7 +29,10 @@ from pathlib import Path
 import numpy as np
 
 T_CLK_NS = 4.0
-SUFFIX_OFFSETS = {0x30, 0x34}  # accelerator error counter, read once after the last case
+SUFFIX_OFFSETS = {
+    0x30,
+    0x34,
+}  # accelerator error counter, read once after the last case
 
 
 def parse_cases(log: Path) -> list[dict]:
@@ -39,7 +42,9 @@ def parse_cases(log: Path) -> list[dict]:
             continue
         fields = dict(token.split("=", 1) for token in line.split()[1:])
         case = {k: int(v) for k, v in fields.items() if re.fullmatch(r"\d+", v)}
-        case["defects"] = 0 if fields["defects"] == "-" else len(fields["defects"].split(","))
+        case["defects"] = (
+            0 if fields["defects"] == "-" else len(fields["defects"].split(","))
+        )
         cases.append(case)
     if [c["index"] for c in cases] != list(range(len(cases))):
         raise ValueError(f"{log}: cases out of order")
@@ -69,8 +74,13 @@ def segment(cycles: Path, cases: list[dict]) -> list[dict]:
             position += n
             reads = [a for a in accesses if a[0] == "R"]
             writes = [a for a in accesses if a[0] == "W"]
-            if len(reads) != case[f"{phase}_reads"] or len(writes) != case[f"{phase}_writes"]:
-                raise ValueError(f"case {case['index']} {phase}: trace does not match its counts")
+            if (
+                len(reads) != case[f"{phase}_reads"]
+                or len(writes) != case[f"{phase}_writes"]
+            ):
+                raise ValueError(
+                    f"case {case['index']} {phase}: trace does not match its counts"
+                )
             phases[phase] = {
                 "reads": len(reads),
                 "writes": len(writes),
@@ -114,21 +124,40 @@ def calibrate(args: argparse.Namespace) -> None:
     if len(hardware) != len(simulated):
         raise ValueError("hardware and simulation decoded different case sets")
     for h, s in zip(hardware, simulated):
-        for key in ("defects", "load_reads", "load_writes", "solve_reads", "solve_writes", "obstacles"):
+        for key in (
+            "defects",
+            "load_reads",
+            "load_writes",
+            "solve_reads",
+            "solve_writes",
+            "obstacles",
+        ):
             if h[key] != s[key]:
-                raise ValueError(f"case {h['index']}: {key} differs between board and simulation")
+                raise ValueError(
+                    f"case {h['index']}: {key} differs between board and simulation"
+                )
     rows = segment(args.sim_cycles, simulated)
     tick_ns = 1e9 / args.counter_hz
     measured = np.array([h["decode_ticks"] * tick_ns for h in hardware])
     stall = np.array([r["decode_read_cycles"] * T_CLK_NS for r in rows])
     x = np.column_stack(
-        [[r["decode_reads"] for r in rows], [r["decode_writes"] for r in rows], np.ones(len(rows))]
+        [
+            [r["decode_reads"] for r in rows],
+            [r["decode_writes"] for r in rows],
+            np.ones(len(rows)),
+        ]
     )
     coef, keep = robust_fit(x, measured - stall)
     predicted = x @ coef + stall
     residual = measured - predicted
-    r2 = 1 - (residual[keep] ** 2).sum() / ((measured[keep] - measured[keep].mean()) ** 2).sum()
-    summary = json.loads(args.hardware_summary.read_text()) if args.hardware_summary else None
+    r2 = (
+        1
+        - (residual[keep] ** 2).sum()
+        / ((measured[keep] - measured[keep].mean()) ** 2).sum()
+    )
+    summary = (
+        json.loads(args.hardware_summary.read_text()) if args.hardware_summary else None
+    )
     result = {
         "schema": "qshell.lattice-surgery.a72-latency-calibration/1",
         "source": {
@@ -157,17 +186,36 @@ def calibrate(args: argparse.Namespace) -> None:
         },
         "hardware_summary": summary,
         "mean_read_cycles_per_read": float(
-            sum(r["decode_read_cycles"] for r in rows) / sum(r["decode_reads"] for r in rows)
+            sum(r["decode_read_cycles"] for r in rows)
+            / sum(r["decode_reads"] for r in rows)
         ),
     }
     args.out.write_text(json.dumps(result, indent=1) + "\n")
     with open(args.out.with_suffix(".csv"), "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["index", "decode_reads", "decode_writes", "decode_read_cycles", "measured_ns",
-                         "predicted_ns", "used"])
+        writer.writerow(
+            [
+                "index",
+                "decode_reads",
+                "decode_writes",
+                "decode_read_cycles",
+                "measured_ns",
+                "predicted_ns",
+                "used",
+            ]
+        )
         for r, m, p, k in zip(rows, measured, predicted, keep):
-            writer.writerow([r["index"], r["decode_reads"], r["decode_writes"], r["decode_read_cycles"],
-                             f"{m:.0f}", f"{p:.0f}", int(k)])
+            writer.writerow(
+                [
+                    r["index"],
+                    r["decode_reads"],
+                    r["decode_writes"],
+                    r["decode_read_cycles"],
+                    f"{m:.0f}",
+                    f"{p:.0f}",
+                    int(k),
+                ]
+            )
 
 
 def model(args: argparse.Namespace) -> None:
@@ -181,30 +229,52 @@ def model(args: argparse.Namespace) -> None:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         for shot, r in enumerate(rows):
-            access = fit["a_ns_per_read"] * r["decode_reads"] + fit["b_ns_per_write"] * r["decode_writes"] + fit["c_ns"]
+            access = (
+                fit["a_ns_per_read"] * r["decode_reads"]
+                + fit["b_ns_per_write"] * r["decode_writes"]
+                + fit["c_ns"]
+            )
             accelerator = T_CLK_NS * r["decode_read_cycles"]
-            r = {**r, "index": shot, "accelerator_ns": round(accelerator, 1), "access_ns": round(access, 1),
-                 "decode_ns": round(access + accelerator, 1)}
+            r = {
+                **r,
+                "index": shot,
+                "accelerator_ns": round(accelerator, 1),
+                "access_ns": round(access, 1),
+                "decode_ns": round(access + accelerator, 1),
+            }
             latencies.append(access + accelerator)
             writer.writerow(r)
     latencies = np.array(latencies)
-    print(json.dumps({
-        "shots": len(latencies),
-        "p50_ns": float(np.percentile(latencies, 50, method="inverted_cdf")),
-        "p99_ns": float(np.percentile(latencies, 99, method="inverted_cdf")),
-        "mean_ns": float(latencies.mean()),
-        "max_ns": float(latencies.max()),
-    }))
+    print(
+        json.dumps(
+            {
+                "shots": len(latencies),
+                "p50_ns": float(np.percentile(latencies, 50, method="inverted_cdf")),
+                "p99_ns": float(np.percentile(latencies, 99, method="inverted_cdf")),
+                "mean_ns": float(latencies.mean()),
+                "max_ns": float(latencies.max()),
+            }
+        )
+    )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     cal = commands.add_parser("calibrate")
-    cal.add_argument("--hardware-log", type=Path, required=True, help="r02 decode capture (A72_CASE lines)")
+    cal.add_argument(
+        "--hardware-log",
+        type=Path,
+        required=True,
+        help="r02 decode capture (A72_CASE lines)",
+    )
     cal.add_argument("--hardware-summary", type=Path)
     cal.add_argument("--counter-hz", type=float, default=100e6)
-    cal.add_argument("--sim-log", type=Path, required=True, help="simulated decode of the same cases")
+    cal.add_argument(
+        "--sim-log", type=Path, required=True, help="simulated decode of the same cases"
+    )
     cal.add_argument("--sim-cycles", type=Path, required=True)
     cal.add_argument("--out", type=Path, required=True)
     mod = commands.add_parser("model")

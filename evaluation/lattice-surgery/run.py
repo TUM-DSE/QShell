@@ -37,15 +37,39 @@ def python(*args: str) -> None:
 
 def prepare(point: Path, p: float, shots: int, seed: int, graph_tool: str) -> None:
     if not (point / "inputs/manifest.json").exists():
-        python("experiment.py", "generate", "--out", str(point), "--p", repr(p), "--shots", str(shots),
-               "--seed", str(seed))
+        python(
+            "experiment.py",
+            "generate",
+            "--out",
+            str(point),
+            "--p",
+            repr(p),
+            "--shots",
+            str(shots),
+            "--seed",
+            str(seed),
+        )
     if not (point / "reference.json").exists():
-        python("experiment.py", "reference", "--corpus", str(point), "--out", str(point / "reference.json"))
+        python(
+            "experiment.py",
+            "reference",
+            "--corpus",
+            str(point),
+            "--out",
+            str(point / "reference.json"),
+        )
     decoder = point / "decoder"
     decoder.mkdir(exist_ok=True)
     if not (decoder / "graph.json").exists():
-        subprocess.run([graph_tool, str(point / "inputs/initializer.json"), str(decoder / "graph.json")],
-                       check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [
+                graph_tool,
+                str(point / "inputs/initializer.json"),
+                str(decoder / "graph.json"),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
 
 def shards(point: Path, shard_shots: int) -> list[tuple[Path, int, int]]:
@@ -68,12 +92,29 @@ def shards(point: Path, shard_shots: int) -> list[tuple[Path, int, int]]:
 
 
 def e2e_command(e2e: str, graph: Path, cases: Path, work: Path) -> list[str]:
-    return [e2e, "--skip-contract", "--decode-graph", str(graph), "--cases-file", str(cases), "--repeat", "1",
-            "--cycle-trace", "--corrections", "--workdir", str(work), "--timeout", "172800"]
+    return [
+        e2e,
+        "--skip-contract",
+        "--decode-graph",
+        str(graph),
+        "--cases-file",
+        str(cases),
+        "--repeat",
+        "1",
+        "--cycle-trace",
+        "--corrections",
+        "--workdir",
+        str(work),
+        "--timeout",
+        "172800",
+    ]
 
 
 def environment(point: Path) -> dict:
-    return {**os.environ, "MICROBLOSSOM_SIM_CACHE": str(point / "decoder" / "sim-cache")}
+    return {
+        **os.environ,
+        "MICROBLOSSOM_SIM_CACHE": str(point / "decoder" / "sim-cache"),
+    }
 
 
 def warm(e2e: str, point: Path) -> None:
@@ -88,9 +129,20 @@ def warm(e2e: str, point: Path) -> None:
     words[:end].tofile(first / "cases.defects")
     subprocess.run(["rm", "-rf", str(first / "a72")], check=True)
     with open(first / "e2e.log", "w") as log:
-        subprocess.run(["nice", "-n", "19", *e2e_command(e2e, decoder / "graph.json", first / "cases.defects",
-                                                         first / "a72")],
-                       check=True, stdout=log, stderr=subprocess.STDOUT, env=environment(point))
+        subprocess.run(
+            [
+                "nice",
+                "-n",
+                "19",
+                *e2e_command(
+                    e2e, decoder / "graph.json", first / "cases.defects", first / "a72"
+                ),
+            ],
+            check=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=environment(point),
+        )
 
 
 def decode(e2e: str, directory: Path, cpus: "queue.Queue[str]") -> Path:
@@ -105,9 +157,19 @@ def decode(e2e: str, directory: Path, cpus: "queue.Queue[str]") -> Path:
     try:
         with open(directory / "e2e.log", "w") as log:
             subprocess.run(
-                ["nice", "-n", "10", "taskset", "-c", cpu_set,
-                 *e2e_command(e2e, graph, directory / "cases.defects", work)],
-                check=True, stdout=log, stderr=subprocess.STDOUT, env=environment(directory.parent.parent),
+                [
+                    "nice",
+                    "-n",
+                    "10",
+                    "taskset",
+                    "-c",
+                    cpu_set,
+                    *e2e_command(e2e, graph, directory / "cases.defects", work),
+                ],
+                check=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=environment(directory.parent.parent),
             )
     finally:
         cpus.put(cpu_set)
@@ -117,7 +179,10 @@ def decode(e2e: str, directory: Path, cpus: "queue.Queue[str]") -> Path:
 def merge(point: Path, parts: list[tuple[Path, int, int]]) -> None:
     lines = []
     for directory, start, stop in parts:
-        shard = [json.loads(line) for line in (directory / "a72/corrections.jsonl").read_text().splitlines()]
+        shard = [
+            json.loads(line)
+            for line in (directory / "a72/corrections.jsonl").read_text().splitlines()
+        ]
         if [x["index"] for x in shard] != list(range(stop - start)):
             raise ValueError(f"{directory}: incomplete corrections")
         for x in shard:
@@ -127,7 +192,9 @@ def merge(point: Path, parts: list[tuple[Path, int, int]]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--e2e", required=True)
     parser.add_argument("--graph-tool", required=True)
@@ -137,7 +204,9 @@ def main() -> None:
     parser.add_argument("--shard-shots", type=int, default=12500)
     parser.add_argument("--seed", type=int, default=20261222)
     parser.add_argument("--jobs", type=int, default=6)
-    parser.add_argument("--cpus", default="40-51", help="CPU range shared out among the jobs")
+    parser.add_argument(
+        "--cpus", default="40-51", help="CPU range shared out among the jobs"
+    )
     args = parser.parse_args()
 
     points = {}
@@ -166,12 +235,32 @@ def main() -> None:
             print(f"decoded p={p:g} {d.name}", flush=True)
     for p, (point, parts) in sorted(points.items()):
         merge(point, parts)
-        python("experiment.py", "score", "--corpus", str(point), "--corrections", str(point / "corrections.jsonl"),
-               "--reference", str(point / "reference.json"), "--out", str(point / "score.json"))
+        python(
+            "experiment.py",
+            "score",
+            "--corpus",
+            str(point),
+            "--corrections",
+            str(point / "corrections.jsonl"),
+            "--reference",
+            str(point / "reference.json"),
+            "--out",
+            str(point / "score.json"),
+        )
         logs = [str(d / "a72/decode.a72.log") for d, _, _ in parts]
         cycles = [str(d / "a72/decode.cycles") for d, _, _ in parts]
-        python("latency.py", "model", "--calibration", str(args.calibration), "--a72-log", *logs,
-               "--cycles", *cycles, "--out", str(point / "latency.csv"))
+        python(
+            "latency.py",
+            "model",
+            "--calibration",
+            str(args.calibration),
+            "--a72-log",
+            *logs,
+            "--cycles",
+            *cycles,
+            "--out",
+            str(point / "latency.csv"),
+        )
         print(f"scored p={p:g}", flush=True)
 
 

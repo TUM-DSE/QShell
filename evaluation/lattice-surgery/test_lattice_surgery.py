@@ -19,7 +19,9 @@ def test_noiseless_circuit_is_deterministic():
     circuit, _ = build(Program())
     # Stim rejects non-deterministic detectors and observables when building the model.
     circuit.detector_error_model()
-    detectors, observables = circuit.compile_detector_sampler().sample(64, separate_observables=True)
+    detectors, observables = circuit.compile_detector_sampler().sample(
+        64, separate_observables=True
+    )
     assert not detectors.any() and not observables.any()
     assert circuit.num_observables == 3
 
@@ -31,7 +33,8 @@ def test_every_observable_has_distance_three(noisy, observable):
     for instruction in dem.flattened():
         if instruction.type == "error":
             targets = [
-                t for t in instruction.targets_copy()
+                t
+                for t in instruction.targets_copy()
                 if not (t.is_logical_observable_id() and t.val != observable)
             ]
             instruction = stim.DemInstruction("error", instruction.args_copy(), targets)
@@ -39,7 +42,9 @@ def test_every_observable_has_distance_three(noisy, observable):
     assert len(kept.shortest_graphlike_error()) == 3
 
 
-def test_decoder_graph_uses_even_weights_and_one_virtual_vertex_per_boundary_edge(noisy):
+def test_decoder_graph_uses_even_weights_and_one_virtual_vertex_per_boundary_edge(
+    noisy,
+):
     graph = decoder_graph(noisy, noisy.detector_error_model(decompose_errors=True))
     init = graph["initializer"]
     virtual = set(init["virtual_vertices"])
@@ -63,6 +68,8 @@ def test_seam_outcome_is_the_product_of_the_patch_logicals():
     flip.append("X_ERROR", [r * d for r in range(d)], 1.0)
     text = str(circuit).split("TICK", 1)
     flipped = stim.Circuit(text[0] + "TICK\n" + str(flip) + "\nTICK" + text[1])
-    detectors, observables = flipped.compile_detector_sampler().sample(8, separate_observables=True)
+    detectors, observables = flipped.compile_detector_sampler().sample(
+        8, separate_observables=True
+    )
     assert not detectors.any()
     assert np.all(observables == [True, True, False])

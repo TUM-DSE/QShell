@@ -38,7 +38,9 @@ class Plaquette:
     r: int  # top-left data row of the 2x2 cell (may be -1)
     c: int
     kind: str  # "X" or "Z"
-    data: tuple[tuple[int, int] | None, ...]  # per CNOT layer, None when the corner is missing
+    data: tuple[
+        tuple[int, int] | None, ...
+    ]  # per CNOT layer, None when the corner is missing
 
     @property
     def key(self) -> tuple[int, int]:
@@ -53,14 +55,18 @@ def plaquette_kind(r: int, c: int) -> str:
     return "X" if (r + c) % 2 == 0 else "Z"
 
 
-def patch_plaquettes(row0: int, rows: int, cols: int) -> dict[tuple[int, int], Plaquette]:
+def patch_plaquettes(
+    row0: int, rows: int, cols: int
+) -> dict[tuple[int, int], Plaquette]:
     """Rotated surface code on data rows row0..row0+rows-1, columns 0..cols-1."""
     out = {}
     for r in range(row0 - 1, row0 + rows):
         for c in range(-1, cols):
             kind = plaquette_kind(r, c)
             corners = [
-                (r + dr, c + dc) if row0 <= r + dr < row0 + rows and 0 <= c + dc < cols else None
+                (r + dr, c + dc)
+                if row0 <= r + dr < row0 + rows and 0 <= c + dc < cols
+                else None
                 for dr, dc in ORDER[kind]
             ]
             weight = sum(q is not None for q in corners)
@@ -118,7 +124,9 @@ def build(program: Program) -> tuple[stim.Circuit, dict]:
         circuit.append("QUBIT_COORDS", [qid[("d", q)]], [2 * q[1], 2 * q[0]])
     for cell in cells:
         qid[("a", cell)] = len(qid)
-        circuit.append("QUBIT_COORDS", [qid[("a", cell)]], [2 * cell[1] + 1, 2 * cell[0] + 1])
+        circuit.append(
+            "QUBIT_COORDS", [qid[("a", cell)]], [2 * cell[1] + 1, 2 * cell[0] + 1]
+        )
 
     measurements: list[tuple] = []  # record of measured keys, in order
 
@@ -132,7 +140,9 @@ def build(program: Program) -> tuple[stim.Circuit, dict]:
 
     detectors: list[dict] = []
 
-    def detector(keys: list[tuple], cell: tuple[int, int], t: int, kind: str, phase: str) -> None:
+    def detector(
+        keys: list[tuple], cell: tuple[int, int], t: int, kind: str, phase: str
+    ) -> None:
         circuit.append(
             "DETECTOR", [rec(k) for k in keys], [2 * cell[1] + 1, 2 * cell[0] + 1, t]
         )
@@ -140,7 +150,9 @@ def build(program: Program) -> tuple[stim.Circuit, dict]:
 
     phases = ["pre"] * program.pre + ["merge"] * program.merge + ["post"] * program.post
     first_merge = phases.index("merge") if "merge" in phases else None
-    last_merge = len(phases) - 1 - phases[::-1].index("merge") if "merge" in phases else None
+    last_merge = (
+        len(phases) - 1 - phases[::-1].index("merge") if "merge" in phases else None
+    )
     initial = [qid[("d", q)] for q in patch_data] + [qid[("a", cell)] for cell in cells]
     if first_merge == 0:
         initial += [qid[("d", q)] for q in bridge]
@@ -157,7 +169,10 @@ def build(program: Program) -> tuple[stim.Circuit, dict]:
         x_ancillas = [qid[("a", p.key)] for p in stabilizers if p.kind == "X"]
         # The bridge enters |+> with the first merged round's basis change and leaves through
         # an X-basis measurement alongside the last merged round's ancilla measurements.
-        circuit.append("H", x_ancillas + ([qid[("d", q)] for q in bridge] if t == first_merge else []))
+        circuit.append(
+            "H",
+            x_ancillas + ([qid[("d", q)] for q in bridge] if t == first_merge else []),
+        )
         circuit.append("TICK")
         for layer in range(4):
             targets = []
@@ -169,7 +184,10 @@ def build(program: Program) -> tuple[stim.Circuit, dict]:
                 targets += [a, dq] if p.kind == "X" else [dq, a]
             circuit.append("CX", targets)
             circuit.append("TICK")
-        circuit.append("H", x_ancillas + ([qid[("d", q)] for q in bridge] if t == last_merge else []))
+        circuit.append(
+            "H",
+            x_ancillas + ([qid[("d", q)] for q in bridge] if t == last_merge else []),
+        )
         circuit.append("TICK")
         keys = [("m", p.key, t) for p in stabilizers]
         circuit.append("MR", ancillas)

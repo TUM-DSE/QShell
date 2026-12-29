@@ -63,12 +63,15 @@ record to the region of its service and every correction back to vFPGA 0.
 Coyote's application wrappers normally pass host data only against their own
 vFPGA's descriptors, which would hold the traffic of every region but 0 (the
 regions' input stalls and the packed host write never completes). Multi-region
-QShell builds therefore set Coyote's `EN_USER_HOST_FORWARD`: the application
-wrappers forward their host streams and QShell provides the flow control. A
-single-region build keeps Coyote's credits, because its only wrapper is the
-gateway. The setting is part of each application partition: application images
-built without it (for example by a Coyote revision without the option) do not
-work in a multi-region shell. `qshell-multislot-coyote-path` checks the path
+QShell builds therefore enable Coyote's `EN_USER_HOST_FORWARD` by default: the
+application wrappers forward their host streams and QShell provides the flow
+control. A single-region build keeps Coyote's credits, because its only wrapper
+is the gateway. The setting is part of each application partition: application
+images built without it (for example by a Coyote revision without the option) do
+not work in a multi-region shell. It remains a cache option, so a build can pass
+`-DEN_USER_HOST_FORWARD:BOOL=OFF`; a shell built that way still accepts
+application packages that forward, but its own initial partials keep the
+credits. An application package always forwards when its shell export does. `qshell-multislot-coyote-path` checks the path
 with Coyote's real wrapper modules in both modes.
 
 ## Deploy and swap

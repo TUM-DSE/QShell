@@ -7,6 +7,22 @@ else()
     set(CYT_DIR "${CMAKE_SOURCE_DIR}/../../../")
 endif()
 list(APPEND CMAKE_MODULE_PATH "${CYT_DIR}/cmake")
+# The host issues every descriptor on gateway vFPGA 0 and QShell moves the
+# records to other regions and their corrections back to vFPGA 0. Coyote's
+# per-vFPGA credits in the application wrappers would hold that traffic, so
+# multi-region builds forward the wrappers' host streams by default and QShell
+# provides the flow control. One region keeps the credits: its wrapper is the
+# gateway. Coyote declares the cache option with a default of OFF, so the
+# multi-region default must exist before Coyote is loaded. Builds may still
+# select OFF explicitly, for example a shell whose application images all
+# forward their own host streams.
+if(N_REGIONS GREATER 1)
+    option(
+        EN_USER_HOST_FORWARD
+        "Forward application host streams without per-vFPGA credits"
+        ON
+    )
+endif()
 find_package(CoyoteHW REQUIRED)
 
 project(qshell-fpga)
@@ -56,13 +72,6 @@ if(N_REGIONS GREATER 1)
     if(N_COPROCESSOR_PORTS GREATER 0 OR EN_V80_R5_PROVIDER)
         message(FATAL_ERROR "Co-processor QShell configurations require one region")
     endif()
-    # The host issues every descriptor on gateway vFPGA 0 and QShell moves
-    # the records to other regions and their corrections back to vFPGA 0.
-    # Coyote's per-vFPGA credits in the application wrappers would hold that
-    # traffic, so the wrappers forward their host streams and QShell provides
-    # the flow control. One region keeps the credits: its wrapper is the
-    # gateway.
-    set(EN_USER_HOST_FORWARD 1)
 endif()
 if(BUILD_STATIC)
     set(EN_PR 0)

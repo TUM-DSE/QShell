@@ -96,6 +96,10 @@ errors of the d=9 decoding graph. For each error rate `rtl/p<rate>/` holds the s
 | Fig. 8 | `logical_error_rate.pdf` | RTL results + workload model |
 | Fig. 9 | `routing_fallback.pdf` | RTL kernel counters + queueing model |
 
+Run `evaluate-latency` into the same directory before plotting. Without a complete
+`evaluate-latency` run there, `plot-evaluation` draws Fig. 7 from the submitted measurements in
+`reference/figure7_latency.json`.
+
 `results/comparison.md` compares every regenerated value with the data behind the paper
 (LER and drop counts per policy and load, p99 latency and backlog, Table 2 percentages,
 capacity numbers). The syndrome sets are deterministic, so a full run reproduces the paper's

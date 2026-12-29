@@ -156,72 +156,85 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::exchange(
   if (tx_records.empty() || rx_lengths.empty()) {
     throw std::runtime_error("invalid exchange geometry");
   }
-  std::vector<std::uint8_t *> src;
-  std::vector<std::uint8_t *> dst;
-  auto release = [&]() {
-    for (auto *buffer : src) {
+  std::size_t largest = 0;
+  for (const auto length : rx_lengths) {
+    if (length == 0 || length > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid receive length");
+    }
+    largest = std::max(largest, length);
+  }
+  for (const auto &tx : tx_records) {
+    if (tx.empty() || tx.size() > std::numeric_limits<std::uint32_t>::max()) {
+      throw std::runtime_error("invalid TX record");
+    }
+    largest = std::max(largest, tx.size());
+  }
+  // Buffers are allocated once and reused, so a long run of exchanges does
+  // not cycle huge pages through the allocator.
+  if (exchange_capacity_ < largest) {
+    for (auto *buffer : exchange_src_) {
       thread_.freeMem(buffer);
     }
-    for (auto *buffer : dst) {
+    for (auto *buffer : exchange_dst_) {
       thread_.freeMem(buffer);
+    }
+    exchange_src_.clear();
+    exchange_dst_.clear();
+    exchange_capacity_ = largest;
+  }
+  const auto bytes = static_cast<std::uint32_t>(exchange_capacity_);
+  auto grow = [&](std::vector<std::uint8_t *> &buffers, std::size_t count) {
+    while (buffers.size() < count) {
+      buffers.push_back(reinterpret_cast<std::uint8_t *>(
+          thread_.getMem({coyote::CoyoteAllocType::HPF, bytes})));
+      if (!buffers.back()) {
+        buffers.pop_back();
+        throw std::runtime_error("Failed to allocate Coyote buffers");
+      }
     }
   };
-  // A timed-out exchange throws without freeing: its buffers may still be
-  // DMA targets.
-  {
-    for (const auto length : rx_lengths) {
-      if (length == 0 || length > std::numeric_limits<std::uint32_t>::max()) {
-        throw std::runtime_error("invalid receive length");
-      }
-      dst.push_back(reinterpret_cast<std::uint8_t *>(thread_.getMem(
-          {coyote::CoyoteAllocType::HPF, static_cast<std::uint32_t>(length)})));
-      if (!dst.back()) {
-        throw std::runtime_error("Failed to allocate Coyote buffers");
-      }
-      std::memset(dst.back(), 0, length);
-    }
-    for (const auto &tx : tx_records) {
-      if (tx.empty() || tx.size() > std::numeric_limits<std::uint32_t>::max()) {
-        throw std::runtime_error("invalid TX record");
-      }
-      src.push_back(reinterpret_cast<std::uint8_t *>(thread_.getMem(
-          {coyote::CoyoteAllocType::HPF, static_cast<std::uint32_t>(tx.size())})));
-      if (!src.back()) {
-        throw std::runtime_error("Failed to allocate Coyote buffers");
-      }
-      std::memcpy(src.back(), tx.data(), tx.size());
-    }
-    thread_.clearCompleted();
-    for (std::size_t i = 0; i < rx_lengths.size(); ++i) {
-      coyote::localSg sg = {.addr = dst[i],
-                            .len = static_cast<std::uint32_t>(rx_lengths[i]),
-                            .stream = 1,
-                            .dest = 0};
-      thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, sg);
-    }
-    for (std::size_t i = 0; i < tx_records.size(); ++i) {
-      coyote::localSg sg = {.addr = src[i],
-                            .len = static_cast<std::uint32_t>(tx_records[i].size()),
-                            .stream = 1,
-                            .dest = 0};
-      thread_.invoke(coyote::CoyoteOper::LOCAL_READ, sg);
-    }
-    const auto t0 = std::chrono::steady_clock::now();
-    while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) <
-               static_cast<int>(tx_records.size()) ||
-           thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) <
-               static_cast<int>(rx_lengths.size())) {
-      if (std::chrono::steady_clock::now() - t0 > timeout) {
-        throw std::runtime_error("Timed out waiting for the exchange");
-      }
-    }
-    std::vector<std::vector<std::uint8_t>> rx;
-    for (std::size_t i = 0; i < rx_lengths.size(); ++i) {
-      rx.emplace_back(dst[i], dst[i] + rx_lengths[i]);
-    }
-    release();
-    return rx;
+  grow(exchange_dst_, rx_lengths.size());
+  grow(exchange_src_, tx_records.size());
+  for (std::size_t i = 0; i < rx_lengths.size(); ++i) {
+    std::memset(exchange_dst_[i], 0, rx_lengths[i]);
   }
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    std::memcpy(exchange_src_[i], tx_records[i].data(), tx_records[i].size());
+  }
+  thread_.clearCompleted();
+  for (std::size_t i = 0; i < rx_lengths.size(); ++i) {
+    coyote::localSg sg = {.addr = exchange_dst_[i],
+                          .len = static_cast<std::uint32_t>(rx_lengths[i]),
+                          .stream = 1,
+                          .dest = 0};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_WRITE, sg);
+  }
+  for (std::size_t i = 0; i < tx_records.size(); ++i) {
+    coyote::localSg sg = {.addr = exchange_src_[i],
+                          .len = static_cast<std::uint32_t>(tx_records[i].size()),
+                          .stream = 1,
+                          .dest = 0};
+    thread_.invoke(coyote::CoyoteOper::LOCAL_READ, sg);
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  while (thread_.checkCompleted(coyote::CoyoteOper::LOCAL_READ) <
+             static_cast<int>(tx_records.size()) ||
+         thread_.checkCompleted(coyote::CoyoteOper::LOCAL_WRITE) <
+             static_cast<int>(rx_lengths.size())) {
+    if (std::chrono::steady_clock::now() - t0 > timeout) {
+      // The buffers may still be DMA targets: drop them without freeing,
+      // so a later exchange allocates fresh ones.
+      exchange_src_.clear();
+      exchange_dst_.clear();
+      exchange_capacity_ = 0;
+      throw std::runtime_error("Timed out waiting for the exchange");
+    }
+  }
+  std::vector<std::vector<std::uint8_t>> rx;
+  for (std::size_t i = 0; i < rx_lengths.size(); ++i) {
+    rx.emplace_back(exchange_dst_[i], exchange_dst_[i] + rx_lengths[i]);
+  }
+  return rx;
 }
 
 void coyote_transport::send_many(

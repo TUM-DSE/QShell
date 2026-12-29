@@ -51,6 +51,10 @@ private:
   std::vector<std::uint8_t *> batch_src_;
   std::vector<std::uint8_t *> batch_dst_;
   std::size_t batch_capacity_ = 0;
+  // exchange() buffers, reused across calls; each holds exchange_capacity_.
+  std::vector<std::uint8_t *> exchange_src_;
+  std::vector<std::uint8_t *> exchange_dst_;
+  std::size_t exchange_capacity_ = 0;
   std::uint8_t *src_mem_;
   std::uint8_t *dst_mem_;
   std::size_t capacity_;

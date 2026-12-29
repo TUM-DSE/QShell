@@ -59,6 +59,14 @@ Placement (`nix/service-placement.nix`) is derived from the region layout: one
 pblock for the shared service and one boundary band per region. Relay
 registers are left to the placer between the two.
 
+On Versal, a boundary net whose static end lies inside the columns a slot
+spans gets no partition pin. Its static part is unrouted when the shell is
+locked, and every application build routes it again through the locked shell.
+A layout can therefore give a band an explicit range outside the slot's
+columns (`bandRanges`); that band also holds the slot's host-stream decoupler
+gates, so the slot's stream boundary nets get partition pins and fixed static
+routes. The V80 layout does this for the medium slot.
+
 The return path is:
 
 ```

@@ -7,12 +7,14 @@
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
 #include "qshell/peer.hpp"
+#include "qshell/qshell.hpp"
 
 #include <boost/program_options.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <random>
@@ -44,9 +46,42 @@ bool parse_common(po::options_description &opts, int argc, char **argv,
 std::string summary_json(const qshell::peer::latency_summary &s) {
   std::ostringstream out;
   out << "{\"samples\":" << s.samples << ",\"min\":" << s.min
-      << ",\"p50\":" << s.p50 << ",\"p99\":" << s.p99
-      << ",\"p999\":" << s.p999 << ",\"max\":" << s.max
-      << ",\"mean\":" << s.mean << "}";
+      << ",\"p50\":" << s.p50 << ",\"p99\":" << s.p99 << ",\"p999\":" << s.p999
+      << ",\"max\":" << s.max << ",\"mean\":" << s.mean << "}";
+  return out.str();
+}
+
+// One hex record per line (blank and '#' lines skipped); the last
+// whitespace-separated field of a line is the hex, so reference files of
+// "<shot> <hex>" lines read the same as plain payload files.
+std::vector<std::vector<std::uint8_t>> read_hex_lines(const std::string &path,
+                                                      std::size_t limit) {
+  std::ifstream in(path);
+  if (!in) {
+    throw std::runtime_error("failed to open " + path);
+  }
+  std::vector<std::vector<std::uint8_t>> lines;
+  std::string line;
+  while ((limit == 0 || lines.size() < limit) && std::getline(in, line)) {
+    const auto first = line.find_first_not_of(" \t\r");
+    if (first == std::string::npos || line[first] == '#') {
+      continue;
+    }
+    const auto end = line.find_last_not_of(" \t\r");
+    const auto start = line.find_last_of(" \t", end);
+    lines.push_back(qshell::parse_hex_bytes(
+        line.substr(start == std::string::npos ? 0 : start + 1,
+                    end - (start == std::string::npos ? 0 : start + 1) + 1)));
+  }
+  return lines;
+}
+
+std::string to_hex(const std::vector<std::uint8_t> &bytes) {
+  std::ostringstream out;
+  out << std::hex << std::setfill('0');
+  for (const auto value : bytes) {
+    out << std::setw(2) << static_cast<unsigned>(value);
+  }
   return out.str();
 }
 
@@ -56,11 +91,10 @@ std::string summary_json(const qshell::peer::latency_summary &s) {
 // hex, so a word the batch reads differently or an error completion (all ones)
 // is visible.
 static void print_raw_registers(qshell::control_io &io, std::uint32_t base,
-                         std::uint32_t words) {
+                                std::uint32_t words) {
   std::vector<qshell::control_transfer> batch;
   for (std::uint32_t index = 0; index < words; ++index) {
-    batch.push_back(
-        {qshell::control_transfer_kind::read, base + 8 * index, 0});
+    batch.push_back({qshell::control_transfer_kind::read, base + 8 * index, 0});
   }
   io.transact(batch);
   std::cout << "{\"base\":" << base << ",\"words\":[";
@@ -134,7 +168,8 @@ int peer_control_command(int argc, char **argv) {
   }
   qshell::coyote_control_io io(device);
   // Read-modify-write keeps the other fields. The bridge readback must be a
-  // control value; QShell's falls back to the status word (qshell_control_base).
+  // control value; QShell's falls back to the status word
+  // (qshell_control_base).
   std::uint32_t control = 0;
   if (partner) {
     control = qshell::peer::bridge_control_base(
@@ -169,10 +204,12 @@ int peer_control_command(int argc, char **argv) {
   }
   write(control);
   if (partner) {
-    std::cout << qshell::peer::to_json(qshell::peer::bridge_registers(io).read())
+    std::cout << qshell::peer::to_json(
+                     qshell::peer::bridge_registers(io).read())
               << '\n';
   } else {
-    std::cout << qshell::peer::to_json(qshell::peer::qshell_registers(io).read())
+    std::cout << qshell::peer::to_json(
+                     qshell::peer::qshell_registers(io).read())
               << '\n';
   }
   return 0;
@@ -195,6 +232,10 @@ int peer_admit_command(int argc, char **argv) {
   bool reset_epoch = false;
   bool retire = false;
   std::uint32_t timeout_ms = 100;
+  std::string syndrome_schema =
+      std::to_string(qshell::abi::schema_opaque_loopback);
+  std::string correction_schema =
+      std::to_string(qshell::abi::schema_opaque_loopback);
   po::options_description opts("qshell peer-admit options");
   opts.add_options()("help,h", "show help")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -227,6 +268,13 @@ int peer_admit_command(int argc, char **argv) {
       "reset the resident epoch first (drops all routes)")(
       "retire", po::bool_switch(&retire),
       "close peer ingress and retire the contexts' routes instead")(
+      "syndrome-schema",
+      po::value<std::string>(&syndrome_schema)->default_value(syndrome_schema),
+      "syndrome schema the routes accept (default: opaque loopback)")(
+      "correction-schema",
+      po::value<std::string>(&correction_schema)
+          ->default_value(correction_schema),
+      "correction schema the routes return (default: opaque loopback)")(
       "timeout-ms", po::value<std::uint32_t>(&timeout_ms)->default_value(100),
       "control timeout in milliseconds");
   po::variables_map vm;
@@ -276,10 +324,9 @@ int peer_admit_command(int argc, char **argv) {
     client.reset_epoch();
   }
   client.set_service_state({decoder_id, false, false});
-  client.configure_service_scheduler({decoder_id,
-                                      qshell::abi::scheduler_mode::bounded,
-                                      contexts + 1, queue_limit,
-                                      max_record_beats, 1});
+  client.configure_service_scheduler(
+      {decoder_id, qshell::abi::scheduler_mode::bounded, contexts + 1,
+       queue_limit, max_record_beats, 1});
   client.set_service_state({decoder_id, true, false});
   for (std::uint32_t index = 0; index < contexts; ++index) {
     qshell::abi::install_route_body route;
@@ -288,8 +335,8 @@ int peer_admit_command(int argc, char **argv) {
     route.source_endpoint_id = peer_id;
     route.decoder_endpoint_id = decoder_id;
     route.correction_endpoint_id = peer_id;
-    route.syndrome_schema_id = qshell::abi::schema_opaque_loopback;
-    route.correction_schema_id = qshell::abi::schema_opaque_loopback;
+    route.syndrome_schema_id = parse_u32(syndrome_schema);
+    route.correction_schema_id = parse_u32(correction_schema);
     route.initial_round_id = initial_round;
     route.initial_route_version = route_version;
     route.output_window_rounds = 2;
@@ -305,8 +352,12 @@ int peer_admit_command(int argc, char **argv) {
 }
 
 // Partner side: syndrome records for each context through the host bridge,
-// at most `window` per context in flight, and the corrections QShell's
-// loopback decoder returns, checked byte for byte. The bridge timestamps the
+// at most `window` per context in flight, and the corrections QShell
+// returns, checked byte for byte. Without --payloads the records carry random
+// payloads for QShell's loopback decoder. With --payloads every line is one
+// shot's syndrome payload: shot i travels on context i % contexts in round
+// i / contexts, its correction payload is written to --responses and compared
+// with line i of --expected. The bridge timestamps the
 // first beat of every frame it sends and the first/last beat of every frame
 // it receives, so the round trip excludes PCIe.
 int peer_partner_command(int argc, char **argv) {
@@ -328,6 +379,15 @@ int peer_partner_command(int argc, char **argv) {
   std::string output;
   std::string claimed_source;
   bool send_only = false;
+  std::string payload_file;
+  std::string expected_file;
+  std::string responses_file;
+  std::size_t limit = 0;
+  std::uint32_t response_bytes = 0;
+  std::string syndrome_schema =
+      std::to_string(qshell::abi::schema_opaque_loopback);
+  std::string correction_schema =
+      std::to_string(qshell::abi::schema_opaque_loopback);
   po::options_description opts("qshell peer-partner options");
   opts.add_options()("help,h", "show help")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -370,13 +430,63 @@ int peer_partner_command(int argc, char **argv) {
       "source endpoint the records claim (QShell overwrites it); default "
       "the peer endpoint")(
       "send-only", po::bool_switch(&send_only),
-      "send the records without receiving (records QShell must reject)");
+      "send the records without receiving (records QShell must reject)")(
+      "payloads", po::value<std::string>(&payload_file),
+      "syndrome payloads, one hex line per shot (decoder mode)")(
+      "limit", po::value<std::size_t>(&limit)->default_value(0),
+      "use only the first N payloads (0: all)")(
+      "expected", po::value<std::string>(&expected_file),
+      "reference correction payload per shot (hex, or \"<shot> <hex>\")")(
+      "responses", po::value<std::string>(&responses_file),
+      "write \"<shot> <hex>\" for every returned correction payload")(
+      "response-bytes",
+      po::value<std::uint32_t>(&response_bytes)->default_value(0),
+      "posted receive length per correction record (decoder mode)")(
+      "syndrome-schema",
+      po::value<std::string>(&syndrome_schema)->default_value(syndrome_schema),
+      "syndrome schema of the records (decoder mode)")(
+      "correction-schema",
+      po::value<std::string>(&correction_schema)
+          ->default_value(correction_schema),
+      "correction schema QShell returns (decoder mode)");
   po::variables_map vm;
   if (!parse_common(opts, argc, argv, vm)) {
     return 0;
   }
   if (contexts == 0 || window == 0 || payload_min > payload_max) {
     throw std::runtime_error("invalid partner geometry");
+  }
+  const bool decoder_mode = !payload_file.empty();
+  std::vector<std::vector<std::uint8_t>> shot_payloads;
+  std::vector<std::vector<std::uint8_t>> shot_expected;
+  if (decoder_mode) {
+    shot_payloads = read_hex_lines(payload_file, limit);
+    if (shot_payloads.empty()) {
+      throw std::runtime_error("no payloads in " + payload_file);
+    }
+    if (response_bytes <= qshell::abi::header_bytes) {
+      throw std::runtime_error(
+          "--response-bytes must cover the header and a payload");
+    }
+    if (!expected_file.empty()) {
+      shot_expected = read_hex_lines(expected_file, shot_payloads.size());
+      if (shot_expected.size() < shot_payloads.size()) {
+        throw std::runtime_error("fewer reference lines than shots");
+      }
+    }
+    records = static_cast<std::uint32_t>((shot_payloads.size() + contexts - 1) /
+                                         contexts);
+  } else if (!expected_file.empty() || !responses_file.empty()) {
+    throw std::runtime_error("--expected and --responses need --payloads");
+  }
+  const auto syndrome_schema_id = parse_u32(syndrome_schema);
+  const auto correction_schema_id = parse_u32(correction_schema);
+  std::ofstream responses_out;
+  if (!responses_file.empty()) {
+    responses_out.open(responses_file);
+    if (!responses_out) {
+      throw std::runtime_error("failed to open " + responses_file);
+    }
   }
   const auto decoder_id = parse_u32(decoder);
   const auto capability0 = parse_u32(capability_base);
@@ -415,7 +525,10 @@ int peer_partner_command(int argc, char **argv) {
   std::uint64_t tx_index = 0;
   std::uint64_t rx_index = 0;
   std::uint64_t mismatches = 0;
+  std::uint64_t header_mismatches = 0;
+  std::uint64_t payload_mismatches = 0;
   std::uint64_t checked = 0;
+  std::vector<std::uint64_t> first_mismatch_shots;
   const auto log_depth = start.log_depth == 0 ? 4096u : start.log_depth;
   if (static_cast<std::uint64_t>(contexts) * window > log_depth) {
     throw std::runtime_error("window exceeds the bridge log");
@@ -430,26 +543,48 @@ int peer_partner_command(int argc, char **argv) {
     std::vector<std::vector<std::uint8_t>> batch;
     std::map<std::pair<std::uint32_t, std::uint32_t>, qshell::abi::record>
         expected;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> shot_of;
     for (std::uint32_t r = 0; r < rounds; ++r) {
       for (std::uint32_t c = 0; c < contexts; ++c) {
+        const std::uint64_t shot =
+            static_cast<std::uint64_t>(round_offset + r) * contexts + c;
+        if (decoder_mode && shot >= shot_payloads.size()) {
+          continue;
+        }
         qshell::abi::record syndrome;
         syndrome.header.type = qshell::abi::record_class::syndrome;
         syndrome.header.flags = qshell::abi::flag_end_of_round;
         syndrome.header.context_id = context0 + c;
         syndrome.header.round_id = initial_round + round_offset + r;
-        syndrome.header.schema_id = qshell::abi::schema_opaque_loopback;
+        syndrome.header.schema_id = decoder_mode
+                                        ? syndrome_schema_id
+                                        : qshell::abi::schema_opaque_loopback;
         syndrome.header.source_endpoint_id = source_id;
         syndrome.header.route_capability_id = capability0 + c;
-        syndrome.payload.resize(batch_payload);
-        for (auto &value : syndrome.payload) {
-          value = static_cast<std::uint8_t>(byte(rng));
+        if (decoder_mode) {
+          syndrome.payload = shot_payloads[shot];
+        } else {
+          syndrome.payload.resize(batch_payload);
+          for (auto &value : syndrome.payload) {
+            value = static_cast<std::uint8_t>(byte(rng));
+          }
         }
         const auto key = std::make_pair(syndrome.header.context_id,
                                         syndrome.header.round_id);
+        shot_of[key] = shot;
         expected[key] = qshell::peer::loopback_correction(
             syndrome, decoder_id, route_version, peer_id);
-        in_flight[key] = {syndrome.header.context_id,
-                          syndrome.header.round_id, tx_index++};
+        if (decoder_mode) {
+          // The decoder's correction: the route's identity and schema; its
+          // payload is checked against the reference separately.
+          expected[key].header.schema_id = correction_schema_id;
+          expected[key].payload.clear();
+          if (!shot_expected.empty()) {
+            expected[key].payload = shot_expected[shot];
+          }
+        }
+        in_flight[key] = {syndrome.header.context_id, syndrome.header.round_id,
+                          tx_index++};
         batch.push_back(qshell::peer::record_bytes(syndrome));
       }
     }
@@ -459,7 +594,9 @@ int peer_partner_command(int argc, char **argv) {
     }
     const auto host_start = std::chrono::steady_clock::now();
     const auto received = transport.roundtrip_many(
-        batch, qshell::abi::header_bytes + batch_payload,
+        batch,
+        decoder_mode ? response_bytes
+                     : qshell::abi::header_bytes + batch_payload,
         std::chrono::milliseconds(timeout_ms), std::chrono::microseconds(0));
     host_batch_round_trip.push_back(static_cast<double>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -483,6 +620,41 @@ int peer_partner_command(int argc, char **argv) {
         ++mismatches;
         std::cerr << "unexpected correction context=" << key.first
                   << " round=" << key.second << '\n';
+      } else if (decoder_mode) {
+        const auto shot = shot_of.at(key);
+        const auto &w = want->second.header;
+        const auto &g = correction.header;
+        const bool header_ok =
+            g.type == w.type && g.context_id == w.context_id &&
+            g.round_id == w.round_id && g.schema_id == w.schema_id &&
+            g.source_endpoint_id == w.source_endpoint_id &&
+            g.destination_endpoint_id == w.destination_endpoint_id &&
+            g.route_capability_id == w.route_capability_id &&
+            g.route_version == w.route_version &&
+            qshell::abi::header_bytes + correction.payload.size() ==
+                response_bytes;
+        const bool payload_ok =
+            shot_expected.empty() || correction.payload == want->second.payload;
+        if (!header_ok) {
+          ++header_mismatches;
+        }
+        if (!payload_ok) {
+          ++payload_mismatches;
+        }
+        if (!header_ok || !payload_ok) {
+          ++mismatches;
+          if (first_mismatch_shots.size() < 16) {
+            first_mismatch_shots.push_back(shot);
+          }
+          std::cerr << "correction mismatch shot=" << shot
+                    << " header=" << (header_ok ? "ok" : "bad")
+                    << " payload=" << (payload_ok ? "ok" : "bad") << '\n';
+        }
+        if (responses_out) {
+          responses_out << shot << ' ' << to_hex(correction.payload) << '\n';
+        }
+        ++checked;
+        in_flight.erase(sent);
       } else {
         if (!(correction == want->second)) {
           ++mismatches;
@@ -509,12 +681,22 @@ int peer_partner_command(int argc, char **argv) {
   const auto end = bridge.read();
   std::ostringstream result;
   result << "{\"wire_contract\":\"" << qshell::peer::wire_contract
-         << "\",\"contexts\":" << contexts << ",\"records_per_context\":"
-         << records << ",\"window\":" << window
+         << "\",\"contexts\":" << contexts
+         << ",\"records_per_context\":" << records << ",\"window\":" << window
          << ",\"payload_min\":" << payload_min
          << ",\"payload_max\":" << payload_max << ",\"seed\":" << seed
+         << ",\"decoder_mode\":" << (decoder_mode ? "true" : "false")
+         << ",\"shots\":" << shot_payloads.size() << ",\"reference_checked\":"
+         << (shot_expected.empty() ? "false" : "true")
          << ",\"checked\":" << checked << ",\"mismatches\":" << mismatches
+         << ",\"header_mismatches\":" << header_mismatches
+         << ",\"payload_mismatches\":" << payload_mismatches
          << ",\"missing\":" << in_flight.size()
+         << ",\"first_mismatch_shots\":[";
+  for (std::size_t i = 0; i < first_mismatch_shots.size(); ++i) {
+    result << (i ? "," : "") << first_mismatch_shots[i];
+  }
+  result << "]"
          << ",\"round_trip_first_beat_ns\":"
          << summary_json(qshell::peer::summarize(round_trip_first))
          << ",\"round_trip_last_beat_ns\":"
@@ -532,8 +714,8 @@ int peer_partner_command(int argc, char **argv) {
     // The records must not come back: nothing arrives within the timeout.
     std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
     const auto later = bridge.read();
-    std::cout << "{\"send_only\":true,\"sent\":" << tx_index
-              << ",\"received\":" << (later.link.rx_frames - start.link.rx_frames)
+    std::cout << "{\"send_only\":true,\"sent\":" << tx_index << ",\"received\":"
+              << (later.link.rx_frames - start.link.rx_frames)
               << ",\"bridge\":" << qshell::peer::to_json(later) << "}\n";
     return later.link.rx_frames == start.link.rx_frames ? 0 : 1;
   }

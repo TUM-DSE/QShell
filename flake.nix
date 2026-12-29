@@ -2338,17 +2338,17 @@
               grep -F 'mgmt_phase == MGMT_LOOKUP' "$frame_store" >/dev/null
               grep -F 'mgmt_phase == MGMT_EXECUTE' "$frame_store" >/dev/null
               grep -F 'mgmt_phase == MGMT_SCRUB' "$frame_store" >/dev/null
-              grep -F 'frame_x[mgmt_scrub_slot][mgmt_scrub_word]' \
+              grep -F "WORD_W'(frame_word) == mgmt_scrub_word" \
                 "$frame_store" >/dev/null
               grep -F 'pending_mgmt_context_id <= mgmt_context_id' \
                 "$frame_store" >/dev/null
               grep -F 'commit_entry_index <= commit_entry_index + 1' \
                 "$frame_store" >/dev/null
-              grep -F "WORD_W'(word) == commit_command_word" \
+              grep -F "WORD_W'(frame_word) == commit_command_word" \
                 "$frame_store" >/dev/null
               grep -F 'selected_commit_x_mask = pending_update_x_masks' \
                 "$frame_store" >/dev/null
-              grep -F 'frame_x[slot][word] <= frame_x[slot][word] ^' \
+              grep -F 'frame_x[frame_slot][frame_word] <= frame_x[frame_slot][frame_word] ^' \
                 "$frame_store" >/dev/null
               if grep -E 'commit_word_[xz]_masks|checked_word_[xz]_masks' \
                 "$frame_store" >/dev/null; then
@@ -2823,7 +2823,7 @@
               fi
               grep -F 'module qshell_scheduler_output_queue' "$scheduler" >/dev/null
               grep -F 'logic [DATA_W-1:0] data_slot0;' "$scheduler" >/dev/null
-              grep -F 's_tready = count != 2' "$scheduler" >/dev/null
+              grep -F "s_tready = 3'(count) + 3'(in_valid) <= 3'd2" "$scheduler" >/dev/null
               if grep -F 'count != 2 || drop' "$scheduler" >/dev/null; then
                 echo 'scheduler invalidation logic feeds back into upstream ready' >&2
                 exit 1

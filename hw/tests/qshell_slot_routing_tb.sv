@@ -710,9 +710,9 @@ module tb;
 
             force dut.inst_route_dispatcher.route_health_event_valid[
                 route_slot] = 1'b1;
-            force dut.inst_route_dispatcher.route_health_event_route_version[
+            force dut.inst_route_dispatcher.health_payload_route_version[
                 route_slot] = 32'd7;
-            force dut.inst_route_dispatcher.route_health_event_service_generation[
+            force dut.inst_route_dispatcher.health_payload_service_generation[
                 route_slot] = dut.service_generation[0];
 
             axis_host_in_user[0].tready = 1'b1;
@@ -742,9 +742,9 @@ module tb;
             axis_host_in_user[0].tready = 1'b0;
             release dut.inst_route_dispatcher.route_health_event_valid[
                 route_slot];
-            release dut.inst_route_dispatcher.route_health_event_route_version[
+            release dut.inst_route_dispatcher.health_payload_route_version[
                 route_slot];
-            release dut.inst_route_dispatcher.route_health_event_service_generation[
+            release dut.inst_route_dispatcher.health_payload_service_generation[
                 route_slot];
         end
     endtask
@@ -1556,11 +1556,13 @@ module tb;
         while (!dut.service_available[1]) @(posedge aclk);
         trigger_fallback(32'hbeef, 32'h28, 16'd6);
         install_fallback(32'hbeef, 32'h40, 32'h29);
-        force dut.inst_route_dispatcher.route_change_reason_commits[
+        // The counter state lives in the bank's count_q; its output is a
+        // masked view of it.
+        force dut.inst_route_dispatcher.inst_route_change_counters.count_q[
             QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK] =
             64'hffff_ffff_ffff_ffff;
         @(posedge aclk);
-        release dut.inst_route_dispatcher.route_change_reason_commits[
+        release dut.inst_route_dispatcher.inst_route_change_counters.count_q[
             QSHELL_ROUTE_CHANGE_REASON_EXPLICIT_FALLBACK];
         trigger_fallback(32'hbeef, 32'h1c, 16'd0);
         if (dut.route_change_reason_commits[
@@ -1637,9 +1639,9 @@ module tb;
         send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
                              32'd0, 1'b0, 0, 1'b1);
         force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b1;
-        force dut.inst_route_dispatcher.route_health_event_route_version[d00d_route_index] =
+        force dut.inst_route_dispatcher.health_payload_route_version[d00d_route_index] =
             32'd7;
-        force dut.inst_route_dispatcher.route_health_event_service_generation[d00d_route_index] =
+        force dut.inst_route_dispatcher.health_payload_service_generation[d00d_route_index] =
             dut.service_generation[0];
         while (!dut.inst_route_dispatcher.route_pending_valid[d00d_route_index])
             @(posedge aclk);
@@ -1652,9 +1654,9 @@ module tb;
             dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index] != 32'h30)
             $fatal(1, "route-change cancellation changed active ownership");
         force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b0;
-        force dut.inst_route_dispatcher.route_health_event_route_version[d00d_route_index] =
+        force dut.inst_route_dispatcher.health_payload_route_version[d00d_route_index] =
             32'd0;
-        force dut.inst_route_dispatcher.route_health_event_service_generation[d00d_route_index] =
+        force dut.inst_route_dispatcher.health_payload_service_generation[d00d_route_index] =
             32'd0;
         repeat (2) begin
             @(posedge aclk);

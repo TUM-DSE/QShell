@@ -63,6 +63,8 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | path | added cycles | depends on N |
 |---|---|---|
 | request (host → slot): host ingress cut + dispatch token | +2 | no |
+| request: scheduler output-queue input stage (route memory and application boundary are separate hops; third queue entry keeps one beat per cycle; single-beat records from one service are spaced 3 cycles instead of 2) | +1 | no |
+| dispatcher: ownership count pipeline (`CONFIG_OWNERSHIP_DRAIN`) | +2 per configuration command | no |
 | return (slot → host): host egress cut | +1 | no |
 | control: command-word write token, service-lookup select state | +1 each | no |
 | control: command decode state, response body stage | +1 each | no |
@@ -70,6 +72,7 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | dispatcher: configuration match vectors (`CONFIG_MATCH`) before the lookup search | +1 per configuration command | no |
 | Pauli frame management: selected-slot registers (`MGMT_SELECT`) | +1 per management command | no |
 | telemetry: latency statistics register clear and events once | +1 | no |
+| slot edge: generation/endpoint relay register (edge observes authority changes one cycle after the shared cut; request tx ignores acknowledgements for RELAY_STAGES + 1 cycles) | 0 record cycles; +1 cycle of authority observation at the edge | no |
 | control: AXI-Lite write commits from the held beat | +1 per write | no |
 | control: route request announced before acceptance (fence registers) | +1 per request | no |
 | authority copies (directory, quiesce, slot-0 usability) to consumers | +1 publication delay, no record cycle | no |
@@ -78,15 +81,15 @@ Relative to the e567e35 baseline (slot link already S+1 request, S+2 return):
 | telemetry: round-trip health event stage | +1 | no |
 | telemetry: split 64-bit latency subtraction (route return +2, service round trip and health event +1) | +1/+2 | no |
 
-Request total over the pre-pipelining design: (S+1) + 2; return: (S+2) + 1.
-With S = 1: 4 request, 4 return; with S = 2: 5 and 5. Both are at most 6 and
-constant in N (return stays within 6 for S ≤ 3). The ownership-interface and telemetry changes add no cycles
+Request total over the pre-pipelining design: (S+1) + 3; return: (S+2) + 1.
+With S = 1 (the shipped relay depth): 5 request, 4 return; with S = 2: 6 and
+5. Both are at most 6 for S ≤ 2 and constant in N. The ownership-interface and telemetry changes add no cycles
 to the request path; on the return path the registered acceptance grant
 adds no cycle while the dispatcher is idle and at most one cycle when the
 dispatcher left a busy state (record, configuration, lookup) in the cycle
 before acceptance. The constants live in `qshell_slot_link_pkg`
 (`host_ingress_added_cycles`, `host_egress_added_cycles`,
-`dispatch_token_added_cycles`). The correction validator's registered
+`dispatch_token_added_cycles`, `output_queue_added_cycles`). The correction validator's registered
 first-beat decode and delayed tail framing check add no return cycle: the
 decode stage is hidden behind the header lookup (at least four cycles), and
 the last beat's framing result is ready in the first `ST_ACCEPT` cycle.

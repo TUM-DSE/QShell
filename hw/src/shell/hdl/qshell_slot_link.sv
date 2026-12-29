@@ -30,6 +30,11 @@ package qshell_slot_link_pkg;
     function automatic int dispatch_token_added_cycles();
         return 1;
     endfunction
+    // Scheduler output-queue input stage (route memory and application
+    // boundary are separate placement hops).
+    function automatic int output_queue_added_cycles();
+        return 1;
+    endfunction
     // Request: relay stages plus the edge FIFO output register.
     function automatic int request_added_cycles(input int relay_stages);
         return relay_stages + 1;
@@ -113,9 +118,18 @@ module qshell_slot_request_tx #(
     assign s_ready = credits != 0;
     assign send = s_valid && s_ready;
     // Acknowledgements of deliveries before an invalidation arrive within
-    // RELAY_STAGES cycles of it; the corresponding beats are already gone.
+    // RELAY_STAGES + 1 cycles of it (the edge observes an authority change
+    // one cycle after the shared cut); the corresponding beats are already
+    // gone.
     assign ack = ack_valid && ignore_window == 0;
     assign stall_event = ack_stall && ignore_window == 0;
+`ifndef SYNTHESIS
+    // An acknowledgement that outlived the ignore window would return a
+    // credit for a beat that the invalidation already reclaimed.
+    always_ff @(posedge aclk)
+        if (aresetn && !invalidate && ack && !send && credits == COUNT_W'(DEPTH))
+            $fatal(1, "request link acknowledgement outlived its invalidation");
+`endif
 
     // Per-route accounting updates from registered send/ack events so the
     // route-decoded counters do not sit behind the upstream valid/route
@@ -141,7 +155,7 @@ module qshell_slot_request_tx #(
             route_beats <= '0;
             route_terminals <= '0;
             legacy_beats <= '0;
-            ignore_window <= WINDOW_W'(RELAY_STAGES);
+            ignore_window <= WINDOW_W'(RELAY_STAGES + 1);
             send_q <= 1'b0;
             ack_q <= 1'b0;
         end else begin
@@ -320,7 +334,14 @@ module qshell_slot_edge #(
     output logic [31:0] ret_endpoint,
     input logic ret_credit
 );
-    localparam int REQ_PTR_W = REQUEST_DEPTH <= 1 ? 1 : $clog2(REQUEST_DEPTH);
+    // The entry write enable is registered: a one-hot write position that is
+    // set only while the FIFO will not be full, computed from next-state
+    // pointer and count, replicated per REQ_CHUNK-bit slice (b2-v50:
+    // req_count → req_entries CE L2, −1.8 ns on fanout). A spare entry
+    // instead overflowed the slot-edge pblock (b2-v52).
+    localparam int REQ_SLOTS = REQUEST_DEPTH;
+    localparam int REQ_PTR_W = REQ_SLOTS <= 1 ? 1 : $clog2(REQ_SLOTS);
+    localparam int REQ_CHUNK = 64;
     localparam int REQ_ENTRY_W = DATA_W + KEEP_W + 1 + ROUTE_W + 1;
     localparam int REQ_WINDOW_W = $clog2(RELAY_STAGES + 2);
     localparam int RET_COUNT_W = $clog2(RETURN_DEPTH + 1);
@@ -332,7 +353,9 @@ module qshell_slot_edge #(
     // the shared logic), which re-creates the long hop the link removes.
     (* dont_touch = "true" *) logic reset_n, decoupled, flushing;
     (* dont_touch = "true" *) logic [31:0] observed_generation, observed_endpoint;
-    (* dont_touch = "true" *) logic [31:0] previous_generation, previous_endpoint;
+    // previous_* only feed the simulation check of the registered
+    // invalidate; synthesis removes them.
+    logic [31:0] previous_generation, previous_endpoint;
     always_ff @(posedge aclk) begin
         reset_n <= reset_source_n;
         decoupled <= decouple_source;
@@ -345,12 +368,31 @@ module qshell_slot_edge #(
 
     // Request FIFO. Invalidation matches the shared request cut: reset,
     // decouple, epoch flush or a change of the slot's generation/endpoint.
-    logic invalidate;
-    assign invalidate = !reset_n || decoupled || flushing ||
-                        observed_generation != previous_generation ||
-                        observed_endpoint != previous_endpoint;
+    // Registered one cycle early from the values that load reset_n,
+    // decoupled, flushing and observed_*, so it equals the direct
+    // expression every cycle while keeping the 32-bit compares off m_valid
+    // and the request write enables (A72 e542y124re: observed_generation →
+    // wrapper slice CE, 6 levels; b3-v74: decouple_q → req_write_onehot).
+    (* dont_touch = "true" *) logic invalidate = 1'b1;
+    always_ff @(posedge aclk)
+        invalidate <= !reset_source_n || decouple_source || flush_source ||
+                      service_generation != observed_generation ||
+                      service_endpoint != observed_endpoint;
+`ifndef SYNTHESIS
+    logic invalidate_checked = 1'b0;
+    always_ff @(posedge aclk) invalidate_checked <= 1'b1;
+    always_ff @(posedge aclk)
+        if (invalidate_checked && invalidate != (!reset_n || decoupled || flushing ||
+                observed_generation != previous_generation ||
+                observed_endpoint != previous_endpoint))
+            $fatal(1, "registered slot-link invalidate diverged");
+`endif
 
-    (* ram_style = "registers" *) logic [REQ_ENTRY_W-1:0] req_entries [REQUEST_DEPTH];
+    localparam int REQ_CHUNKS = (REQ_ENTRY_W + REQ_CHUNK - 1) / REQ_CHUNK;
+    (* ram_style = "registers" *) logic [REQ_ENTRY_W-1:0] req_entries [REQ_SLOTS];
+    (* dont_touch = "true" *) logic [REQ_CHUNKS-1:0][REQ_SLOTS-1:0] req_write_onehot;
+    logic [REQ_PTR_W-1:0] req_write_ptr_next;
+    logic [REQ_PTR_W:0] req_count_next;
     logic [REQ_PTR_W-1:0] req_read_ptr, req_write_ptr;
     logic [REQ_PTR_W:0] req_count;
     logic [REQ_WINDOW_W-1:0] req_drop_window;
@@ -359,7 +401,7 @@ module qshell_slot_edge #(
     logic [ROUTE_W-1:0] head_route;
 
     function automatic logic [REQ_PTR_W-1:0] req_next(input logic [REQ_PTR_W-1:0] ptr);
-        return ptr == REQ_PTR_W'(REQUEST_DEPTH - 1) ? '0 : ptr + 1'b1;
+        return ptr == REQ_PTR_W'(REQ_SLOTS - 1) ? '0 : ptr + 1'b1;
     endfunction
 
     assign {m_data, m_keep, head_last, head_route, head_route_legacy} = req_entries[req_read_ptr];
@@ -370,9 +412,33 @@ module qshell_slot_edge #(
     // cycles of it and are destroyed with the rest of the buffered request.
     assign req_push = req_valid && !invalidate && req_drop_window == 0;
 
+    assign req_write_ptr_next = invalidate ? '0 :
+        req_push ? req_next(req_write_ptr) : req_write_ptr;
+    assign req_count_next = invalidate ? '0 :
+        req_count + (REQ_PTR_W + 1)'(req_push) - (REQ_PTR_W + 1)'(req_pop);
+
+    for (genvar chunk = 0; chunk < REQ_CHUNKS; chunk++) begin : req_write_chunks
+        localparam int LO = chunk * REQ_CHUNK;
+        localparam int W = REQ_ENTRY_W - LO < REQ_CHUNK ? REQ_ENTRY_W - LO : REQ_CHUNK;
+        always_ff @(posedge aclk) begin
+            for (int entry = 0; entry < REQ_SLOTS; entry++)
+                req_write_onehot[chunk][entry] <=
+                    req_write_ptr_next == REQ_PTR_W'(entry) &&
+                    req_count_next != (REQ_PTR_W + 1)'(REQUEST_DEPTH);
+            for (int entry = 0; entry < REQ_SLOTS; entry++)
+                if (req_write_onehot[chunk][entry])
+                    req_entries[entry][LO +: W] <=
+                        W'({req_data, req_keep, req_last, req_route, req_legacy} >> LO);
+        end
+    end
+
+`ifndef SYNTHESIS
     always_ff @(posedge aclk)
-        if (req_count != (REQ_PTR_W + 1)'(REQUEST_DEPTH))
-            req_entries[req_write_ptr] <= {req_data, req_keep, req_last, req_route, req_legacy};
+        if (reset_n && req_write_onehot[0] !=
+            (req_count == (REQ_PTR_W + 1)'(REQUEST_DEPTH) ? '0 :
+             REQ_SLOTS'(1) << req_write_ptr))
+            $fatal(1, "request write position copy diverged");
+`endif
 
     always_ff @(posedge aclk) begin
         ack_valid <= req_pop;
@@ -418,7 +484,11 @@ module qshell_slot_edge #(
         ret_last <= s_last;
         ret_generation <= ret_packet_open ? ret_packet_generation : observed_generation;
         ret_endpoint <= ret_packet_open ? ret_packet_endpoint : observed_endpoint;
-        if (ret_accept && !ret_packet_open) begin
+        // Load while no packet is open, independent of accept: the value
+        // is read only while a packet is open, and the load in the first
+        // beat's cycle is the one it keeps. Keeps the slot's valid (behind
+        // the decouple gate, b2-v46 L3) off these 64 enables.
+        if (!ret_packet_open) begin
             ret_packet_generation <= observed_generation;
             ret_packet_endpoint <= observed_endpoint;
         end

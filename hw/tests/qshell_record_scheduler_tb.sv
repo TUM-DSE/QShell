@@ -435,8 +435,11 @@ module tb;
             $display("SCHEDULER_LATENCY shared=%0d startup=%0d single_record_interval=%0d",
                 shared, calibration_output[0] - calibration_input[0],
                 calibration_output[1] - calibration_output[0]);
-            if (calibration_output[0] - calibration_input[0] > (shared ? 6 : 1) ||
-                calibration_output[1] - calibration_output[0] > (shared ? 4 : 2))
+            // The output queue's input stage adds one cycle to startup and,
+            // through the one-completed-record rule, to the single-beat
+            // record interval.
+            if (calibration_output[0] - calibration_input[0] > (shared ? 7 : 2) ||
+                calibration_output[1] - calibration_output[0] > (shared ? 5 : 3))
                 $fatal(1, "scheduler exceeded measured admission startup/gap bound");
             calibrating = 0;
         end

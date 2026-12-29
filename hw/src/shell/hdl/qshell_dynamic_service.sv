@@ -501,6 +501,12 @@ module qshell_dynamic_service #(
     logic [63:0] frame_committed_records;
     logic [63:0] frame_rejected_records;
     logic frame_idle;
+    // Return-path idleness, registered for the dispatcher's CFG_FENCE
+    // check (b3-v64: Pauli store response → frame_idle → retirement_safe →
+    // route_* CE, L6). A fence applies only to a disabled route with no open
+    // corrections, so no return for that route can start in the extra
+    // cycle; the other terms are conservative, as before.
+    logic retirement_safe_q;
     logic frame_release_check_ready;
     logic frame_release_permitted;
     logic correction_input_valid;
@@ -687,6 +693,21 @@ module qshell_dynamic_service #(
         qshell_slot_pipe #(.WIDTH(1), .STAGES(SLOT_RELAY_STAGES))
             inst_slot_relay_credit (.aclk(aclk), .d(credit_relay_in), .q(credit_relay_out));
 
+        // Relay register for the edge's generation/endpoint copies: the edge
+        // sits next to the slot, far from the control target (b2-v40: wire
+        // only, L0). The edge therefore sees an authority change one cycle
+        // after the shared request cut. Its drop window still covers the
+        // cut's last forwarded beats, the cut's refill bubble keeps the first
+        // new beat out of that window, and the request tx ignores one more
+        // cycle of acknowledgements (RELAY_STAGES + 1) for deliveries the
+        // edge made in that cycle. Return stamps can only become older.
+        (* dont_touch = "true" *) logic [31:0] edge_generation_relay;
+        (* dont_touch = "true" *) logic [31:0] edge_endpoint_relay;
+        always_ff @(posedge aclk) begin
+            edge_generation_relay <= service_generation[slot];
+            edge_endpoint_relay <= service_endpoint_id[slot];
+        end
+
         qshell_slot_edge #(
             .RELAY_STAGES(SLOT_RELAY_STAGES),
             .REQUEST_DEPTH(REQUEST_LINK_DEPTH),
@@ -696,8 +717,8 @@ module qshell_dynamic_service #(
             .reset_source_n(reset_stage_n),
             .decouple_source(s_slot_decoupled[slot]),
             .flush_source(reset_epoch_commit),
-            .service_generation(service_generation[slot]),
-            .service_endpoint(service_endpoint_id[slot]),
+            .service_generation(edge_generation_relay),
+            .service_endpoint(edge_endpoint_relay),
             .req_valid(edge_request_valid), .req_data(edge_request_data),
             .req_keep(edge_request_keep), .req_last(edge_request_last),
             .req_route(edge_request_route), .req_legacy(edge_request_legacy),
@@ -747,10 +768,16 @@ module qshell_dynamic_service #(
         end
 
 `ifndef SYNTHESIS
-        // Both link ends must discard in exactly the same cycles.
-        always @(posedge aclk)
-            if (request_cut_dropping !== inst_slot_edge.invalidate)
+        // Both link ends discard in the same cycles for reset, decouple and
+        // flush; an authority change reaches the edge one cycle after the
+        // cut (edge relay register).
+        logic request_cut_stale_q;
+        always @(posedge aclk) begin
+            request_cut_stale_q <= inst_request_cut.stale;
+            if ((!slot_aresetn || slot_decoupled_q[slot] || slot_flush ||
+                 request_cut_stale_q) !== inst_slot_edge.invalidate)
                 $fatal(1, "slot %0d link invalidation diverged", slot);
+        end
 `endif
 
         assign return_capture_allowed[slot] =
@@ -1121,9 +1148,7 @@ module qshell_dynamic_service #(
             dispatcher_authority.scheduler_max_record_beats),
         .route_occupancy(admission_route_occupancy),
         .scheduler_route_idle(scheduler_route_idle),
-        .retirement_safe(correction_router_idle && frame_idle &&
-                         correction_merge_empty && (&return_empty) && (&return_rx_empty) &&
-                         !(|return_raw_drain)),
+        .retirement_safe(retirement_safe_q),
         .release_context_valid(frame_config.valid && frame_config.op == 3'd4),
         .release_context_id(frame_config.context_id),
         .release_context_ready(frame_release_check_ready),
@@ -1614,6 +1639,11 @@ module qshell_dynamic_service #(
         assign slot_trace_read_valid = 1'b0;
         assign slot_trace_read_record = '0;
     end
+
+    always_ff @(posedge aclk)
+        retirement_safe_q <= correction_router_idle && frame_idle &&
+                             correction_merge_empty && (&return_empty) &&
+                             (&return_rx_empty) && !(|return_raw_drain);
 
     qshell_pauli_frame_commit #(
         .RESIDUAL_FORWARDING(RESIDUAL_FORWARDING),

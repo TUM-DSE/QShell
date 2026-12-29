@@ -863,6 +863,7 @@
             "-DSCLK_F:STRING=333"
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
+            "-DEN_RPU_DIRECT_CTRL:STRING=1"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           buildCommands = [
@@ -926,6 +927,7 @@
                 "-DSCLK_F:STRING=333"
                 "-DEN_V80_R5_PLATFORM:STRING=1"
                 "-DEN_V80_R5_PROVIDER:STRING=1"
+                "-DEN_RPU_DIRECT_CTRL:STRING=1"
                 "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
                 "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
               ];
@@ -1004,6 +1006,7 @@
               "-DSCLK_F:STRING=333"
               "-DEN_V80_R5_PROVIDER:STRING=1"
               "-DEN_V80_R5_PLATFORM:STRING=0"
+              "-DEN_RPU_DIRECT_CTRL:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
             ];
             inherit implementation;

@@ -479,6 +479,7 @@ module tb;
     endtask
 
     localparam logic [63:0] PEER_REGS = 64'h800;
+    logic [63:0] counter_before;
 
     // The host tool read-modify-writes the control word, so it must read back.
     task automatic peer_ingress_enable(input logic enable);
@@ -654,6 +655,17 @@ module tb;
         read64(PEER_REGS, value);
         if (value[31:0] != PEER_ENDPOINT || value[47:32] != 16'(PEER_INTERFACE_VERSION))
             $fatal(1, "peer identity register %h", value);
+        // Unused offsets next to the registers read as zero without an error
+        // (read64 fails on an error response); the access counters count
+        // every control transaction the block receives.
+        read64(PEER_REGS + 64'h088, counter_before);
+        read64(PEER_REGS + 64'h098, value);
+        if (value != 0) $fatal(1, "unused peer offset 0x098 reads %h", value);
+        read64(PEER_REGS + 64'h7f8, value);
+        if (value != 0) $fatal(1, "unused peer offset 0x7f8 reads %h", value);
+        read64(PEER_REGS + 64'h088, value);
+        if (value != counter_before + 3)
+            $fatal(1, "peer control reads %0d after %0d", value, counter_before);
         $display("PHASE link epoch=%0d", st_b[0].epoch);
 
         // Admission: routes first, then peer ingress. A record sent before
@@ -748,6 +760,7 @@ module tb;
         wait_corrections("after backpressure", total);
 
         // Decoder stall with full windows queued in QShell.
+        @(negedge aclk);
         decoder_stall = 1'b1;
         for (int c = 0; c < CONTEXTS; c++)
             for (int k = 0; k < WINDOW; k++) begin
@@ -755,6 +768,7 @@ module tb;
                 total++;
             end
         repeat (40000) @(posedge aclk);
+        @(negedge aclk);
         decoder_stall = 1'b0;
         wait_corrections("after decoder stall", total);
         $display("PHASE stall corrections=%0d rejected=%0d", corrections,
@@ -767,9 +781,11 @@ module tb;
             partner_record(rng % CONTEXTS, PEER_ENDPOINT);
         end
         repeat (300) @(posedge aclk);
+        @(negedge aclk);
         cable_cut = 1'b1;
         repeat (2000) @(posedge aclk);
         partner_queue.delete();
+        @(negedge aclk);
         cable_cut = 1'b0;
         wait_link(2);
         repeat (2000) @(posedge aclk);

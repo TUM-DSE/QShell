@@ -6,7 +6,7 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 hw="$repository_root/hw"
 work="$(mktemp -d "${TMPDIR:-/tmp}/qshell-peer-path.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
-verilator --binary --timing --no-assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+verilator --binary --timing --assert --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
   -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -j "${NIX_BUILD_CORES:-8}" --Mdir "$work" \
   -I"$coyote_root/hw/hdl/pkg" -I"$hw/src/abi/hdl" -I"$hw/tests" \
   "$hw/tests/qshell_peer_test_pkg.sv" \

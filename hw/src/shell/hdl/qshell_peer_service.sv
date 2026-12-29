@@ -229,7 +229,9 @@ endmodule
 // between records; simultaneous records alternate, so either input waits for
 // at most one record of the other. The first beat of every peer record
 // carries the provisioned source endpoint. A peer record starts only while
-// peer_enable is set; a started record always completes.
+// peer_enable is set; a started record always completes. A first beat that
+// is offered and not yet accepted keeps its input selected, so the output
+// stays stable while it waits.
 module qshell_peer_ingress_arbiter #(
     parameter logic [31:0] ENDPOINT_ID = 32'h8000_0001,
     parameter int DATA_W = 512,
@@ -259,6 +261,8 @@ module qshell_peer_ingress_arbiter #(
 
     logic owner_active;
     logic owner_peer;
+    logic offer_active;
+    logic offer_peer;
     logic prefer_peer;
     logic peer_eligible;
     logic selected_peer;
@@ -267,6 +271,7 @@ module qshell_peer_ingress_arbiter #(
 
     always_comb begin
         selected_peer = owner_active ? owner_peer :
+            offer_active ? offer_peer :
             (peer_eligible && (!s_host_tvalid || prefer_peer));
         s_host_tready = 1'b0;
         s_peer_tready = 1'b0;
@@ -293,8 +298,11 @@ module qshell_peer_ingress_arbiter #(
         if (!aresetn) begin
             owner_active <= 1'b0;
             owner_peer <= 1'b0;
+            offer_active <= 1'b0;
+            offer_peer <= 1'b0;
             prefer_peer <= 1'b1;
         end else if (m_tvalid && m_tready) begin
+            offer_active <= 1'b0;
             if (m_tlast) begin
                 owner_active <= 1'b0;
                 prefer_peer <= !selected_peer;
@@ -302,8 +310,21 @@ module qshell_peer_ingress_arbiter #(
                 owner_active <= 1'b1;
                 owner_peer <= selected_peer;
             end
+        end else if (m_tvalid && !owner_active) begin
+            offer_active <= 1'b1;
+            offer_peer <= selected_peer;
         end
     end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge aclk) begin
+        if (aresetn && $past(aresetn) && $past(m_tvalid && !m_tready)) begin
+            assert (m_tvalid);
+            assert (m_tdata == $past(m_tdata) && m_tkeep == $past(m_tkeep) &&
+                    m_tlast == $past(m_tlast));
+        end
+    end
+`endif
 
     initial begin
         if (DATA_W != 512 || KEEP_W != 64)
@@ -464,6 +485,11 @@ endmodule
 //   0x078  QShell: peer records discarded at egress (link down)
 //   0x080  control (read/write): [0] link reset request, [1] clear faults,
 //          [4:2] loopback, [8] peer ingress enable
+//   0x088  control reads received (AXI4-Lite read transactions)
+//   0x090  control writes received (AXI4-Lite write transactions)
+// Unused offsets read as zero and ignore writes: a host access can reach this
+// block together with transactions to the neighbouring words, and an error
+// response to any of them would fail the host access.
 module qshell_peer_control #(
     parameter logic [31:0] ENDPOINT_ID = 32'h8000_0001,
     parameter logic [15:0] WIRE_CONTRACT_VERSION = 16'd1
@@ -482,7 +508,7 @@ module qshell_peer_control #(
     logic [8:0] control_q;
     logic [63:0] read_data;
     logic [10:0] read_offset;
-    logic read_error;
+    logic [63:0] control_reads, control_writes;
 
     assign peer_control.reset_request = control_q[0];
     assign peer_control.clear_faults = control_q[1];
@@ -490,7 +516,6 @@ module qshell_peer_control #(
     assign ingress_enable = control_q[8];
 
     always_comb begin
-        read_error = 1'b0;
         read_data = '0;
         case ({read_offset[10:3], 3'b000})
             11'h000: read_data = {WIRE_CONTRACT_VERSION, 16'(PEER_INTERFACE_VERSION), ENDPOINT_ID};
@@ -512,7 +537,9 @@ module qshell_peer_control #(
             11'h070: read_data = egress_records;
             11'h078: read_data = egress_discarded_records;
             11'h080: read_data = {55'd0, control_q};
-            default: read_error = 1'b1;
+            11'h088: read_data = control_reads;
+            11'h090: read_data = control_writes;
+            default: read_data = '0;
         endcase
     end
 
@@ -522,16 +549,18 @@ module qshell_peer_control #(
         if (!aresetn) begin
             read_pending <= 1'b0;
             s_axi.rvalid <= 1'b0;
+            control_reads <= '0;
         end else begin
             if (s_axi.rvalid && s_axi.rready)
                 s_axi.rvalid <= 1'b0;
             if (s_axi.arvalid && s_axi.arready) begin
                 read_offset <= s_axi.araddr[10:0];
                 read_pending <= 1'b1;
+                control_reads <= control_reads + 1'b1;
             end
             if (read_pending && !s_axi.rvalid) begin
                 s_axi.rdata <= read_data;
-                s_axi.rresp <= read_error ? 2'b10 : 2'b00;
+                s_axi.rresp <= 2'b00;
                 s_axi.rvalid <= 1'b1;
                 read_pending <= 1'b0;
             end
@@ -550,6 +579,7 @@ module qshell_peer_control #(
             w_held <= 1'b0;
             s_axi.bvalid <= 1'b0;
             control_q <= '0;
+            control_writes <= '0;
         end else begin
             if (s_axi.bvalid && s_axi.bready)
                 s_axi.bvalid <= 1'b0;
@@ -566,12 +596,11 @@ module qshell_peer_control #(
                 aw_held <= 1'b0;
                 w_held <= 1'b0;
                 s_axi.bvalid <= 1'b1;
+                s_axi.bresp <= 2'b00;
+                control_writes <= control_writes + 1'b1;
                 if ({write_offset[10:3], 3'b000} == 11'h080) begin
-                    s_axi.bresp <= 2'b00;
                     if (write_strb[0]) control_q[7:0] <= write_data[7:0];
                     if (write_strb[1]) control_q[8] <= write_data[8];
-                end else begin
-                    s_axi.bresp <= 2'b10;
                 end
             end
         end

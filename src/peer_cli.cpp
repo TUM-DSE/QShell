@@ -409,11 +409,13 @@ int peer_partner_command(int argc, char **argv) {
   std::map<std::pair<std::uint32_t, std::uint32_t>, sent_record> in_flight;
   std::vector<double> round_trip_first;
   std::vector<double> round_trip_last;
+  // Host-observed time per batch, from posting the transfers to the last
+  // completion: an upper bound on the peer round trip (includes host DMA).
+  std::vector<double> host_batch_round_trip;
   std::uint64_t tx_index = 0;
   std::uint64_t rx_index = 0;
   std::uint64_t mismatches = 0;
   std::uint64_t checked = 0;
-  std::size_t largest = qshell::abi::header_bytes + payload_max;
   const auto log_depth = start.log_depth == 0 ? 4096u : start.log_depth;
   if (static_cast<std::uint64_t>(contexts) * window > log_depth) {
     throw std::runtime_error("window exceeds the bridge log");
@@ -422,6 +424,9 @@ int peer_partner_command(int argc, char **argv) {
   for (std::uint32_t round_offset = 0; round_offset < records;
        round_offset += window) {
     const std::uint32_t rounds = std::min(window, records - round_offset);
+    // One payload length per batch: every posted receive is exactly one
+    // correction long, whatever order the corrections return in.
+    const std::uint32_t batch_payload = length(rng);
     std::vector<std::vector<std::uint8_t>> batch;
     std::map<std::pair<std::uint32_t, std::uint32_t>, qshell::abi::record>
         expected;
@@ -435,7 +440,7 @@ int peer_partner_command(int argc, char **argv) {
         syndrome.header.schema_id = qshell::abi::schema_opaque_loopback;
         syndrome.header.source_endpoint_id = source_id;
         syndrome.header.route_capability_id = capability0 + c;
-        syndrome.payload.resize(length(rng));
+        syndrome.payload.resize(batch_payload);
         for (auto &value : syndrome.payload) {
           value = static_cast<std::uint8_t>(byte(rng));
         }
@@ -452,9 +457,14 @@ int peer_partner_command(int argc, char **argv) {
       transport.send_many(batch, std::chrono::milliseconds(timeout_ms));
       continue;
     }
+    const auto host_start = std::chrono::steady_clock::now();
     const auto received = transport.roundtrip_many(
-        batch, largest, std::chrono::milliseconds(timeout_ms),
-        std::chrono::microseconds(0));
+        batch, qshell::abi::header_bytes + batch_payload,
+        std::chrono::milliseconds(timeout_ms), std::chrono::microseconds(0));
+    host_batch_round_trip.push_back(static_cast<double>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - host_start)
+            .count()));
     for (const auto &buffer : received) {
       qshell::abi::record correction;
       try {
@@ -509,6 +519,8 @@ int peer_partner_command(int argc, char **argv) {
          << summary_json(qshell::peer::summarize(round_trip_first))
          << ",\"round_trip_last_beat_ns\":"
          << summary_json(qshell::peer::summarize(round_trip_last))
+         << ",\"host_batch_round_trip_ns\":"
+         << summary_json(qshell::peer::summarize(host_batch_round_trip))
          << ",\"bridge_before\":" << qshell::peer::to_json(start)
          << ",\"bridge_after\":" << qshell::peer::to_json(end) << "}";
   std::cout << result.str() << '\n';

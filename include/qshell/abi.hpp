@@ -121,6 +121,10 @@ struct service_scheduler_policy_body {
 };
 
 inline constexpr std::size_t maximum_pauli_frame_update_entries = 4;
+inline constexpr std::size_t maximum_pauli_frame_residual_entries = 4;
+// Residual words address 64-bit words of the next window's first syndrome
+// record payload; the scheduler bounds records to 65 beats.
+inline constexpr std::uint32_t maximum_pauli_frame_residual_word_index = 512;
 
 struct pauli_frame_update_entry {
   std::uint32_t word_index = 0;
@@ -133,13 +137,25 @@ struct pauli_frame_update_entry {
   }
 };
 
+// A residual syndrome word: XORed into payload word `word_index` of the
+// same stream's next window request.
+struct pauli_frame_residual_entry {
+  std::uint32_t word_index = 0;
+  std::uint64_t mask = 0;
+
+  bool operator==(const pauli_frame_residual_entry &other) const {
+    return word_index == other.word_index && mask == other.mask;
+  }
+};
+
 struct pauli_frame_update_payload {
   std::uint32_t frame_generation = 0;
   std::vector<pauli_frame_update_entry> entries;
+  std::vector<pauli_frame_residual_entry> residuals;
 
   bool operator==(const pauli_frame_update_payload &other) const {
     return frame_generation == other.frame_generation &&
-           entries == other.entries;
+           entries == other.entries && residuals == other.residuals;
   }
 };
 

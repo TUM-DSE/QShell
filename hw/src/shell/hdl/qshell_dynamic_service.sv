@@ -198,7 +198,11 @@ module qshell_dynamic_service #(
     parameter bit SLOT_TRACE_ENABLE = 1'b0,
     parameter bit SLOT_TRACE_FIFO = 1'b0,
     // Register stages between each slot's edge and the shared service.
-    parameter int SLOT_RELAY_STAGES = 2
+    parameter int SLOT_RELAY_STAGES = 2,
+    // Forward residual syndromes from each committed decoding window into
+    // the same stream's next window (qshell_residual_syndromes.sv). Adds one
+    // cycle to the first beat of every window's first syndrome record.
+    parameter bit RESIDUAL_FORWARDING = 1'b0
 ) (
     AXI4L.s     s_axi_ctrl,
     AXI4S.s     s_axis_host_in  [N_REGIONS],
@@ -430,6 +434,29 @@ module qshell_dynamic_service #(
     logic [N_REGIONS-1:0] scheduler_m_last;
     logic [N_REGIONS-1:0] scheduler_m_valid;
     logic [N_REGIONS-1:0] scheduler_m_ready;
+    // Scheduler output after residual-syndrome forwarding.
+    logic [N_REGIONS-1:0][511:0] slot_request_data;
+    logic [N_REGIONS-1:0][63:0] slot_request_keep;
+    logic [N_REGIONS-1:0] slot_request_last;
+    logic [N_REGIONS-1:0] slot_request_valid;
+    logic [N_REGIONS-1:0] slot_request_ready;
+    logic [N_REGIONS-1:0][31:0] residual_view_context_id;
+    logic [N_REGIONS-1:0] residual_view_enabled;
+    logic [N_REGIONS-1:0][1:0] residual_view_slot;
+    logic [N_REGIONS-1:0][1:0] residual_view_state;
+    logic [N_REGIONS-1:0][31:0] residual_view_window_round;
+    logic [N_REGIONS-1:0] residual_view_ready;
+    logic [N_REGIONS-1:0][2:0] residual_view_count;
+    logic [N_REGIONS-1:0][4*9-1:0] residual_view_indices;
+    logic [N_REGIONS-1:0][4*64-1:0] residual_view_masks;
+    logic [N_REGIONS-1:0] residual_claim_valid;
+    logic [N_REGIONS-1:0][1:0] residual_claim_slot;
+    logic [N_REGIONS-1:0][1:0] residual_claim_state;
+    logic [N_REGIONS-1:0][31:0] residual_claim_round;
+    logic [N_REGIONS-1:0] residual_claim_granted;
+    logic [N_REGIONS-1:0] residual_held;
+    logic [N_REGIONS-1:0] residual_applied;
+    logic residual_commit_valid;
     logic reset_epoch_commit;
     (* max_fanout = 64 *) logic scheduler_flush;
     logic dispatcher_error_valid;
@@ -1315,15 +1342,69 @@ module qshell_dynamic_service #(
         .m_tready(scheduler_m_ready)
     );
 
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : residual_forwarding
+        if (RESIDUAL_FORWARDING) begin : stage
+            logic stage_aresetn, stage_flush;
+            logic [31:0] observed_generation;
+            qshell_control_copy inst_reset_copy (
+                .aclk(aclk), .d(reset_stage_n), .q(stage_aresetn));
+            qshell_control_copy inst_flush_copy (
+                .aclk(aclk), .d(flush_source), .q(stage_flush));
+            always_ff @(posedge aclk)
+                observed_generation <= service_generation[slot];
+            qshell_residual_syndrome_apply inst_apply (
+                .aclk(aclk), .aresetn(stage_aresetn),
+                .invalidate(stage_flush || slot_decoupled_q[slot] ||
+                            observed_generation != service_generation[slot]),
+                .s_tdata(scheduler_m_data[slot]), .s_tkeep(scheduler_m_keep[slot]),
+                .s_tlast(scheduler_m_last[slot]), .s_tvalid(scheduler_m_valid[slot]),
+                .s_tready(scheduler_m_ready[slot]),
+                .m_tdata(slot_request_data[slot]), .m_tkeep(slot_request_keep[slot]),
+                .m_tlast(slot_request_last[slot]), .m_tvalid(slot_request_valid[slot]),
+                .m_tready(slot_request_ready[slot]),
+                .view_context_id(residual_view_context_id[slot]),
+                .view_enabled(residual_view_enabled[slot]),
+                .view_slot(residual_view_slot[slot]),
+                .view_state(residual_view_state[slot]),
+                .view_window_round(residual_view_window_round[slot]),
+                .view_ready(residual_view_ready[slot]),
+                .view_count(residual_view_count[slot]),
+                .view_indices(residual_view_indices[slot]),
+                .view_masks(residual_view_masks[slot]),
+                .claim_valid(residual_claim_valid[slot]),
+                .claim_slot(residual_claim_slot[slot]),
+                .claim_state(residual_claim_state[slot]),
+                .claim_round(residual_claim_round[slot]),
+                .claim_granted(residual_claim_granted[slot]),
+                .held(residual_held[slot]),
+                .applied(residual_applied[slot])
+            );
+        end else begin : direct
+            assign slot_request_data[slot] = scheduler_m_data[slot];
+            assign slot_request_keep[slot] = scheduler_m_keep[slot];
+            assign slot_request_last[slot] = scheduler_m_last[slot];
+            assign slot_request_valid[slot] = scheduler_m_valid[slot];
+            assign scheduler_m_ready[slot] = slot_request_ready[slot];
+            assign residual_view_context_id[slot] = '0;
+            assign residual_view_window_round[slot] = '0;
+            assign residual_claim_valid[slot] = 1'b0;
+            assign residual_claim_slot[slot] = '0;
+            assign residual_claim_state[slot] = '0;
+            assign residual_claim_round[slot] = '0;
+            assign residual_held[slot] = 1'b0;
+            assign residual_applied[slot] = 1'b0;
+        end
+    end
+
     always_comb begin : ingress_slot_steering
         for (int slot = 0; slot < N_REGIONS; slot++) begin
             host_in_s_ready[slot] = 1'b0;
-            scheduler_m_ready[slot] = 1'b0;
+            slot_request_ready[slot] = 1'b0;
             // Payload is not zeroed while invalid: only valid gates it, so
             // the mode logic never reaches the request-cut payload pins.
-            host_in_m_data[slot] = scheduler_m_data[slot];
-            host_in_m_keep[slot] = scheduler_m_keep[slot];
-            host_in_m_last[slot] = scheduler_m_last[slot];
+            host_in_m_data[slot] = slot_request_data[slot];
+            host_in_m_keep[slot] = slot_request_keep[slot];
+            host_in_m_last[slot] = slot_request_last[slot];
             host_in_m_valid[slot] = 1'b0;
             request_route[slot] = '0;
             request_legacy[slot] = 1'b0;
@@ -1333,9 +1414,9 @@ module qshell_dynamic_service #(
             dispatcher_ingress_drain_active) begin
             host_in_s_ready[0] = dispatcher_s_ready;
             for (int slot = 0; slot < N_REGIONS; slot++) begin
-                host_in_m_valid[slot] = scheduler_m_valid[slot];
+                host_in_m_valid[slot] = slot_request_valid[slot];
                 request_route[slot] = scheduler_m_route_slot[slot];
-                scheduler_m_ready[slot] = host_in_m_ready[slot];
+                slot_request_ready[slot] = host_in_m_ready[slot];
             end
         end else if (zero_usable_ingress &&
                      (!configuration_request_fence ||
@@ -1534,7 +1615,10 @@ module qshell_dynamic_service #(
         assign slot_trace_read_record = '0;
     end
 
-    qshell_pauli_frame_commit inst_pauli_frame_commit (
+    qshell_pauli_frame_commit #(
+        .RESIDUAL_FORWARDING(RESIDUAL_FORWARDING),
+        .RESIDUAL_PORTS(N_REGIONS)
+    ) inst_pauli_frame_commit (
         .aclk(aclk),
         .aresetn(frame_aresetn),
         .flush(frame_flush),
@@ -1562,7 +1646,22 @@ module qshell_dynamic_service #(
         .error_context_id(frame_error_context),
         .committed_records(frame_committed_records),
         .rejected_records(frame_rejected_records),
-        .idle(frame_idle)
+        .idle(frame_idle),
+        .residual_view_context_id(residual_view_context_id),
+        .residual_view_enabled(residual_view_enabled),
+        .residual_view_slot(residual_view_slot),
+        .residual_view_state(residual_view_state),
+        .residual_view_window_round(residual_view_window_round),
+        .residual_view_ready(residual_view_ready),
+        .residual_view_count(residual_view_count),
+        .residual_view_indices(residual_view_indices),
+        .residual_view_masks(residual_view_masks),
+        .residual_claim_valid(residual_claim_valid),
+        .residual_claim_slot(residual_claim_slot),
+        .residual_claim_state(residual_claim_state),
+        .residual_claim_round(residual_claim_round),
+        .residual_claim_granted(residual_claim_granted),
+        .residual_commit_valid(residual_commit_valid)
     );
 
     function automatic logic [511:0] packed_tail_data(

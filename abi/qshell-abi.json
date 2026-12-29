@@ -518,7 +518,7 @@
       "fields": [
         {"name": "frame_generation", "offset": 0, "bytes": 4, "kind": "u32"},
         {"name": "entry_count", "offset": 4, "bytes": 2, "kind": "u16"},
-        {"name": "reserved", "offset": 6, "bytes": 2, "kind": "reserved"}
+        {"name": "residual_count", "offset": 6, "bytes": 2, "kind": "u16"}
       ]
     },
     "pauli_frame_update_entry": {
@@ -529,12 +529,19 @@
         {"name": "z_mask", "offset": 12, "bytes": 8, "kind": "u64"}
       ]
     },
+    "pauli_frame_residual_entry": {
+      "bytes": 12,
+      "fields": [
+        {"name": "word_index", "offset": 0, "bytes": 4, "kind": "u32"},
+        {"name": "mask", "offset": 4, "bytes": 8, "kind": "u64"}
+      ]
+    },
     "initialize_frame_context": {
       "bytes": 8,
       "fields": [
         {"name": "context_id", "offset": 0, "bytes": 4, "kind": "u32"},
         {"name": "qubit_count", "offset": 4, "bytes": 2, "kind": "u16"},
-        {"name": "reserved", "offset": 6, "bytes": 2, "kind": "reserved"}
+        {"name": "flags", "offset": 6, "bytes": 2, "kind": "u16"}
       ]
     },
     "frame_context": {

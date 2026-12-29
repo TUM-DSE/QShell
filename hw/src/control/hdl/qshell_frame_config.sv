@@ -8,6 +8,8 @@ interface qshell_frame_config;
     logic [31:0] frame_generation;
     logic [15:0] qubit_count;
     logic [15:0] word_index;
+    // initialize_frame_context: forward residual syndromes between windows.
+    logic residual_forwarding;
     logic response_valid;
     logic response_ready;
     logic [2:0] result;
@@ -20,6 +22,7 @@ interface qshell_frame_config;
     modport requester (
         output valid, input ready, output op, output context_id,
         output frame_generation, output qubit_count, output word_index,
+        output residual_forwarding,
         input response_valid, output response_ready, input result,
         input physical_slot, input read_qubit_count, input read_generation,
         input read_x, input read_z
@@ -27,6 +30,7 @@ interface qshell_frame_config;
     modport responder (
         input valid, output ready, input op, input context_id,
         input frame_generation, input qubit_count, input word_index,
+        input residual_forwarding,
         output response_valid, input response_ready, output result,
         output physical_slot, output read_qubit_count, output read_generation,
         output read_x, output read_z

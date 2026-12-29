@@ -151,6 +151,7 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_record_scheduler.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_correction_router.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_store.sv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_residual_syndromes.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_pauli_frame_commit.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_slot_link.sv"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_stream_skid_stage.sv"

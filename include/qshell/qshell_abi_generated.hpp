@@ -495,7 +495,7 @@ inline constexpr std::size_t pauli_frame_update_prefix_bytes = 8;
 namespace pauli_frame_update_prefix_offset {
 inline constexpr std::size_t frame_generation = 0;
 inline constexpr std::size_t entry_count = 4;
-inline constexpr std::size_t reserved = 6;
+inline constexpr std::size_t residual_count = 6;
 } // namespace pauli_frame_update_prefix_offset
 
 inline constexpr std::size_t pauli_frame_update_entry_bytes = 20;
@@ -505,11 +505,17 @@ inline constexpr std::size_t x_mask = 4;
 inline constexpr std::size_t z_mask = 12;
 } // namespace pauli_frame_update_entry_offset
 
+inline constexpr std::size_t pauli_frame_residual_entry_bytes = 12;
+namespace pauli_frame_residual_entry_offset {
+inline constexpr std::size_t word_index = 0;
+inline constexpr std::size_t mask = 4;
+} // namespace pauli_frame_residual_entry_offset
+
 inline constexpr std::size_t initialize_frame_context_bytes = 8;
 namespace initialize_frame_context_offset {
 inline constexpr std::size_t context_id = 0;
 inline constexpr std::size_t qubit_count = 4;
-inline constexpr std::size_t reserved = 6;
+inline constexpr std::size_t flags = 6;
 } // namespace initialize_frame_context_offset
 
 inline constexpr std::size_t frame_context_bytes = 16;

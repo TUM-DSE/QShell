@@ -22,6 +22,7 @@ sources=(
   "$hw_dir/src/shell/hdl/qshell_round_router.sv"
   "$hw_dir/src/shell/hdl/qshell_correction_router.sv"
   "$hw_dir/src/shell/hdl/qshell_pauli_frame_store.sv"
+  "$hw_dir/src/shell/hdl/qshell_residual_syndromes.sv"
   "$hw_dir/src/shell/hdl/qshell_pauli_frame_commit.sv"
   "$hw_dir/src/shell/hdl/qshell_slot_boundary_trace.sv"
   "$hw_dir/src/shell/hdl/qshell_slot_boundary_trace_fifo.sv"

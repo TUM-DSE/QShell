@@ -111,10 +111,56 @@ static void print_raw_registers(qshell::control_io &io, std::uint32_t base,
   std::cout << "]}\n";
 }
 
+// Counts the AXI-Lite transactions one host access causes in the register
+// block, from its control read and write counters: N single-word reads of the
+// identity word between two reads of the read counter, then M writes to an
+// unused offset (ignored by the block) between two reads of the write counter.
+static void print_access_probe(qshell::control_io &io, bool partner) {
+  const std::uint32_t base = partner ? qshell::peer::bridge_register_base
+                                     : qshell::peer::qshell_register_base;
+  const std::uint32_t reads_offset = base + (partner ? 0x0a0u : 0x088u);
+  const std::uint32_t writes_offset = base + (partner ? 0x0a8u : 0x090u);
+  const std::uint32_t unused_offset = base + (partner ? 0x0b0u : 0x098u);
+  constexpr std::uint32_t host_reads = 7;
+  constexpr std::uint32_t host_writes = 8;
+  auto single = [&](qshell::control_transfer_kind kind, std::uint32_t offset,
+                    std::uint64_t value) {
+    std::vector<qshell::control_transfer> transfer{{kind, offset, value}};
+    io.transact(transfer);
+    return transfer[0].value;
+  };
+  const auto read = qshell::control_transfer_kind::read;
+  const auto write = qshell::control_transfer_kind::write;
+  const auto reads_before = single(read, reads_offset, 0);
+  for (std::uint32_t i = 0; i < host_reads; ++i) {
+    single(read, base, 0);
+  }
+  const auto reads_after = single(read, reads_offset, 0);
+  const auto writes_before = single(read, writes_offset, 0);
+  for (std::uint32_t i = 0; i < host_writes; ++i) {
+    single(write, unused_offset, 0);
+  }
+  const auto writes_after = single(read, writes_offset, 0);
+  // Between the two counter reads lie host_reads identity reads and the second
+  // counter read, each causing the same number of transactions.
+  std::cout << "{\"partner\":" << (partner ? "true" : "false")
+            << ",\"host_reads\":" << host_reads + 1
+            << ",\"lite_reads\":" << (reads_after - reads_before)
+            << ",\"lite_reads_per_host_read\":"
+            << static_cast<double>(reads_after - reads_before) / (host_reads + 1)
+            << ",\"host_writes\":" << host_writes
+            << ",\"lite_writes\":" << (writes_after - writes_before)
+            << ",\"lite_writes_per_host_write\":"
+            << static_cast<double>(writes_after - writes_before) / host_writes
+            << ",\"unused_word\":\"0x" << std::hex
+            << single(read, unused_offset, 0) << std::dec << "\"}\n";
+}
+
 int peer_status_command(int argc, char **argv) {
   std::uint32_t device = 0;
   bool partner = false;
   bool raw = false;
+  bool access_probe = false;
   po::options_description opts("qshell peer-status options");
   opts.add_options()("help,h", "show help")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
@@ -122,7 +168,9 @@ int peer_status_command(int argc, char **argv) {
       "partner", po::bool_switch(&partner),
       "read the peer host bridge (Coyote example 17) instead of QShell")(
       "raw", po::bool_switch(&raw),
-      "print every register word in hex, batched and one at a time");
+      "print every register word in hex, batched and one at a time")(
+      "access-probe", po::bool_switch(&access_probe),
+      "count the bus transactions one host read and one host write cause");
   po::variables_map vm;
   if (!parse_common(opts, argc, argv, vm)) {
     return 0;
@@ -132,7 +180,11 @@ int peer_status_command(int argc, char **argv) {
     print_raw_registers(io,
                         partner ? qshell::peer::bridge_register_base
                                 : qshell::peer::qshell_register_base,
-                        partner ? 20 : 17);
+                        partner ? 24 : 20);
+    return 0;
+  }
+  if (access_probe) {
+    print_access_probe(io, partner);
     return 0;
   }
   if (partner) {
@@ -384,6 +436,7 @@ int peer_partner_command(int argc, char **argv) {
   std::string responses_file;
   std::size_t limit = 0;
   std::uint32_t response_bytes = 0;
+  std::uint32_t coalesce = 0;
   std::string syndrome_schema =
       std::to_string(qshell::abi::schema_opaque_loopback);
   std::string correction_schema =
@@ -442,6 +495,9 @@ int peer_partner_command(int argc, char **argv) {
       "response-bytes",
       po::value<std::uint32_t>(&response_bytes)->default_value(0),
       "posted receive length per correction record (decoder mode)")(
+      "coalesce", po::value<std::uint32_t>(&coalesce)->default_value(0),
+      "post one host receive per N corrections, N corrections long, and split "
+      "it (loopback mode; fixed payload, records a multiple of 64 bytes)")(
       "syndrome-schema",
       po::value<std::string>(&syndrome_schema)->default_value(syndrome_schema),
       "syndrome schema of the records (decoder mode)")(
@@ -457,6 +513,13 @@ int peer_partner_command(int argc, char **argv) {
     throw std::runtime_error("invalid partner geometry");
   }
   const bool decoder_mode = !payload_file.empty();
+  if (coalesce != 0 &&
+      (decoder_mode || send_only || payload_min != payload_max ||
+       (qshell::abi::header_bytes + payload_min) % 64 != 0)) {
+    throw std::runtime_error(
+        "--coalesce needs loopback mode with a fixed payload whose record is "
+        "a multiple of 64 bytes");
+  }
   std::vector<std::vector<std::uint8_t>> shot_payloads;
   std::vector<std::vector<std::uint8_t>> shot_expected;
   if (decoder_mode) {
@@ -593,11 +656,34 @@ int peer_partner_command(int argc, char **argv) {
       continue;
     }
     const auto host_start = std::chrono::steady_clock::now();
-    const auto received = transport.roundtrip_many(
-        batch,
-        decoder_mode ? response_bytes
-                     : qshell::abi::header_bytes + batch_payload,
-        std::chrono::milliseconds(timeout_ms), std::chrono::microseconds(0));
+    std::vector<std::vector<std::uint8_t>> received;
+    if (coalesce != 0) {
+      // Host receives are filled by length, not by record: one receive of N
+      // records' length takes N consecutive corrections from the stream.
+      const std::size_t record_bytes =
+          qshell::abi::header_bytes + batch_payload;
+      std::vector<std::size_t> rx_lengths;
+      for (std::size_t left = batch.size(); left != 0;) {
+        const auto n = std::min<std::size_t>(left, coalesce);
+        rx_lengths.push_back(n * record_bytes);
+        left -= n;
+      }
+      const auto buffers = transport.exchange(
+          batch, rx_lengths, std::chrono::milliseconds(timeout_ms));
+      for (const auto &buffer : buffers) {
+        for (std::size_t offset = 0; offset < buffer.size();
+             offset += record_bytes) {
+          received.emplace_back(buffer.begin() + offset,
+                                buffer.begin() + offset + record_bytes);
+        }
+      }
+    } else {
+      received = transport.roundtrip_many(
+          batch,
+          decoder_mode ? response_bytes
+                       : qshell::abi::header_bytes + batch_payload,
+          std::chrono::milliseconds(timeout_ms), std::chrono::microseconds(0));
+    }
     host_batch_round_trip.push_back(static_cast<double>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - host_start)
@@ -685,6 +771,7 @@ int peer_partner_command(int argc, char **argv) {
          << ",\"records_per_context\":" << records << ",\"window\":" << window
          << ",\"payload_min\":" << payload_min
          << ",\"payload_max\":" << payload_max << ",\"seed\":" << seed
+         << ",\"coalesce\":" << coalesce
          << ",\"decoder_mode\":" << (decoder_mode ? "true" : "false")
          << ",\"shots\":" << shot_payloads.size() << ",\"reference_checked\":"
          << (shot_expected.empty() ? "false" : "true")

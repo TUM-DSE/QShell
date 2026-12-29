@@ -52,20 +52,55 @@ std::string summary_json(const qshell::peer::latency_summary &s) {
 
 } // namespace
 
+// Every register word as one batch and as single-operation transactions, in
+// hex, so a word the batch reads differently or an error completion (all ones)
+// is visible.
+static void print_raw_registers(qshell::control_io &io, std::uint32_t base,
+                         std::uint32_t words) {
+  std::vector<qshell::control_transfer> batch;
+  for (std::uint32_t index = 0; index < words; ++index) {
+    batch.push_back(
+        {qshell::control_transfer_kind::read, base + 8 * index, 0});
+  }
+  io.transact(batch);
+  std::cout << "{\"base\":" << base << ",\"words\":[";
+  for (std::uint32_t index = 0; index < words; ++index) {
+    std::vector<qshell::control_transfer> single{
+        {qshell::control_transfer_kind::read, base + 8 * index, 0}};
+    io.transact(single);
+    std::ostringstream entry;
+    entry << std::hex << "{\"offset\":\"0x" << 8 * index << "\",\"batch\":\"0x"
+          << batch[index].value << "\",\"single\":\"0x" << single[0].value
+          << "\"}";
+    std::cout << (index ? "," : "") << entry.str();
+  }
+  std::cout << "]}\n";
+}
+
 int peer_status_command(int argc, char **argv) {
   std::uint32_t device = 0;
   bool partner = false;
+  bool raw = false;
   po::options_description opts("qshell peer-status options");
   opts.add_options()("help,h", "show help")(
       "device", po::value<std::uint32_t>(&device)->default_value(0),
       "physical FPGA device")(
       "partner", po::bool_switch(&partner),
-      "read the peer host bridge (Coyote example 17) instead of QShell");
+      "read the peer host bridge (Coyote example 17) instead of QShell")(
+      "raw", po::bool_switch(&raw),
+      "print every register word in hex, batched and one at a time");
   po::variables_map vm;
   if (!parse_common(opts, argc, argv, vm)) {
     return 0;
   }
   qshell::coyote_control_io io(device);
+  if (raw) {
+    print_raw_registers(io,
+                        partner ? qshell::peer::bridge_register_base
+                                : qshell::peer::qshell_register_base,
+                        partner ? 20 : 17);
+    return 0;
+  }
   if (partner) {
     qshell::peer::bridge_registers registers(io);
     std::cout << qshell::peer::to_json(registers.read()) << '\n';
@@ -98,13 +133,22 @@ int peer_control_command(int argc, char **argv) {
     return 0;
   }
   qshell::coyote_control_io io(device);
+  // Read-modify-write keeps the other fields; a readback with undefined bits
+  // set is not a control value and must not be written back.
   std::uint32_t control = 0;
+  const std::uint32_t defined = partner ? 0x1fu : 0x11fu;
   if (partner) {
     qshell::peer::bridge_registers registers(io);
-    control = registers.read().control & 0x1f;
+    control = registers.read().control;
   } else {
     qshell::peer::qshell_registers registers(io);
-    control = registers.read().control & 0x11f;
+    control = registers.read().control;
+  }
+  if ((control & ~defined) != 0) {
+    std::ostringstream message;
+    message << "control register readback 0x" << std::hex << control
+            << " has undefined bits set; not writing";
+    throw std::runtime_error(message.str());
   }
   control &= ~(qshell::peer::control_reset_request |
                qshell::peer::control_clear_faults);

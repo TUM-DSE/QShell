@@ -164,6 +164,21 @@ encode_pauli_frame_update_payload(const pauli_frame_update_payload &value);
 pauli_frame_update_payload
 decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload);
 
+// Beats of the longest pauli_frame_xor record the shell accepts and passes on
+// to the host for a frame of `frame_qubits` qubits: one entry per frame word
+// (at most maximum_pauli_frame_update_entries) and, only with residual-syndrome
+// forwarding, maximum_pauli_frame_residual_entries residual words.
+std::size_t maximum_pauli_frame_update_record_beats(std::uint32_t frame_qubits,
+                                                    bool residual_forwarding);
+
+// One-beat host receives that must stay posted for the corrections of
+// `windows_in_flight` windows of one frame context. Coyote passes the shell's
+// host output on only into posted receives, and with fewer of them the host
+// can wait for a completion that Coyote holds back until it posts another.
+std::size_t correction_receive_beats(std::size_t windows_in_flight,
+                                     std::uint32_t frame_qubits,
+                                     bool residual_forwarding);
+
 struct route_health_threshold_body {
   std::uint32_t capability_id = 0;
   bool enabled = false;

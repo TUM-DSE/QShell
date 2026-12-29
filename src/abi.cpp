@@ -541,6 +541,27 @@ encode_pauli_frame_update_payload(const pauli_frame_update_payload &value) {
   return payload;
 }
 
+std::size_t maximum_pauli_frame_update_record_beats(std::uint32_t frame_qubits,
+                                                    bool residual_forwarding) {
+  const std::size_t frame_words =
+      (static_cast<std::size_t>(frame_qubits) + 63) / 64;
+  const std::size_t entries =
+      std::min(frame_words, maximum_pauli_frame_update_entries);
+  const std::size_t residuals =
+      residual_forwarding ? maximum_pauli_frame_residual_entries : 0;
+  const std::size_t bytes = header_bytes + pauli_frame_update_prefix_bytes +
+                            entries * pauli_frame_update_entry_bytes +
+                            residuals * pauli_frame_residual_entry_bytes;
+  return (bytes + beat_bytes - 1) / beat_bytes;
+}
+
+std::size_t correction_receive_beats(std::size_t windows_in_flight,
+                                     std::uint32_t frame_qubits,
+                                     bool residual_forwarding) {
+  return windows_in_flight * maximum_pauli_frame_update_record_beats(
+                                 frame_qubits, residual_forwarding);
+}
+
 pauli_frame_update_payload
 decode_pauli_frame_update_payload(const std::vector<std::uint8_t> &payload) {
   if (payload.size() < pauli_frame_update_prefix_bytes) {

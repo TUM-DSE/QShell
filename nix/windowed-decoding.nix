@@ -53,10 +53,17 @@ let
     ];
   };
 
+  # Two regions serve the directed test; one region is the single-region
+  # V80 shell, whose peer runs are the reference of hardware runs.
   mkSimulator =
-    forwarding:
+    {
+      forwarding,
+      regions ? 2,
+    }:
     pkgs.stdenv.mkDerivation {
-      pname = "qshell-windowed-decoding-sim${lib.optionalString (!forwarding) "-without-forwarding"}";
+      pname = "qshell-windowed-decoding-sim${lib.optionalString (!forwarding) "-without-forwarding"}${
+        lib.optionalString (regions == 1) "-single-region"
+      }";
       version = "0.1.0";
       src = source;
       nativeBuildInputs = [
@@ -68,7 +75,7 @@ let
         hdl=hw/src/shell/hdl
         verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
           -Wno-lint -Wno-style -j "$NIX_BUILD_CORES" \
-          -DN_REGIONS=2 -DRESIDUAL_FORWARDING=${if forwarding then "1" else "0"} \
+          -DN_REGIONS=${toString regions} -DRESIDUAL_FORWARDING=${if forwarding then "1" else "0"} \
           -I${coyoteRoot}/hw/hdl/pkg -Ihw/src/abi/hdl -Ihw/tests \
           hw/tests/qshell_slot_test_pkg.sv ${coyoteRoot}/hw/hdl/pkg/axi_intf.sv \
           hw/src/control/hdl/qshell_route_config.sv \
@@ -92,8 +99,12 @@ let
       '';
     };
 
-  simulator = mkSimulator true;
-  simulatorWithoutForwarding = mkSimulator false;
+  simulator = mkSimulator { forwarding = true; };
+  simulatorWithoutForwarding = mkSimulator { forwarding = false; };
+  simulatorSingleRegion = mkSimulator {
+    forwarding = true;
+    regions = 1;
+  };
 
   experiment = pkgs.writeShellApplication {
     name = "qshell-windowed-decoding";
@@ -138,6 +149,7 @@ in
     python
     simulator
     simulatorWithoutForwarding
+    simulatorSingleRegion
     experiment
     check
     ;

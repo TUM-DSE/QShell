@@ -43,12 +43,21 @@ option(
     "Use the lightweight in-order per-slot FIFO trace backend"
     OFF
 )
+option(
+    QSHELL_RESIDUAL_FORWARDING
+    "Build the resident service with residual-syndrome forwarding between decoding windows"
+    OFF
+)
 if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
 endif()
 if(QSHELL_PACKED_HOST_RETURN AND (QSHELL_STATIC_ONLY_BUILD OR BUILD_APP))
     message(FATAL_ERROR
         "QSHELL_PACKED_HOST_RETURN must be selected when building the resident shell image")
+endif()
+if(QSHELL_RESIDUAL_FORWARDING AND (QSHELL_PACKED_HOST_RETURN OR QSHELL_SLOT_TRACE_FIFO))
+    message(FATAL_ERROR
+        "QSHELL_RESIDUAL_FORWARDING has no packed-return or trace-FIFO service top")
 endif()
 
 # The resident service uses one aggregate host gateway, one privileged control
@@ -138,6 +147,9 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         if(QSHELL_SLOT_TRACE_FIFO)
             set(QSHELL_SERVICE_TOP qshell_dynamic_service_packed_fifo)
         endif()
+    endif()
+    if(QSHELL_RESIDUAL_FORWARDING)
+        set(QSHELL_SERVICE_TOP qshell_dynamic_service_residual_forwarding)
     endif()
     set(QSHELL_DYNAMIC_SERVICE_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/control/hdl/qshell_route_config.sv"

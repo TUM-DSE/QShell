@@ -95,3 +95,36 @@ explain the syndrome the decoder was given, and the observable flip and
 residual words recomputed from them must equal the adapter's correction.
 Rounds must make the detector layers tile into 10-layer windows that
 advance by 5 (19 rounds give 20 layers and three windows).
+
+### On the V80
+
+`qshell-v80-residual-forwarding-shell` is the single-region V80 shell with
+`RESIDUAL_FORWARDING` (CMake option `QSHELL_RESIDUAL_FORWARDING`).
+helios-coyote builds the d=5 window and whole-shot applications against it
+(`helios-d5-{window,whole}-qshell-v80-residual-forwarding-app`), and the
+Verilator peers `helios-window-peer-v80-{window,whole}` from the same sources.
+
+A hardware run is checked against two Verilator references of the same RTL
+on the same syndromes:
+
+```
+nix run .#qshell-windowed-decoding -- --decoder helios --distance 5 --rounds 19 \
+  --p 0.001 --seed 22 --shots 50000 --simulated-shots 2000 \
+  --helios-window-peer .../helios-window-peer-v80-window \
+  --helios-whole-peer .../helios-window-peer-v80-whole \
+  --simulator <this flake>#qshell-windowed-decoding-sim-single-region/bin/qshell-windowed-decoding-sim \
+  --export ref/
+qshell windowed-replay --payloads ref/forward/payloads.txt \
+  --drain-payload $(cat ref/forward/drain.txt) --forwarding --output forward.jsonl
+python3 tools/windowed-decoding/compare_hardware.py --export ref/ --mode forward=forward.jsonl
+```
+
+`--export` writes per mode the window payloads, the records of the software
+shell model with the Helios RTL (every shot) and the applied records and
+frame word of the single-region QShell RTL (the simulated shots).
+`windowed-replay` uses the testbench's route, endpoint and context
+identifiers, so every hardware record must equal both references byte for
+byte. Corrections differ in length, and Coyote passes an application's host
+output on only against host writes of the same length, so the command keeps
+one-beat writes outstanding and ends with empty-commit windows that complete
+them.

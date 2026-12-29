@@ -1857,3 +1857,28 @@ module qshell_dynamic_service_fifo (
         .aresetn(aresetn)
     );
 endmodule
+
+// Service top with residual-syndrome forwarding between decoding windows.
+module qshell_dynamic_service_residual_forwarding (
+    AXI4L.s     s_axi_ctrl,
+    AXI4S.s     s_axis_host_in  [N_REGIONS],
+    AXI4S.m     m_axis_host_in  [N_REGIONS],
+    AXI4S.s     s_axis_host_out [N_REGIONS],
+    AXI4S.m     m_axis_host_out [N_REGIONS],
+    input logic [N_REGIONS-1:0] s_slot_decoupled,
+    input logic aclk,
+    input logic aresetn
+);
+    qshell_dynamic_service #(
+        .RESIDUAL_FORWARDING(1'b1)
+    ) inst_dynamic_service (
+        .s_axi_ctrl(s_axi_ctrl),
+        .s_axis_host_in(s_axis_host_in),
+        .m_axis_host_in(m_axis_host_in),
+        .s_axis_host_out(s_axis_host_out),
+        .m_axis_host_out(m_axis_host_out),
+        .s_slot_decoupled(s_slot_decoupled),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+endmodule

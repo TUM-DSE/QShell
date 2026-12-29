@@ -336,4 +336,33 @@ int main() {
   record oversized;
   oversized.payload.resize(17);
   assert(rejects([&] { encode_record(oversized, 16); }));
+
+  // Host receives for corrections: the bound covers the longest record the
+  // shell passes on, and three windows of a 64-qubit frame in flight need six
+  // one-beat receives (two stalled the V80 windowed replay).
+  for (const std::uint32_t qubits : {64u, 256u, 1024u}) {
+    for (const bool forwarding : {false, true}) {
+      pauli_frame_update_payload longest{1, {}, {}};
+      const std::uint32_t words = (qubits + 63) / 64;
+      for (std::uint32_t word = 0;
+           word < words &&
+           longest.entries.size() < maximum_pauli_frame_update_entries;
+           ++word) {
+        longest.entries.push_back({word, 1, 0});
+      }
+      for (std::uint32_t word = 0;
+           forwarding && word < maximum_pauli_frame_residual_entries; ++word) {
+        longest.residuals.push_back({word, 1});
+      }
+      record correction;
+      correction.header.type = record_class::correction;
+      correction.header.schema_id = schema_pauli_frame_xor;
+      correction.payload = encode_pauli_frame_update_payload(longest);
+      assert(encode_record(correction).size() ==
+             maximum_pauli_frame_update_record_beats(qubits, forwarding));
+    }
+  }
+  assert(correction_receive_beats(3, 64, false) == 6);
+  assert(correction_receive_beats(3, 64, true) == 6);
+  assert(correction_receive_beats(1, 64, false) == 2);
 }

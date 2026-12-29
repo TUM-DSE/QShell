@@ -9,7 +9,10 @@ import lynxTypes::*;
 // tools/windowed-decoding): the peer produces syndrome windows and runs the
 // software decoder behind the decoder-slot interface, while syndrome routing,
 // the residual hold/XOR, correction validation and the Pauli frame are the
-// RTL under test.
+// RTL under test. A peer run also returns the applied correction records
+// the host receives, so it can serve as the reference of a hardware run.
+// With one region (N_REGIONS=1, the single-region shell) the decoder is in
+// slot 0 and only the peer run is available.
 module tb;
     `include "qshell_abi_generated.svh"
 
@@ -37,7 +40,7 @@ module tb;
     // request schema (+CORRECTION_ENDPOINT=<hex>, +SYNDROME_SCHEMA=<hex>).
     logic [31:0] CORRECTION = 32'h50;
     logic [31:0] SYNDROME_SCHEMA = 32'h7f01_0001;
-    localparam int DECODER_SLOT = 1;
+    localparam int DECODER_SLOT = N_REGIONS - 1;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -54,11 +57,46 @@ module tb;
     logic [63:0] value;
     logic [31:0] next_request_id = 32'h100;
 
+`ifdef HELIOS_WINDOW_ADAPTER
+    // The decoder slot is helios_qshell_window_adapter itself (Helios RTL),
+    // cycle by cycle, instead of the pipe peer. Its streams replace the
+    // testbench-driven user streams, which then stay unconnected.
+    AXI4S axis_decoder_in[N_REGIONS](aclk, aresetn);
+    AXI4S axis_decoder_out[N_REGIONS](aclk, aresetn);
+    helios_qshell_window_adapter #(
+        .GRID_WIDTH_X(6),
+        .GRID_WIDTH_Z(2),
+        .GRID_WIDTH_U(`HELIOS_WINDOW_LAYERS),
+        .COMMIT_LAYERS(`HELIOS_COMMIT_LAYERS),
+        .DATA_W(512)
+    ) helios (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .in_tdata(axis_decoder_in[DECODER_SLOT].tdata),
+        .in_tkeep(axis_decoder_in[DECODER_SLOT].tkeep),
+        .in_tlast(axis_decoder_in[DECODER_SLOT].tlast),
+        .in_tvalid(axis_decoder_in[DECODER_SLOT].tvalid),
+        .in_tready(axis_decoder_in[DECODER_SLOT].tready),
+        .out_tdata(axis_decoder_out[DECODER_SLOT].tdata),
+        .out_tkeep(axis_decoder_out[DECODER_SLOT].tkeep),
+        .out_tlast(axis_decoder_out[DECODER_SLOT].tlast),
+        .out_tvalid(axis_decoder_out[DECODER_SLOT].tvalid),
+        .out_tready(axis_decoder_out[DECODER_SLOT].tready),
+        .stage(),
+        .native_response()
+    );
+    `define TB_DECODER_IN axis_decoder_in
+    `define TB_DECODER_OUT axis_decoder_out
+`else
+    `define TB_DECODER_IN axis_host_in_user
+    `define TB_DECODER_OUT axis_host_out_user
+`endif
+
     qshell_dynamic_service #(.RESIDUAL_FORWARDING(FORWARDING_BUILT)) dut (
         .s_axi_ctrl(control),
         .s_axis_host_in(axis_host_in_shell),
-        .m_axis_host_in(axis_host_in_user),
-        .s_axis_host_out(axis_host_out_user),
+        .m_axis_host_in(`TB_DECODER_IN),
+        .s_axis_host_out(`TB_DECODER_OUT),
         .m_axis_host_out(axis_host_out_shell),
         .s_slot_decoupled(slot_decoupled),
         .aclk(aclk),
@@ -158,6 +196,22 @@ module tb;
         command[128 +: 32] = endpoint;
         command[160 +: 8] = 8'd1;
         submit(QSHELL_SET_SERVICE_STATE_BYTES, 16'd0);
+    endtask
+
+    // The scheduler policy of qshell windowed-replay: exclusive, one stream
+    // of up to four records of up to 16 beats.
+    task automatic configure_scheduler(input logic [31:0] endpoint);
+        initialize_command(16'd16, QSHELL_SET_SERVICE_STATE_BYTES);
+        command[128 +: 32] = endpoint;
+        submit(QSHELL_SET_SERVICE_STATE_BYTES, 16'd0);
+        initialize_command(16'd18, QSHELL_SERVICE_SCHEDULER_POLICY_BYTES);
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_ENDPOINT_ID_LSB +: 32] = endpoint;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MODE_LSB +: 8] = 8'd0;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_STREAMS_LSB +: 32] = 32'd1;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORDS_PER_STREAM_LSB +: 32] = 32'd4;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_MAX_RECORD_BEATS_LSB +: 32] = 32'd16;
+        command[128 + QSHELL_SERVICE_SCHEDULER_POLICY_SERVICE_INTERVAL_CYCLES_LSB +: 32] = 32'd1;
+        submit(QSHELL_SERVICE_SCHEDULER_POLICY_BYTES, 16'd0);
     endtask
 
     task automatic install_route(input logic [31:0] capability,
@@ -383,9 +437,9 @@ module tb;
     logic applied_record_open = 1'b0;
     logic [63:0] last_return_latency = '0;
     always @(posedge aclk) begin
-        if (axis_host_out_user[DECODER_SLOT].tvalid &&
-            axis_host_out_user[DECODER_SLOT].tready &&
-            axis_host_out_user[DECODER_SLOT].tlast)
+        if (`TB_DECODER_OUT[DECODER_SLOT].tvalid &&
+            `TB_DECODER_OUT[DECODER_SLOT].tready &&
+            `TB_DECODER_OUT[DECODER_SLOT].tlast)
             return_last_cycle = dut.telemetry_cycle;
         if (axis_host_out_shell[0].tvalid && !applied_record_open) begin
             last_return_latency = dut.telemetry_cycle - return_last_cycle;
@@ -399,11 +453,64 @@ module tb;
     always @(posedge aclk)
         if (dut.residual_commit_valid)
             residual_commit_cycle = dut.telemetry_cycle;
-    initial axis_host_out_shell[0].tready = 1'b1;
+    // The host output is always ready unless +HOST_CREDITS=<n> models a host
+    // that keeps n one-beat receives outstanding and reposts each one
+    // +HOST_CREDIT_DELAY=<cycles> after its beat arrived.
+    int host_credits = 0;
+    int host_credit_delay = 0;
+    logic [63:0] credit_return_cycles[$];
+    initial begin
+        void'($value$plusargs("HOST_CREDITS=%d", host_credits));
+        void'($value$plusargs("HOST_CREDIT_DELAY=%d", host_credit_delay));
+        axis_host_out_shell[0].tready = 1'b1;
+        if (host_credits > 0) begin
+            axis_host_out_shell[0].tready = 1'b0;
+            forever begin
+                @(posedge aclk);
+                if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready) begin
+                    host_credits--;
+                    credit_return_cycles.push_back(dut.telemetry_cycle + host_credit_delay);
+                end
+                while (credit_return_cycles.size() != 0 &&
+                       credit_return_cycles[0] <= dut.telemetry_cycle) begin
+                    void'(credit_return_cycles.pop_front());
+                    host_credits++;
+                end
+                @(negedge aclk);
+                axis_host_out_shell[0].tready = host_credits > 0;
+            end
+        end
+    end
+    for (genvar slot = 0; slot < N_REGIONS; slot++) begin : g_idle
+        initial begin
+            axis_host_in_shell[slot].tvalid = 1'b0;
+            axis_host_in_user[slot].tready = 1'b0;
+            axis_host_out_user[slot].tvalid = 1'b0;
+            if (slot != 0)
+                axis_host_out_shell[slot].tready = 1'b0;
+        end
+    end
     always @(posedge aclk)
         if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready &&
             axis_host_out_shell[0].tlast)
             applied_updates++;
+    // Applied records as the host receives them, since the last frame
+    // readout of a peer run.
+    bytes_t applied_bytes;
+    int applied_lengths[$];
+    int applied_open_bytes = 0;
+    always @(posedge aclk)
+        if (axis_host_out_shell[0].tvalid && axis_host_out_shell[0].tready) begin
+            for (int lane = 0; lane < 64; lane++)
+                if (axis_host_out_shell[0].tkeep[lane]) begin
+                    applied_bytes.push_back(axis_host_out_shell[0].tdata[lane * 8 +: 8]);
+                    applied_open_bytes++;
+                end
+            if (axis_host_out_shell[0].tlast) begin
+                applied_lengths.push_back(applied_open_bytes);
+                applied_open_bytes = 0;
+            end
+        end
 
     function automatic bytes_t window_commit(input logic [31:0] capability,
                                              input logic [31:0] context_id,
@@ -465,13 +572,17 @@ module tb;
         return data;
     endfunction
 
+    // +APPLIED_TIMEOUT=<cycles> widens the wait for runs with slow
+    // decoders or a throttled host output.
     task automatic expect_applied(input int count);
-        int timeout;
+        int timeout, limit;
         timeout = 0;
+        limit = 2000;
+        void'($value$plusargs("APPLIED_TIMEOUT=%d", limit));
         while (applied_updates != count) begin
             @(posedge aclk);
             timeout++;
-            if (timeout > 2000)
+            if (timeout > limit)
                 $fatal(1, "applied updates %0d, expected %0d", applied_updates, count);
         end
     endtask
@@ -659,9 +770,15 @@ module tb;
     int windows_sent = 0;
     logic peer_done = 1'b0;
 
+    // +DECODE_DELAY_MIN/MAX=<cycles>: a decoder that takes that many cycles
+    // per window instead of answering at once.
     task automatic peer_decoder;
         bytes_t request, correction;
         int length;
+        int delay_min = 0, delay_max = 0;
+        void'($value$plusargs("DECODE_DELAY_MIN=%d", delay_min));
+        void'($value$plusargs("DECODE_DELAY_MAX=%d", delay_max));
+        if (delay_max < delay_min) delay_max = delay_min;
         forever begin
             receive_request(request);
             peer_begin("Q");
@@ -673,6 +790,8 @@ module tb;
             if (peer_kind() != "C")
                 $fatal(1, "peer did not return a correction");
             correction = reply_bytes(length);
+            if (delay_max > 0)
+                repeat ($urandom_range(delay_max, delay_min)) @(posedge aclk);
             send_return(correction);
         end
     endtask
@@ -687,7 +806,9 @@ module tb;
         length = peer_call();
         forwarding = peer_get(0);
         initialize_frame(CONTEXT, forwarding[0], 16'd0, generation);
+`ifndef HELIOS_WINDOW_ADAPTER
         fork peer_decoder(); join_none
+`endif
         forever begin
             peer_begin("N");
             put_u64(dut.telemetry_cycle);
@@ -705,11 +826,21 @@ module tb;
                     while (applied_updates == seen) @(posedge aclk);
                 end
                 "F": begin
+                    automatic int offset = 0;
                     expect_applied(windows_sent);
                     read_frame_x(CONTEXT, generation, frame_x);
                     peer_begin("R");
                     put_u64(frame_x);
                     put_u64(dut.telemetry_cycle);
+                    foreach (applied_lengths[record]) begin
+                        for (int index = 0; index < 4; index++)
+                            peer_put(applied_lengths[record] >> (8 * index));
+                        for (int index = 0; index < applied_lengths[record]; index++)
+                            peer_put(applied_bytes[offset + index]);
+                        offset += applied_lengths[record];
+                    end
+                    applied_lengths = {};
+                    applied_bytes = {};
                     length = peer_call();
                     frame_key_command(16'd56, CONTEXT, generation);
                 end
@@ -720,6 +851,15 @@ module tb;
         if (dut.frame_rejected_records != 0 || dut.corrections_rejected != 0)
             $fatal(1, "the shell rejected %0d frame and %0d correction records",
                    dut.frame_rejected_records, dut.corrections_rejected);
+        // Teardown as qshell windowed-replay does it: the frame context is
+        // released only after its route is removed and fenced.
+        initialize_command(16'd3, QSHELL_REMOVE_ROUTE_BYTES);
+        command[128 +: 32] = CAPABILITY;
+        submit(QSHELL_REMOVE_ROUTE_BYTES, 16'd0);
+        initialize_command(16'd59, 16'd4);
+        command[128 +: 32] = CAPABILITY;
+        submit(16'd4, 16'd0);
+        frame_key_command(16'd57, CONTEXT, generation);
         $display("QSHELL_WINDOWED_DECODING_PEER_PASS windows=%0d", windows_sent);
     endtask
 
@@ -748,13 +888,6 @@ module tb;
         control.wdata = '0;
         control.wstrb = '0;
         control.wvalid = 1'b0;
-        axis_host_in_shell[0].tvalid = 1'b0;
-        axis_host_in_shell[1].tvalid = 1'b0;
-        axis_host_in_user[0].tready = 1'b0;
-        axis_host_in_user[1].tready = 1'b0;
-        axis_host_out_user[0].tvalid = 1'b0;
-        axis_host_out_user[1].tvalid = 1'b0;
-        axis_host_out_shell[1].tready = 1'b0;
         repeat (3) @(posedge aclk);
         @(negedge aclk);
         aresetn = 1'b1;
@@ -764,15 +897,21 @@ module tb;
             void'($value$plusargs("CORRECTION_ENDPOINT=%h", CORRECTION));
             void'($value$plusargs("SYNDROME_SCHEMA=%h", SYNDROME_SCHEMA));
         end
-        set_service(PLAIN_DECODER);
+        if (N_REGIONS > 1)
+            set_service(PLAIN_DECODER);
+        else
+            configure_scheduler(DECODER);
         set_service(DECODER);
         install_route(CAPABILITY, CONTEXT);
-        install_route(PLAIN_CAPABILITY, PLAIN_CONTEXT);
+        if (N_REGIONS > 1)
+            install_route(PLAIN_CAPABILITY, PLAIN_CONTEXT);
         $display("services and routes installed");
         if ($test$plusargs("PEER"))
             peer_run();
-        else
+        else if (N_REGIONS > 1)
             directed();
+        else
+            $fatal(1, "the directed test needs two regions");
         $finish;
     end
 endmodule

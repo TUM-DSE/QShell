@@ -345,8 +345,11 @@ public:
   datapath_route_change_reason_snapshot
   read_datapath_route_change_reason(std::uint32_t snapshot_generation,
                                     abi::route_change_reason reason);
-  resident_frame_context initialize_frame_context(std::uint32_t context_id,
-                                                  std::uint16_t qubit_count);
+  // With residual_forwarding the shell forwards residual syndromes between
+  // the context's decoding windows (shell built with RESIDUAL_FORWARDING).
+  resident_frame_context
+  initialize_frame_context(std::uint32_t context_id, std::uint16_t qubit_count,
+                           bool residual_forwarding = false);
   resident_frame_context read_frame_context(std::uint32_t context_id);
   resident_frame_word read_frame_word(std::uint32_t context_id,
                                       std::uint32_t frame_generation,

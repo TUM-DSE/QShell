@@ -145,6 +145,15 @@ class Runner:
             bdf=self.bdf, root_port=self.root_port, other_fpgas=self.others
         )
 
+    def board_args(self):
+        """Board selection for the coyote-nix tools, with this run's overrides."""
+        args = ["--board", self.args.board]
+        if self.args.bdf:
+            args += ["--bdf", self.args.bdf]
+        if self.args.root_port:
+            args += ["--root-port", self.args.root_port]
+        return args
+
     def sysfs(self, bdf, leaf):
         try:
             return Path(f"/sys/bus/pci/devices/{bdf}/{leaf}").read_text().strip()
@@ -304,17 +313,18 @@ class Runner:
         self.step("preflight", "pass")
 
     def claim(self):
+        # claim prints a new claim's token; nothing when this user holds it.
         p = self.run(
-            ["claim", "--board", self.args.board, "--json"],
+            ["claim", *self.board_args()],
             tool_dry_run=True,
             capture=True,
         )
         if self.dry:
             self.record(p.stdout.strip())
             return
-        receipt = json.loads(p.stdout or "{}")
-        self.claim_token = receipt.get("token")
-        self.claimed_here = bool(receipt.get("created", self.claim_token))
+        lines = p.stdout.strip().splitlines()
+        self.claim_token = lines[-1].strip() if lines else None
+        self.claimed_here = bool(self.claim_token)
         self.step("claim", "pass", created=self.claimed_here)
 
     def program(self, name):
@@ -324,10 +334,7 @@ class Runner:
         self.run(
             [
                 "deploy-hw",
-                "--board",
-                self.args.board,
-                "--driver",
-                self.driver,
+                *self.board_args(),
                 "--no-driver",
                 image["pdi"],
             ],
@@ -338,7 +345,7 @@ class Runner:
         self.health(f"program-{name}")
         self.qdma(f"{name}-pre-driver", bar0=True)
         self.run(
-            ["insert-driver", "--board", self.args.board, "--driver", self.driver],
+            ["insert-driver", *self.board_args(), "--driver", self.driver],
             tool_dry_run=True,
         )
         self.driver_loaded = True
@@ -348,7 +355,7 @@ class Runner:
         self.step(f"program-{name}", "pass", pdi=image["pdi"])
 
     def unload(self):
-        self.run(["unload-driver", "--board", self.args.board], tool_dry_run=True)
+        self.run(["unload-driver", *self.board_args()], tool_dry_run=True)
         self.driver_loaded = False
         self.health("unload")
         self.qdma(f"{self.image}-after-unload", bar0=True)
@@ -496,8 +503,6 @@ class Runner:
                     [
                         "claim",
                         "release",
-                        "--board",
-                        self.args.board,
                         "--token",
                         self.claim_token,
                     ]

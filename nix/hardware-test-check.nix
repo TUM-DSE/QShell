@@ -38,7 +38,7 @@ let
     #!${pkgs.runtimeShell}
     echo "$tool \$*" >> "\$TOOL_LOG"
     if [ "$tool" = claim ] && [ "\''${1:-}" != release ]; then
-      echo '{"token": "fixture-token", "created": true}'
+      echo fixture-token
     fi
     EOF
       chmod +x "$out/bin/$tool"
@@ -179,7 +179,8 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     gate=$(order 'DRY qdma bar0 snapshot shell-pre-driver'); insert=$(order 'insert-driver --board fixture-board')
     unload=$(order 'unload-driver --board fixture-board')
     [ "$claim" -lt "$deploy" ] && [ "$deploy" -lt "$gate" ] && [ "$gate" -lt "$insert" ] && [ "$insert" -lt "$unload" ]
-    grep -q -- 'deploy-hw --board fixture-board --driver .*driver.ko --no-driver .*cyt_top.pdi --dry-run' tools.log
+    grep -q -- 'deploy-hw --board fixture-board --bdf 0000:01:00.0 --no-driver .*cyt_top.pdi --dry-run' tools.log
+    grep -q -- 'insert-driver --board fixture-board --bdf 0000:01:00.0 --driver .*driver.ko --dry-run' tools.log
     grep -q '^DRY .*reconfigure-app --device 0 --vfpga 1 .*vfpga_c0_1.pdi' "$log"
     grep -q '^DRY (background) .*qshell mixed-replay --manifest .*swap-during.tsv' "$log"
     grep -q '^DRY .*qshell replay --payloads .*latency-requests.hex .*--limit 3' "$log"

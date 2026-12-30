@@ -48,8 +48,8 @@ void qshell_register_layout() {
   const std::uint32_t base = qshell::peer::qshell_register_base;
   io.words[base + 0x00] = (1ull << 48) | (2ull << 32) | 0x80000001ull;
   // link_up, lane_up 0xf, channel_up, ingress enabled, fault 0x4, last 0x1
-  io.words[base + 0x08] =
-      (0x1ull << 32) | (0x4ull << 16) | (1ull << 6) | (1ull << 5) | (0xfull << 1) | 1ull;
+  io.words[base + 0x08] = (0x1ull << 32) | (0x4ull << 16) | (1ull << 6) |
+                          (1ull << 5) | (0xfull << 1) | 1ull;
   io.words[base + 0x10] = (3ull << 32) | 4ull;
   io.words[base + 0x18] = 100;
   io.words[base + 0x20] = 200;
@@ -77,7 +77,8 @@ void qshell_register_layout() {
   assert(status.link.last_fault == qshell::peer::fault_channel_down);
   assert(status.link.epoch == 4 && status.link.epochs_ended == 3);
   assert(status.link.rx_frames == 100 && status.link.rx_beats == 200);
-  assert(status.link.rx_dropped_frames == 6 && status.link.tx_discarded_beats == 5);
+  assert(status.link.rx_dropped_frames == 6 &&
+         status.link.tx_discarded_beats == 5);
   assert(status.link.tx_frames == 300 && status.link.tx_beats == 400);
   assert(status.link.integrity_errors == 8 && status.link.soft_errors == 7);
   assert(status.link.hard_errors == 10 && status.link.pause_requests == 9);

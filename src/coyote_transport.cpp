@@ -211,7 +211,8 @@ std::vector<std::vector<std::uint8_t>> coyote_transport::exchange(
   }
   for (std::size_t i = 0; i < tx_records.size(); ++i) {
     coyote::localSg sg = {.addr = exchange_src_[i],
-                          .len = static_cast<std::uint32_t>(tx_records[i].size()),
+                          .len =
+                              static_cast<std::uint32_t>(tx_records[i].size()),
                           .stream = 1,
                           .dest = 0};
     thread_.invoke(coyote::CoyoteOper::LOCAL_READ, sg);

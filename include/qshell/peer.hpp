@@ -135,11 +135,11 @@ std::string to_json(const bridge_status &status);
 // is the loopback service: the dispatcher binds the decoder endpoint and the
 // active route version, the source endpoint is the provisioned peer
 // endpoint, and the decoder swaps the endpoints and clears the sequence.
-abi::record loopback_correction(const abi::record &syndrome,
-                                std::uint32_t decoder_endpoint_id,
-                                std::uint32_t route_version,
-                                std::uint32_t peer_endpoint_id =
-                                    default_endpoint_id);
+abi::record
+loopback_correction(const abi::record &syndrome,
+                    std::uint32_t decoder_endpoint_id,
+                    std::uint32_t route_version,
+                    std::uint32_t peer_endpoint_id = default_endpoint_id);
 
 // Serialize a record for the stream (whole beats, the final one partial).
 std::vector<std::uint8_t> record_bytes(const abi::record &value);

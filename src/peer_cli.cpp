@@ -147,7 +147,8 @@ static void print_access_probe(qshell::control_io &io, bool partner) {
             << ",\"host_reads\":" << host_reads + 1
             << ",\"lite_reads\":" << (reads_after - reads_before)
             << ",\"lite_reads_per_host_read\":"
-            << static_cast<double>(reads_after - reads_before) / (host_reads + 1)
+            << static_cast<double>(reads_after - reads_before) /
+                   (host_reads + 1)
             << ",\"host_writes\":" << host_writes
             << ",\"lite_writes\":" << (writes_after - writes_before)
             << ",\"lite_writes_per_host_write\":"

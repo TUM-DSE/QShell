@@ -178,8 +178,7 @@ std::string to_json(const qshell_status &s) {
       << ",\"ingress_held_cycles\":" << s.ingress_held_cycles
       << ",\"egress_records\":" << s.egress_records
       << ",\"egress_discarded_records\":" << s.egress_discarded_records
-      << ",\"control\":" << s.control << ",\"link\":" << to_json(s.link)
-      << "}";
+      << ",\"control\":" << s.control << ",\"link\":" << to_json(s.link) << "}";
   return out.str();
 }
 
@@ -188,8 +187,7 @@ std::string to_json(const bridge_status &s) {
   out << "{\"layout_version\":" << s.layout_version
       << ",\"log_depth\":" << s.log_depth << ",\"cycle\":" << s.cycle
       << ",\"tx_logged\":" << s.tx_logged << ",\"rx_logged\":" << s.rx_logged
-      << ",\"control\":" << s.control << ",\"link\":" << to_json(s.link)
-      << "}";
+      << ",\"control\":" << s.control << ",\"link\":" << to_json(s.link) << "}";
   return out.str();
 }
 
@@ -223,11 +221,10 @@ abi::record parse_record(const std::vector<std::uint8_t> &buffer) {
   if (buffer.size() < abi::header_bytes) {
     throw abi::codec_error("buffer is shorter than a record header");
   }
-  const std::size_t payload =
-      static_cast<std::size_t>(buffer[12]) |
-      (static_cast<std::size_t>(buffer[13]) << 8) |
-      (static_cast<std::size_t>(buffer[14]) << 16) |
-      (static_cast<std::size_t>(buffer[15]) << 24);
+  const std::size_t payload = static_cast<std::size_t>(buffer[12]) |
+                              (static_cast<std::size_t>(buffer[13]) << 8) |
+                              (static_cast<std::size_t>(buffer[14]) << 16) |
+                              (static_cast<std::size_t>(buffer[15]) << 24);
   const std::size_t total = abi::header_bytes + payload;
   if (total > buffer.size()) {
     throw abi::codec_error("buffer is shorter than the record");

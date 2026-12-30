@@ -1,0 +1,399 @@
+#include "qshell/hardware_test_results.hpp"
+
+#include "qshell/qshell.hpp"
+#include "qshell/replay_manifest.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+namespace qshell {
+namespace {
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+constexpr std::size_t reported_mismatches = 5;
+
+std::vector<std::string> read_hex_lines(const fs::path &path) {
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("cannot read " + path.string());
+  }
+  std::vector<std::string> lines;
+  std::string line;
+  while (std::getline(input, line)) {
+    const auto first = line.find_first_not_of(" \t\r");
+    if (first == std::string::npos || line[first] == '#') {
+      continue;
+    }
+    const auto last = line.find_last_not_of(" \t\r");
+    auto text = line.substr(first, last - first + 1);
+    std::transform(text.begin(), text.end(), text.begin(), [](char c) {
+      return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    });
+    lines.push_back(std::move(text));
+  }
+  return lines;
+}
+
+std::vector<json> read_json_lines(const fs::path &path) {
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("output file missing: " + path.string());
+  }
+  std::vector<json> rows;
+  std::string line;
+  std::size_t number = 0;
+  while (std::getline(input, line)) {
+    ++number;
+    if (line.find_first_not_of(" \t\r") == std::string::npos) {
+      continue;
+    }
+    try {
+      rows.push_back(json::parse(line));
+    } catch (const json::exception &) {
+      throw std::runtime_error(path.string() + " line " +
+                               std::to_string(number) + " is not JSON");
+    }
+  }
+  return rows;
+}
+
+json mismatch_entry(json entry, const std::string &got,
+                    const std::string &want) {
+  if (got.size() != want.size()) {
+    entry["got_bytes"] = got.size() / 2;
+    entry["expected_bytes"] = want.size() / 2;
+  } else {
+    for (std::size_t i = 0; i < got.size(); i += 2) {
+      if (got.compare(i, 2, want, i, 2) != 0) {
+        entry["first_different_byte"] = i / 2;
+        break;
+      }
+    }
+  }
+  return entry;
+}
+
+json check_mixed(const json &check, const fs::path &plan_dir,
+                 const fs::path &results) {
+  const fs::path manifest_path =
+      plan_dir / check.at("manifest").get<std::string>();
+  std::ifstream manifest_input(manifest_path);
+  if (!manifest_input) {
+    throw std::runtime_error("cannot read manifest " + manifest_path.string());
+  }
+  const auto streams = parse_replay_manifest(manifest_input);
+  std::map<std::uint32_t, std::vector<std::string>> expected;
+  std::size_t rounds = 0;
+  for (const auto &stream : streams) {
+    fs::path file = stream.expected_file;
+    if (file.is_relative()) {
+      file = manifest_path.parent_path() / file;
+    }
+    expected[stream.endpoint] = read_hex_lines(file);
+    rounds = std::max(rounds, expected[stream.endpoint].size());
+  }
+  for (const auto &[endpoint, answers] : expected) {
+    if (answers.size() != rounds) {
+      throw std::runtime_error("manifest streams have unequal round counts");
+    }
+  }
+
+  json result{{"expected_records", rounds * expected.size()},
+              {"streams", expected.size()},
+              {"expected_rounds", rounds}};
+  std::size_t matched = 0, mismatches = 0, unexpected = 0, setup_lines = 0;
+  std::set<std::size_t> seen_rounds;
+  json first = json::array();
+  std::map<std::size_t, std::map<std::uint32_t, std::string>> got;
+  for (const auto &row :
+       read_json_lines(results / check.at("output").get<std::string>())) {
+    if (row.value("kind", "") == "setup") {
+      ++setup_lines;
+      continue;
+    }
+    if (!row.contains("round") || !row.contains("responses")) {
+      continue;
+    }
+    const auto round = row.at("round").get<std::size_t>();
+    if (round >= rounds || !seen_rounds.insert(round).second) {
+      ++unexpected;
+      continue;
+    }
+    for (const auto &response : row.at("responses")) {
+      const auto endpoint = response.at("endpoint").get<std::uint32_t>();
+      if (expected.count(endpoint) == 0 || got[round].count(endpoint) != 0) {
+        ++unexpected;
+        continue;
+      }
+      got[round][endpoint] = response.at("payload").get<std::string>();
+    }
+  }
+  for (std::size_t round = 0; round < rounds; ++round) {
+    for (const auto &[endpoint, answers] : expected) {
+      const auto round_it = got.find(round);
+      if (round_it == got.end() || round_it->second.count(endpoint) == 0) {
+        continue;
+      }
+      auto payload = round_it->second.at(endpoint);
+      std::transform(payload.begin(), payload.end(), payload.begin(),
+                     [](char c) {
+                       return static_cast<char>(
+                           std::tolower(static_cast<unsigned char>(c)));
+                     });
+      if (payload == answers[round]) {
+        ++matched;
+      } else {
+        ++mismatches;
+        if (first.size() < reported_mismatches) {
+          first.push_back(
+              mismatch_entry({{"round", round}, {"endpoint", endpoint}},
+                             payload, answers[round]));
+        }
+      }
+    }
+  }
+  const auto expected_records = rounds * expected.size();
+  const auto missing = expected_records - matched - mismatches;
+  result["records"] = matched + mismatches;
+  result["byte_exact"] = matched;
+  result["mismatches"] = mismatches;
+  result["missing"] = missing;
+  result["unexpected"] = unexpected;
+  result["first_mismatches"] = first;
+  result["pass"] = setup_lines == 1 && missing == 0 && mismatches == 0 &&
+                   unexpected == 0 && expected_records > 0;
+  if (setup_lines != 1) {
+    result["error"] =
+        "expected one setup line, found " + std::to_string(setup_lines);
+  }
+  return result;
+}
+
+json percentiles(const std::vector<double> &values) {
+  if (values.empty()) {
+    return json{{"samples", 0}};
+  }
+  return json{{"samples", values.size()},
+              {"p50", linear_quantile(values, 0.50)},
+              {"p99", linear_quantile(values, 0.99)},
+              {"max", *std::max_element(values.begin(), values.end())}};
+}
+
+json check_replay(const json &check, const fs::path &plan_dir,
+                  const fs::path &results) {
+  auto answers =
+      read_hex_lines(plan_dir / check.at("expected").get<std::string>());
+  const auto records = check.value("records", answers.size());
+  if (records == 0 || answers.size() < records) {
+    throw std::runtime_error("expected results hold " +
+                             std::to_string(answers.size()) +
+                             " records, plan needs " + std::to_string(records));
+  }
+  answers.resize(records);
+
+  const auto rows =
+      read_json_lines(results / check.at("output").get<std::string>());
+  double cycle_ns = 4.0;
+  std::size_t setup_lines = 0, index = 0, matched = 0, mismatches = 0,
+              unexpected = 0;
+  json first = json::array();
+  std::vector<double> service, host, dispatch, queue, ret;
+  bool first_group = true;
+  for (const auto &row : rows) {
+    if (row.value("kind", "") == "setup") {
+      ++setup_lines;
+      cycle_ns = row.value("shell_clock_cycle_ns", cycle_ns);
+      continue;
+    }
+    if (!row.contains("group") || !row.contains("routes")) {
+      continue;
+    }
+    const auto samples = row.value("service_samples", 0.0);
+    if (samples > 0) {
+      service.push_back(row.value("service_cycles", 0.0) / samples * cycle_ns);
+    }
+    // The first transfer warms the host path; it is excluded from host time.
+    if (!first_group) {
+      host.push_back(row.value("host_ns", 0.0));
+    }
+    first_group = false;
+    for (const auto &route : row.at("routes")) {
+      for (const auto &[name, values] :
+           {std::pair<const char *, std::vector<double> *>{"dispatch",
+                                                           &dispatch},
+            {"queue", &queue},
+            {"return", &ret}}) {
+        if (route.value(std::string(name) + "_samples", 0) == 1) {
+          values->push_back(route.value(std::string(name) + "_cycles", 0.0) *
+                            cycle_ns);
+        }
+      }
+      if (index >= records) {
+        ++unexpected;
+        ++index;
+        continue;
+      }
+      auto payload = route.at("payload").get<std::string>();
+      std::transform(payload.begin(), payload.end(), payload.begin(),
+                     [](char c) {
+                       return static_cast<char>(
+                           std::tolower(static_cast<unsigned char>(c)));
+                     });
+      if (payload == answers[index]) {
+        ++matched;
+      } else {
+        ++mismatches;
+        if (first.size() < reported_mismatches) {
+          first.push_back(
+              mismatch_entry({{"record", index}}, payload, answers[index]));
+        }
+      }
+      ++index;
+    }
+  }
+  const auto missing = records - matched - mismatches;
+  json result{{"expected_records", records},
+              {"records", matched + mismatches},
+              {"byte_exact", matched},
+              {"mismatches", mismatches},
+              {"missing", missing},
+              {"unexpected", unexpected},
+              {"first_mismatches", first},
+              {"latency_ns",
+               {{"service_round_trip_per_record", percentiles(service)},
+                {"host_round_trip", percentiles(host)},
+                {"dispatch", percentiles(dispatch)},
+                {"queue", percentiles(queue)},
+                {"return", percentiles(ret)}}}};
+  result["pass"] =
+      setup_lines == 1 && missing == 0 && mismatches == 0 && unexpected == 0;
+  if (setup_lines != 1) {
+    result["error"] =
+        "expected one setup line, found " + std::to_string(setup_lines);
+  }
+  return result;
+}
+
+json check_overlap(const json &check, const fs::path &results) {
+  const fs::path path = results / check.at("output").get<std::string>();
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("output file missing: " + path.string());
+  }
+  const auto window = json::parse(input);
+  const auto traffic_start = window.at("traffic_start").get<std::int64_t>();
+  const auto traffic_end = window.at("traffic_end").get<std::int64_t>();
+  const auto event_start = window.at("event_start").get<std::int64_t>();
+  const auto event_end = window.at("event_end").get<std::int64_t>();
+  return json{{"traffic_before_event_ns", event_start - traffic_start},
+              {"traffic_after_event_ns", traffic_end - event_end},
+              {"pass", traffic_start < event_start && traffic_end > event_end &&
+                           event_start <= event_end}};
+}
+
+} // namespace
+
+double linear_quantile(std::vector<double> values, double q) {
+  if (values.empty()) {
+    throw std::runtime_error("quantile of no values");
+  }
+  std::sort(values.begin(), values.end());
+  const double position = q * static_cast<double>(values.size() - 1);
+  const auto lower = static_cast<std::size_t>(std::floor(position));
+  const auto upper = std::min(lower + 1, values.size() - 1);
+  const double fraction = position - static_cast<double>(lower);
+  return values[lower] + (values[upper] - values[lower]) * fraction;
+}
+
+hardware_test_result_report
+check_hardware_test_results(const std::string &plan_path,
+                            const std::string &results_dir) {
+  std::ifstream plan_input(plan_path);
+  if (!plan_input) {
+    throw std::runtime_error("cannot read plan " + plan_path);
+  }
+  const auto plan = json::parse(plan_input);
+  const fs::path plan_dir = fs::path(plan_path).parent_path();
+  const fs::path results = results_dir;
+
+  json report{{"plan", plan_path}, {"results", results_dir}};
+  if (plan.contains("name")) {
+    report["test"] = plan.at("name");
+  }
+  json checks = json::array();
+  bool pass = true;
+  std::map<std::string, json> latency_by_name;
+  for (const auto &check : plan.at("checks")) {
+    const auto name = check.at("name").get<std::string>();
+    const auto kind = check.at("kind").get<std::string>();
+    const bool optional = check.value("optional", false);
+    json result;
+    try {
+      if (kind == "mixed-replay") {
+        result = check_mixed(check, plan_dir, results);
+      } else if (kind == "replay") {
+        result = check_replay(check, plan_dir, results);
+        latency_by_name[name] = result.at("latency_ns");
+      } else if (kind == "overlap") {
+        result = check_overlap(check, results);
+      } else {
+        throw std::runtime_error("unknown check kind " + kind);
+      }
+    } catch (const std::exception &error) {
+      result = json{{"pass", false}, {"error", error.what()}};
+    }
+    result["name"] = name;
+    result["kind"] = kind;
+    result["output"] = check.value("output", "");
+    if (optional) {
+      result["optional"] = true;
+    }
+    if (check.contains("baseline")) {
+      const auto baseline = check.at("baseline").get<std::string>();
+      result["baseline"] = baseline;
+    }
+    if (!result.at("pass").get<bool>() && !optional) {
+      pass = false;
+    }
+    checks.push_back(std::move(result));
+  }
+  // Latency comparisons are reported, never gated.
+  for (auto &result : checks) {
+    if (!result.contains("baseline") || !result.contains("latency_ns")) {
+      continue;
+    }
+    const auto it =
+        latency_by_name.find(result.at("baseline").get<std::string>());
+    if (it == latency_by_name.end()) {
+      continue;
+    }
+    json comparison;
+    for (const auto *metric :
+         {"service_round_trip_per_record", "host_round_trip"}) {
+      const auto &mine = result.at("latency_ns").at(metric);
+      const auto &theirs = it->second.at(metric);
+      if (mine.contains("p50") && theirs.contains("p50")) {
+        comparison[metric] = {
+            {"p50_delta",
+             mine.at("p50").get<double>() - theirs.at("p50").get<double>()},
+            {"p99_delta",
+             mine.at("p99").get<double>() - theirs.at("p99").get<double>()}};
+      }
+    }
+    result["against_baseline_ns"] = comparison;
+  }
+  report["checks"] = checks;
+  report["pass"] = pass;
+  return {pass, report.dump(1)};
+}
+
+} // namespace qshell

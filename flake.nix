@@ -36,7 +36,7 @@
     # the residual-forwarding R5 shell reuses the PL-mover shell's static build
     # (same Coyote and coyote-nix revisions).
     r5-mover-static = {
-      url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feat/r5-provider-pl-mover&rev=081b68a1bd87981b0506a9fa12bd6a8996fb4179";
+      url = "github:TUM-DSE/QShell/081b68a1bd87981b0506a9fa12bd6a8996fb4179";
       inputs.coyote.follows = "coyote";
       inputs.coyote-nix.follows = "coyote-nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -3779,6 +3779,47 @@
           pyproject-nix = inputs."pyproject-nix";
           pyproject-build-systems = inputs."pyproject-build-systems";
         };
+        hardwareTest = import ./nix/hardware-test.nix {
+          inherit pkgs lib qshellHost;
+          boardTools = [
+            tools.deploy-hw
+            tools.insert-driver
+            tools.unload-driver
+            tools.reconfigure-app
+          ]
+          ++ lib.optional (tools ? claim) tools.claim;
+          boardFacts = doctor.hosts;
+        };
+        hardwareTestCheck = import ./nix/hardware-test-check.nix {
+          inherit
+            pkgs
+            lib
+            hardwareTest
+            qshellHost
+            ;
+        };
+        # Golden image configurations: full builds whose 333 MHz static clock
+        # must meet timing (nix build .#examples.<name>).
+        examples = {
+          v80-aurora-peer = hardwareTest.mkExample {
+            name = "v80-aurora-peer";
+            description = "V80 Aurora peer link: QShell peer image and its partner image";
+            images = {
+              qshell = qshellV80PeerPackages.qshell-v80-peer;
+              partner = qshellV80PeerPartnerPackages.qshell-v80-peer-partner;
+            };
+          };
+        };
+        # Every example and its images evaluate to derivations; nothing is built.
+        examplesEvaluateCheck = pkgs.writeText "qshell-examples-evaluate" (
+          lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (
+              name: example:
+              "${name} ${example.drvPath} "
+              + lib.concatStringsSep " " (lib.mapAttrsToList (_: image: image.drvPath) example.images)
+            ) examples
+          )
+        );
       in
       if pkgs.stdenv.isDarwin then
         let
@@ -3820,6 +3861,7 @@
           packages = {
             default = qshellHost;
             qshell-host = qshellHost;
+            qshell-timing-verdict = hardwareTest.timingVerdict;
             qshell-windowed-decoding = windowedDecoding.experiment;
             qshell-windowed-decoding-sim = windowedDecoding.simulator;
             qshell-windowed-decoding-sim-single-region = windowedDecoding.simulatorSingleRegion;
@@ -4110,9 +4152,19 @@
             qshell-module-timing-package-api = moduleTimingPackageApiCheck;
             qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;
             two-stage-package-api = twoStagePackageApiCheck;
+            hardware-test-tools = hardwareTestCheck;
+            examples-evaluate = examplesEvaluateCheck;
+          };
+
+          legacyPackages = {
+            inherit examples;
+            hardwareTests = { };
           };
 
           lib = {
+            inherit (hardwareTest) mkExample mkHardwareTest;
+            # Record classes, schemas and error codes of the QShell ABI.
+            abi = builtins.fromJSON (builtins.readFile ./abi/qshell-abi.json);
             inherit
               generateDiagram
               mkQshellShellPackage

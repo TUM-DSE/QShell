@@ -87,7 +87,8 @@ add_library(qshell_host STATIC
   src/coyote_transport.cpp
   src/peer.cpp
   src/replay_validation.cpp
-  src/replay_manifest.cpp)
+  src/replay_manifest.cpp
+  src/hardware_test_results.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -130,6 +131,11 @@ if(BUILD_TESTING)
   add_executable(qshell-replay-manifest-test tests/replay_manifest_test.cpp)
   target_link_libraries(qshell-replay-manifest-test PRIVATE qshell_host)
   add_test(NAME qshell-replay-manifest-test COMMAND qshell-replay-manifest-test)
+
+  add_executable(qshell-hardware-test-results-test tests/hardware_test_results_test.cpp)
+  target_compile_options(qshell-hardware-test-results-test PRIVATE -UNDEBUG)
+  target_link_libraries(qshell-hardware-test-results-test PRIVATE qshell_host nlohmann_json::nlohmann_json)
+  add_test(NAME qshell-hardware-test-results-test COMMAND qshell-hardware-test-results-test)
 
   add_executable(qshell-abi-test tests/abi_test.cpp)
   target_include_directories(qshell-abi-test PRIVATE tests/generated)
@@ -190,6 +196,7 @@ if(BUILD_TESTING)
       qshell-abi-test
       qshell-replay-validation-test
       qshell-replay-manifest-test
+      qshell-hardware-test-results-test
       qshell-control-test
       qshell-reference-model-test
       qshell-pauli-frame-test

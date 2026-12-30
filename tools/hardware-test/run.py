@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Run a QShell hardware test on the board of this host.
+"""Run a QShell hardware test.
 
-  qshell-hardware-test --board NAME [--dry-run] [--driver KO] [--out DIR]
-                       [--host HOST] [--bdf BDF] [--root-port BDF]
+  qshell-hardware-test [--board NAME] [--host HOST] [--driver KO]
+                       [--partner-host HOST] [--partner-board NAME] [--partner-driver KO]
+                       [--dry-run] [--out DIR] [--bdf BDF] [--root-port BDF]
+                       [--partner-bdf BDF] [--partner-root-port BDF]
 
 The plan (plan.json, built from RTL simulation) fixes the images, partials,
-steps and expected results. Board facts (BDF, root port, other FPGAs) come
-from the board facts built into this test, looked up by host name and --board;
---bdf and --root-port override single facts. Board handling uses the
+steps and expected results. A test uses one board, or two for a peer link
+(roles "board" and "partner"). Each role's board is on HOST (default: this
+host; others are reached over ssh after the test is copied there with nix
+copy). Board facts (BDF, root port, other FPGAs) come from the board facts
+built into this test, looked up by host name and board name; --bdf and
+--root-port (--partner-bdf, --partner-root-port) override single facts. Board handling uses the
 coyote-nix tools: claim, deploy-hw, insert-driver, unload-driver and
 reconfigure-app.
 
@@ -18,9 +23,8 @@ hung-task message, or a changed binding of another FPGA, stops the run. The
 driver is always unloaded and a claim this run made is always released; the
 last image stays programmed.
 
---dry-run prints every command that touches the board instead of running it
-and passes --dry-run to the coyote-nix tools. --host HOST copies the test to
-HOST, runs it there and copies the results back.
+--dry-run prints every command that would touch a board instead of running it
+and passes --dry-run to the coyote-nix tools.
 
 The result is OUT/report.json; `qshell check-results` compares the output
 files with the plan's expected results byte for byte.
@@ -44,10 +48,38 @@ KERNEL_ERRORS = re.compile(
     r"AER|PCIe Bus Error|\bDPC\b|soft lockup|hard LOCKUP|hung_task|blocked for more than"
 )
 QDMA_SYSFS = "/sys/kernel/coyote_sysfs_0/cyt_attr_qdma_debug_regs"
+LOCAL = socket.gethostname().split(".")[0]
 
 
 class Stop(Exception):
     """The run stops; cleanup still runs."""
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+class Role:
+    """One board of the test and the host it is attached to."""
+
+    def __init__(self, name, host, board, driver, bdf=None, root_port=None):
+        self.name = name
+        self.host = None if host in (None, "", LOCAL, "localhost") else host
+        self.host_name = host or LOCAL
+        self.board = board
+        self.driver_arg = driver
+        self.bdf_override = bdf
+        self.root_port_override = root_port
+        self.image = None
+        self.current = {}
+        self.driver_loaded = False
+        self.qdma_last = None
+        self.claim_token = None
+        self.claimed_here = False
+        self.foreign = None
+        self.since = None
+        self.remote_dir = None
+        self.port_policy = None
 
 
 class Runner:
@@ -61,19 +93,28 @@ class Runner:
         self.sudo = shlex.split(args.sudo)
         self.log = open(self.out / "commands.log", "a")
         self.steps = []
-        self.claim_token = None
-        self.claimed_here = False
-        self.driver_loaded = False
-        self.image = None
-        self.current = {}
-        self.qdma_last = None
-        self.started = time.time()
+        roles = {i.get("role", "board") for i in self.plan["images"].values()}
+        self.roles = {
+            "board": Role(
+                "board", args.host, args.board, args.driver, args.bdf, args.root_port
+            )
+        }
+        if "partner" in roles:
+            self.roles["partner"] = Role(
+                "partner",
+                args.partner_host,
+                args.partner_board or args.board,
+                args.partner_driver,
+                args.partner_bdf,
+                args.partner_root_port,
+            )
+        self.local = Role("local", None, None, None)
+        self.next_round = 0
         self.report = {
             "test": self.plan["name"],
-            "host": socket.gethostname(),
-            "board": args.board,
             "dry_run": self.dry,
             "started": now(),
+            "roles": {},
             "steps": self.steps,
         }
 
@@ -83,8 +124,21 @@ class Runner:
         self.log.flush()
         print(line, flush=True)
 
+    def argv(self, role, cmd, privileged=False):
+        cmd = [str(c) for c in cmd]
+        # Programs of this test's closure have the same store path on every host.
+        resolved = shutil.which(cmd[0])
+        if resolved and resolved.startswith("/nix/store/"):
+            cmd[0] = resolved
+        if privileged and (role.host or os.geteuid() != 0):
+            cmd = self.sudo + cmd
+        if role.host:
+            cmd = ["ssh", "-o", "BatchMode=yes", role.host, shlex.join(cmd)]
+        return cmd
+
     def run(
         self,
+        role,
         cmd,
         *,
         privileged=False,
@@ -94,24 +148,47 @@ class Runner:
         timeout=600,
         check=True,
     ):
-        """Run CMD. Hardware commands only print in a dry run unless the tool has --dry-run."""
+        """Run CMD for ROLE. Board commands only print in a dry run unless the tool has --dry-run."""
         cmd = [str(c) for c in cmd]
-        if privileged and os.geteuid() != 0:
-            # sudo resets PATH: hand it the resolved program.
-            cmd = self.sudo + [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]
-        if self.dry and hardware and not tool_dry_run:
-            self.record("DRY " + shlex.join(cmd))
-            return subprocess.CompletedProcess(cmd, 0, "", "")
         if self.dry and tool_dry_run:
             cmd = cmd + ["--dry-run"]
-        self.record("RUN " + shlex.join(cmd))
-        p = subprocess.run(cmd, text=True, capture_output=capture, timeout=timeout)
+        full = self.argv(role, cmd, privileged)
+        where = f"[{role.name}@{role.host_name}] "
+        if self.dry and hardware and not tool_dry_run:
+            self.record("DRY " + where + shlex.join(full))
+            return subprocess.CompletedProcess(full, 0, "", "")
+        self.record("RUN " + where + shlex.join(full))
+        p = subprocess.run(full, text=True, capture_output=capture, timeout=timeout)
         if check and p.returncode != 0:
             raise Stop(
-                f"command failed ({p.returncode}): {shlex.join(cmd)}"
+                f"command failed ({p.returncode}): {shlex.join(full)}"
                 + (f"\n{p.stdout}{p.stderr}" if capture else "")
             )
         return p
+
+    def read(self, role, path):
+        p = self.run(role, ["cat", path], hardware=False, capture=True, check=False)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def binding(self, role, bdf):
+        link = f"/sys/bus/pci/devices/{bdf}/driver"
+        p = self.run(
+            role,
+            [
+                "sh",
+                "-c",
+                f'if [ -L {link} ]; then basename "$(readlink -f {link})"; else echo none; fi',
+            ],
+            hardware=False,
+            capture=True,
+        )
+        return p.stdout.strip()
+
+    def path(self, role, name):
+        """Where an output file of ROLE is written."""
+        if role.host:
+            return f"{role.remote_dir}/{name}"
+        return str(self.out / name)
 
     def step(self, name, status, **detail):
         entry = {"name": name, "status": status, "time": now(), **detail}
@@ -121,59 +198,52 @@ class Runner:
         )
 
     # ---------------------------------------------------------------- board facts
-    def resolve_board(self):
-        a = self.args
+    def resolve(self, role):
         facts = {}
-        if a.facts:
-            hosts = json.loads(Path(a.facts).read_text())
-            host = hosts.get(a.facts_host or socket.gethostname().split(".")[0], {})
-            facts = host.get("fpgas", {}).get(a.board, {})
-        self.bdf = a.bdf or facts.get("bdf")
-        self.root_port = a.root_port or facts.get("rootPort")
-        self.others = [
+        if self.args.facts:
+            hosts = json.loads(Path(self.args.facts).read_text())
+            facts = hosts.get(role.host_name, {}).get("fpgas", {}).get(role.board, {})
+        role.bdf = role.bdf_override or facts.get("bdf")
+        role.root_port = role.root_port_override or facts.get("rootPort")
+        role.others = [
             o["bdf"] if isinstance(o, dict) else o for o in facts.get("otherFpgas", [])
         ]
-        if not self.bdf:
+        if not role.bdf:
             raise Stop(
-                f"no BDF for board {a.board} on this host (no board facts; pass --bdf)"
+                f"{role.name}: no board facts for {role.board} on {role.host_name} (pass --bdf)"
             )
-        if not self.root_port and not self.dry:
+        if not role.root_port and not self.dry:
             raise Stop(
-                f"no root port for board {a.board} on this host (pass --root-port)"
+                f"{role.name}: no root port for {role.board} on {role.host_name}"
             )
-        self.report.update(
-            bdf=self.bdf, root_port=self.root_port, other_fpgas=self.others
-        )
+        self.report["roles"][role.name] = {
+            "host": role.host_name,
+            "board": role.board,
+            "bdf": role.bdf,
+            "root_port": role.root_port,
+            "other_fpgas": role.others,
+        }
 
-    def board_args(self):
+    def board_args(self, role):
         """Board selection for the coyote-nix tools, with this run's overrides."""
-        args = ["--board", self.args.board]
-        if self.args.bdf:
-            args += ["--bdf", self.args.bdf]
-        if self.args.root_port:
-            args += ["--root-port", self.args.root_port]
+        args = ["--board", role.board]
+        if role.bdf_override:
+            args += ["--bdf", role.bdf_override]
+        if role.root_port_override:
+            args += ["--root-port", role.root_port_override]
         return args
 
-    def sysfs(self, bdf, leaf):
-        try:
-            return Path(f"/sys/bus/pci/devices/{bdf}/{leaf}").read_text().strip()
-        except OSError:
-            return None
-
-    def binding(self, bdf):
-        link = Path(f"/sys/bus/pci/devices/{bdf}/driver")
-        return os.path.basename(os.path.realpath(link)) if link.is_symlink() else "none"
-
-    def health(self, where):
+    def health(self, role, where):
         """Stop on new kernel errors or a changed binding of another FPGA."""
         if self.dry:
             return
-        bindings = {b: self.binding(b) for b in self.others}
-        if bindings != self.foreign:
+        bindings = {b: self.binding(role, b) for b in role.others}
+        if bindings != role.foreign:
             raise Stop(
-                f"{where}: another FPGA's binding changed: {self.foreign} -> {bindings}"
+                f"{role.name} {where}: another FPGA's binding changed: {role.foreign} -> {bindings}"
             )
         p = self.run(
+            role,
             [
                 "journalctl",
                 "-k",
@@ -181,7 +251,7 @@ class Runner:
                 "-o",
                 "short-iso",
                 "--since",
-                f"@{int(self.started)}",
+                f"@{role.since}",
             ],
             privileged=True,
             hardware=False,
@@ -190,83 +260,118 @@ class Runner:
         )
         errors = [l for l in p.stdout.splitlines() if KERNEL_ERRORS.search(l)]
         if errors:
-            (self.out / "kernel-errors.txt").write_text("\n".join(errors) + "\n")
+            (self.out / f"kernel-errors-{role.name}.txt").write_text(
+                "\n".join(errors) + "\n"
+            )
             raise Stop(
-                f"{where}: kernel reported {len(errors)} error line(s), first: {errors[0]}"
+                f"{role.name} {where}: kernel reported {len(errors)} error line(s), first: {errors[0]}"
             )
 
     # ---------------------------------------------------------------- QDMA gate
-    def qdma(self, label, *, bar0):
-        """Snapshot the QDMA error registers and compare with the previous snapshot."""
-        snap = self.out / "qdma" / f"{label}.txt"
+    def qdma(self, role, label, *, bar0):
+        """Snapshot the QDMA error registers and compare with the role's previous snapshot."""
+        name = f"{role.name}-{label}"
+        snap = self.out / "qdma" / f"{name}.txt"
         snap.parent.mkdir(exist_ok=True)
         gate = [sys.executable, "-I", str(HERE / "qdma_gate.py")]
         if self.dry:
-            self.record(f"DRY qdma {'bar0' if bar0 else 'sysfs'} snapshot {label}")
+            self.record(
+                f"DRY [{role.name}@{role.host_name}] qdma {'bar0' if bar0 else 'sysfs'} snapshot {label}"
+            )
             return
         if bar0:
-            self.hold_root_port(True)
+            self.hold_root_port(role, True)
             try:
-                self.run(
-                    gate + ["snapshot-bar0", self.bdf, snap],
+                p = self.run(
+                    role,
+                    gate + ["snapshot-bar0", role.bdf, "/dev/stdout"],
                     privileged=True,
                     hardware=False,
+                    capture=True,
                 )
             finally:
-                self.hold_root_port(False)
+                self.hold_root_port(role, False)
         else:
-            self.run(
-                gate + ["snapshot-sysfs", QDMA_SYSFS, snap],
+            p = self.run(
+                role,
+                gate + ["snapshot-sysfs", QDMA_SYSFS, "/dev/stdout"],
                 privileged=True,
                 hardware=False,
+                capture=True,
             )
+        snap.write_text(p.stdout)
         result = snap.with_suffix(".gate.json")
-        if self.qdma_last is None:
-            cmd = gate + ["check", snap, "--label", label, "--json", result]
+        if role.qdma_last is None:
+            cmd = gate + ["check", snap, "--label", name, "--json", result]
         else:
             cmd = gate + [
                 "delta",
-                self.qdma_last,
+                role.qdma_last,
                 snap,
                 "--label",
-                label,
+                name,
                 "--json",
                 result,
             ]
-        p = self.run(cmd, hardware=False, capture=True, check=False)
-        self.record(p.stdout.strip())
-        gate_result = json.loads(result.read_text())
-        if p.returncode != 0 or gate_result.get("skipped"):
-            raise Stop(f"QDMA gate {label}: {p.stdout.strip()}")
-        self.qdma_last = snap
+        g = self.run(self.local, cmd, hardware=False, capture=True, check=False)
+        self.record(g.stdout.strip())
+        if g.returncode != 0 or json.loads(result.read_text()).get("skipped"):
+            raise Stop(f"QDMA gate {name}: {g.stdout.strip()}")
+        role.qdma_last = snap
 
-    def hold_root_port(self, hold):
+    def hold_root_port(self, role, hold):
         """MMIO behind a runtime-suspended root port reads all ones: keep it active for the read."""
-        control = f"/sys/bus/pci/devices/{self.root_port}/power/control"
+        control = f"/sys/bus/pci/devices/{role.root_port}/power/control"
         if hold:
-            self.port_policy = Path(control).read_text().strip()
-            if self.port_policy != "on":
+            role.port_policy = self.read(role, control)
+            if role.port_policy != "on":
                 self.run(
+                    role,
                     ["sh", "-c", f"echo on > {control}"],
                     privileged=True,
                     hardware=False,
                 )
             for _ in range(25):
-                if self.sysfs(self.root_port, "power/runtime_status") == "active":
+                if (
+                    self.read(
+                        role,
+                        f"/sys/bus/pci/devices/{role.root_port}/power/runtime_status",
+                    )
+                    == "active"
+                ):
                     break
                 time.sleep(0.2)
-        elif self.port_policy != "on":
+        elif role.port_policy and role.port_policy != "on":
             self.run(
-                ["sh", "-c", f"echo {self.port_policy} > {control}"],
+                role,
+                ["sh", "-c", f"echo {role.port_policy} > {control}"],
                 privileged=True,
                 hardware=False,
             )
 
     # ---------------------------------------------------------------- lifecycle
-    def preflight(self):
+    def copy_closure(self, role):
+        if not role.host:
+            return
+        self_bin = Path(
+            os.environ.get("QSHELL_HARDWARE_TEST_SELF", sys.argv[0])
+        ).resolve()
+        paths = [str(self_bin.parents[1])]
+        if role.driver and role.driver.startswith("/nix/store/"):
+            paths.append("/nix/store/" + role.driver.split("/")[3])
+        self.record(f"RUN nix copy --to ssh-ng://{role.host} {' '.join(paths)}")
+        subprocess.run(
+            ["nix", "copy", "--no-check-sigs", "--to", f"ssh-ng://{role.host}", *paths],
+            check=True,
+        )
+        role.remote_dir = f"hardware-tests/{self.out.name}-{role.name}"
+        self.run(role, ["mkdir", "-p", role.remote_dir], hardware=False)
+
+    def preflight(self, role):
         """Everything checkable without side effects, before any claim."""
-        plan = self.plan
-        for name, image in plan["images"].items():
+        for name, image in self.plan["images"].items():
+            if image.get("role", "board") != role.name:
+                continue
             verdict = json.loads(Path(image["verdict"]).read_text())
             if not verdict.get("pass"):
                 raise Stop(
@@ -274,112 +379,136 @@ class Runner:
                 )
             if not Path(image["pdi"]).is_file():
                 raise Stop(f"image {name}: {image['pdi']} missing")
-        for image in plan["partials"].values():
+        for image in self.plan["partials"].values():
             for region in image.values():
                 for pdi in region.values():
                     if not Path(pdi).is_file():
                         raise Stop(f"partial {pdi} missing")
-        host = socket.gethostname().split(".")[0]
-        self.driver = self.args.driver or plan["drivers"].get(host)
-        if not self.driver:
-            raise Stop(f"no driver for host {host}; pass --driver <coyote_driver.ko>")
-        self.driver = str(Path(self.driver).resolve())
-        if Path(self.driver).is_dir():
-            kos = sorted(Path(self.driver).rglob("*.ko"))
+        driver = role.driver_arg or self.plan["drivers"].get(role.host_name)
+        if not driver:
+            raise Stop(
+                f"{role.name}: no driver for host {role.host_name}; pass the role's driver .ko"
+            )
+        if not driver.startswith("/nix/store/") and not role.host:
+            driver = str(Path(driver).resolve())
+        role.driver = driver
+        self.copy_closure(role)
+        if driver.endswith("/") or not driver.endswith(".ko"):
+            found = self.run(
+                role,
+                ["find", driver, "-name", "*.ko"],
+                hardware=False,
+                capture=True,
+                check=False,
+            )
+            kos = found.stdout.split()
             if len(kos) != 1:
-                raise Stop(f"expected one .ko in {self.driver}, found {len(kos)}")
-            self.driver = str(kos[0])
-        p = subprocess.run(
-            ["modinfo", "-F", "vermagic", self.driver], text=True, capture_output=True
+                raise Stop(
+                    f"{role.name}: expected one .ko in {driver}, found {len(kos)}"
+                )
+            role.driver = kos[0]
+        info = self.run(
+            role,
+            ["modinfo", "-F", "vermagic", role.driver],
+            hardware=False,
+            capture=True,
+            check=False,
         )
-        vermagic = (p.stdout.split() or ["?"])[0]
-        running = os.uname().release
+        vermagic = (info.stdout.split() or ["?"])[0]
+        running = self.run(
+            role, ["uname", "-r"], hardware=False, capture=True
+        ).stdout.strip()
         if vermagic != running:
-            message = f"driver {self.driver} is built for {vermagic}, this host runs {running}"
+            message = f"{role.name}: driver {role.driver} is built for {vermagic}, {role.host_name} runs {running}"
             if not self.dry:
                 raise Stop(message)
             self.record(f"WARN {message}")
-        self.report.update(driver=self.driver, driver_vermagic=vermagic, kernel=running)
+        self.report["roles"][role.name].update(
+            driver=role.driver, driver_vermagic=vermagic, kernel=running
+        )
+        role.since = self.run(
+            role, ["date", "+%s"], hardware=False, capture=True
+        ).stdout.strip()
         if not self.dry:
-            if self.sysfs(self.bdf, "vendor") != "0x10ee":
-                raise Stop(f"{self.bdf} is not a visible Xilinx endpoint")
-            if self.binding(self.bdf) != "none":
+            if self.read(role, f"/sys/bus/pci/devices/{role.bdf}/vendor") != "0x10ee":
+                raise Stop(f"{role.name}: {role.bdf} is not a visible Xilinx endpoint")
+            bound = self.binding(role, role.bdf)
+            if bound != "none":
                 raise Stop(
-                    f"{self.bdf} is bound to {self.binding(self.bdf)}; unload it first"
+                    f"{role.name}: {role.bdf} is bound to {bound}; unload it first"
                 )
-        self.foreign = {b: self.binding(b) for b in self.others}
-        self.report["other_fpga_bindings"] = self.foreign
-        self.health("preflight")
-        self.step("preflight", "pass")
+            role.foreign = {b: self.binding(role, b) for b in role.others}
+        self.report["roles"][role.name]["other_fpga_bindings"] = role.foreign
+        self.health(role, "preflight")
+        self.step(f"preflight-{role.name}", "pass")
 
-    def claim(self):
+    def claim(self, role):
         # claim prints a new claim's token; nothing when this user holds it.
         p = self.run(
-            ["claim", *self.board_args()],
-            tool_dry_run=True,
-            capture=True,
+            role, ["claim", *self.board_args(role)], tool_dry_run=True, capture=True
         )
         if self.dry:
             self.record(p.stdout.strip())
             return
         lines = p.stdout.strip().splitlines()
-        self.claim_token = lines[-1].strip() if lines else None
-        self.claimed_here = bool(self.claim_token)
-        self.step("claim", "pass", created=self.claimed_here)
+        role.claim_token = lines[-1].strip() if lines else None
+        role.claimed_here = bool(role.claim_token)
+        self.step(f"claim-{role.name}", "pass", created=role.claimed_here)
 
-    def program(self, name):
+    def program(self, role, name):
         image = self.plan["images"][name]
-        if self.driver_loaded:
-            self.unload()
+        if role.driver_loaded:
+            self.unload(role)
         self.run(
-            [
-                "deploy-hw",
-                *self.board_args(),
-                "--no-driver",
-                image["pdi"],
-            ],
+            role,
+            ["deploy-hw", *self.board_args(role), "--no-driver", image["pdi"]],
             tool_dry_run=True,
             timeout=3600,
         )
-        self.image, self.current = name, {}
-        self.health(f"program-{name}")
-        self.qdma(f"{name}-pre-driver", bar0=True)
+        role.image, role.current = name, {}
+        self.health(role, f"program-{name}")
+        self.qdma(role, f"{name}-pre-driver", bar0=True)
         self.run(
-            ["insert-driver", *self.board_args(), "--driver", self.driver],
+            role,
+            ["insert-driver", *self.board_args(role), "--driver", role.driver],
             tool_dry_run=True,
         )
-        self.driver_loaded = True
-        self.health(f"insert-{name}")
-        self.qdma(f"{name}-after-insert", bar0=False)
-        self.run(["qshell", "control-status"], privileged=True, timeout=30)
-        self.step(f"program-{name}", "pass", pdi=image["pdi"])
+        role.driver_loaded = True
+        self.health(role, f"insert-{name}")
+        self.qdma(role, f"{name}-after-insert", bar0=False)
+        if image.get("control", True):
+            self.run(role, ["qshell", "control-status"], privileged=True, timeout=30)
+        self.step(f"program-{name}", "pass", role=role.name, pdi=image["pdi"])
 
-    def unload(self):
-        self.run(["unload-driver", *self.board_args()], tool_dry_run=True)
-        self.driver_loaded = False
-        self.health("unload")
-        self.qdma(f"{self.image}-after-unload", bar0=True)
+    def ensure(self, name):
+        role = self.roles[self.plan["images"][name].get("role", "board")]
+        if role.image != name:
+            self.program(role, name)
+        return role
 
-    def reconfigure(self, region, app):
-        if self.current.get(region) == app:
-            return
-        pdi = self.plan["partials"][self.image][str(region)][app]
+    def unload(self, role):
+        self.run(role, ["unload-driver", *self.board_args(role)], tool_dry_run=True)
+        role.driver_loaded = False
+        self.health(role, "unload")
+        self.qdma(role, f"{role.image}-after-unload", bar0=True)
+
+    def reconfigure(self, role, region, app):
+        if role.current.get(region) == app:
+            return None
+        pdi = self.plan["partials"][role.image][str(region)][app]
         t0 = time.time_ns()
         self.run(
+            role,
             ["reconfigure-app", "--device", "0", "--vfpga", region, pdi],
             privileged=True,
             timeout=120,
         )
         t1 = time.time_ns()
-        self.current[region] = app
-        self.health(f"reconfigure-{region}-{app}")
+        role.current[region] = app
+        self.health(role, f"reconfigure-{region}-{app}")
         return t0, t1
 
-    def place(self, slots):
-        for region, app in enumerate(slots):
-            self.reconfigure(region, app)
-
-    def mixed(self, manifest, output=None, setup=True, setup_only=False):
+    def mixed(self, role, manifest, output=None, setup=True, setup_only=False):
         cmd = [
             "qshell",
             "mixed-replay",
@@ -392,52 +521,63 @@ class Runner:
         if setup_only:
             cmd.append("--setup-only")
         else:
-            cmd += ["--output", self.out / output]
+            cmd += ["--output", self.path(role, output)]
         return cmd
 
-    def traffic_step(self, step):
+    # ---------------------------------------------------------------- steps
+    def slot_step(self, step):
+        role = self.ensure(step["image"])
         name = step["name"]
-        self.place(step["slots"])
+        for region, app in enumerate(step["slots"]):
+            self.reconfigure(role, region, app)
         if step["kind"] == "place":
             self.run(
-                self.mixed(step["manifest"], step["output"]),
+                role,
+                self.mixed(role, step["manifest"], step["output"]),
                 privileged=True,
                 timeout=300,
             )
         elif step["kind"] == "swap":
             self.run(
-                self.mixed(step["manifest"], step["output"]),
+                role,
+                self.mixed(role, step["manifest"], step["output"]),
                 privileged=True,
                 timeout=300,
             )
             # Fresh round IDs: the during batch runs on the routes set up here.
             self.run(
-                self.mixed(step["manifest"], setup_only=True),
+                role,
+                self.mixed(role, step["manifest"], setup_only=True),
                 privileged=True,
                 timeout=120,
             )
-            during = [
-                str(c)
-                for c in self.mixed(
-                    step["during_manifest"], step["during_output"], setup=False
-                )
-            ]
-            if os.geteuid() != 0:
-                during = self.sudo + [shutil.which(during[0]) or during[0]] + during[1:]
+            during = self.argv(
+                role,
+                self.mixed(
+                    role, step["during_manifest"], step["during_output"], setup=False
+                ),
+                privileged=True,
+            )
             if self.dry:
-                self.record("DRY (background) " + shlex.join(str(c) for c in during))
-                self.reconfigure(step["region"], step["application"])
+                self.record(
+                    f"DRY (background) [{role.name}@{role.host_name}] "
+                    + shlex.join(during)
+                )
+                self.reconfigure(role, step["region"], step["application"])
             else:
-                self.record("RUN (background) " + shlex.join(str(c) for c in during))
+                self.record(
+                    f"RUN (background) [{role.name}@{role.host_name}] "
+                    + shlex.join(during)
+                )
                 start = time.time_ns()
-                traffic = subprocess.Popen([str(c) for c in during])
+                traffic = subprocess.Popen(during)
                 time.sleep(2)
                 if traffic.poll() is not None:
                     raise Stop(
                         f"{name}: traffic ended before the reconfiguration started"
                     )
                 event_start, event_end = self.reconfigure(
-                    step["region"], step["application"]
+                    role, step["region"], step["application"]
                 )
                 traffic.wait(timeout=600)
                 end = time.time_ns()
@@ -458,25 +598,28 @@ class Runner:
                         f"{name}: traffic during the reconfiguration failed ({traffic.returncode})"
                     )
             self.run(
-                self.mixed(step["after_manifest"], step["after_output"]),
+                role,
+                self.mixed(role, step["after_manifest"], step["after_output"]),
                 privileged=True,
                 timeout=300,
             )
         elif step["kind"] == "latency":
             if step["setup"] == "mixed":
                 self.run(
-                    self.mixed(step["manifest"], setup_only=True),
+                    role,
+                    self.mixed(role, step["manifest"], setup_only=True),
                     privileged=True,
                     timeout=120,
                 )
             self.run(
+                role,
                 [
                     "qshell",
                     "replay",
                     "--payloads",
                     self.plan_dir / step["payloads"],
                     "--output",
-                    self.out / step["output"],
+                    self.path(role, step["output"]),
                     "--limit",
                     step["records"],
                     "--timeout-ms",
@@ -486,48 +629,165 @@ class Runner:
                 privileged=True,
                 timeout=1800,
             )
-        self.health(name)
-        self.qdma(f"{name}", bar0=False)
+        self.health(role, name)
+        self.qdma(role, name, bar0=False)
         self.step(name, "ran")
 
-    def cleanup(self):
+    def peer_status(self, role):
+        cmd = ["qshell", "peer-status"] + (
+            ["--partner"] if role.name == "partner" else []
+        )
+        p = self.run(role, cmd, privileged=True, capture=True, timeout=30)
+        if self.dry:
+            return {"link": {"link_up": True}}
+        return json.loads(p.stdout.strip().splitlines()[-1])
+
+    def link_step(self, step):
+        board, partner = self.ensure_pair(step)
+        name = step["name"]
+        for _ in range(60):
+            if all(self.peer_status(r)["link"]["link_up"] for r in (board, partner)):
+                break
+            time.sleep(1)
+        else:
+            raise Stop(f"{name}: the peer link is not up within 60 s")
+        start = {r.name: self.peer_status(r) for r in (board, partner)}
+        if self.dry:
+            self.record(f"DRY sleep {step['soak_seconds']}")
+        else:
+            time.sleep(step["soak_seconds"])
+        end = {r.name: self.peer_status(r) for r in (board, partner)}
+        if not self.dry:
+            (self.out / step["output"]).write_text(
+                json.dumps({r: {"start": start[r], "end": end[r]} for r in start})
+                + "\n"
+            )
+        for r in (board, partner):
+            self.health(r, name)
+            self.qdma(r, name, bar0=False)
+        self.step(name, "ran")
+
+    def ensure_pair(self, step):
+        # The partner first: if it cannot start, the board is never touched.
+        partner = self.ensure(step["images"]["partner"])
+        board = self.ensure(step["images"]["board"])
+        return board, partner
+
+    def decode_step(self, step):
+        board, partner = self.ensure_pair(step)
+        name = step["name"]
+        admit = [
+            "qshell",
+            "peer-admit",
+            "--contexts",
+            step["contexts"],
+            "--queue-limit",
+            step["window"],
+            "--syndrome-schema",
+            step["syndrome_schema"],
+            "--correction-schema",
+            step["correction_schema"],
+            "--initial-round",
+            self.next_round,
+        ]
+        if self.next_round == 0:
+            admit.append("--reset-epoch")
+        self.run(board, admit, privileged=True, timeout=60)
+        self.run(
+            partner,
+            [
+                "qshell",
+                "peer-partner",
+                "--contexts",
+                step["contexts"],
+                "--window",
+                step["window"],
+                "--payloads",
+                self.plan_dir / step["payloads"],
+                "--limit",
+                step["records"],
+                "--expected",
+                self.plan_dir / step["expected"],
+                "--responses",
+                self.path(partner, step["responses"]),
+                "--output",
+                self.path(partner, step["output"]),
+                "--response-bytes",
+                step["response_bytes"],
+                "--syndrome-schema",
+                step["syndrome_schema"],
+                "--correction-schema",
+                step["correction_schema"],
+                "--initial-round",
+                self.next_round,
+                "--timeout-ms",
+                "5000",
+            ],
+            privileged=True,
+            timeout=3600,
+        )
+        self.next_round += step["records"]
+        self.run(
+            board,
+            ["qshell", "peer-admit", "--contexts", step["contexts"], "--retire"],
+            privileged=True,
+            timeout=60,
+        )
+        for r in (board, partner):
+            self.health(r, name)
+            self.qdma(r, name, bar0=False)
+        self.step(name, "ran")
+
+    # ---------------------------------------------------------------- run
+    def cleanup(self, role):
         errors = []
-        if self.driver_loaded:
+        if role.driver_loaded:
             try:
-                self.unload()
+                self.unload(role)
             except Exception as e:  # noqa: BLE001 - every cleanup step runs
-                errors.append(f"unload: {e}")
-        if self.claimed_here and self.claim_token:
+                errors.append(f"{role.name} unload: {e}")
+        if role.claimed_here and role.claim_token:
             try:
-                self.run(
-                    [
-                        "claim",
-                        "release",
-                        "--token",
-                        self.claim_token,
-                    ]
-                )
-                self.step("release", "pass")
+                self.run(role, ["claim", "release", "--token", role.claim_token])
+                self.step(f"release-{role.name}", "pass")
             except Exception as e:  # noqa: BLE001
-                errors.append(f"release: {e}")
-        self.report["image_left"] = self.image
+                errors.append(f"{role.name} release: {e}")
+        if role.host and role.remote_dir and not self.dry:
+            subprocess.run(
+                ["scp", "-q", "-r", f"{role.host}:{role.remote_dir}/.", str(self.out)],
+                check=False,
+            )
+        self.report["roles"].setdefault(role.name, {})["image_left"] = role.image
         return errors
 
     def execute(self):
         failure = None
+        started = []
         try:
-            self.resolve_board()
-            self.preflight()
-            self.claim()
+            # The partner first, as for every step.
+            order = [r for r in ("partner", "board") if r in self.roles]
+            for name in order:
+                self.resolve(self.roles[name])
+            for name in order:
+                self.preflight(self.roles[name])
+            for name in order:
+                started.append(self.roles[name])
+                self.claim(self.roles[name])
             for step in self.plan["steps"]:
-                if step["image"] != self.image:
-                    self.program(step["image"])
-                self.traffic_step(step)
+                if step["kind"] in ("place", "swap", "latency"):
+                    self.slot_step(step)
+                elif step["kind"] == "link":
+                    self.link_step(step)
+                elif step["kind"] == "peer-decode":
+                    self.decode_step(step)
+                else:
+                    raise Stop(f"unknown step kind {step['kind']}")
         except Stop as e:
             failure = str(e)
             self.step("stopped", "fail", reason=failure)
-        finally:
-            cleanup_errors = self.cleanup() if hasattr(self, "foreign") else []
+        cleanup_errors = []
+        for role in reversed(started):
+            cleanup_errors += self.cleanup(role)
         if cleanup_errors:
             self.report["cleanup_errors"] = cleanup_errors
         check = None
@@ -552,57 +812,21 @@ class Runner:
                 if (self.out / "check.json").exists()
                 else {"pass": False, "error": p.stderr}
             )
-        self.report.update(
-            finished=now(),
-            stopped=failure,
-            check=check,
-            pass_=None
+        passed = (
+            None
             if self.dry
             else (
                 failure is None and not cleanup_errors and bool(check and check["pass"])
-            ),
-        )
-        self.report["pass"] = self.report.pop("pass_")
-        (self.out / "report.json").write_text(json.dumps(self.report, indent=1) + "\n")
-        print(
-            json.dumps(
-                {k: self.report[k] for k in ("test", "board", "pass", "stopped")}
             )
         )
+        self.report.update(
+            finished=now(), stopped=failure, check=check, **{"pass": passed}
+        )
+        (self.out / "report.json").write_text(json.dumps(self.report, indent=1) + "\n")
+        print(json.dumps({k: self.report[k] for k in ("test", "pass", "stopped")}))
         if failure or cleanup_errors:
             return 1
-        return 0 if self.dry or self.report["pass"] else 1
-
-
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-
-
-def remote(args, argv):
-    """Copy this test to HOST, run it there and copy the results back."""
-    self_bin = Path(os.environ.get("QSHELL_HARDWARE_TEST_SELF", sys.argv[0])).resolve()
-    host = args.host
-    subprocess.run(
-        ["nix", "copy", "--to", f"ssh-ng://{host}", str(self_bin.parents[1])],
-        check=True,
-    )
-    remote_out = f"hardware-tests/{args.out.name}"
-    forwarded = []
-    skip = False
-    for i, a in enumerate(argv):
-        if skip:
-            skip = False
-            continue
-        if a in ("--host", "--out"):
-            skip = True
-            continue
-        if a.startswith(("--host=", "--out=")):
-            continue
-        forwarded.append(a)
-    cmd = [str(self_bin), "--out", remote_out, *forwarded]
-    rc = subprocess.run(["ssh", "-t", host, shlex.join(cmd)]).returncode
-    subprocess.run(["scp", "-r", f"{host}:{remote_out}/.", str(args.out)], check=False)
-    return rc
+        return 0 if self.dry or passed else 1
 
 
 def main(argv=None):
@@ -615,23 +839,37 @@ def main(argv=None):
         type=Path,
         default=Path(os.environ.get("QSHELL_HARDWARE_TEST_PLAN", "plan.json")),
     )
-    ap.add_argument("--board", default=None)
-    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--board",
+        default=None,
+        help="board name of the board role (default: the plan's)",
+    )
+    ap.add_argument(
+        "--host", default=None, help="host of the board role (default: this host)"
+    )
     ap.add_argument(
         "--driver",
         default=None,
-        help="kernel-matched coyote_driver.ko (or a directory with one)",
+        help="kernel-matched coyote_driver.ko of the board role",
     )
+    ap.add_argument("--partner-host", default=None)
+    ap.add_argument("--partner-board", default=None)
+    ap.add_argument("--partner-driver", default=None)
+    ap.add_argument(
+        "--partner-bdf", default=None, help="override the partner role's BDF"
+    )
+    ap.add_argument(
+        "--partner-root-port",
+        default=None,
+        help="override the partner role's root port",
+    )
+    ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument(
-        "--host", default=None, help="run on HOST and copy the results back"
-    )
     ap.add_argument("--facts", default=os.environ.get("QSHELL_HARDWARE_TEST_FACTS"))
+    ap.add_argument("--bdf", default=None, help="override the board role's BDF")
     ap.add_argument(
-        "--facts-host", default=None, help="look facts up for this host name"
+        "--root-port", default=None, help="override the board role's root port"
     )
-    ap.add_argument("--bdf", default=None)
-    ap.add_argument("--root-port", default=None)
     ap.add_argument("--sudo", default="sudo -n")
     args = ap.parse_args(argv)
     plan = json.loads(args.plan.read_text())
@@ -641,8 +879,6 @@ def main(argv=None):
         f"{plan['name']}-{stamp}{'-dry' if args.dry_run else ''}"
     )
     args.out.mkdir(parents=True, exist_ok=True)
-    if args.host:
-        return remote(args, argv)
     return Runner(args, args.plan.resolve()).execute()
 
 

@@ -131,6 +131,63 @@ def main(spec_path, out):
         if name in names or not name.replace("-", "").isalnum():
             die(f"step name {name!r} is empty, repeated or not [A-Za-z0-9-]")
         names.add(name)
+        if "link" in s or "decode" in s:
+            peer = s.get("link") or s.get("decode")
+            pair = {"board": peer["board"], "partner": peer["partner"]}
+            for role, img in pair.items():
+                if (
+                    images.get(img, {}).get("role", "board") != role
+                    or img not in images
+                ):
+                    die(f"step {name}: {img} is not an image of the {role} role")
+            step = {"name": name, "images": pair}
+            if "link" in s:
+                step.update(
+                    kind="link", soak_seconds=peer["soakSeconds"], output=f"{name}.json"
+                )
+                checks.append({"name": name, "kind": "link", "output": step["output"]})
+            else:
+                app = apps[peer["application"]]
+                payloads, expected = (
+                    records(peer["payloads"]),
+                    records(peer["expected"]),
+                )
+                count = peer["records"]
+                if len(payloads) < count or len(expected) < count:
+                    die(
+                        f"step {name}: {count} records requested, corpus has {len(payloads)}/{len(expected)}"
+                    )
+                (out / "fixtures" / f"{name}-requests.hex").write_text(
+                    "\n".join(payloads[:count]) + "\n"
+                )
+                (out / "fixtures" / f"{name}-expected.hex").write_text(
+                    "\n".join(expected[:count]) + "\n"
+                )
+                step.update(
+                    kind="peer-decode",
+                    contexts=peer.get("contexts", 1),
+                    window=peer.get("window", 1),
+                    records=count,
+                    payloads=f"fixtures/{name}-requests.hex",
+                    expected=f"fixtures/{name}-expected.hex",
+                    response_bytes=app["response_bound"],
+                    syndrome_schema=app["syndrome_schema"],
+                    correction_schema=app["correction_schema"],
+                    responses=f"{name}-responses.txt",
+                    output=f"{name}.json",
+                )
+                checks.append(
+                    {
+                        "name": name,
+                        "kind": "peer-responses",
+                        "expected": step["expected"],
+                        "records": count,
+                        "output": step["responses"],
+                        "summary": step["output"],
+                    }
+                )
+            steps.append(step)
+            continue
         image = s.get("image", image)
         if image not in images:
             die(f"step {name}: no image")
@@ -261,7 +318,7 @@ def main(spec_path, out):
                 check["baseline"] = lat["baseline"]
             checks.append(check)
         else:
-            die(f"step {name}: expected place, swap or latency")
+            die(f"step {name}: expected place, swap, latency, link or decode")
         steps.append(step)
 
     plan = {
@@ -273,6 +330,8 @@ def main(spec_path, out):
                 "package": i["package"],
                 "verdict": i["verdict"],
                 "regions": i["regions"],
+                "role": i.get("role", "board"),
+                "control": i.get("control", True),
             }
             for n, i in images.items()
         },

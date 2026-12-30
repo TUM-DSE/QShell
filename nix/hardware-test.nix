@@ -93,7 +93,9 @@ let
   # RTL-simulated expected results of each application, `steps` what runs:
   #   { name; image ? previous; place = [ app-per-region ]; }
   #   { name; swap = { base; region; application; repeat ? 2048; }; }
-  #   { name; latency = { place; region; payloads; expected; records; baseline ? step; }; }
+  #   { name; latency = { place; region; payloads; expected; records; baseline ? step; setup ? "mixed"; }; }
+  #   { name; link = { board; partner; soakSeconds; }; }
+  #   { name; decode = { board; partner; application; payloads; expected; records; contexts ? 1; window ? 1; }; }
   mkHardwareTest =
     {
       name,
@@ -121,7 +123,11 @@ let
             package = "${package}";
             pdi = "${package}/bitstreams/cyt_top.pdi";
             verdict = "${i.example}/timing/${i.image}.json";
-            inherit (i) regions;
+            regions = i.regions or 1;
+            # "board", or "partner" for the far end of a peer link.
+            role = i.role or "board";
+            # The image runs QShell (qshell control-status after the driver).
+            control = i.control or true;
           }
         ) images;
         applications = lib.mapAttrs (_: a: {

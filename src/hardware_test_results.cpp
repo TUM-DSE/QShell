@@ -300,6 +300,100 @@ json check_overlap(const json &check, const fs::path &results) {
                            event_start <= event_end}};
 }
 
+json check_link(const json &check, const fs::path &results) {
+  const fs::path path = results / check.at("output").get<std::string>();
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("output file missing: " + path.string());
+  }
+  const auto sides = json::parse(input);
+  json result{{"pass", !sides.empty()}};
+  for (const auto &[side, status] : sides.items()) {
+    const auto &start = status.at("start").at("link");
+    const auto &end = status.at("end").at("link");
+    const bool epoch_stable = start.at("epoch") == end.at("epoch");
+    const auto hard = end.at("hard_errors").get<std::uint64_t>();
+    const auto integrity = end.at("integrity_errors").get<std::uint64_t>();
+    const bool up = end.at("link_up").get<bool>();
+    result[side] = {
+        {"link_up", up},
+        {"epoch_stable", epoch_stable},
+        {"hard_errors", hard},
+        {"integrity_errors", integrity},
+        {"rx_frames", end.value("rx_frames", 0) - start.value("rx_frames", 0)},
+        {"tx_frames", end.value("tx_frames", 0) - start.value("tx_frames", 0)}};
+    if (!up || !epoch_stable || hard != 0 || integrity != 0) {
+      result["pass"] = false;
+    }
+  }
+  return result;
+}
+
+// `qshell peer-partner --responses` writes "<shot> <hex>" lines; the last
+// field of a line is the payload.
+json check_peer_responses(const json &check, const fs::path &plan_dir,
+                          const fs::path &results) {
+  auto answers =
+      read_hex_lines(plan_dir / check.at("expected").get<std::string>());
+  const auto records = check.value("records", answers.size());
+  if (records == 0 || answers.size() < records) {
+    throw std::runtime_error("expected results hold " +
+                             std::to_string(answers.size()) +
+                             " records, plan needs " + std::to_string(records));
+  }
+  answers.resize(records);
+  std::map<std::size_t, std::string> got;
+  std::size_t unexpected = 0;
+  for (const auto &line :
+       read_hex_lines(results / check.at("output").get<std::string>())) {
+    const auto space = line.find_last_of(" \t");
+    if (space == std::string::npos) {
+      ++unexpected;
+      continue;
+    }
+    const auto shot = std::stoull(line.substr(0, line.find_first_of(" \t")));
+    if (shot >= records || !got.emplace(shot, line.substr(space + 1)).second) {
+      ++unexpected;
+    }
+  }
+  std::size_t matched = 0, mismatches = 0;
+  json first = json::array();
+  for (const auto &[shot, payload] : got) {
+    if (payload == answers[shot]) {
+      ++matched;
+    } else {
+      ++mismatches;
+      if (first.size() < reported_mismatches) {
+        first.push_back(
+            mismatch_entry({{"shot", shot}}, payload, answers[shot]));
+      }
+    }
+  }
+  json result{{"expected_records", records},
+              {"records", matched + mismatches},
+              {"byte_exact", matched},
+              {"mismatches", mismatches},
+              {"missing", records - matched - mismatches},
+              {"unexpected", unexpected},
+              {"first_mismatches", first}};
+  result["pass"] = matched == records && unexpected == 0;
+  if (check.contains("summary")) {
+    std::ifstream summary_input(results /
+                                check.at("summary").get<std::string>());
+    if (summary_input) {
+      const auto summary = json::parse(summary_input);
+      for (const auto *key :
+           {"round_trip_first_beat_ns", "round_trip_last_beat_ns",
+            "host_batch_round_trip_ns"}) {
+        if (summary.contains(key)) {
+          result["latency_ns"][key] = summary.at(key);
+        }
+      }
+    }
+  }
+  return result;
+}
+
 } // namespace
 
 double linear_quantile(std::vector<double> values, double q) {
@@ -345,6 +439,10 @@ check_hardware_test_results(const std::string &plan_path,
         latency_by_name[name] = result.at("latency_ns");
       } else if (kind == "overlap") {
         result = check_overlap(check, results);
+      } else if (kind == "link") {
+        result = check_link(check, results);
+      } else if (kind == "peer-responses") {
+        result = check_peer_responses(check, plan_dir, results);
       } else {
         throw std::runtime_error("unknown check kind " + kind);
       }

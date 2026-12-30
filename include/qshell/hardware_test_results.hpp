@@ -17,6 +17,10 @@ namespace qshell {
 //                 "records" the record count. Latency percentiles are reported.
 //   overlap       a JSON object with traffic_start/traffic_end and
 //                 event_start/event_end (ns); traffic must span the event.
+//   link          per side, `qshell peer-status` at the start and end of a
+//                 soak: link up, epoch unchanged, no hard or CRC errors.
+//   peer-responses  `qshell peer-partner --responses` lines ("<shot> <hex>")
+//                 against "expected"; "summary" adds the partner's latencies.
 // A check with "optional": true is reported but does not fail the run.
 struct hardware_test_result_report {
   bool pass = false;

@@ -105,6 +105,13 @@ int main() {
               {{"name", "swap-window"},
                {"kind", "overlap"},
                {"output", "swap-window.json"}},
+              {{"name", "link"}, {"kind", "link"}, {"output", "link.json"}},
+              {{"name", "peer-d9"},
+               {"kind", "peer-responses"},
+               {"expected", "expected/d9.hex"},
+               {"records", 2},
+               {"output", "peer-responses.txt"},
+               {"summary", "peer.json"}},
               {{"name", "extra"},
                {"kind", "mixed-replay"},
                {"manifest", "manifests/place.tsv"},
@@ -130,6 +137,25 @@ int main() {
   write(
       pass / "swap-window.json",
       R"({"traffic_start":100,"event_start":200,"event_end":300,"traffic_end":400})");
+  const auto link = [](unsigned end_epoch, unsigned hard) {
+    const auto status = [](unsigned epoch, unsigned hard_errors) {
+      return json{{"link",
+                   {{"link_up", true},
+                    {"epoch", epoch},
+                    {"hard_errors", hard_errors},
+                    {"integrity_errors", 0},
+                    {"rx_frames", 10},
+                    {"tx_frames", 10}}}};
+    };
+    return json{
+        {"board", {{"start", status(3, 0)}, {"end", status(end_epoch, hard)}}},
+        {"partner", {{"start", status(5, 0)}, {"end", status(5, 0)}}}}
+        .dump();
+  };
+  write(pass / "link.json", link(3, 0));
+  write(pass / "peer-responses.txt", "1 B2\n0 a1\n");
+  write(pass / "peer.json",
+        R"({"round_trip_first_beat_ns":{"samples":2,"p50":1300,"p99":1500}})");
   // The optional check fails (output missing) without failing the run.
   auto report = run(plan_path, pass, true);
   auto place = check_named(report, "place");
@@ -147,6 +173,11 @@ int main() {
   assert(slower.at("against_baseline_ns")
              .at("service_round_trip_per_record")
              .at("p50_delta") == 400.0);
+  assert(check_named(report, "link").at("board").at("epoch_stable") == true);
+  assert(check_named(report, "peer-d9")
+             .at("latency_ns")
+             .at("round_trip_first_beat_ns")
+             .at("p50") == 1300);
   const auto extra = check_named(report, "extra");
   assert(extra.at("pass") == false && extra.at("optional") == true);
 
@@ -166,7 +197,13 @@ int main() {
   write(
       fail / "swap-window.json",
       R"({"traffic_start":100,"event_start":200,"event_end":300,"traffic_end":250})");
+  write(fail / "link.json", link(4, 1));
+  write(fail / "peer-responses.txt", "0 a1\n0 a1\n");
   report = run(plan_path, fail, false);
+  assert(check_named(report, "link").at("pass") == false &&
+         check_named(report, "link").at("board").at("hard_errors") == 1);
+  assert(check_named(report, "peer-d9").at("missing") == 1 &&
+         check_named(report, "peer-d9").at("unexpected") == 1);
   place = check_named(report, "place");
   assert(place.at("pass") == false && place.at("mismatches") == 1 &&
          place.at("missing") == 2 && place.at("byte_exact") == 1);

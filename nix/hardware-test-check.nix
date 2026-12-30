@@ -147,6 +147,69 @@ let
     ];
     tools = [ standInTools ];
   };
+  partnerImage = mkFixtureImage "partner" " 0.010";
+  peerTest = hardwareTest.mkHardwareTest {
+    name = "fixture-peer";
+    board = "fixture-board";
+    images = {
+      shell = {
+        inherit example;
+        image = "shell";
+      };
+      partner = {
+        example = hardwareTest.mkExample {
+          name = "fixture-partner";
+          images.partner = partnerImage;
+        };
+        image = "partner";
+        role = "partner";
+        control = false;
+      };
+    };
+    applications.a = {
+      syndromeSchema = 7;
+      correctionSchema = 8;
+      responseBound = 64;
+      requests = hex "a-requests" [
+        "01"
+        "02"
+      ];
+      expected = hex "a-expected" [
+        "a1"
+        "a2"
+      ];
+    };
+    partials = [ ];
+    steps = [
+      {
+        name = "link";
+        link = {
+          board = "shell";
+          partner = "partner";
+          soakSeconds = 5;
+        };
+      }
+      {
+        name = "decode";
+        decode = {
+          board = "shell";
+          partner = "partner";
+          application = "a";
+          payloads = hex "peer-requests" [
+            "01"
+            "02"
+          ];
+          expected = hex "peer-expected" [
+            "a1"
+            "a2"
+          ];
+          records = 2;
+          window = 2;
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
 in
 pkgs.runCommand "qshell-hardware-test-tools-check"
   {
@@ -176,7 +239,7 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     log=dry/commands.log
     order() { grep -n -m1 -F -- "$1" "$log" | cut -d: -f1; }
     claim=$(order 'claim --board fixture-board'); deploy=$(order 'deploy-hw --board fixture-board')
-    gate=$(order 'DRY qdma bar0 snapshot shell-pre-driver'); insert=$(order 'insert-driver --board fixture-board')
+    gate=$(order 'qdma bar0 snapshot shell-pre-driver'); insert=$(order 'insert-driver --board fixture-board')
     unload=$(order 'unload-driver --board fixture-board')
     [ "$claim" -lt "$deploy" ] && [ "$deploy" -lt "$gate" ] && [ "$gate" -lt "$insert" ] && [ "$insert" -lt "$unload" ]
     grep -q -- 'deploy-hw --board fixture-board --bdf 0000:01:00.0 --no-driver .*cyt_top.pdi --dry-run' tools.log
@@ -187,6 +250,18 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     if grep -q '^RUN .*\(qshell\|reconfigure-app\)' "$log"; then
       echo "a dry run ran a board command" >&2; exit 1
     fi
+
+    # Peer link: the partner is programmed before the board; the partner image
+    # runs no QShell control check.
+    : > "$TOOL_LOG"
+    ${peerTest}/bin/qshell-hardware-test-fixture-peer --dry-run --bdf 0000:01:00.0 --driver driver.ko \
+      --partner-driver driver.ko --partner-bdf 0000:02:00.0 --out peer > /dev/null
+    plog=peer/commands.log
+    [ "$(grep -n -m1 'deploy-hw .*partner/bitstreams' tools.log | cut -d: -f1)" -lt \
+      "$(grep -n -m1 'deploy-hw .*passing/bitstreams' tools.log | cut -d: -f1)" ]
+    grep -q '^DRY \[board@.*qshell peer-admit --contexts 1 --queue-limit 2 .*--initial-round 0 --reset-epoch' "$plog"
+    grep -q '^DRY \[partner@.*qshell peer-partner .*--responses .*decode-responses.txt' "$plog"
+    [ "$(grep -c 'control-status' "$plog")" = 1 ]
 
     # A plan whose image misses 333 MHz is refused before any claim.
     : > "$TOOL_LOG"

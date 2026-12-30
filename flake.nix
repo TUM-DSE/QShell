@@ -3815,8 +3815,10 @@
           lib.concatStringsSep "\n" (
             lib.mapAttrsToList (
               name: example:
-              "${name} ${example.drvPath} "
-              + lib.concatStringsSep " " (lib.mapAttrsToList (_: image: image.drvPath) example.images)
+              "${name} ${builtins.unsafeDiscardOutputDependency example.drvPath} "
+              + lib.concatStringsSep " " (
+                lib.mapAttrsToList (_: image: builtins.unsafeDiscardOutputDependency image.drvPath) example.images
+              )
             ) examples
           )
         );

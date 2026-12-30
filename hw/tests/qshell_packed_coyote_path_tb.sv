@@ -77,6 +77,7 @@ module tb #(
     int cycle_counter = 0, first_output_cycle = -1, final_output_cycle = -1;
     int expected_chunk_beats = 0, chunk_beats_seen = 0, descriptor_count = 0;
     int first_descriptor_len = 0;
+    int expected_chunk_len = 0;
     logic producer_enable = 1'b0;
     logic producer_valid, producer_ready;
 
@@ -120,6 +121,7 @@ module tb #(
             first_descriptor_len <= 0;
             chunk_beats_seen <= 0;
             expected_chunk_beats <= 0;
+            expected_chunk_len <= 0;
             qdma_status_valid_q <= 1'b0;
             qdma_stall_done <= 1'b0;
             qdma_stall_cycles <= 0;
@@ -177,6 +179,7 @@ module tb #(
             end
             if (dma_write[0].valid && dma_write[0].ready) begin
                 expected_chunk_beats <= dma_write[0].req.len / 64;
+                expected_chunk_len <= dma_write[0].req.len;
                 chunk_beats_seen <= 0;
                 if (descriptor_count == 0)
                     first_descriptor_len <= dma_write[0].req.len;
@@ -194,8 +197,10 @@ module tb #(
                     logic [63:0] expected_keep;
                     logic [5:0] expected_mty;
                     expected_keep = PACKED_MODE ? '1 : source_keep[observed_beats];
+                    // The QDMA writes the command length, so the final beat's
+                    // MTY follows that length, not the producer's TKEEP.
                     expected_mty = chunk_beats_seen == expected_chunk_beats - 1
-                        ? 6'(64 - $countones(expected_keep)) : 6'd0;
+                        ? 6'((64 - expected_chunk_len % 64) % 64) : 6'd0;
                     if (qdma_data.payload.mty !== expected_mty)
                         $fatal(1, "QDMA mty mismatch beat=%0d chunk=%0d/%0d keep=%h got=%0d expected=%0d",
                                observed_beats, chunk_beats_seen,

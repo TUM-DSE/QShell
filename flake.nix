@@ -15,6 +15,16 @@
       url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
       flake = false;
     };
+    # Coyote for host software only (qshell-host and reconfigure-app); FPGA
+    # images keep `coyote`. Same tree as `coyote` plus the host library's
+    # device-namespace selection, so host programs find the nodes of the legacy
+    # (coyote_fpga_*) and of the isolated (coyote_<family>_fpga_*) driver
+    # without COYOTE_DEVICE_PREFIX. Let it follow `coyote` once `coyote`
+    # includes that change.
+    host-coyote = {
+      url = "github:TUM-DSE/coyote/e395c2d648fcfd9c3666dbf0ff4ccdc908639dee";
+      flake = false;
+    };
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/1a343ff182a3335948ff5b270ae568ea5022334e";
       inputs.coyote.follows = "coyote";
@@ -85,6 +95,7 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
+        hostCoyoteRoot = inputs.host-coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -243,7 +254,7 @@
             pkgs.nlohmann_json
           ];
 
-          COYOTE_ROOT = coyoteRoot;
+          COYOTE_ROOT = hostCoyoteRoot;
 
           cmakeFlags = [
             "-GNinja"
@@ -1831,10 +1842,21 @@
           package = xdb.packages.${system}.xdb-versal;
         };
 
+        # The isolated per-platform drivers (coyote_driver_versal,
+        # coyote_driver_ultrascale_plus). driverVariant = "legacy" builds
+        # coyote_driver.
         coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
           inherit pkgs coyoteRoot;
           inherit (doctor) driverKernels targetPlatforms;
+          driverVariant = combo: combo.targetPlatform;
         };
+
+        # coyote-nix's reconfigure-app, compiled against the host Coyote library.
+        reconfigureApp = tools.reconfigure-app.overrideAttrs (old: {
+          buildPhase =
+            builtins.replaceStrings [ (toString coyoteRoot) ] [ (toString hostCoyoteRoot) ]
+              old.buildPhase;
+        });
 
         qshellShellHook = ''
           export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
@@ -3994,7 +4016,7 @@
             unload-driver = mkApp tools.unload-driver "unload-driver";
             hot-reset = mkApp tools.hot-reset "hot-reset";
             insert-driver = mkApp tools.insert-driver "insert-driver";
-            reconfigure-app = mkApp tools.reconfigure-app "reconfigure-app";
+            reconfigure-app = mkApp reconfigureApp "reconfigure-app";
             set-hugepages = mkApp tools.set-hugepages "set-hugepages";
             vivado = mkApp tools.vivado "vivado";
             hw_server = mkApp tools.hw_server "hw_server";

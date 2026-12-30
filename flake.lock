@@ -16,6 +16,34 @@
         "type": "github"
       }
     },
+    "board-facts": {
+      "inputs": {
+        "doctor-cluster-config": [
+          "doctor-cluster-xilinx",
+          "doctor-cluster-config"
+        ],
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798627978,
+        "narHash": "sha256-onJIwXkUjxuziLmedruCgpR0r6tGgrJt6NjdBJJ3loM=",
+        "owner": "TUM-DSE",
+        "repo": "doctor-cluster-xilinx",
+        "rev": "ebc5c54fb73a8c87f4202c27b69409b3ffeaa39c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TUM-DSE",
+        "repo": "doctor-cluster-xilinx",
+        "rev": "ebc5c54fb73a8c87f4202c27b69409b3ffeaa39c",
+        "type": "github"
+      }
+    },
     "coyote": {
       "flake": false,
       "locked": {
@@ -1050,6 +1078,7 @@
     },
     "root": {
       "inputs": {
+        "board-facts": "board-facts",
         "coyote": "coyote",
         "coyote-nix": "coyote-nix",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",

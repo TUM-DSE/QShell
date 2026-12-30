@@ -134,7 +134,25 @@ class Runner:
         if privileged and (role.host or os.geteuid() != 0):
             cmd = self.sudo + cmd
         if role.host:
-            cmd = ["ssh", "-o", "BatchMode=yes", role.host, shlex.join(cmd)]
+            # The test's own programs first, then the host's.
+            path = ":".join(
+                p
+                for p in os.environ.get("PATH", "").split(":")
+                if p.startswith("/nix/store/")
+            )
+            cmd = [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                role.host,
+                shlex.join(
+                    [
+                        "env",
+                        f"PATH={path}:/run/wrappers/bin:/run/current-system/sw/bin",
+                        *cmd,
+                    ]
+                ),
+            ]
         return cmd
 
     def run(

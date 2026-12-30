@@ -3781,13 +3781,9 @@
         };
         hardwareTest = import ./nix/hardware-test.nix {
           inherit pkgs lib qshellHost;
-          boardTools = [
-            tools.deploy-hw
-            tools.insert-driver
-            tools.unload-driver
-            tools.reconfigure-app
-          ]
-          ++ lib.optional (tools ? claim) tools.claim;
+          # The coyote-nix hardware tools (deploy-hw calls program-cli,
+          # hot-reset and set-hugepages) and the site's Xilinx shell.
+          boardTools = tools.all ++ [ doctor.xilinxShell ];
           boardFacts = doctor.hosts;
         };
         hardwareTestCheck = import ./nix/hardware-test-check.nix {

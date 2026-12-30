@@ -456,11 +456,12 @@ class Runner:
                 timeout=300,
             )
         elif step["kind"] == "latency":
-            self.run(
-                self.mixed(step["manifest"], setup_only=True),
-                privileged=True,
-                timeout=120,
-            )
+            if step["setup"] == "mixed":
+                self.run(
+                    self.mixed(step["manifest"], setup_only=True),
+                    privileged=True,
+                    timeout=120,
+                )
             self.run(
                 [
                     "qshell",

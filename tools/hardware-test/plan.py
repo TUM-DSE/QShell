@@ -209,11 +209,17 @@ def main(spec_path, out):
             (out / "fixtures" / f"{name}-expected.hex").write_text(
                 "\n".join(expected[:count]) + "\n"
             )
+            # Routes come from a mixed-replay setup of the whole placement
+            # (packed host return), or from `qshell replay --setup` on a
+            # single-region image without packed return.
+            setup = lat.get("setup", "mixed")
+            if setup not in ("mixed", "replay"):
+                die(f"step {name}: setup is mixed or replay")
             step.update(
                 kind="latency",
                 slots=slots,
                 region=region,
-                manifest=manifest(name, slots),
+                setup=setup,
                 output=f"{name}.jsonl",
                 payloads=f"fixtures/{name}-requests.hex",
                 records=count,
@@ -238,10 +244,12 @@ def main(spec_path, out):
                     str(app["correction_schema"]),
                     "--response-bytes",
                     str(app["response_bound"]),
-                    "--packed-return",
                     "--spin",
+                    "--packed-return" if setup == "mixed" else "--setup",
                 ],
             )
+            if setup == "mixed":
+                step["manifest"] = manifest(name, slots)
             check = {
                 "name": name,
                 "kind": "replay",

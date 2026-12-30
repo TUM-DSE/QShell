@@ -41,21 +41,26 @@ let
   );
 
   # A fixed image configuration: its images and their timing verdicts. The
-  # build fails when an image misses 333 MHz.
+  # build fails when an image misses 333 MHz. `extras` are further artifacts of
+  # the configuration (boot images, firmware) without a timing report.
   mkExample =
     {
       name,
       images,
+      extras ? { },
       description ? "",
     }:
     pkgs.runCommand "qshell-example-${name}"
       {
         nativeBuildInputs = [ python ];
-        passthru = { inherit images; };
+        passthru = { inherit images extras; };
         meta.description = description;
       }
       ''
-        mkdir -p "$out/images" "$out/timing"
+        mkdir -p "$out/images" "$out/timing" "$out/extras"
+        ${lib.concatStringsSep "\n" (
+          lib.mapAttrsToList (extra: package: ''ln -s ${package} "$out/extras/${extra}"'') extras
+        )}
         ${lib.concatStringsSep "\n" (
           lib.mapAttrsToList (image: package: ''
             ln -s ${package} "$out/images/${image}"

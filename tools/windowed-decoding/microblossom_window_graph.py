@@ -41,11 +41,7 @@ def build(experiment, commit_layers, buffer_layers, max_half_weight):
     vertex_of = {}
     window_edges = []
     for window in windows:
-        edges = [
-            (u, v, a)
-            for u, v, a in window.matching.edges()
-            if a["weight"] < 1e8
-        ]
+        edges = [(u, v, a) for u, v, a in window.matching.edges() if a["weight"] < 1e8]
         # Z component: detectors connected to an edge that flips the observable.
         adjacency = {}
         for u, v, _ in edges:

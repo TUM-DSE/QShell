@@ -149,6 +149,13 @@ class Runner:
                     [
                         "env",
                         f"PATH={path}:/run/wrappers/bin:/run/current-system/sw/bin",
+                        *(
+                            f"{name}={os.environ[name]}"
+                            for name in os.environ.get(
+                                "QSHELL_HARDWARE_TEST_TOOL_ENV", ""
+                            ).split()
+                            if name in os.environ
+                        ),
                         *cmd,
                     ]
                 ),

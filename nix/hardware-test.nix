@@ -9,6 +9,9 @@
   boardTools,
   # Board facts per host: { <host>.fpgas.<board> = { bdf; rootPort; otherFpgas; ... }; }.
   boardFacts,
+  # Environment the board tools need on every board host, per board name
+  # (program-cli: the Xilinx shell and version instead of a flake dev shell).
+  boardToolEnv ? (_board: { }),
 }:
 let
   toolsDir = ../tools/hardware-test;
@@ -108,6 +111,7 @@ let
       sourceEndpoint ? 100,
       qshell ? qshellHost,
       tools ? boardTools,
+      toolEnv ? boardToolEnv board,
       facts ? factsFile,
     }:
     let
@@ -163,6 +167,9 @@ let
       text = ''
         export QSHELL_HARDWARE_TEST_PLAN=${plan}/plan.json
         export QSHELL_HARDWARE_TEST_FACTS=${facts}
+        ${lib.concatStrings (lib.mapAttrsToList (n: v: "export ${n}=${lib.escapeShellArg v}\n") toolEnv)}
+        # Passed on to board tools on other hosts.
+        export QSHELL_HARDWARE_TEST_TOOL_ENV=${lib.escapeShellArg (lib.concatStringsSep " " (lib.attrNames toolEnv))}
         QSHELL_HARDWARE_TEST_SELF=$(readlink -f "$0")
         export QSHELL_HARDWARE_TEST_SELF
         exec python3 -I ${toolsDir}/run.py "$@"

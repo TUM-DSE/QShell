@@ -3823,6 +3823,15 @@
           # hot-reset and set-hugepages) and the site's Xilinx shell.
           boardTools = tools.all ++ [ doctor.xilinxShell ];
           inherit boardFacts;
+          boardToolEnv =
+            board:
+            {
+              COYOTE_NIX_IN_XILINX_DEVSHELL = "1";
+              FPGA_NIX_XILINX_SHELL = "${doctor.xilinxShell}/bin/xilinx-shell";
+            }
+            // lib.optionalAttrs (doctor.boards ? ${board}) {
+              FPGA_NIX_XILINX_VERSION = doctor.boards.${board}.xilinxVersion;
+            };
         };
         hardwareTestCheck = import ./nix/hardware-test-check.nix {
           inherit

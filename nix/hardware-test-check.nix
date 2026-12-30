@@ -37,6 +37,8 @@ let
       cat > "$out/bin/$tool" <<EOF
     #!${pkgs.runtimeShell}
     echo "$tool \$*" >> "\$TOOL_LOG"
+    # program-cli needs the Xilinx environment instead of a flake dev shell.
+    [ "\''${COYOTE_NIX_IN_XILINX_DEVSHELL:-}" = 1 ] || { echo "$tool: no Xilinx environment" >&2; exit 1; }
     if [ "$tool" = claim ] && [ "\''${1:-}" != release ]; then
       echo fixture-token
     fi

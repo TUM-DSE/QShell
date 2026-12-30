@@ -555,6 +555,23 @@
         "type": "github"
       }
     },
+    "host-coyote": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798635351,
+        "narHash": "sha256-WRuts2acTnjVLdnci8jRlTMYBvzH8Cj2XLzmODk7DdQ=",
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b",
+        "type": "github"
+      }
+    },
     "hosthog": {
       "inputs": {
         "fenix": "fenix_2",
@@ -1037,6 +1054,7 @@
         "coyote-nix": "coyote-nix",
         "doctor-cluster-xilinx": "doctor-cluster-xilinx",
         "flake-utils": "flake-utils_2",
+        "host-coyote": "host-coyote",
         "nixpkgs": "nixpkgs_2",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",

@@ -128,6 +128,9 @@ let
             role = i.role or "board";
             # The image runs QShell (qshell control-status after the driver).
             control = i.control or true;
+            # QDMA error bits this image is known to raise, as exact register
+            # values ({ C2H_ERR_STAT = "0x40"; }): reported, not stopping.
+            qdma_known = i.qdmaKnown or { };
           }
         ) images;
         applications = lib.mapAttrs (_: a: {

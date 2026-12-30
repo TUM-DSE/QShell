@@ -332,6 +332,7 @@ def main(spec_path, out):
                 "regions": i["regions"],
                 "role": i.get("role", "board"),
                 "control": i.get("control", True),
+                "qdma_known": i.get("qdma_known", {}),
             }
             for n, i in images.items()
         },

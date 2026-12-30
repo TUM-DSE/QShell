@@ -18,7 +18,8 @@ reconfigure-app.
 
 Safety rules: every programmed image must pass its 333 MHz timing verdict, and
 the QDMA error registers must be clean before the driver is inserted and stay
-clean after every step (nothing tolerated). A kernel AER, DPC, lockup or
+clean after every step. Only bits an image declares as known (qdmaKnown, exact
+register values) are reported instead of stopping the run. A kernel AER, DPC, lockup or
 hung-task message, or a changed binding of another FPGA, stops the run. The
 driver is always unloaded and a claim this run made is always released; the
 last image stays programmed.
@@ -315,8 +316,39 @@ class Runner:
             ]
         g = self.run(self.local, cmd, hardware=False, capture=True, check=False)
         self.record(g.stdout.strip())
-        if g.returncode != 0 or json.loads(result.read_text()).get("skipped"):
+        verdict = json.loads(result.read_text())
+        if verdict.get("skipped"):
             raise Stop(f"QDMA gate {name}: {g.stdout.strip()}")
+        if g.returncode != 0:
+            known = (
+                self.plan["images"].get(role.image, {}).get("qdma_known", {})
+                if role.image
+                else {}
+            )
+            sticky = verdict.get("sticky_nonzero", {})
+            # Only an image's declared known error bits, exactly, with nothing
+            # else set; they are reported and the run goes on.
+            if (
+                not known
+                or verdict.get("err_fab")
+                or any(
+                    k not in known or int(v, 16) != int(known[k], 16)
+                    for k, v in sticky.items()
+                )
+                or any(k not in known for k in verdict.get("new_bits_registers", []))
+            ):
+                raise Stop(f"QDMA gate {name}: {g.stdout.strip()}")
+            self.report.setdefault("qdma_known", []).append(
+                {
+                    "role": role.name,
+                    "label": label,
+                    "image": role.image,
+                    "registers": sticky,
+                }
+            )
+            self.record(
+                f"QDMA known error bits of image {role.image} at {label}: {sticky} (reported)"
+            )
         role.qdma_last = snap
 
     def hold_root_port(self, role, hold):

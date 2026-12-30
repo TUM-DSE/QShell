@@ -15,8 +15,18 @@
       url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
       flake = false;
     };
+    # Coyote for host software only (qshell-host and reconfigure-app); FPGA
+    # images keep `coyote`. Same tree as `coyote` plus the host library's
+    # device-namespace selection, so host programs find the nodes of the legacy
+    # (coyote_fpga_*) and of the isolated (coyote_<family>_fpga_*) driver
+    # without COYOTE_DEVICE_PREFIX. Let it follow `coyote` once `coyote`
+    # includes that change.
+    host-coyote = {
+      url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
+      flake = false;
+    };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/1a343ff182a3335948ff5b270ae568ea5022334e";
+      url = "github:TUM-DSE/coyote-nix/4269e81a9f037c7eabedce9bf2ab3d53fd20796d";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -31,6 +41,16 @@
     };
 
     doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
+    # Board facts for the hardware tools' --board lookup only (PCIe address,
+    # root port, rescan method, UARTs, other FPGAs). Images keep
+    # doctor-cluster-xilinx; fold this into it once that input carries the
+    # same facts.
+    board-facts = {
+      url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
+      inputs.doctor-cluster-config.follows = "doctor-cluster-xilinx/doctor-cluster-config";
+      inputs.flake-utils.follows = "flake-utils";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     # The R5 provider static checkpoint excludes the resident QShell service, so
     # the residual-forwarding R5 shell reuses the PL-mover shell's static build
@@ -85,6 +105,7 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
+        hostCoyoteRoot = inputs.host-coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -100,8 +121,14 @@
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
+        boardFacts = inputs.board-facts.lib.hosts;
         tools = coyoteNix.lib.mkTools {
-          inherit pkgs coyoteRoot xilinxShareRoot;
+          inherit
+            pkgs
+            coyoteRoot
+            xilinxShareRoot
+            boardFacts
+            ;
           platforms = systems;
         };
         # The same tools with the Vivado 2025.1 xilplmi sparse-IPI repair declared as
@@ -243,7 +270,7 @@
             pkgs.nlohmann_json
           ];
 
-          COYOTE_ROOT = coyoteRoot;
+          COYOTE_ROOT = hostCoyoteRoot;
 
           cmakeFlags = [
             "-GNinja"
@@ -1831,10 +1858,21 @@
           package = xdb.packages.${system}.xdb-versal;
         };
 
+        # The isolated per-platform drivers (coyote_driver_versal,
+        # coyote_driver_ultrascale_plus). driverVariant = "legacy" builds
+        # coyote_driver.
         coyoteDriverPackages = coyoteNix.lib.mkCoyoteDriverPackages {
           inherit pkgs coyoteRoot;
           inherit (doctor) driverKernels targetPlatforms;
+          driverVariant = combo: combo.targetPlatform;
         };
+
+        # coyote-nix's reconfigure-app, compiled against the host Coyote library.
+        reconfigureApp = tools.reconfigure-app.overrideAttrs (old: {
+          buildPhase =
+            builtins.replaceStrings [ (toString coyoteRoot) ] [ (toString hostCoyoteRoot) ]
+              old.buildPhase;
+        });
 
         qshellShellHook = ''
           export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
@@ -3784,7 +3822,7 @@
           # The coyote-nix hardware tools (deploy-hw calls program-cli,
           # hot-reset and set-hugepages) and the site's Xilinx shell.
           boardTools = tools.all ++ [ doctor.xilinxShell ];
-          boardFacts = doctor.hosts;
+          inherit boardFacts;
         };
         hardwareTestCheck = import ./nix/hardware-test-check.nix {
           inherit
@@ -4034,7 +4072,7 @@
             unload-driver = mkApp tools.unload-driver "unload-driver";
             hot-reset = mkApp tools.hot-reset "hot-reset";
             insert-driver = mkApp tools.insert-driver "insert-driver";
-            reconfigure-app = mkApp tools.reconfigure-app "reconfigure-app";
+            reconfigure-app = mkApp reconfigureApp "reconfigure-app";
             set-hugepages = mkApp tools.set-hugepages "set-hugepages";
             vivado = mkApp tools.vivado "vivado";
             hw_server = mkApp tools.hw_server "hw_server";

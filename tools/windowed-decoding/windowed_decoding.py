@@ -524,6 +524,213 @@ class HeliosService:
         self.process.wait()
 
 
+# ---------------------------------------------------------------------------
+# MicroBlossom behind the decoder contract (micro-blossom R5 window service)
+# ---------------------------------------------------------------------------
+
+MICROBLOSSOM_SYNDROME_SCHEMA = 0x00020005
+MICROBLOSSOM_RESIDUALS = 2
+
+
+class MicroBlossomGraph:
+    """The window graph of the micro-blossom window service (graph.json and
+    window-table.json of its graph fixture) and PyMatching on the same
+    integer-weight graph, window by window."""
+
+    def __init__(self, fixture: Path, windows: list[Window]):
+        graph = json.loads((fixture / "graph.json").read_text())
+        table = json.loads((fixture / "window-table.json").read_text())
+        self.edges = [(e["l"], e["r"], e["w"]) for e in graph["weighted_edges"]]
+        self.virtual = set(graph["virtual_vertices"])
+        self.table = table
+        self.bitmap_words = table["bitmap_words"]
+        if len(table["windows"]) != len(windows):
+            raise SystemExit("MicroBlossom graph has a different window plan")
+        for window, entry in zip(windows, table["windows"]):
+            if (
+                entry["first"] != window.first
+                or entry["detectors"] != window.last - window.first
+                or entry["commit_layer"] != window.commit_layer
+                or entry["final"] != window.final
+            ):
+                raise SystemExit("MicroBlossom graph has a different window plan")
+        self.vertex_window = {}
+        for index, entry in enumerate(table["windows"]):
+            for local, vertex in enumerate(entry["vertex_of_detector"]):
+                if vertex != 0xFFFF:
+                    self.vertex_window[vertex] = (index, local)
+        # PyMatching per window component, detector numbering = window local.
+        self.matchings = []
+        self.edge_of = []
+        for index, entry in enumerate(table["windows"]):
+            matching = pymatching.Matching()
+            edge_of = {}
+            for e, (left, right, weight) in enumerate(self.edges):
+                if self.table["edges"][e]["window"] != index:
+                    continue
+                a = self.vertex_window[left if left not in self.virtual else right][1]
+                fault = {0} if self.table["edges"][e]["observable"] else set()
+                if left in self.virtual or right in self.virtual:
+                    matching.add_boundary_edge(a, weight=weight, fault_ids=fault)
+                    edge_of[(a, -1)] = e
+                else:
+                    b = self.vertex_window[right][1]
+                    matching.add_edge(a, b, weight=weight, fault_ids=fault)
+                    edge_of[(min(a, b), max(a, b))] = e
+            if matching.num_detectors < entry["detectors"]:
+                matching.add_boundary_edge(entry["detectors"] - 1, weight=1e6)
+            self.matchings.append(matching)
+            self.edge_of.append(edge_of)
+
+    def window_bits(self, payload: bytes, index: int) -> np.ndarray:
+        count = self.table["windows"][index]["detectors"]
+        return np.unpackbits(
+            np.frombuffer(payload[8 : 8 + 8 * self.bitmap_words], dtype=np.uint8),
+            bitorder="little",
+        )[:count]
+
+    def commit(self, edges, residuals: bool, final: bool):
+        flip = 0
+        residual = 0
+        for e in edges:
+            info = self.table["edges"][e]
+            if not info["committed"]:
+                continue
+            flip ^= int(info["observable"])
+            if info["residual"]:
+                residual ^= 1 << info["residual"][1]
+        words = (
+            [(BITMAP_WORD, residual)] if residuals and residual and not final else []
+        )
+        return flip, words
+
+    def pymatching(self, index: int, bits: np.ndarray):
+        """PyMatching's correction (graph edge indices) and its weight."""
+        matching = self.matchings[index]
+        syndrome = np.zeros(matching.num_detectors, dtype=np.uint8)
+        # Detectors outside the decoded component carry no edges here.
+        component = {
+            local
+            for local, vertex in enumerate(
+                self.table["windows"][index]["vertex_of_detector"]
+            )
+            if vertex != 0xFFFF
+        }
+        for local in np.flatnonzero(bits):
+            if int(local) in component:
+                syndrome[local] = 1
+        edges = set()
+        weight = 0
+        for a, b in matching.decode_to_edges_array(syndrome):
+            key = (int(a), -1) if b < 0 else (min(int(a), int(b)), max(int(a), int(b)))
+            e = self.edge_of[index][key]
+            edges ^= {e}
+        weight = sum(self.edges[e][2] for e in edges)
+        return sorted(edges), weight
+
+
+class MicroBlossomService:
+    """The micro-blossom R5 window service, hosted with the software
+    accelerator (`microblossom-*-window-peer`), behind the decoder contract.
+
+    Each window is checked against the decoder's own correction (the peer
+    reports it): it must explain the window's syndrome on the decoded
+    component, its weight must equal PyMatching's on the same integer graph,
+    and the observable flip and residual words recomputed from it must equal
+    the service's correction record."""
+
+    syndrome_schema = MICROBLOSSOM_SYNDROME_SCHEMA
+
+    def __init__(self, windows, residuals: bool, peer: Path, graph: MicroBlossomGraph):
+        self.windows = windows
+        self.residuals = residuals
+        self.graph = graph
+        self.stats = {"windows": 0, "weight_mismatches": 0, "pymatching_commit_differs": 0}
+        environment = dict(os.environ, MICROBLOSSOM_WINDOW_PEER_EDGES="1")
+        self.process = subprocess.Popen(
+            [str(peer)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment
+        )
+
+    def payload(self, window: Window, syndrome: np.ndarray) -> bytes:
+        bits = np.zeros(64 * self.graph.bitmap_words, dtype=np.uint8)
+        bits[: window.last - window.first] = syndrome[window.first : window.last]
+        flags = MICROBLOSSOM_RESIDUALS if self.residuals else 0
+        return struct.pack("<IHH", GENERATION, window.index, flags) + np.packbits(
+            bits, bitorder="little"
+        ).tobytes()
+
+    @staticmethod
+    def window_index(payload: bytes) -> int:
+        return struct.unpack_from("<H", payload, 4)[0]
+
+    def drain_payload(self) -> bytes:
+        """The final window without detection events: an empty commit."""
+        return struct.pack("<IHH", GENERATION, len(self.windows) - 1, 0) + bytes(
+            8 * self.graph.bitmap_words
+        )
+
+    def _read(self, count: int) -> bytes:
+        data = self.process.stdout.read(count)
+        if len(data) != count:
+            raise RuntimeError(f"MicroBlossom peer exited ({self.process.wait()})")
+        return data
+
+    def respond(self, request: bytes, generation: int) -> bytes:
+        if generation != GENERATION:
+            raise ValueError("unexpected frame generation")
+        self.process.stdin.write(struct.pack("<I", len(request)) + request)
+        self.process.stdin.flush()
+        (length,) = struct.unpack("<I", self._read(4))
+        record = self._read(length)
+        (count,) = struct.unpack("<H", self._read(2))
+        edges = list(struct.unpack(f"<{count}H", self._read(2 * count)))
+        (weight,) = struct.unpack("<I", self._read(4))
+        if not record:
+            raise RuntimeError("the MicroBlossom service failed a window request")
+        self._check(request[HEADER_BYTES:], edges, weight, record)
+        return record
+
+    def _check(self, payload: bytes, edges, weight: int, record: bytes) -> None:
+        g = self.graph
+        index = self.window_index(payload)
+        window = self.windows[index]
+        bits = g.window_bits(payload, index)
+        entry = g.table["windows"][index]
+        parity = {}
+        for e in edges:
+            left, right, _ = g.edges[e]
+            for vertex in (left, right):
+                if vertex not in g.virtual:
+                    parity[vertex] = parity.get(vertex, 0) ^ 1
+        defects = {
+            entry["vertex_of_detector"][int(local)]
+            for local in np.flatnonzero(bits)
+            if entry["vertex_of_detector"][int(local)] != 0xFFFF
+        }
+        if {v for v, odd in parity.items() if odd} != defects:
+            raise RuntimeError("MicroBlossom correction does not explain the window syndrome")
+        if any(g.table["edges"][e]["window"] != index for e in edges):
+            raise RuntimeError("MicroBlossom corrected another window's component")
+        expected = g.commit(edges, self.residuals, window.final)
+        if parse_correction(record) != expected:
+            raise RuntimeError(
+                f"MicroBlossom service correction differs: {parse_correction(record)} != {expected}"
+            )
+        reference, reference_weight = g.pymatching(index, bits)
+        self.stats["windows"] += 1
+        if reference_weight != weight:
+            self.stats["weight_mismatches"] += 1
+            raise RuntimeError(
+                f"MicroBlossom weight {weight} is not PyMatching's minimum {reference_weight}"
+            )
+        if g.commit(reference, self.residuals, window.final) != expected:
+            self.stats["pymatching_commit_differs"] += 1
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait()
+
+
 def parse_correction(record: bytes) -> tuple[int, list[tuple[int, int]]]:
     """Frame flip of qubit 0 and residual words of a pauli_frame_xor record."""
     (schema,) = struct.unpack_from("<I", record, 24)
@@ -911,7 +1118,27 @@ def main() -> None:
         help="windows the producer sends ahead of their commits",
     )
     parser.add_argument(
-        "--decoder", choices=["pymatching", "helios"], default="pymatching"
+        "--decoder", choices=["pymatching", "helios", "microblossom"], default="pymatching"
+    )
+    parser.add_argument(
+        "--microblossom-window-peer",
+        type=Path,
+        help="micro-blossom microblossom-stim-window-d5-window-peer binary",
+    )
+    parser.add_argument(
+        "--microblossom-whole-peer",
+        type=Path,
+        help="micro-blossom microblossom-stim-whole-d5-window-peer binary",
+    )
+    parser.add_argument(
+        "--microblossom-window-graph",
+        type=Path,
+        help="graph fixture directory of the window graph (graph.json, window-table.json)",
+    )
+    parser.add_argument(
+        "--microblossom-whole-graph",
+        type=Path,
+        help="graph fixture directory of the whole-shot graph",
     )
     parser.add_argument(
         "--helios-window-peer",
@@ -953,6 +1180,37 @@ def main() -> None:
         def make_service(mode: str, exp: Experiment):
             windows = whole if mode == "whole" else sliding
             return PyMatchingService(exp, windows, mode == "forward")
+    elif args.decoder == "microblossom":
+        if not (
+            args.microblossom_window_peer
+            and args.microblossom_whole_peer
+            and args.microblossom_window_graph
+            and args.microblossom_whole_graph
+        ):
+            parser.error("--decoder microblossom needs its two peers and two graphs")
+        whole = plan_windows(experiment, None, 0)
+        sliding = plan_windows(experiment, commit, buffer)
+        whole_graph = MicroBlossomGraph(args.microblossom_whole_graph, whole)
+        window_graph = MicroBlossomGraph(args.microblossom_window_graph, sliding)
+        # The service answers to the request's source endpoint; the testbench
+        # route takes the MicroBlossom window schema.
+        plusargs = [
+            f"+CORRECTION_ENDPOINT={SOURCE:x}",
+            f"+SYNDROME_SCHEMA={MICROBLOSSOM_SYNDROME_SCHEMA:x}",
+        ]
+        microblossom_stats = {}
+
+        def make_service(mode: str, exp: Experiment):
+            if mode == "whole":
+                service = MicroBlossomService(
+                    whole, False, args.microblossom_whole_peer, whole_graph
+                )
+            else:
+                service = MicroBlossomService(
+                    sliding, mode == "forward", args.microblossom_window_peer, window_graph
+                )
+            microblossom_stats.setdefault(mode, []).append(service.stats)
+            return service
     else:
         whole = plan_layer_windows(layers, layers, 1)
         sliding = plan_layer_windows(layers, commit + buffer, commit)
@@ -1061,6 +1319,14 @@ def main() -> None:
                     f"{mode}: RTL and software shell disagree on {mismatches} shots"
                 )
             predictions[mode] = np.concatenate([rtl, software[mode][count:]])
+    if args.decoder == "microblossom":
+        report["microblossom_checks"] = {
+            mode: {
+                key: sum(stats[key] for stats in runs) for key in runs[0]
+            }
+            for mode, runs in microblossom_stats.items()
+        }
+        print(json.dumps({"microblossom_checks": report["microblossom_checks"]}), flush=True)
     for mode in ("whole", "forward", "noforward"):
         report["results"].append(summarize(mode, predictions[mode], truth))
         print(json.dumps(report["results"][-1]), flush=True)

@@ -437,6 +437,24 @@
         "type": "github"
       }
     },
+    "flake-utils_3": {
+      "inputs": {
+        "systems": "systems_3"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
     "flakelet": {
       "inputs": {
         "adios": "adios",
@@ -856,6 +874,38 @@
     "pyproject-build-systems_2": {
       "inputs": {
         "nixpkgs": [
+          "r5-mover-static",
+          "xdb",
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "r5-mover-static",
+          "xdb",
+          "pyproject-nix"
+        ],
+        "uv2nix": [
+          "r5-mover-static",
+          "xdb",
+          "uv2nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786936886,
+        "narHash": "sha256-8SFyOdmcG6Nsh/JzlH812lTI/v+ur06fpQhj/acNn8k=",
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "90ffdeee1a4929b231913df067448cd9803d3e07",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "type": "github"
+      }
+    },
+    "pyproject-build-systems_3": {
+      "inputs": {
+        "nixpkgs": [
           "xdb",
           "nixpkgs"
         ],
@@ -906,6 +956,7 @@
     "pyproject-nix_2": {
       "inputs": {
         "nixpkgs": [
+          "r5-mover-static",
           "xdb",
           "nixpkgs"
         ]
@@ -924,6 +975,62 @@
         "type": "github"
       }
     },
+    "pyproject-nix_3": {
+      "inputs": {
+        "nixpkgs": [
+          "xdb",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786031528,
+        "narHash": "sha256-cROiHKO3UbIKqF5FG5NikvydzlfIj4EcR1Cty9qOVt4=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "1b1485546d85f6f6c7aadb10c4923dbc09633263",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "type": "github"
+      }
+    },
+    "r5-mover-static": {
+      "inputs": {
+        "coyote": [
+          "coyote"
+        ],
+        "coyote-nix": [
+          "coyote-nix"
+        ],
+        "doctor-cluster-xilinx": [
+          "doctor-cluster-xilinx"
+        ],
+        "flake-utils": "flake-utils_3",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "treefmt-nix": "treefmt-nix_3",
+        "verilator-nixpkgs": "verilator-nixpkgs",
+        "xdb": "xdb"
+      },
+      "locked": {
+        "lastModified": 1798194548,
+        "narHash": "sha256-2f0/Jo66/LJUHd0IJKdfJfhZDcLHm6hCZ24o0DvetF0=",
+        "ref": "feat/r5-provider-pl-mover",
+        "rev": "081b68a1bd87981b0506a9fa12bd6a8996fb4179",
+        "revCount": 354,
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/QShell.git"
+      },
+      "original": {
+        "ref": "feat/r5-provider-pl-mover",
+        "rev": "081b68a1bd87981b0506a9fa12bd6a8996fb4179",
+        "type": "git",
+        "url": "ssh://git@github.com/TUM-DSE/QShell.git"
+      }
+    },
     "root": {
       "inputs": {
         "coyote": "coyote",
@@ -933,10 +1040,11 @@
         "nixpkgs": "nixpkgs_2",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
-        "treefmt-nix": "treefmt-nix_3",
-        "uv2nix": "uv2nix",
-        "verilator-nixpkgs": "verilator-nixpkgs",
-        "xdb": "xdb"
+        "r5-mover-static": "r5-mover-static",
+        "treefmt-nix": "treefmt-nix_5",
+        "uv2nix": "uv2nix_2",
+        "verilator-nixpkgs": "verilator-nixpkgs_2",
+        "xdb": "xdb_2"
       }
     },
     "rust-analyzer-src": {
@@ -1047,6 +1155,21 @@
         "type": "github"
       }
     },
+    "systems_3": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    },
     "tincr": {
       "inputs": {
         "crane": [
@@ -1133,6 +1256,7 @@
     "treefmt-nix_3": {
       "inputs": {
         "nixpkgs": [
+          "r5-mover-static",
           "nixpkgs"
         ]
       },
@@ -1151,6 +1275,48 @@
       }
     },
     "treefmt-nix_4": {
+      "inputs": {
+        "nixpkgs": [
+          "r5-mover-static",
+          "xdb",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786901030,
+        "narHash": "sha256-WSFCsDSE5ffgD2MqzkM2CYjeFiKhRF/dJUN8uedb6YE=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "27b3b12a8e6375f28ebe122f07d230ca5459bbfa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "treefmt-nix_5": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1785360170,
+        "narHash": "sha256-XE1lKgQ3eIO3E7zWryqcRsax+mYXod/5RHBn4YaR9YE=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "d1187f8bc71fb8aab02395869ec3f5c1920f75c0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "treefmt-nix_6": {
       "inputs": {
         "nixpkgs": [
           "xdb",
@@ -1174,6 +1340,33 @@
     "uv2nix": {
       "inputs": {
         "nixpkgs": [
+          "r5-mover-static",
+          "xdb",
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "r5-mover-static",
+          "xdb",
+          "pyproject-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786615403,
+        "narHash": "sha256-U++y7nM/6xiEcWI7q4fQoPZjPvRaTwkSqzBOVoEBjUE=",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "4b59abb2ae1896d2a0e1abfc47fbc9bf985ea730",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "type": "github"
+      }
+    },
+    "uv2nix_2": {
+      "inputs": {
+        "nixpkgs": [
           "nixpkgs"
         ],
         "pyproject-nix": [
@@ -1195,7 +1388,7 @@
         "type": "github"
       }
     },
-    "uv2nix_2": {
+    "uv2nix_3": {
       "inputs": {
         "nixpkgs": [
           "xdb",
@@ -1236,7 +1429,53 @@
         "type": "github"
       }
     },
+    "verilator-nixpkgs_2": {
+      "locked": {
+        "lastModified": 1778003029,
+        "narHash": "sha256-q/nkKLDtHIyLjZpKhWk3cSK5IYsFqtMd6UtXF3ddjgA=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5",
+        "type": "github"
+      }
+    },
     "xdb": {
+      "inputs": {
+        "flake-utils": [
+          "r5-mover-static",
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "r5-mover-static",
+          "nixpkgs"
+        ],
+        "pyproject-build-systems": "pyproject-build-systems_2",
+        "pyproject-nix": "pyproject-nix_2",
+        "treefmt-nix": "treefmt-nix_4",
+        "uv2nix": "uv2nix"
+      },
+      "locked": {
+        "lastModified": 1787566740,
+        "narHash": "sha256-O/NshUgIHwm9CsKuTQRwsb+xr7LkLiH9q4LI+QZToUY=",
+        "owner": "taugoust",
+        "repo": "xdb",
+        "rev": "810f97d45525edfec34272939e947abb46baf640",
+        "type": "github"
+      },
+      "original": {
+        "owner": "taugoust",
+        "ref": "resident-service-simulation-control",
+        "repo": "xdb",
+        "type": "github"
+      }
+    },
+    "xdb_2": {
       "inputs": {
         "flake-utils": [
           "flake-utils"
@@ -1244,10 +1483,10 @@
         "nixpkgs": [
           "nixpkgs"
         ],
-        "pyproject-build-systems": "pyproject-build-systems_2",
-        "pyproject-nix": "pyproject-nix_2",
-        "treefmt-nix": "treefmt-nix_4",
-        "uv2nix": "uv2nix_2"
+        "pyproject-build-systems": "pyproject-build-systems_3",
+        "pyproject-nix": "pyproject-nix_3",
+        "treefmt-nix": "treefmt-nix_6",
+        "uv2nix": "uv2nix_3"
       },
       "locked": {
         "lastModified": 1787566740,

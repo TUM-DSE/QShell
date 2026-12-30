@@ -32,6 +32,17 @@
 
     doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
 
+    # The R5 provider static checkpoint excludes the resident QShell service, so
+    # the residual-forwarding R5 shell reuses the PL-mover shell's static build
+    # (same Coyote and coyote-nix revisions).
+    r5-mover-static = {
+      url = "git+ssh://git@github.com/TUM-DSE/QShell.git?ref=feat/r5-provider-pl-mover&rev=081b68a1bd87981b0506a9fa12bd6a8996fb4179";
+      inputs.coyote.follows = "coyote";
+      inputs.coyote-nix.follows = "coyote-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.doctor-cluster-xilinx.follows = "doctor-cluster-xilinx";
+    };
+
     # Python environment of the windowed-decoding experiment
     # (tools/windowed-decoding/uv.lock: Stim, qLDPC, PyMatching).
     pyproject-nix = {
@@ -928,6 +939,7 @@
             "-DEN_V80_R5_PLATFORM:STRING=1"
             "-DEN_V80_R5_PROVIDER:STRING=1"
             "-DEN_RPU_DIRECT_CTRL:STRING=1"
+            "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
             "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
           ];
           buildCommands = [
@@ -992,6 +1004,7 @@
                 "-DEN_V80_R5_PLATFORM:STRING=1"
                 "-DEN_V80_R5_PROVIDER:STRING=1"
                 "-DEN_RPU_DIRECT_CTRL:STRING=1"
+                "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
                 "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
                 "-DQSHELL_STATIC_ONLY_BUILD:BOOL=ON"
               ];
@@ -1050,6 +1063,16 @@
         };
         mkQshellV80CoprocessorShell =
           implementation:
+          {
+            residualForwarding ? false,
+          }:
+          let
+            coprocessorStatic =
+              if residualForwarding then
+                inputs.r5-mover-static.packages.${system}.qshell-v80-coprocessor-static
+              else
+                qshellV80CoprocessorStatic;
+          in
           coyoteNix.lib.mkCoyoteShellPackage {
             inherit
               pkgs
@@ -1059,20 +1082,22 @@
               ;
             xilinxShell = doctor.xilinxShell;
             hwSource = qshellProviderShellHwSource;
-            pname = "qshell-v80-coprocessor-shell";
+            pname = "qshell-v80-coprocessor${pkgs.lib.optionalString residualForwarding "-residual-forwarding"}-shell";
             imageTools = plmTools;
             requiresVitisHls = false;
             board = "v80";
             xilinxVersion = qshellBoards.v80.xilinxVersion;
-            staticPath = "${qshellV80CoprocessorStatic}/checkpoints";
+            staticPath = "${coprocessorStatic}/checkpoints";
             cmakeFlags = [
               "-DCYT_DIR:PATH=${coyoteRoot}"
               "-DSCLK_F:STRING=333"
               "-DEN_V80_R5_PROVIDER:STRING=1"
               "-DEN_V80_R5_PLATFORM:STRING=0"
               "-DEN_RPU_DIRECT_CTRL:STRING=1"
+              "-DEN_V80_R5_PROVIDER_MOVER:STRING=1"
               "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
-            ];
+            ]
+            ++ pkgs.lib.optional residualForwarding "-DQSHELL_RESIDUAL_FORWARDING:BOOL=ON";
             inherit implementation;
             synthesisAnalysis = {
               enable = true;
@@ -1116,10 +1141,17 @@
               };
               providerCoyoteRevision = coyoteRevision;
               providerCoyoteNixRevision = coyoteNixRevision;
-              staticPackage = toString qshellV80CoprocessorStatic;
+              staticPackage = toString coprocessorStatic;
+            }
+            // pkgs.lib.optionalAttrs residualForwarding {
+              inherit residualForwarding;
             };
           };
-        qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation;
+        qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation { };
+        # The R5 shell with residual-syndrome forwarding (docs/windowed-decoding.md).
+        qshellV80CoprocessorResidualForwardingShell =
+          mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation
+            { residualForwarding = true; };
         qshellV80CoprocessorNonstrictProfile = {
           id = "non-strict-4ns";
           enforceTiming = false;
@@ -1127,7 +1159,7 @@
           targetUserClockPeriodNs = 4.0;
         };
         qshellV80CoprocessorShellNonstrict =
-          (mkQshellV80CoprocessorShell (qshellV80CoprocessorImplementation // { enforceTiming = false; }))
+          (mkQshellV80CoprocessorShell (qshellV80CoprocessorImplementation // { enforceTiming = false; }) { })
           .overrideAttrs
             (old: {
               passthru = (old.passthru or { }) // {
@@ -3878,6 +3910,7 @@
               qshellV80CoprocessorStaticSpreadPackages.qshell-v80-coprocessor-static-spread-v80-routed;
             qshell-v80-coprocessor-static = qshellV80CoprocessorStatic;
             qshell-v80-coprocessor-shell = qshellV80CoprocessorShell;
+            qshell-v80-coprocessor-residual-forwarding-shell = qshellV80CoprocessorResidualForwardingShell;
             qshell-v80-r5-project-preflight = qshellV80CoprocessorProjectPreflight;
             qshell-v80-r5-static = qshellV80CoprocessorStatic;
             qshell-v80-r5-shell-resident-synth =

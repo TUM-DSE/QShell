@@ -157,6 +157,7 @@ let
         qshell
         pkgs.kmod
         pkgs.openssh
+        pkgs.pciutils
       ]
       ++ tools;
       text = ''

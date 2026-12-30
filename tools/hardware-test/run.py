@@ -282,7 +282,25 @@ class Runner:
             return
         if bar0:
             self.hold_root_port(role, True)
+            # Without a driver the endpoint may not decode memory: enable it
+            # for the read and restore the command register afterwards.
+            address = role.bdf.removeprefix("0000:")
+            command = self.run(
+                role,
+                ["setpci", "-s", address, "COMMAND"],
+                privileged=True,
+                hardware=False,
+                capture=True,
+            ).stdout.strip()
+            enabled = int(command or "0", 16) & 0x2
             try:
+                if not enabled:
+                    self.run(
+                        role,
+                        ["setpci", "-s", address, "COMMAND=0002:0002"],
+                        privileged=True,
+                        hardware=False,
+                    )
                 p = self.run(
                     role,
                     gate + ["snapshot-bar0", role.bdf, "/dev/stdout"],
@@ -291,6 +309,13 @@ class Runner:
                     capture=True,
                 )
             finally:
+                if not enabled:
+                    self.run(
+                        role,
+                        ["setpci", "-s", address, "COMMAND=0000:0002"],
+                        privileged=True,
+                        hardware=False,
+                    )
                 self.hold_root_port(role, False)
         else:
             p = self.run(

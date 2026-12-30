@@ -26,7 +26,7 @@
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/1a343ff182a3335948ff5b270ae568ea5022334e";
+      url = "github:TUM-DSE/coyote-nix/4269e81a9f037c7eabedce9bf2ab3d53fd20796d";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -41,6 +41,16 @@
     };
 
     doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
+    # Board facts for the hardware tools' --board lookup only (PCIe address,
+    # root port, rescan method, UARTs, other FPGAs). Images keep
+    # doctor-cluster-xilinx; fold this into it once that input carries the
+    # same facts.
+    board-facts = {
+      url = "github:TUM-DSE/doctor-cluster-xilinx/ebc5c54fb73a8c87f4202c27b69409b3ffeaa39c";
+      inputs.doctor-cluster-config.follows = "doctor-cluster-xilinx/doctor-cluster-config";
+      inputs.flake-utils.follows = "flake-utils";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     # The R5 provider static checkpoint excludes the resident QShell service, so
     # the residual-forwarding R5 shell reuses the PL-mover shell's static build
@@ -111,8 +121,14 @@
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
+        boardFacts = inputs.board-facts.lib.hosts;
         tools = coyoteNix.lib.mkTools {
-          inherit pkgs coyoteRoot xilinxShareRoot;
+          inherit
+            pkgs
+            coyoteRoot
+            xilinxShareRoot
+            boardFacts
+            ;
           platforms = systems;
         };
         # The same tools with the Vivado 2025.1 xilplmi sparse-IPI repair declared as

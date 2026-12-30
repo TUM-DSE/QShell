@@ -318,6 +318,9 @@ module qshell_dynamic_service #(
     localparam int OCC_LEAVES = 2 ** $clog2(N_REGIONS + 1);
     logic [3:0][2*OCC_LEAVES-1:1][OCC_W-1:0] occupancy_tree;
     logic [3:0] occupancy_reservation, occupancy_settle, route_idle_reservation;
+    logic [3:0] occupancy_settle_q;
+    logic [3:0][2:0] occupancy_inflight;
+    logic dispatcher_record_open;
     logic [3:0][N_REGIONS-1:0] request_busy_by_route, request_capture_by_route;
     logic [3:0] request_route_clear;
     logic [N_REGIONS-1:0][3:0][SLOT_RECORDS_W-1:0] request_complete_records;
@@ -1235,8 +1238,16 @@ module qshell_dynamic_service #(
             assign occupancy_tree[route][node] = occupancy_tree[route][2*node] +
                                                  occupancy_tree[route][2*node+1];
         end
-        assign admission_route_occupancy[route] = occupancy_reservation[route] ?
-            32'd8 : scheduler_route_occupancy[route];
+        // Admission counts every record the dispatcher has handed on but the
+        // registered scheduler count does not yet include. The scheduler
+        // counts a record two cycles after its last beat enters it, and the
+        // registered copy one cycle later, so a record leaves the in-flight
+        // count exactly when the registered count includes it. A stale low
+        // count would admit a record the scheduler cannot hold; the
+        // dispatcher would then wait for decoder progress while the decoder
+        // waits for correction acceptance, which needs an idle dispatcher.
+        assign admission_route_occupancy[route] =
+            scheduler_route_occupancy[route] + 32'(occupancy_inflight[route]);
         assign scheduler_route_idle[route] = scheduler_route_idle_q[route] &&
                                             !route_idle_reservation[route];
         for (genvar slot = 0; slot < N_REGIONS; slot++) begin : route_clear_inputs
@@ -1249,6 +1260,21 @@ module qshell_dynamic_service #(
                 request_route_clear[route] <= 1'b0;
             else
                 request_route_clear[route] <= !(|request_busy_by_route[route]);
+        end
+        always_ff @(posedge aclk) begin
+            if (!service_aresetn || scheduler_flush) begin
+                occupancy_inflight[route] <= '0;
+                occupancy_settle_q[route] <= 1'b0;
+            end else begin
+                occupancy_settle_q[route] <= occupancy_settle[route];
+                case ({dispatcher_m_valid && dispatcher_m_ready && !dispatcher_record_open &&
+                           dispatcher_route_slot == route,
+                       occupancy_settle_q[route]})
+                    2'b10: occupancy_inflight[route] <= occupancy_inflight[route] + 1'b1;
+                    2'b01: occupancy_inflight[route] <= occupancy_inflight[route] - 1'b1;
+                    default: ;
+                endcase
+            end
         end
         always_ff @(posedge aclk) begin
             if (!service_aresetn || scheduler_flush) begin
@@ -1284,6 +1310,14 @@ module qshell_dynamic_service #(
     // High in the cycle in which reset_generation has advanced.
     always_ff @(posedge aclk)
         scheduler_flush <= flush_source;
+
+    // Record boundary of the dispatcher output, for admission accounting.
+    always_ff @(posedge aclk) begin
+        if (!service_aresetn || scheduler_flush)
+            dispatcher_record_open <= 1'b0;
+        else if (dispatcher_m_valid && dispatcher_m_ready)
+            dispatcher_record_open <= !dispatcher_m_last;
+    end
 
     // Dispatch token: the dispatcher's output is registered before the
     // scheduler, so scheduler enables never see dispatcher route tables

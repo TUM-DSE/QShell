@@ -62,7 +62,8 @@ endif()
 
 # The resident service uses one aggregate host gateway, one privileged control
 # target and the declared application regions. Card memory and networking
-# (including peer streams) remain absent.
+# remain absent. A Coyote peer link (EN_PEER=1) is an optional second record
+# source and correction destination of the same service.
 set(EN_STRM 1)
 set(N_STRM_AXI 1)
 set(EN_MEM 0)
@@ -81,6 +82,17 @@ if(N_REGIONS GREATER 1)
     if(N_COPROCESSOR_PORTS GREATER 0 OR EN_V80_R5_PROVIDER)
         message(FATAL_ERROR "Co-processor QShell configurations require one region")
     endif()
+endif()
+if(EN_PEER)
+    if(N_REGIONS GREATER 1 OR N_COPROCESSOR_PORTS GREATER 0 OR EN_V80_R5_PROVIDER)
+        message(FATAL_ERROR "The QShell peer link is supported in the single-region host composition")
+    endif()
+    if(QSHELL_PACKED_HOST_RETURN OR QSHELL_SLOT_TRACE_FIFO)
+        message(FATAL_ERROR "The QShell peer link does not support the packed-return or trace-FIFO images")
+    endif()
+    # Peer records reach the application without a host DMA descriptor, so the
+    # gateway wrapper must not hold them behind per-vFPGA host credits.
+    set(EN_USER_HOST_FORWARD 1)
 endif()
 if(BUILD_STATIC)
     set(EN_PR 0)
@@ -178,12 +190,20 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_dynamic_service_packed.sv")
     endif()
+    set(QSHELL_SERVICE_PEER_OPTION "")
+    if(EN_PEER)
+        set(QSHELL_SERVICE_TOP qshell_peer_dynamic_service)
+        set(QSHELL_SERVICE_PEER_OPTION PEER_ENDPOINTS)
+        list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_service.sv")
+    endif()
     register_dynamic_service(
         NAME qshell
         TOP ${QSHELL_SERVICE_TOP}
         ABI 2
         CONTROL_ABI qshell-control
         SLOT_STATUS
+        ${QSHELL_SERVICE_PEER_OPTION}
         SOURCES ${QSHELL_DYNAMIC_SERVICE_SOURCES}
         INCLUDE_DIRS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"

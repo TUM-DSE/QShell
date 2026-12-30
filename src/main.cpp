@@ -22,6 +22,10 @@
 int replay_records(int argc, char **argv);
 int mixed_replay_records(int argc, char **argv);
 int windowed_replay(int argc, char **argv);
+int peer_status_command(int argc, char **argv);
+int peer_control_command(int argc, char **argv);
+int peer_admit_command(int argc, char **argv);
+int peer_partner_command(int argc, char **argv);
 
 namespace {
 
@@ -546,6 +550,10 @@ void print_top_level_help() {
       << "  windowed-replay replay decoding windows through one frame context\n"
       << "  coprocessor-control  inspect or change one logical co-processor "
          "binding\n"
+      << "  peer-status     read the V80 peer link and QShell peer counters\n"
+      << "  peer-control    open/close peer ingress, reset the link\n"
+      << "  peer-admit      bind decode contexts to the peer endpoint\n"
+      << "  peer-partner    drive QShell over the link from the bridge image\n"
       << "  help            show this help\n";
 }
 
@@ -571,6 +579,18 @@ int main(int argc, char **argv) {
     }
     if (command == "route-read") {
       return route_read(argc - 1, argv + 1);
+    }
+    if (command == "peer-status") {
+      return peer_status_command(argc - 1, argv + 1);
+    }
+    if (command == "peer-control") {
+      return peer_control_command(argc - 1, argv + 1);
+    }
+    if (command == "peer-admit") {
+      return peer_admit_command(argc - 1, argv + 1);
+    }
+    if (command == "peer-partner") {
+      return peer_partner_command(argc - 1, argv + 1);
     }
     if (command == "control-status") {
       return control_status(argc - 1, argv + 1);

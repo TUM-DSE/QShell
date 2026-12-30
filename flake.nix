@@ -12,11 +12,11 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/7c36a58633dd5c3232e02c2d1fa13fdf4b4a3667";
+      url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/5d660bc462cc83e1a1a8ea7a7722b58071d72057";
+      url = "github:TUM-DSE/coyote-nix/4761b1cc72a1739aef6782031c859f26c2e7d8f8";
       inputs.coyote.follows = "coyote";
       inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
@@ -836,6 +836,70 @@
           packedHostReturn = true;
           slotTraceFifo = true;
           strict = true;
+        };
+
+        # V80 QShell with the Coyote peer link on QSFP3, and the partner image
+        # that bridges a host stream to the same link. The cage's pins are
+        # top-level ports, so both are flat images built with their static
+        # layer (Gen4 host link, 333 MHz static clock).
+        qshellV80PeerCmakeFlags = [
+          "-DCYT_DIR:PATH=${coyoteRoot}"
+          "-DBUILD_APP:STRING=0"
+          "-DBUILD_STATIC:STRING=1"
+          "-DBUILD_SHELL:STRING=0"
+          "-DSCLK_F:STRING=333"
+          "-DPCIE_GEN:STRING=4"
+          "-DEN_PEER:STRING=1"
+          "-DPEER_BACKEND:STRING=aurora_gtm"
+          "-DPEER_QSFP:STRING=3"
+        ];
+        # Flat peer image of the QShell hardware tree `hwSource`; an
+        # application composed into that tree selects itself through
+        # QSHELL_APPLICATION_SOURCE_DIRS in `cmakeFlags`.
+        mkQshellV80PeerPackages =
+          {
+            pname,
+            hwSource ? qshellShellHwSource,
+            cmakeFlags ? [ ],
+          }:
+          coyoteNix.lib.mkCoyoteBoardPackages {
+            inherit
+              pkgs
+              tools
+              coyoteRoot
+              xilinxShareRoot
+              hwSource
+              ;
+            xilinxShell = doctor.xilinxShell;
+            pnamePrefix = pname;
+            projectName = "qshell-fpga";
+            requiresVitisHls = false;
+            boards.v80 = {
+              xilinxVersion = qshellBoards.v80.xilinxVersion;
+              staticBuild = true;
+              finalPname = pname;
+              cmakeFlags = qshellV80PeerCmakeFlags ++ cmakeFlags;
+            };
+          };
+        qshellV80PeerPackages = mkQshellV80PeerPackages { pname = "qshell-v80-peer"; };
+        qshellV80PeerPartnerPackages = coyoteNix.lib.mkCoyoteBoardPackages {
+          inherit
+            pkgs
+            tools
+            coyoteRoot
+            xilinxShareRoot
+            ;
+          xilinxShell = doctor.xilinxShell;
+          hwSource = "${coyoteRoot}/examples/17_peer_bridge/hw";
+          pnamePrefix = "qshell-v80-peer-partner";
+          projectName = "example_17_peer_bridge";
+          requiresVitisHls = false;
+          boards.v80 = {
+            xilinxVersion = qshellBoards.v80.xilinxVersion;
+            staticBuild = true;
+            finalPname = "qshell-v80-peer-partner";
+            cmakeFlags = qshellV80PeerCmakeFlags;
+          };
         };
 
         qshellV80CoprocessorPcieGeneration = 5;
@@ -2624,6 +2688,38 @@
               touch "$out"
             '';
 
+        # QShell round trip over the Coyote Aurora peer transport, against a
+        # behavioral model of two Aurora cores and a cable.
+        peerPathCheck =
+          pkgs.runCommand "qshell-peer-path-check"
+            {
+              nativeBuildInputs = [
+                coyotePathVerilator
+                pkgs.stdenv.cc
+                pkgs.python3
+                pkgs.gnumake
+              ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./hw/src/abi/hdl
+                  ./hw/src/control/hdl
+                  ./hw/src/shell/hdl
+                  ./hw/src/app/service/hdl/qshell_loopback_service.sv
+                  ./hw/tests/qshell_peer_test_pkg.sv
+                  ./hw/tests/qshell_peer_path_tb.sv
+                  ./hw/tests/run_qshell_peer_path_test.sh
+                ];
+              };
+            }
+            ''
+              cp -r "$src" source
+              chmod -R u+w source
+              COYOTE_ROOT=${coyoteRoot} bash source/hw/tests/run_qshell_peer_path_test.sh | tee log
+              grep -q '^PASS qshell_peer_path_tb' log
+              touch "$out"
+            '';
+
         streamSkidStageCheck =
           pkgs.runCommand "qshell-stream-skid-stage-check"
             {
@@ -3757,6 +3853,12 @@
             qshell-v80-shell-timing-check = qshellShells.v80.coyoteTwoStage.stages.timingGate;
             qshell-v80-shell-dynamic = qshellShells.v80.coyoteTwoStage.stages.dynamic;
             qshell-v80-shell = qshellShells.v80;
+            qshell-v80-peer-synth = qshellV80PeerPackages.qshell-v80-peer-v80-synth;
+            qshell-v80-peer-route = qshellV80PeerPackages.qshell-v80-peer-v80-routed;
+            qshell-v80-peer = qshellV80PeerPackages.qshell-v80-peer;
+            qshell-v80-peer-partner-synth = qshellV80PeerPartnerPackages.qshell-v80-peer-partner-v80-synth;
+            qshell-v80-peer-partner-route = qshellV80PeerPartnerPackages.qshell-v80-peer-partner-v80-routed;
+            qshell-v80-peer-partner = qshellV80PeerPartnerPackages.qshell-v80-peer-partner;
             qshell-v80-regions-shell = qshellV80RegionShell;
             qshell-v80-packed-shell = qshellV80PackedShell;
             qshell-v80-residual-forwarding-shell = qshellV80ResidualForwardingShell;
@@ -3939,6 +4041,15 @@
             qshell-pauli-frame-commit = pauliFrameCommitSystemVerilogCheck;
             qshell-service-lifecycle = serviceLifecycleSystemVerilogCheck;
             qshell-stream-skid-stage = streamSkidStageCheck;
+            qshell-peer-path = peerPathCheck;
+            # The pinned Coyote's peer transport behavior and wire contract.
+            coyote-peer-transport =
+              (coyoteNix.lib.mkCoyoteSourceChecks {
+                pkgs = pkgs // {
+                  verilator = coyotePathVerilator;
+                };
+                inherit coyoteRoot;
+              }).peerTransportSimulation;
             qshell-slot-routing = slotRoutingSystemVerilogCheck;
             qshell-slot-boundary-trace = slotBoundaryTraceSystemVerilogCheck;
             qshell-record-latency = recordLatencySystemVerilogCheck;
@@ -3974,6 +4085,7 @@
               mkQshellShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage
+              mkQshellV80PeerPackages
               qshellAbiSource
               qshellContractSource
               qshellLoopbackAppHwSource

@@ -8,6 +8,27 @@ let
     pkgs
     ;
 
+  # A constant of the host admission model, which the record-latency test
+  # holds the RTL to.
+  admissionConstant =
+    name:
+    let
+      lines = lib.splitString "\n" (builtins.readFile ../../include/qshell/reference_model.hpp);
+      values = lib.concatMap (
+        line:
+        let
+          m = builtins.match " *inline constexpr std::size_t ${name} = ([0-9]+);" line;
+        in
+        if m == null then [ ] else m
+      ) lines;
+    in
+    assert lib.length values == 1;
+    builtins.head values;
+  admissionParameters =
+    mode:
+    "-GADMISSION_LATENCY=${admissionConstant "${mode}_scheduler_latency_cycles"}"
+    + " -GADMISSION_GAP=${admissionConstant "${mode}_scheduler_record_gap_cycles"}";
+
   mkResidentStreamCheck =
     {
       name,
@@ -169,6 +190,7 @@ let
       3
       5
     ];
+    testParameters = admissionParameters "exclusive";
   };
 
   recordLatencySharedSystemVerilogCheck = mkResidentStreamCheck {
@@ -180,7 +202,7 @@ let
       3
       5
     ];
-    testParameters = "-GSHARED_SCHEDULER=1";
+    testParameters = "-GSHARED_SCHEDULER=1 ${admissionParameters "shared"}";
   };
 
   packedCoyotePathCheck =

@@ -2,8 +2,13 @@
 
 import lynxTypes::*;
 
+// ADMISSION_LATENCY and ADMISSION_GAP are the host admission model's
+// scheduler latency and record gap for this scheduler mode (reference_model.hpp);
+// the test fails if the RTL exceeds them. Negative: measured and reported only.
 module tb #(parameter bit PACKED_RETURN = 1'b0,
-            parameter bit SHARED_SCHEDULER = 1'b0);
+            parameter bit SHARED_SCHEDULER = 1'b0,
+            parameter int ADMISSION_LATENCY = -1,
+            parameter int ADMISSION_GAP = -1);
     `include "qshell_abi_generated.svh"
     `include "qshell_record_latency_baseline.svh"
     logic aclk = 0;
@@ -13,7 +18,9 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     // Added shell pipeline cycles are a constant, independent of slot count:
     // selection is a registered grant over a parallel request vector, and
     // each slot link adds a fixed number of cycles per direction.
-    localparam int SLOT_RELAY_STAGES = 1;
+    // The relay stages of every shipped shell (qshell_dynamic_service's
+    // default).
+    localparam int SLOT_RELAY_STAGES = 2;
     localparam int HOST_INGRESS_CYCLES = qshell_slot_link_pkg::host_ingress_added_cycles();
     localparam int SLOT_PIPELINE_ALLOWANCE = 7 +
         qshell_slot_link_pkg::output_queue_added_cycles() +
@@ -36,6 +43,14 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
     longint unsigned event_latency, minimum_latency = 64'hffff_ffff_ffff_ffff;
     longint unsigned maximum_latency = 0;
     bit record_active = 0, output_done = 0, event_seen = 0;
+    // Admission timing as the host model bounds it: a record is admitted when
+    // its last beat enters the record scheduler and presented when its first
+    // beat is valid at the region boundary.
+    bit burst_active = 0, slot_in_record = 0, scheduler_in_record = 0;
+    int admitted[$], presented[$], offered[$];
+    int admission_startup_max = 0;
+    // Records of 1, 2 (d9 request), 4, 5 (d9 response) and 13 beats.
+    int burst_bytes[5] = '{0, 47, 200, 228, 731};
     bit ingress_complete = 0, return_complete = 0;
     bit random_backpressure = 0;
     logic [31:0] random_state = 32'h7a19c5e3;
@@ -187,7 +202,24 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
             output_stalled = 0;
             handshake_hash = 64'hcbf29ce484222325;
         end
-        if (aresetn && !record_active &&
+        if (aresetn && (record_active || burst_active)) begin
+            if (dut.dispatch_token_valid && !scheduler_in_record) begin
+                offered.push_back(cycle);
+                scheduler_in_record = 1;
+            end
+            if (dut.dispatch_token_valid && dut.dispatch_token_ready &&
+                dut.dispatch_token_out.last) begin
+                admitted.push_back(cycle);
+                scheduler_in_record = 0;
+            end
+            if (to_slot[0].tvalid && !slot_in_record) begin
+                presented.push_back(cycle);
+                slot_in_record = 1;
+            end
+            if (to_slot[0].tvalid && to_slot[0].tready && to_slot[0].tlast)
+                slot_in_record = 0;
+        end
+        if (aresetn && !record_active && !burst_active &&
             (egress[0].tvalid || dut.round_trip_event_valid))
             $fatal(1, "unexpected output or latency event outside a record");
         if (aresetn && record_active) begin
@@ -315,6 +347,14 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
                 (output_index == 1 ? 1 : 0)))
             $fatal(1, "latency timestamp boundary changed: payload=%0d event=%0d ingress_last=%0d accept=%0d",
                    bytes, event_latency, ingress_last, owner_accept_cycle);
+        if (admitted.size() != 1 || presented.size() != 1)
+            $fatal(1, "admission/presentation of one record not observed: %0d/%0d",
+                   admitted.size(), presented.size());
+        if (!stall && presented[0] - admitted[0] > admission_startup_max)
+            admission_startup_max = presented[0] - admitted[0];
+        admitted.delete();
+        presented.delete();
+        offered.delete();
         if (!stall) begin
             // Request-start to correction-acceptance telemetry is distinct
             // from raw ingress-first to egress-last elapsed time.
@@ -343,6 +383,60 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
                  return_first, return_last, egress_first, egress_last);
         record_active = 0;
         round_id++;
+        repeat (8) @(negedge aclk);
+    endtask
+
+    // Two records of the same length wait at the scheduler (its output held
+    // back) and leave back to back: the interval between their first beats
+    // at the region boundary is the scheduler's record interval for that
+    // length.
+    task automatic run_burst(input int bytes, output int interval, output bit back_to_back);
+        int beats, returned;
+        beats = (48 + bytes + 63) / 64;
+        @(negedge aclk);
+        payload_bytes = bytes;
+        random_backpressure = 0;
+        burst_active = 1;
+        force dut.slot_request_valid = '0;
+        force dut.scheduler_m_ready = '0;
+        fork
+            for (int record = 0; record < 2; record++) begin
+                for (int index = 0; index < beats; index++) begin
+                    ingress[0].tdata = beat(index, 0);
+                    ingress[0].tkeep = keep(index);
+                    ingress[0].tlast = index == beats - 1;
+                    ingress[0].tvalid = 1;
+                    do @(posedge aclk); while (!ingress[0].tready);
+                    @(negedge aclk);
+                end
+                ingress[0].tvalid = 0;
+                round_id++;
+            end
+        join_none
+        // Long records cannot all enter while the output is held: release
+        // once the first record waits (a shared scheduler has queued it
+        // whole; an exclusive one holds it at its bypass).
+        repeat (64) @(negedge aclk);
+        if (presented.size() != 0)
+            $fatal(1, "a held record reached the region");
+        release dut.slot_request_valid;
+        release dut.scheduler_m_ready;
+        returned = 0;
+        while (returned != 2) begin
+            @(posedge aclk);
+            if (egress[0].tvalid && egress[0].tready && egress[0].tlast) returned++;
+        end
+        wait fork;
+        @(negedge aclk);
+        if (presented.size() != 2) $fatal(1, "burst records not presented");
+        interval = presented[1] - presented[0];
+        // The second record was waiting at the scheduler before the first
+        // one's last beat left; otherwise the interval is its own arrival.
+        back_to_back = offered[1] < presented[0] + beats;
+        admitted.delete();
+        presented.delete();
+        offered.delete();
+        burst_active = 0;
         repeat (8) @(negedge aclk);
     endtask
 
@@ -394,6 +488,27 @@ module tb #(parameter bit PACKED_RETURN = 1'b0,
         for (int bytes = 0; bytes <= 731; bytes++) run_record(bytes, 0);
         for (int sample_index = 0; sample_index < 128; sample_index++)
             run_record(int'(random_state % 732), 1);
+        $display("ADMISSION shared=%0d relay_stages=%0d startup=%0d bound=%0d",
+                 SHARED_SCHEDULER, SLOT_RELAY_STAGES, admission_startup_max,
+                 ADMISSION_LATENCY);
+        if (ADMISSION_LATENCY >= 0 && admission_startup_max > ADMISSION_LATENCY)
+            $fatal(1, "admission startup %0d exceeds the host model's %0d cycles",
+                   admission_startup_max, ADMISSION_LATENCY);
+        foreach (burst_bytes[i]) begin
+            int interval, beats;
+            bit back_to_back;
+            beats = (48 + burst_bytes[i] + 63) / 64;
+            run_burst(burst_bytes[i], interval, back_to_back);
+            if (back_to_back)
+                $display("ADMISSION shared=%0d beats=%0d interval=%0d bound=%0d",
+                         SHARED_SCHEDULER, beats, interval, beats + ADMISSION_GAP);
+            else
+                $display("ADMISSION shared=%0d beats=%0d interval=%0d (the second record arrived later; not checked)",
+                         SHARED_SCHEDULER, beats, interval);
+            if (ADMISSION_GAP >= 0 && back_to_back && interval > beats + ADMISSION_GAP)
+                $fatal(1, "record interval %0d for %0d beats exceeds the host model's %0d + %0d",
+                       interval, beats, beats, ADMISSION_GAP);
+        end
         $display("qshell_record_latency_tb PASS: regions=%0d shared=%0d all payload lengths0..731; event range=%0d..%0d; randomized backpressure128 records",
                  N_REGIONS, SHARED_SCHEDULER, minimum_latency, maximum_latency);
         $finish;

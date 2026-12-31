@@ -24,6 +24,8 @@ nix flake check
 
 Runs the host and RTL tests, simulations and small synthesis checks. It needs no board.
 
+`nix run .#sim-loopback-u280` (or `-v80`) sends one record through the resident service and the loopback app in XSim and prints PASS or FAIL.
+
 ## Building
 
 Build a shell with one command:

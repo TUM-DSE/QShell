@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 
-// Coyote types for the multi-slot host-path test: the QShell service with
-// three application regions and Coyote's per-application host-stream wrappers.
+// Coyote types for the host-path tests: the QShell service with three
+// application regions (one with QSHELL_TEST_SINGLE_REGION) and Coyote's
+// per-application host-stream wrappers.
 package lynxTypes;
     function integer clog2s(input integer value);
         integer temp;
@@ -12,7 +13,11 @@ package lynxTypes;
         end
     endfunction
 
+`ifdef QSHELL_TEST_SINGLE_REGION
+    localparam integer N_REGIONS = 1;
+`else
     localparam integer N_REGIONS = 3;
+`endif
     localparam integer AXI_DATA_BITS = 512;
     localparam integer AXIL_DATA_BITS = 64;
     localparam integer AXI_ADDR_BITS = 64;

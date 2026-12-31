@@ -10,7 +10,7 @@
   qshellHost,
 }:
 let
-  fixtures = ../tests/fixtures/hardware-test;
+  fixtures = ../../tests/fixtures/hardware-test;
 
   mkFixtureImage =
     name: wns:
@@ -224,7 +224,7 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
   }
   ''
     set -euo pipefail
-    tools=${../tools/hardware-test}
+    tools=${../../tools/hardware-test}
 
     # Timing verdict: 333 MHz decides; the example records it.
     python3 -I $tools/timing_verdict.py ${passingImage} > /dev/null

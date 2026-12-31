@@ -97,7 +97,7 @@
         };
         legacyPackages = {
           inherit (q) examples;
-          hardwareTests = { };
+          hardwareTests = import ./nix/hardware-tests.nix q;
         };
         lib = import ./nix/lib.nix q;
         formatter = q.treefmtEval.config.build.wrapper;

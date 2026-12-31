@@ -409,6 +409,51 @@ json check_peer_responses(const json &check, const fs::path &plan_dir,
   return result;
 }
 
+// `qshell peer-partner` in loopback mode compares every returned record with
+// the one it sent, byte for byte; its summary is the result. The bridge
+// latency fields are reported, never gated.
+json check_peer_loopback(const json &check, const fs::path &results) {
+  const fs::path path = results / check.at("output").get<std::string>();
+  std::ifstream input(path);
+  if (!input) {
+    throw std::runtime_error("output file missing: " + path.string());
+  }
+  const auto summary = json::parse(input);
+  const auto records = check.at("records").get<std::uint64_t>();
+  const auto checked = summary.at("checked").get<std::uint64_t>();
+  const auto mismatches = summary.at("mismatches").get<std::uint64_t>();
+  const auto missing = summary.at("missing").get<std::uint64_t>();
+  const auto &before = summary.at("bridge_before");
+  const auto &after = summary.at("bridge_after");
+  const bool epoch_stable =
+      before.at("link").at("epoch") == after.at("link").at("epoch");
+  json result{{"expected_records", records},
+              {"record_bytes", check.value("record_bytes", 0)},
+              {"byte_exact", checked - std::min(checked, mismatches)},
+              {"mismatches", mismatches},
+              {"missing", missing},
+              {"epoch_stable", epoch_stable}};
+  bool dropped = false;
+  if (after.contains("transmit_hold") && !after.at("transmit_hold").is_null()) {
+    const auto &hold = after.at("transmit_hold");
+    result["transmit_hold"] = hold;
+    dropped = hold.at("dropped_packets") !=
+              before.at("transmit_hold").at("dropped_packets");
+  } else {
+    // The partner sends each record as the host's DMA delivers it.
+    result["transmit_hold"] = nullptr;
+  }
+  result["pass"] = checked == records && mismatches == 0 && missing == 0 &&
+                   epoch_stable && !dropped;
+  for (const auto *key : {"round_trip_first_beat_ns", "round_trip_last_beat_ns",
+                          "host_batch_round_trip_ns"}) {
+    if (summary.contains(key)) {
+      result["latency_ns"][key] = summary.at(key);
+    }
+  }
+  return result;
+}
+
 } // namespace
 
 double linear_quantile(std::vector<double> values, double q) {
@@ -459,6 +504,8 @@ check_hardware_test_results(const std::string &plan_path,
         result = check_link(check, results);
       } else if (kind == "peer-responses") {
         result = check_peer_responses(check, plan_dir, results);
+      } else if (kind == "peer-loopback") {
+        result = check_peer_loopback(check, results);
       } else {
         throw std::runtime_error("unknown check kind " + kind);
       }

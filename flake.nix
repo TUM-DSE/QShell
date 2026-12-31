@@ -1179,20 +1179,6 @@
         qshellV80CoprocessorResidualForwardingShell =
           mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation
             { residualForwarding = true; };
-        qshellV80CoprocessorNonstrictProfile = {
-          id = "non-strict-4ns";
-          enforceTiming = false;
-          targetUserClockFrequencyMHz = 250;
-          targetUserClockPeriodNs = 4.0;
-        };
-        qshellV80CoprocessorShellNonstrict =
-          (mkQshellV80CoprocessorShell (qshellV80CoprocessorImplementation // { enforceTiming = false; }) { })
-          .overrideAttrs
-            (old: {
-              passthru = (old.passthru or { }) // {
-                qshellPhysicalProfile = qshellV80CoprocessorNonstrictProfile;
-              };
-            });
 
         qshellV80CoprocessorApp = coyoteNix.lib.mkCoyoteAppPackage {
           inherit
@@ -3326,18 +3312,6 @@
           assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
-          assert
-            qshellV80CoprocessorShellNonstrict.qshellPhysicalProfile == qshellV80CoprocessorNonstrictProfile;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.hardwareSource
-            == qshellV80CoprocessorShell.coyoteTwoStage.hardwareSource;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.staticPath
-            == qshellV80CoprocessorShell.coyoteTwoStage.staticPath;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.shellCmakeFlags
-            == qshellV80CoprocessorShell.coyoteTwoStage.shellCmakeFlags;
-          assert hasRequiredImmutableShellStages qshellV80CoprocessorShellNonstrict;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert
@@ -3363,7 +3337,7 @@
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
             qshell-v80-coprocessor-static -> qshell-v80-coprocessor-shell -> qshell-coprocessor-loopback-v80-app
-            qshell-v80-r5-shell-nonstrict: report 4 ns timing and require route/DRC/partition acceptance
+            qshell-v80-r5-shell: report 4 ns timing and require route/DRC/partition acceptance
             mkQshellSimulationPackage(resident service, downstream application)
             EOF
           '';
@@ -4012,7 +3986,6 @@
             qshell-v80-r5-shell-timing-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-r5-shell-dynamic = qshellV80CoprocessorShell.coyoteTwoStage.stages.dynamic;
             qshell-v80-r5-shell = qshellV80CoprocessorShell;
-            qshell-v80-r5-shell-nonstrict = qshellV80CoprocessorShellNonstrict;
             qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;

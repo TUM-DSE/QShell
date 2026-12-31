@@ -53,7 +53,6 @@ in
     boardFacts
     tools
     ;
-  qshellRevision = inputRevision inputs.self;
   coyoteRevision = inputRevision coyote;
   coyoteNixRevision = inputRevision coyoteNix;
   xdbRevision = inputRevision xdb;

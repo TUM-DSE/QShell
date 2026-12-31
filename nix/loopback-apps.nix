@@ -7,7 +7,6 @@ let
     doctor
     pkgs
     qshellLoopbackAppHwSource
-    qshellRevision
     qshellShells
     tools
     xilinxShareRoot
@@ -40,7 +39,6 @@ let
       xilinxShell = doctor.xilinxShell;
       inherit shellPackage strict;
       provenance = {
-        inherit qshellRevision;
         qshellService = "qshell";
         qshellServiceAbi = "2";
         caller = provenance;

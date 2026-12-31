@@ -61,7 +61,7 @@ A decoder repository builds its app with `lib.<system>.mkQshellAppPackage { pnam
 | `qshell-xdb-u280`, `qshell-xdb-v80` | `xdb` for those simulations, also in `nix develop .#ultrascale` and `.#versal`; see the [xdb README](https://github.com/taugoust/xdb#readme) |
 | `qshell-windowed-decoding` | windowed-decoding experiment through the QShell RTL in Verilator |
 
-`lib.<system>.mkQshellSimulationPackage { pname; hwSource; board; applicationSourceDirs ? [ "src" ]; ... }` builds the same simulation for a decoder's own application source. It does not need a shell or app build. Each simulation package holds `qshell-simulation.json` with the QShell, Coyote, xdb, board and source revisions.
+`lib.<system>.mkQshellSimulationPackage { pname; hwSource; board; applicationSourceDirs ? [ "src" ]; ... }` builds the same simulation for a decoder's own application source. It does not need a shell or app build. Each simulation package holds `qshell-simulation.json` with the Coyote and xdb revisions, the board, the application source directories and the caller's provenance.
 
 ## Build stages
 

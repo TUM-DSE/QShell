@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Usage: run_workloads.sh <out> <fixtures> <qshell-revision>
+# Usage: run_workloads.sh <out> <fixtures>
 # Replays the low, nominal and overload workloads through every policy, and
 # the routed-context and with/without-fallback sweeps over the overload
 # workload, with qshell-evaluate. Writes every scenario and raw result, and
 # plot-data/{dynamic,backlog,routing}.json plus results.json. Fails when a
 # result breaks round or request accounting.
 set -euo pipefail
-out=$1 fixtures=$2 revision=$3
+out=$1 fixtures=$2
 mkdir -p "$out/scenarios/dynamic" "$out/results/dynamic" \
   "$out/scenarios/routing" "$out/results/routing" "$out/plot-data"
 
@@ -73,14 +73,13 @@ done
 bundle() {
   experiment=$1
   shift
-  jq -s --arg revision "$revision" --arg experiment "$experiment" \
-    '{format: 1, qshell_revision: $revision, experiment: $experiment, results: .}' "$@"
+  jq -s --arg experiment "$experiment" \
+    '{format: 1, experiment: $experiment, results: .}' "$@"
 }
 bundle dynamic-workloads "$out"/results/dynamic/*.json >"$out/plot-data/dynamic.json"
 bundle routing-fallback "$out"/results/routing/*.json >"$out/plot-data/routing.json"
-jq --arg revision "$revision" '{
+jq '{
   format: 1,
-  qshell_revision: $revision,
   experiment: "overload-backlog",
   results: [.results[] | select(.scenario == "workload-overload")]
 }' "$out/plot-data/dynamic.json" >"$out/plot-data/backlog.json"
@@ -105,6 +104,6 @@ jq -e '
 jq -e '[.results[] | select(.experiment | endswith("-fallback")) |
   .rounds.completed_deadline_misses == 0] | all' "$out/plot-data/routing.json" >/dev/null
 
-jq -s --arg revision "$revision" \
-  '{format: 1, qshell_revision: $revision, dynamic: .[0].results, routing: .[1].results}' \
+jq -s \
+  '{format: 1, dynamic: .[0].results, routing: .[1].results}' \
   "$out/plot-data/dynamic.json" "$out/plot-data/routing.json" >"$out/results.json"

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "name": "paper-nominal",
+  "name": "workload-low",
   "policy": "qshell-fallback",
   "platform": {
     "target": "v80",
@@ -38,7 +38,7 @@
   "workload": {
     "contexts": 64,
     "rounds_per_context": 32,
-    "request_spacing_ns": 3200,
+    "request_spacing_ns": 6400,
     "round_spacing_ns": 1000,
     "deadline_ns": 1000,
     "fallback_on_predicted_miss": true

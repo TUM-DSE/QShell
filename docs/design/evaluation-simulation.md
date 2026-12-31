@@ -18,10 +18,10 @@ nix run .#qshell-evaluate -- tests/fixtures/evaluation/basic.json result.json
 
 `static` and `generic` leave out QShell's dispatch and return cost. A fallback scenario switches to the spare at a fixed round or when the active service would miss the deadline, always at a round boundary.
 
-## Paper results
+## Workload results
 
 ```sh
-nix build .#qshell-paper-evaluation-results
+nix build .#qshell-evaluation-results
 nix build .#qshell-evaluation-figures
 ```
 
@@ -29,4 +29,4 @@ The first runs low, nominal and overload workloads through all five policies and
 
 Each workload has 64 contexts of 32 rounds with a 1 µs deadline. Requests are 6.4, 3.2 or 1.6 µs apart, about 0.5×, 1× and 2× what ten V80 slots can carry. The decoder is a synthetic d9 union-find service with 160 ns latency and service interval. Peer (16 ns), dispatch (8 ns) and return (6 ns) costs are model inputs, not measurements.
 
-`nix build .#qshell-evaluation-fixture-results` runs a small regression workload; it is also a flake check. These outputs also build on `aarch64-darwin`.
+`nix build .#qshell-evaluation-fixture-results` runs a small regression workload; it is also a flake check.

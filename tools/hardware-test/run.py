@@ -35,13 +35,14 @@ import argparse
 import datetime
 import json
 import os
+import queue
 import re
-import select
 import shlex
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -751,18 +752,24 @@ class Runner:
                 stream.write(json.dumps(entry) + "\n")
             self.record(f"SERVICE {json.dumps(entry)}")
 
+        readers = {}
+
         def readline(process, timeout):
             """The next stdout line of PROCESS, or None at its end or timeout."""
-            deadline = time.time() + timeout
-            while time.time() < deadline:
-                ready, _, _ = select.select([process.stdout], [], [], 0.5)
-                if ready:
-                    line = process.stdout.readline()
-                    return line.strip() or None if line else None
-                if process.poll() is not None:
-                    line = process.stdout.readline()
-                    return line.strip() or None if line else None
-            return None
+            if process not in readers:
+                lines = queue.Queue()
+
+                def pump(stream=process.stdout, lines=lines):
+                    for line in stream:
+                        lines.put(line.strip())
+                    lines.put(None)
+
+                threading.Thread(target=pump, daemon=True).start()
+                readers[process] = lines
+            try:
+                return readers[process].get(timeout=timeout)
+            except queue.Empty:
+                return None
 
         def service_list():
             p = self.run(

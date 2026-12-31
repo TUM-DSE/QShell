@@ -52,6 +52,8 @@ A shell build writes:
 
 A decoder repository builds its app with `lib.<system>.mkQshellAppPackage { pname; hwSource; board; shellPackage; ... }`. The app is built against the exact shell export. It does not rebuild QShell. Per-slot images are in `bitstreams/config_0/vfpga_c0_<slot>.pdi` (`.bin` on the U280). An image only fits the shell and the slot it was built for.
 
+Single-region apps forward their host streams (Coyote's `EN_USER_HOST_FORWARD`; QShell does the flow control). `hostForward = false` keeps Coyote's per-vFPGA credits.
+
 ## Simulation
 
 | Output | Contents |

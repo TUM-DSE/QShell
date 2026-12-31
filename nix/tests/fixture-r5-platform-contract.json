@@ -1,0 +1,7 @@
+{
+  "platformContractId": "fixture-contract",
+  "processor": "psv_cortexr5_0",
+  "entry": "0x0",
+  "atcm": { "base": "0x0", "bytes": 65536 },
+  "btcm": { "base": "0x20000", "bytes": 65536 }
+}

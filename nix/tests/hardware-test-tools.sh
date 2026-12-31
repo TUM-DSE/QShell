@@ -3,7 +3,9 @@
 # Environment: HARDWARE_TEST_TOOLS (tools/hardware-test), PASSING_IMAGE and
 # FAILING_IMAGE (fixture images), EXAMPLE (example of the passing image), TEST
 # and PEER_TEST (fixture hardware tests), PLAN and SPEC (TEST's plan and spec),
-# APU_TEST and APU_PLAN (fixture A72 hardware test and its plan).
+# APU_TEST and APU_PLAN (fixture A72 hardware test and its plan), R5_TEST and
+# R5_PLAN (fixture R5 co-processor test and its plan) and R5_BIND_FIRST_SPEC (a
+# spec that binds before loading firmware).
 set -euo pipefail
 tools=$HARDWARE_TEST_TOOLS
 
@@ -103,6 +105,99 @@ for bad in (body.replace("24", "24 random: crng init done"), "weight 8\n"):
     except run.Stop:
         continue
     raise SystemExit("a corrupted console copy was accepted")
+EOF
+
+# An R5 co-processor image: the driver first, then the partial, the firmware
+# over JTAG, the halted bind and the route, the host program, and the unbind
+# before the driver is unloaded.
+: >"$TOOL_LOG"
+"$R5_TEST"/bin/qshell-hardware-test-fixture-r5 --dry-run --bdf 0000:01:00.0 --driver driver.ko \
+  --jtag-serial FIXTURE-JTAG --out r5 >/dev/null
+rlog=r5/commands.log
+rorder() { grep -n -m1 -F -- "$1" "$rlog" | cut -d: -f1; }
+previous=0
+for line in 'insert-driver --board' 'reconfigure-app --device 0 --vfpga 0' \
+  'hw_server -s TCP:127.0.0.1:3123' 'r5_plm_query.tcl tcp:127.0.0.1:3123 FIXTURE-JTAG' \
+  'r5_targets.tcl' 'r5_load.tcl tcp:127.0.0.1:3123 FIXTURE-JTAG R5 VERSAL PEER' \
+  '--operation provider' 'r5_bind_halted.tcl tcp:127.0.0.1:3123 FIXTURE-JTAG R5' \
+  '--operation bind --port 0 --endpoint 1' 'route-tool configure' \
+  'decode-tool --round 1' 'route-tool teardown' '--operation quiesce --port 0' \
+  '--operation unbind --port 0' 'unload-driver --board'; do
+  at=$(rorder "$line")
+  if [ -z "$at" ] || [ "$at" -le "$previous" ]; then
+    echo "R5 dry run: '$line' missing or out of order" >&2
+    exit 1
+  fi
+  previous=$at
+done
+grep -q -- '--window-offset 4096 --name v80-r5-0 --processor-class r5' "$rlog"
+grep -q "^DRY .*r5_load.tcl .*/firmware/r5.elf" "$rlog"
+grep -q "^DRY .*decode-tool --round 1 .*r5/decode" "$rlog"
+# A bind before any firmware is refused when the test is planned.
+if python3 -I $tools/plan.py "$R5_BIND_FIRST_SPEC" bind-first-plan 2>bind-first.err; then
+  echo "a bind without a loaded firmware was planned" >&2
+  exit 1
+fi
+grep -q 'bind needs a loaded firmware' bind-first.err
+# The host step's files are checked byte for byte.
+mkdir r5-pass
+printf 'case-a 0102\n' >r5-pass/decode.records
+qshell check-results --plan "$R5_PLAN"/plan.json --results r5-pass --report r5-pass.json >/dev/null
+jq -e '.pass and .checks[0].files[0].byte_exact' r5-pass.json >/dev/null
+
+# The unbind waits until the binding is quiesced and idle, and retries an
+# unbind the provider refuses as not idle; it gives up after its timeout.
+python3 -I - $tools <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import run
+
+
+def provider(answers):
+    calls = []
+
+    def control(operation):
+        calls.append(operation)
+        return answers[operation].pop(0)
+
+    return control, calls
+
+
+idle = {"streams_idle": "1", "mmio_idle": "1", "provider_idle": "1"}
+control, calls = provider({
+    "quiesce": [{"result": "0"}],
+    "binding": [
+        {"binding_state": "2", **idle},
+        {"binding_state": "3", **idle, "provider_idle": "0"},
+        {"binding_state": "3", **idle},
+        {"binding_state": "3", **idle},
+        {"binding_state": "0", **idle},
+    ],
+    "unbind": [{"result": "4"}, {"result": "0"}],
+})
+assert run.quiesce_and_unbind(control, 5, sleep=lambda _: None) == 2, calls
+assert calls == ["quiesce", "binding", "binding", "binding", "unbind", "binding", "unbind",
+                 "binding"], calls
+
+now = [0.0]
+
+
+def clock():
+    now[0] += 1.0
+    return now[0]
+
+
+control, _ = provider({
+    "quiesce": [{"result": "0"}],
+    "binding": [{"binding_state": "2", **idle}] * 20,
+    "unbind": [],
+})
+try:
+    run.quiesce_and_unbind(control, 5, sleep=lambda _: None, clock=clock)
+except run.Stop as e:
+    assert "not quiesced and idle" in str(e)
+else:
+    raise SystemExit("an unbind went ahead on a binding that never quiesced")
 EOF
 
 mkdir apu-pass apu-fail

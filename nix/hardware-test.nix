@@ -37,6 +37,7 @@ let
               "otherFpgas"
               "board"
               "uarts"
+              "jtagTarget"
             ]
           ) fpga
         ) (host.fpgas or { });
@@ -96,6 +97,25 @@ let
   # copy and an output prefix P and writes P.<name> for every `outputs.<name>`
   # (an expected file, compared byte for byte) and optionally P.json, which is
   # reported with the check.
+  #   { name; image ? previous; host = { command; outputs; timeoutSeconds ? 1800; }; }
+  # A host step runs `command` (a program and its arguments) as root on the
+  # board's host with the output prefix P appended; it writes P.<name> for every
+  # `outputs.<name>` and optionally P.json, checked as for a console step.
+  #
+  # Co-processor steps, on an image whose shell publishes one R5 provider
+  # (metadata/shell.json) and with the host driver:
+  #   { name; image ? previous; firmware = { package; place ? [ app-per-region ]; }; }
+  #   { name; bind = { port ? 0; endpoint ? provider; route ? { configure; teardown; }; }; }
+  #   { name; unbind = { timeoutSeconds ? 10; }; }
+  # `firmware` places the partials, then loads `package` (an R5 firmware
+  # package: firmware/r5.elf, metadata/firmware.json, platform-contract.json)
+  # on Cortex-R5 #0 over JTAG (the board facts' jtagTarget cable) and waits
+  # until the provider reports healthy with the firmware's runtime identity.
+  # `bind` binds the endpoint with the core halted, then runs the route's
+  # `configure` command (a program and its arguments, as root); `unbind` runs
+  # `teardown`, quiesces, waits until the binding is quiesced and idle, and
+  # unbinds. A binding left at the end, or by a stopped run, is unbound the same
+  # way before the driver is unloaded.
   #
   # An image entry is { example; image; regions ? 1; role ? "board";
   # control ? driver; qdmaKnown ? { }; pdi ? <image>/bitstreams/cyt_top.pdi;
@@ -168,13 +188,17 @@ let
             qdma_known = i.qdmaKnown or { };
           }
         ) images;
-        applications = lib.mapAttrs (_: a: {
-          syndrome_schema = a.syndromeSchema;
-          correction_schema = a.correctionSchema;
-          response_bound = a.responseBound;
-          requests = "${a.requests}";
-          expected = "${a.expected}";
-        }) applications;
+        # An application without requests is only placed.
+        applications = lib.mapAttrs (
+          _: a:
+          lib.optionalAttrs (a ? requests) {
+            syndrome_schema = a.syndromeSchema;
+            correction_schema = a.correctionSchema;
+            response_bound = a.responseBound;
+            requests = "${a.requests}";
+            expected = "${a.expected}";
+          }
+        ) applications;
         partials = map (p: {
           inherit (p) image region application;
           pdi = p.pdi or "${p.package}/bitstreams/config_0/vfpga_c0_${toString p.region}.pdi";

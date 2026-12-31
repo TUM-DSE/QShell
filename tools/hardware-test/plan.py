@@ -11,13 +11,22 @@ mixed-replay` manifests and the fixtures. Nothing here touches a board.
 A console step runs a command on the A72 Linux of an image that boots it
 (`apu`); the runner copies its output over the console and the step's
 `process` program turns it into files, each compared byte for byte with an
-expected file (check kind "files").
+expected file (check kind "files"). A host step runs a program on the board's
+host, which writes such files itself.
+
+Co-processor steps drive the R5 provider of an image whose shell publishes
+one (metadata/shell.json): `firmware` loads an R5 firmware package (after
+placing partials), `bind` binds the provider's endpoint to a logical port and
+configures a route with the test's own programs, `unbind` quiesces and unbinds.
+The firmware package's metadata (ELF digest, platform contract, runtime
+identity) is checked here, before any board is touched.
 
 Stream identities follow the region: the application in region r is endpoint
 r + 1 on capability 301 + r and context 401 + r, fed from and answering to the
 source endpoint (corrections return to the syndrome's source).
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -41,6 +50,64 @@ def records(path):
     return out
 
 
+def coprocessor_of(step, name, image):
+    """The R5 provider an image's shell publishes, for `qshell coprocessor-control`."""
+    path = Path(image["package"]) / "metadata" / "shell.json"
+    if not path.is_file():
+        die(f"step {step}: image {name} has no metadata/shell.json")
+    shell = json.loads(path.read_text())
+    providers = shell.get("coprocessor", {}).get("providers") or []
+    if not shell.get("coprocessor", {}).get("enabled") or len(providers) != 1:
+        die(f"step {step}: image {name} publishes no single co-processor provider")
+    p = providers[0]
+    # The shell places the provider's control window 4 KiB after the resident
+    # service's control when it has both, otherwise at the aperture start.
+    resident = shell.get("residentService", {}).get("control", {}).get("enabled", False)
+    return {
+        "endpoint": p["endpointId"],
+        "window_offset": 4096 if resident else 0,
+        "name": p["name"],
+        "processor_class": p["processorClass"],
+        "runtime_abi": p["runtimeAbi"],
+        "firmware_abi": p["firmwareAbi"],
+    }
+
+
+def firmware_of(step, package):
+    """An R5 firmware package's ELF and identities; refuses one the loader cannot load."""
+    root = Path(package)
+    meta = json.loads((root / "metadata" / "firmware.json").read_text())
+    contract = json.loads((root / "metadata" / "platform-contract.json").read_text())
+    elf = root / "firmware" / "r5.elf"
+    digest = hashlib.sha256(elf.read_bytes()).hexdigest()
+    if meta.get("elf", {}).get("sha256") != digest:
+        die(f"step {step}: firmware.json names another ELF than {elf}")
+    if meta.get("platformContractId") != contract.get("platformContractId"):
+        die(f"step {step}: firmware and platform contract identities differ")
+
+    def number(value):
+        return int(value, 0) if isinstance(value, str) else int(value)
+
+    # Cortex-R5 #0, split mode: ATCM at 0 and BTCM at 0x20000, 64 KiB each.
+    if (
+        contract.get("processor") != "psv_cortexr5_0"
+        or number(contract["entry"]) != 0
+        or (number(contract["atcm"]["base"]), number(contract["atcm"]["bytes"]))
+        != (0, 65536)
+        or (number(contract["btcm"]["base"]), number(contract["btcm"]["bytes"]))
+        != (0x20000, 65536)
+    ):
+        die(f"step {step}: the loader needs Cortex-R5 #0 in split mode with entry 0")
+    if not re.fullmatch(r"[0-9a-f]{64}", meta.get("runtimeIdentity") or ""):
+        die(f"step {step}: the firmware declares no runtime identity")
+    return {
+        "elf": str(elf),
+        "elf_sha256": digest,
+        "runtime_identity": meta["runtimeIdentity"],
+        "firmware_abi": meta.get("firmwareAbi"),
+    }
+
+
 def main(spec_path, out):
     spec = json.loads(Path(spec_path).read_text())
     out = Path(out)
@@ -52,6 +119,9 @@ def main(spec_path, out):
 
     fixtures = {}
     for name, app in apps.items():
+        # An application without requests is only placed (no mixed replay).
+        if "requests" not in app:
+            continue
         req, exp = records(app["requests"]), records(app["expected"])
         if not req or len(req) != len(exp):
             die(
@@ -84,8 +154,8 @@ def main(spec_path, out):
             app = slots[region]
             if region in skip:
                 continue
-            if app not in apps:
-                die(f"step {name}: unknown application {app}")
+            if app not in fixtures:
+                die(f"step {name}: application {app} has no requests to replay")
             a = apps[app]
             req, exp = fixture(app, repeat)
             rows.append(
@@ -227,12 +297,14 @@ def main(spec_path, out):
         if image not in images:
             die(f"step {name}: no image")
         step = {"name": name, "image": image}
-        if "console" in s:
-            c = s["console"]
-            if not images[image].get("apu"):
+        if "console" in s or "host" in s:
+            c = s.get("console") or s["host"]
+            if "console" in s and not images[image].get("apu"):
                 die(f"step {name}: image {image} does not boot the A72")
             if not c.get("outputs"):
-                die(f"step {name}: a console step needs expected outputs")
+                die(
+                    f"step {name}: a {'console' if 'console' in s else 'host'} step needs expected outputs"
+                )
             files = []
             for suffix, expected in sorted(c["outputs"].items()):
                 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", suffix):
@@ -240,6 +312,22 @@ def main(spec_path, out):
                 fixture_path = f"fixtures/{name}.{suffix}"
                 shutil.copyfile(expected, out / fixture_path)
                 files.append({"output": f"{name}.{suffix}", "expected": fixture_path})
+            check = {
+                "name": name,
+                "kind": "files",
+                "files": files,
+                "summary": f"{name}.json",
+            }
+            if "host" in s:
+                command = c["command"]
+                if not isinstance(command, list) or not command:
+                    die(f"step {name}: a host command is a program and its arguments")
+                step.update(
+                    kind="host", command=command, timeout=c.get("timeoutSeconds", 1800)
+                )
+                checks.append(check)
+                steps.append(step)
+                continue
             process = c["process"]
             step.update(
                 kind="console",
@@ -248,14 +336,39 @@ def main(spec_path, out):
                 process=process if isinstance(process, list) else [process],
                 transfer=f"{name}.console.txt",
             )
-            checks.append(
-                {
-                    "name": name,
-                    "kind": "files",
-                    "files": files,
-                    "summary": f"{name}.json",
-                }
-            )
+            checks.append(check)
+            steps.append(step)
+            continue
+        if "firmware" in s or "bind" in s or "unbind" in s:
+            if not images[image].get("driver", True):
+                die(f"step {name}: co-processor steps need the host driver")
+            images[image]["coprocessor"] = coprocessor_of(name, image, images[image])
+            if "firmware" in s:
+                f = s["firmware"]
+                place = f.get("place", [])
+                if place:
+                    need_partials(name, image, place)
+                step.update(
+                    kind="firmware", slots=place, **firmware_of(name, f["package"])
+                )
+            elif "bind" in s:
+                b = s["bind"]
+                route = b.get("route")
+                if route is not None and (
+                    not route.get("configure") or not route.get("teardown")
+                ):
+                    die(f"step {name}: a route needs configure and teardown commands")
+                step.update(
+                    kind="bind",
+                    port=b.get("port", 0),
+                    endpoint=b.get(
+                        "endpoint", images[image]["coprocessor"]["endpoint"]
+                    ),
+                    route=route,
+                )
+            else:
+                u = s["unbind"]
+                step.update(kind="unbind", timeout=u.get("timeoutSeconds", 10))
             steps.append(step)
             continue
         if "place" in s:
@@ -395,9 +508,29 @@ def main(spec_path, out):
             checks.append(check)
         else:
             die(
-                f"step {name}: expected place, swap, latency, link, decode, loopback or console"
+                f"step {name}: expected place, swap, latency, link, decode, loopback,"
+                " console, host, firmware, bind or unbind"
             )
         steps.append(step)
+
+    # Co-processor steps in order: firmware, then bind, then unbind, per image.
+    state = {}
+    for step in steps:
+        kind, img = step["kind"], step.get("image")
+        if any(v == "bound" and k != img for k, v in state.items()):
+            die(f"step {step['name']}: another image is still bound (unbind it first)")
+        if kind == "firmware":
+            if state.get(img) == "bound":
+                die(f"step {step['name']}: firmware loaded while the endpoint is bound")
+            state[img] = "loaded"
+        elif kind == "bind":
+            if state.get(img) != "loaded":
+                die(f"step {step['name']}: bind needs a loaded firmware and no binding")
+            state[img] = "bound"
+        elif kind == "unbind":
+            if state.get(img) != "bound":
+                die(f"step {step['name']}: unbind without a binding")
+            state[img] = "loaded"
 
     latency = {c["name"] for c in checks if c["kind"] == "replay"}
     for c in checks:
@@ -419,6 +552,7 @@ def main(spec_path, out):
                 "driver": i.get("driver", True),
                 "apu": i.get("apu"),
                 "identity": i.get("identity"),
+                "coprocessor": i.get("coprocessor"),
             }
             for n, i in images.items()
         },

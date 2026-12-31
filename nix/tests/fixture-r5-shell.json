@@ -1,0 +1,15 @@
+{
+  "coprocessor": {
+    "enabled": true,
+    "providers": [
+      {
+        "endpointId": 1,
+        "name": "v80-r5-0",
+        "processorClass": "r5",
+        "runtimeAbi": "baremetal",
+        "firmwareAbi": "coyote-r5-provider-mmio-v1"
+      }
+    ]
+  },
+  "residentService": { "control": { "enabled": true } }
+}

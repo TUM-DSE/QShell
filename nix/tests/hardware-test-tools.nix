@@ -257,6 +257,86 @@ let
     ];
     tools = [ standInTools ];
   };
+  # An image whose shell publishes an R5 provider, and an R5 firmware package:
+  # firmware load, bind with a route, a host program, unbind.
+  r5Image = pkgs.runCommand "hardware-test-fixture-r5" { } ''
+    bash ${./fixture-image.sh} $out " 0.004" ${fixtures}/timing-summary.rpt.in
+    mkdir -p $out/metadata
+    cp ${./fixture-r5-shell.json} $out/metadata/shell.json
+  '';
+  r5Firmware = pkgs.runCommand "hardware-test-fixture-r5-firmware" { } ''
+    mkdir -p $out/firmware $out/metadata
+    echo r5-elf > $out/firmware/r5.elf
+    cp ${./fixture-r5-platform-contract.json} $out/metadata/platform-contract.json
+    sha=$(sha256sum $out/firmware/r5.elf | cut -d' ' -f1)
+    sed "s/@ELF_SHA256@/$sha/" ${./fixture-r5-firmware.json} > $out/metadata/firmware.json
+  '';
+  r5Steps = [
+    {
+      name = "load";
+      image = "r5";
+      firmware = {
+        package = r5Firmware;
+        place = [ "decoder" ];
+      };
+    }
+    {
+      name = "bind";
+      image = "r5";
+      bind.route = {
+        configure = [
+          "route-tool"
+          "configure"
+        ];
+        teardown = [
+          "route-tool"
+          "teardown"
+        ];
+      };
+    }
+    {
+      name = "decode";
+      host = {
+        command = [
+          "decode-tool"
+          "--round"
+          "1"
+        ];
+        outputs.records = pkgs.writeText "records" "case-a 0102\n";
+      };
+    }
+    {
+      name = "unbind";
+      unbind = { };
+    }
+  ];
+  mkR5Test =
+    name: steps:
+    hardwareTest.mkHardwareTest {
+      inherit name steps;
+      board = "fixture-board";
+      images.r5 = {
+        example = hardwareTest.mkExample {
+          name = "fixture-r5";
+          images.shell = r5Image;
+        };
+        image = "shell";
+      };
+      # Placed only: no requests to replay.
+      applications.decoder = { };
+      partials = [
+        {
+          image = "r5";
+          region = 0;
+          application = "decoder";
+          package = r5Image;
+        }
+      ];
+      tools = [ standInTools ];
+    };
+  r5Test = mkR5Test "fixture-r5" r5Steps;
+  # Bind needs a loaded firmware: refused when planned.
+  r5BindFirst = (mkR5Test "fixture-r5-bind-first" (lib.drop 1 r5Steps)).spec;
 in
 pkgs.runCommand "qshell-hardware-test-tools-check"
   {
@@ -274,6 +354,9 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     PLAN = test.plan;
     APU_TEST = apuTest;
     APU_PLAN = apuTest.plan;
+    R5_TEST = r5Test;
+    R5_PLAN = r5Test.plan;
+    R5_BIND_FIRST_SPEC = pkgs.writeText "bind-first-spec.json" (builtins.toJSON r5BindFirst);
     SPEC = pkgs.writeText "fixture-spec.json" (builtins.toJSON test.spec);
   }
   ''

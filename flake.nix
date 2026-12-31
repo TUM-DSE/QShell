@@ -22,9 +22,8 @@
       inputs.treefmt-nix.follows = "treefmt-nix";
     };
 
-    # Until taugoust/xdb#2 is merged: the head of that pull request.
     xdb = {
-      url = "github:taugoust/xdb/92d0d404f91aace38dfe5ff3d13973a92f86dfbb";
+      url = "github:taugoust/xdb/master";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
       inputs.treefmt-nix.follows = "treefmt-nix";

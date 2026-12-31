@@ -87,6 +87,8 @@ let
   #   { name; link = { board; partner; soakSeconds; }; }
   #   { name; decode = { board; partner; application; payloads; expected; records;
   #                      contexts ? 1; window ? 1; }; }
+  #   { name; loopback = { board; partner; recordBytes; records;
+  #                        contexts ? 1; window ? 1; seed ? 1; }; }
   #   { name; image ? previous; console = { command; process; outputs; timeoutSeconds ? 1800; }; }
   # A console step runs `command` on the A72 Linux of an image with `apu`. Its
   # output comes back over the console, checked against the A72's sha256;

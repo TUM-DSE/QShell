@@ -3,7 +3,6 @@
 q:
 let
   inherit (q)
-    coyotePathVerilator
     coyoteRoot
     lib
     pkgs
@@ -39,6 +38,27 @@ let
     "dynamic_service"
   ]
   ++ [ "hw/src/app/service/hdl/qshell_loopback_service.sv" ];
+
+  # A constant of the host admission model, which the record-latency test
+  # holds the RTL to.
+  admissionConstant =
+    name:
+    let
+      lines = lib.splitString "\n" (builtins.readFile ../../include/qshell/reference_model.hpp);
+      values = lib.concatMap (
+        line:
+        let
+          m = builtins.match " *inline constexpr std::size_t ${name} = ([0-9]+);" line;
+        in
+        if m == null then [ ] else m
+      ) lines;
+    in
+    assert lib.length values == 1;
+    builtins.head values;
+  admissionFlags = mode: [
+    "-GADMISSION_LATENCY=${admissionConstant "${mode}_scheduler_latency_cycles"}"
+    "-GADMISSION_GAP=${admissionConstant "${mode}_scheduler_record_gap_cycles"}"
+  ];
 
   # The resident service with loopback applications in `regions` regions
   # around `testbench`; `runs` are the plusargs of each run.
@@ -101,6 +121,12 @@ in
       3
       5
     ];
+    # Unsplit C++ functions: Verilator 5.040 loses the sync variable of a
+    # fork in a task inlined into a split function.
+    flags = [
+      "--output-split-cfuncs"
+      "0"
+    ];
     runs = [
       [ ]
       [ "+STALE_TAIL_ONLY" ]
@@ -117,6 +143,7 @@ in
       3
       5
     ];
+    flags = admissionFlags "exclusive";
   };
 
   qshell-record-latency-shared = mkResidentStreamCheck {
@@ -128,7 +155,7 @@ in
       3
       5
     ];
-    flags = [ "-GSHARED_SCHEDULER=1" ];
+    flags = [ "-GSHARED_SCHEDULER=1" ] ++ admissionFlags "shared";
   };
 
   qshell-stream-skid-stage = mkVerilatorCheck {
@@ -152,11 +179,11 @@ in
   # behavioral model of two Aurora cores and a cable.
   qshell-peer-path = mkCoyotePathCheck "qshell-peer-path-check" [
     "run_qshell_peer_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   qshell-packed-coyote-path = mkCoyotePathCheck "qshell-packed-coyote-path-check" [
     "run_qshell_packed_coyote_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   # QShell with three regions behind Coyote's real per-application host
   # wrappers: credited wrappers stall, forwarding wrappers return every
@@ -164,7 +191,7 @@ in
   # both wrappers return every correction under random backpressure.
   qshell-multislot-coyote-path = mkCoyotePathCheck "qshell-multislot-coyote-path-check" [
     "run_qshell_multislot_coyote_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   qshell-packed-return-parity = mkCoyotePathCheck "qshell-packed-return-parity-check" [
     "run_qshell_control_return_modes_test.sh"

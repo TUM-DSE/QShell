@@ -4,8 +4,6 @@
 q:
 let
   inherit (q)
-    coyoteNix
-    coyotePathVerilator
     coyoteRoot
     coyoteSourceChecks
     pkgs
@@ -20,12 +18,5 @@ in
   coyote-qdma-rd-wrapper = coyoteSourceChecks.qdmaReadWrapperSimulation;
   coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
   coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
-  # The peer transport needs the check-local Verilator.
-  coyote-peer-transport =
-    (coyoteNix.lib.mkCoyoteSourceChecks {
-      pkgs = pkgs // {
-        verilator = coyotePathVerilator;
-      };
-      inherit coyoteRoot;
-    }).peerTransportSimulation;
+  coyote-peer-transport = coyoteSourceChecks.peerTransportSimulation;
 }

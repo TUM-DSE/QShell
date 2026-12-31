@@ -197,11 +197,9 @@ let
       residualForwarding ? false,
     }:
     let
-      coprocessorStatic =
-        if residualForwarding then
-          inputs.r5-mover-static.packages.${system}.qshell-v80-coprocessor-static
-        else
-          qshellV80CoprocessorStatic;
+      # The static checkpoint excludes the resident service, so the
+      # residual-forwarding shell uses the same one.
+      coprocessorStatic = qshellV80CoprocessorStatic;
     in
     coyoteNix.lib.mkCoyoteShellPackage {
       inherit

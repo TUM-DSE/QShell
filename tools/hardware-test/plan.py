@@ -138,8 +138,8 @@ def main(spec_path, out):
         if name in names or not name.replace("-", "").isalnum():
             die(f"step name {name!r} is empty, repeated or not [A-Za-z0-9-]")
         names.add(name)
-        if "link" in s or "decode" in s:
-            peer = s.get("link") or s.get("decode")
+        if "link" in s or "decode" in s or "loopback" in s:
+            peer = s.get("link") or s.get("decode") or s.get("loopback")
             pair = {"board": peer["board"], "partner": peer["partner"]}
             for role, img in pair.items():
                 if (
@@ -153,6 +153,34 @@ def main(spec_path, out):
                     kind="link", soak_seconds=peer["soakSeconds"], output=f"{name}.json"
                 )
                 checks.append({"name": name, "kind": "link", "output": step["output"]})
+            elif "loopback" in s:
+                # Records of one size through QShell's loopback decoder; the
+                # partner compares every returned record with the one it sent.
+                size = peer["recordBytes"]
+                if size < 48 or size > 128 * 64:
+                    die(f"step {name}: a record is 48 to 8192 bytes")
+                contexts, window = peer.get("contexts", 1), peer.get("window", 1)
+                per_context = peer["records"] // contexts
+                if per_context * contexts != peer["records"]:
+                    die(f"step {name}: records must be a multiple of contexts")
+                step.update(
+                    kind="peer-loopback",
+                    contexts=contexts,
+                    window=window,
+                    records=per_context,
+                    payload_bytes=size - 48,
+                    seed=peer.get("seed", 1),
+                    output=f"{name}.json",
+                )
+                checks.append(
+                    {
+                        "name": name,
+                        "kind": "peer-loopback",
+                        "records": peer["records"],
+                        "record_bytes": size,
+                        "output": step["output"],
+                    }
+                )
             else:
                 app = apps[peer["application"]]
                 payloads, expected = (
@@ -366,7 +394,7 @@ def main(spec_path, out):
                 check["baseline"] = lat["baseline"]
             checks.append(check)
         else:
-            die(f"step {name}: expected place, swap, latency, link, decode or console")
+            die(f"step {name}: expected place, swap, latency, link, decode, loopback or console")
         steps.append(step)
 
     latency = {c["name"] for c in checks if c["kind"] == "replay"}

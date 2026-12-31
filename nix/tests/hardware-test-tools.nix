@@ -196,6 +196,17 @@ let
           window = 2;
         };
       }
+      {
+        name = "loopback";
+        loopback = {
+          board = "shell";
+          partner = "partner";
+          recordBytes = 4160;
+          records = 8;
+          contexts = 4;
+          window = 2;
+        };
+      }
     ];
     tools = [ standInTools ];
   };

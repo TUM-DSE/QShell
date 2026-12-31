@@ -2,9 +2,7 @@
   description = "QShell host control plane and resident Coyote dynamic service";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
-    # Check-local compiler for Coyote's interface-sized queue parameters.
-    verilator-nixpkgs.url = "github:NixOS/nixpkgs/0c88e1f2bdb93d5999019e99cb0e61e1fe2af4c5";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
     flake-utils.url = "github:numtide/flake-utils";
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
@@ -12,35 +10,32 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/da26758d84e241b05ec2258974079d459f8417c6";
+      url = "github:TUM-DSE/coyote/develop";
       flake = false;
     };
     coyote-nix = {
-      url = "github:TUM-DSE/coyote-nix/d86ee5ef2adbb91310448b278f14890d402fa825";
+      url = "github:TUM-DSE/coyote-nix/develop";
       inputs.coyote.follows = "coyote";
-      inputs.coyoteDriver.follows = "coyote";
       inputs.site.follows = "doctor-cluster-xilinx";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
+      inputs.treefmt-nix.follows = "treefmt-nix";
     };
 
+    # Until taugoust/xdb#2 is merged: the head of that pull request.
     xdb = {
-      url = "github:taugoust/xdb/resident-service-simulation-control";
+      url = "github:taugoust/xdb/92d0d404f91aace38dfe5ff3d13973a92f86dfbb";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
+      inputs.treefmt-nix.follows = "treefmt-nix";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+      inputs.uv2nix.follows = "uv2nix";
+      inputs.pyproject-build-systems.follows = "pyproject-build-systems";
     };
 
-    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
-
-    # The R5 provider static checkpoint excludes the resident QShell service, so
-    # the residual-forwarding R5 shell reuses the PL-mover shell's static build
-    # (same Coyote and coyote-nix revisions).
-    r5-mover-static = {
-      url = "github:TUM-DSE/QShell/081b68a1bd87981b0506a9fa12bd6a8996fb4179";
-      inputs.coyote.follows = "coyote";
-      inputs.coyote-nix.follows = "coyote-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.doctor-cluster-xilinx.follows = "doctor-cluster-xilinx";
+    doctor-cluster-xilinx = {
+      url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
+      inputs.flake-utils.follows = "flake-utils";
     };
 
     # Python environment of the windowed-decoding experiment
@@ -97,7 +92,7 @@
         };
         legacyPackages = {
           inherit (q) examples;
-          hardwareTests = { };
+          hardwareTests = import ./nix/hardware-tests.nix q;
         };
         lib = import ./nix/lib.nix q;
         formatter = q.treefmtEval.config.build.wrapper;

@@ -1,6 +1,6 @@
 # Hardware tests
 
-A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines none. The decoder repositories do, for example helios-coyote's `v80-multislot` and `v80-peer` and micro-blossom's `a72-lattice-surgery`.
+A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines `v80-peer` (below). The decoder repositories define their own, for example helios-coyote's `v80-multislot` and `v80-peer` and micro-blossom's `a72-lattice-surgery`.
 
 A test has:
 
@@ -45,3 +45,13 @@ A `console` step runs a command on the A72 Linux. The A72 frames the output with
 The run writes `DIR/report.json` and the output of each step. `qshell check-results` then compares the outputs with the plan byte for byte and writes `DIR/check.json`. The test passes when every step ran, cleanup succeeded and the check passed. The exit status is 0 on pass.
 
 A latency step declares its scheduler mode: `exclusive`, `bounded`, or `auto` (exclusive for its one route). The step sets that mode up, the replay reads it back from the service, and the check fails if the service ran another mode. `check.json` reports each latency with its `mode` and `scheduler`. A step with a `baseline` also reports `baseline_scheduler` and `same_scheduler`, so comparisons across modes are visible. The runner prints one line per latency step with its mode, p50, p99 and the p50 difference to its baseline. Latency is reported, never gated.
+
+## v80-peer
+
+`hardwareTests.v80-peer` runs `examples.v80-aurora-peer` on two V80s: QShell's peer image on the board host and the Coyote peer partner on the partner host.
+
+```sh
+nix run .#hardwareTests.v80-peer -- --host rose --partner-host amy --driver KO --partner-driver KO
+```
+
+It soaks the link, then measures the device round trip T_peer with `loopback` steps: records of one size (64 B and 4160 B, 48-byte header included) go from the partner through QShell's loopback decoder and back, one record in flight and loaded (four contexts, window two). The partner holds each record on the FPGA until its last beat has arrived and timestamps the start of its send, so the partner host's DMA is not in T_peer; QShell's store-and-forward receive is. Every returned record must equal the sent one byte for byte. `check.json` reports the first-beat and last-beat round trip, the host batch round trip and the partner's hold counters. Latency is reported, not gated.

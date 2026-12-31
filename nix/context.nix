@@ -12,8 +12,6 @@ let
 
   lib = nixpkgs.lib;
   pkgs = nixpkgs.legacyPackages.${system};
-  # Check-local compiler for Coyote's interface-sized queue parameters.
-  coyotePathVerilator = inputs."verilator-nixpkgs".legacyPackages.${system}.verilator;
 
   coyoteRoot = coyote;
   inputRevision =
@@ -48,7 +46,6 @@ in
     xdb
     lib
     pkgs
-    coyotePathVerilator
     coyoteRoot
     inputRevision
     doctor

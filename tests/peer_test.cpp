@@ -110,6 +110,22 @@ void bridge_register_layout() {
   const auto rx = bridge.rx_entry(4);
   assert(rx.first == 1300 && rx.second == 1310);
 
+  assert(!status.has_transmit_hold);
+  assert(qshell::peer::to_json(status).find("\"transmit_hold\":null") !=
+         std::string::npos);
+
+  // Layout 2 adds the transmit hold word.
+  io.words[0x00] = (0x50425247ull << 32) | (2ull << 16) | 4096ull;
+  io.words[0xb0] = (3ull << 48) | (128ull << 32) | 5ull;
+  const auto held = bridge.read();
+  assert(held.layout_version == 2 && held.has_transmit_hold);
+  assert(held.transmit_hold.dropped_packets == 5);
+  assert(held.transmit_hold.max_frame_beats == 128);
+  assert(held.transmit_hold.held_beats == 3);
+  assert(qshell::peer::to_json(held).find(
+             "\"transmit_hold\":{\"dropped_packets\":5,\"max_frame_beats\":128,"
+             "\"held_beats\":3}") != std::string::npos);
+
   fake_io other;
   other.words[0x00] = 0x1234;
   qshell::peer::bridge_registers wrong(other);

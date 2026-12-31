@@ -10,7 +10,7 @@ A decoder repository builds one app configuration with an image for every slot. 
 
 ## Host streams
 
-The host sends every DMA descriptor through vFPGA 0. QShell moves each record to its slot and each correction back to vFPGA 0. Coyote's app wrappers normally pass host data only for their own vFPGA, which would stall every slot but 0. So multi-slot builds turn on Coyote's `EN_USER_HOST_FORWARD`: the wrappers forward host streams and QShell does the flow control. Images built without it do not work in a multi-slot shell. Single-slot builds keep Coyote's credits.
+The host sends every DMA descriptor through vFPGA 0. QShell moves each record to its slot and each correction back to vFPGA 0. Coyote's app wrappers normally pass host data only for their own vFPGA, which would stall every slot but 0. So multi-slot builds turn on Coyote's `EN_USER_HOST_FORWARD`: the wrappers forward host streams and QShell does the flow control. Images built without it do not work in a multi-slot shell. Single-slot apps forward too by default (`mkQshellAppPackage`'s `hostForward`); single-slot shells keep Coyote's credits.
 
 ## Binding services
 

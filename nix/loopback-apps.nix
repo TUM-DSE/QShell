@@ -12,6 +12,11 @@ let
     xilinxShareRoot
     ;
 
+  # A single-region application forwards its wrapper's host streams by
+  # default: QShell owns host flow control, and Coyote's per-vFPGA credits
+  # only add latency. `hostForward = false` keeps the credits. Multi-region
+  # applications follow their shell, which forwards by default. An explicit
+  # EN_USER_HOST_FORWARD in `cmakeFlags` wins.
   mkQshellAppPackage =
     {
       pname,
@@ -23,7 +28,13 @@ let
       implementation ? { },
       shellPackage ? qshellShells.${board},
       strict ? false,
+      hostForward ? true,
     }:
+    let
+      regions = (shellPackage.coyoteTwoStage.topology or { regions = 1; }).regions;
+      forward = hostForward && regions == 1;
+      hostForwardFlags = pkgs.lib.optional forward "-DEN_USER_HOST_FORWARD:BOOL=ON";
+    in
     coyoteNix.lib.mkCoyoteAppPackage {
       inherit
         pkgs
@@ -34,8 +45,8 @@ let
         pname
         version
         board
-        cmakeFlags
         ;
+      cmakeFlags = hostForwardFlags ++ cmakeFlags;
       xilinxShell = doctor.xilinxShell;
       inherit shellPackage strict;
       provenance = {

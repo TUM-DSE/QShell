@@ -52,8 +52,10 @@ def read_until(fd, log, done, timeout):
 
 def at_prompt(prompt):
     def done(buf):
-        lines = buf.rstrip().splitlines()
-        return bool(lines) and prompt in lines[-1] and buf.rstrip().endswith(b"#")
+        # Only the end matters; long outputs arrive in many small reads.
+        tail = buf[-512:].rstrip()
+        lines = tail.splitlines()
+        return bool(lines) and prompt in lines[-1] and tail.endswith(b"#")
 
     return done
 
@@ -61,7 +63,12 @@ def at_prompt(prompt):
 def main(argv):
     mode = argv[0]
     if mode == "prompt" and len(argv) == 5:
-        tty, log_path, pattern, timeout = argv[1], argv[2], argv[3].encode(), float(argv[4])
+        tty, log_path, pattern, timeout = (
+            argv[1],
+            argv[2],
+            argv[3].encode(),
+            float(argv[4]),
+        )
         fd = open_console(tty)
         end = time.time() + timeout
         with open(log_path, "ab") as log:

@@ -112,7 +112,9 @@ def now():
 class Role:
     """One board of the test and the host it is attached to."""
 
-    def __init__(self, name, host, board, driver, bdf=None, root_port=None, console=None):
+    def __init__(
+        self, name, host, board, driver, bdf=None, root_port=None, console=None
+    ):
         self.name = name
         self.host = None if host in (None, "", LOCAL, "localhost") else host
         self.host_name = host or LOCAL
@@ -562,9 +564,12 @@ class Runner:
             self.report["roles"][role.name].update(driver=None, kernel=running)
         if any(i.get("apu") for i in mine):
             role.console_tty = self.console_tty(role, mine)
-            if not self.dry and self.run(
-                role, ["test", "-c", role.console_tty], hardware=False, check=False
-            ).returncode:
+            if (
+                not self.dry
+                and self.run(
+                    role, ["test", "-c", role.console_tty], hardware=False, check=False
+                ).returncode
+            ):
                 raise Stop(
                     f"{role.name}: console {role.console_tty} is not a character device"
                 )
@@ -1035,7 +1040,10 @@ class Runner:
         role = self.ensure(step["image"])
         name = step["name"]
         text = self.console(
-            role, console_command(step["command"]), step["timeout"], f"console-{name}.log"
+            role,
+            console_command(step["command"]),
+            step["timeout"],
+            f"console-{name}.log",
         )
         if not self.dry:
             (self.out / f"{name}.console-raw.txt").write_text(text)

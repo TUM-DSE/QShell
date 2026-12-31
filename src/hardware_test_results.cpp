@@ -424,11 +424,10 @@ json check_files(const json &check, const fs::path &plan_dir,
       file["expected_lines"] = lines(want);
       file["byte_exact"] = got == want;
       if (got != want) {
-        const auto first = std::mismatch(got.begin(), got.end(), want.begin(),
-                                          want.end())
-                               .first;
-        file["first_different_line"] =
-            1 + std::count(got.begin(), first, '\n');
+        const auto first =
+            std::mismatch(got.begin(), got.end(), want.begin(), want.end())
+                .first;
+        file["first_different_line"] = 1 + std::count(got.begin(), first, '\n');
         pass = false;
       }
     } catch (const std::exception &error) {
@@ -440,7 +439,8 @@ json check_files(const json &check, const fs::path &plan_dir,
   }
   json result{{"files", files}, {"pass", pass}};
   if (check.contains("summary")) {
-    std::ifstream summary_input(results / check.at("summary").get<std::string>());
+    std::ifstream summary_input(results /
+                                check.at("summary").get<std::string>());
     if (summary_input) {
       result["summary"] = json::parse(summary_input);
     }

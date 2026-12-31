@@ -20,7 +20,9 @@ def main(bdf, bar, offset, count):
         fd, offset - page + 4 * count, mmap.MAP_SHARED, mmap.PROT_READ, offset=page
     )
     at = offset - page
-    words = [int.from_bytes(m[at + 4 * i : at + 4 * i + 4], "little") for i in range(count)]
+    words = [
+        int.from_bytes(m[at + 4 * i : at + 4 * i + 4], "little") for i in range(count)
+    ]
     print(",".join(f"{w:08x}" for w in words))
     return 0
 

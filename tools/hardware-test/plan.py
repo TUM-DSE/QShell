@@ -221,7 +221,12 @@ def main(spec_path, out):
                 transfer=f"{name}.console.txt",
             )
             checks.append(
-                {"name": name, "kind": "files", "files": files, "summary": f"{name}.json"}
+                {
+                    "name": name,
+                    "kind": "files",
+                    "files": files,
+                    "summary": f"{name}.json",
+                }
             )
             steps.append(step)
             continue
@@ -379,11 +384,15 @@ def main(spec_path, out):
     }
     for n, i in plan["images"].items():
         if i["apu"] and i["driver"]:
-            die(f"image {n} boots the A72 and runs without a host driver (driver = false)")
+            die(
+                f"image {n} boots the A72 and runs without a host driver (driver = false)"
+            )
         if i["identity"]:
             words = Path(i["identity"]["words"]).read_text().strip()
             if not re.fullmatch(r"[0-9a-f]{8}(,[0-9a-f]{8})*", words):
-                die(f"image {n}: identity words {words!r} are not comma-separated hex words")
+                die(
+                    f"image {n}: identity words {words!r} are not comma-separated hex words"
+                )
             i["identity"]["words"] = words
     for n, i in images.items():
         verdict = json.loads(Path(i["verdict"]).read_text())

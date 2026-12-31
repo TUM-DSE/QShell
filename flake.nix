@@ -12,7 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
+      url = "github:TUM-DSE/coyote/b9a674ce9cf573941af943e9a8a6c1891549174f";
       flake = false;
     };
     # Coyote for host software only (qshell-host and reconfigure-app); FPGA

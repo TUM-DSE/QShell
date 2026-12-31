@@ -99,66 +99,50 @@ occupancy and route-idle reservations are set at the dispatcher handshake and
 released only when the token cut holds no beat of that route, so admission
 and retirement never see a record in flight as absent.
 
-## Implemented so far (2026-12-19)
+## Implementation
 
-* host ingress cut; dispatch token cut (`qshell_token_cut`) with
-  reservation hand-off;
-* scheduler-local registered copies of service generation/availability,
-  feeding the per-slot output queues;
-* control target: command-word write token, `STATE_SERVICE_SELECT` with
-  registered `selected_*` slot state;
-* dispatcher: narrow signed config indices, registered health-event stage;
-* reset/flush copies kept in their own hierarchy (`keep_hierarchy`), because
-  synthesis merged all `qshell_control_copy` registers into one (fanout 6767);
-* control target: `STATE_DECODE` registers header, body and snapshot-request
-  checks; `finish_response` registers the header and a one-hot body source,
-  and `STATE_RESPONSE_STAGE` assembles `response_staging` from registers
-  (responder data is captured every cycle). Service state is written from
-  registered per-slot apply strobes and an epoch-reset strobe, with exact
-  registered generation-exhausted and init-pending flags;
-* correction-ownership interface: `accept_ready` is a dispatcher register,
-  computed from the previous cycle's idle conditions minus any transition
-  that could end them, and the acceptance handshake reaches the dispatcher as
-  a registered token (route, owner, end of round) applied one cycle later;
-* validator latency events: two-stage split subtraction, payloads without
-  enable or reset, valid bits from the handshake;
-* control target: one kept reset copy per register group (AXI-Lite, command,
-  service state) made from the first reset stage; resets applied last, so
-  payload registers (requests, snapshot banks, response buffer) have no
-  reset. The validator applies reset and flush last and only to control
-  state.
+* **Host cuts.** Host ingress cut and dispatch token cut (`qshell_token_cut`,
+  with the reservation hand-off); host egress cut on host stream 0, so Coyote's
+  register slice sees only registered valid/data/keep/last.
+* **Scheduler.** Local registered copies of service generation and
+  availability feed the per-slot output queues.
+* **Control target.** Command-word write token; `STATE_SERVICE_SELECT` with
+  registered `selected_*` slot state; `STATE_DECODE` registers header, body
+  and snapshot-request checks; `STATE_RESPONSE_STAGE` assembles
+  `response_staging` from registers. Service state is written from registered
+  per-slot apply strobes and an epoch-reset strobe, with registered
+  generation-exhausted and init-pending flags. AXI-Lite writes commit
+  from the held beat; snapshot banks load on registered per-bank strobes
+  (`snapshot_bank_capture`). One kept reset copy per register group; payload
+  registers have no reset.
+* **Dispatcher.** Narrow signed config indices, registered health-event stage,
+  and `accept_ready` as a register (see acceptance grant below). The
+  acceptance handshake returns as a registered token (route, owner, end of
+  round) applied one cycle later.
+* **Correction validator.** `ST_DECODE_FIRST` registers the first-beat checks;
+  each tail beat's framing is checked one cycle after acceptance from
+  registered keep/last (a contiguous keep's byte count is its first-zero
+  position). A framing error seen in the first `ST_ACCEPT` cycle is rejected
+  there, before the header decision. Latency events use a two-stage split
+  subtraction; their payloads have no enable or reset. Reset and flush
+  apply only to control state.
+* **Authority copies** (`qshell_authority_copy`, kept hierarchy, one per
+  consuming block): slot-0 usability for ingress steering, return capture and
+  egress selection, and the dispatcher's service directory and quiesce state.
+  Route-config fences rise one cycle before the dispatcher sees a request.
+* **Reset copies** live in their own kept hierarchy, because synthesis merged
+  all `qshell_control_copy` registers into one (fanout 6767).
 
-* correction validator (ctl02): `ST_DECODE_FIRST` registers the first-beat
-  checker results; each tail beat's framing is checked one cycle after
-  acceptance from registered keep/last, a registered final keep mask, a
-  final-beat flag and the remaining payload (no popcount: a contiguous
-  keep's byte count is its first-zero position). A framing error found in
-  the first `ST_ACCEPT` cycle is rejected there, before the header decision,
-  as it was in `ST_CAPTURE`;
-* host egress cut (`qshell_token_cut`) on host stream 0: Coyote's register
-  slice sees registered valid/data/keep/last, never the frame/passthrough
-  selection (`enforcement_active`, `service_state_valid`);
-* control authority copies (`qshell_authority_copy`, kept hierarchy, one per
-  consuming block): slot-0 usability for ingress steering, return capture
-  and egress selection; the dispatcher's service directory and quiesce
-  state. Route-config fences are registers in the config pipeline: a
-  request is announced one cycle before acceptance, so the fences rise before
-  the dispatcher sees it, as before;
-* control target: AXI-Lite writes commit from the held beat with the address
-  class and static data checks decoded at accept; snapshot banks load on
-  registered per-bank strobes (`snapshot_bank_capture`) that equal
-  `STATE_SNAPSHOT_FINISH`.
+Logic levels of the worst families (routed probe before, by inspection now):
 
-Logic levels (ctl01 routed probe → structure after ctl02, by inspection):
-
-| family | ctl01 | now |
+| family | before | now |
 |---|---|---|
 | merge cut `read_ptr` → validator framing code / remaining payload | 8 | 1 into registered keep/last; check from registers ≈ 5 |
 | validator `captured_first_beat` → `correction_input_complete_cycle` | 8 | checker → registers ≈ 5; `ST_CHECK_FIRST` decision 2 |
 | `service_state_valid` / `enforcement_active` → Coyote host_axis | 6 / 2 | 1 (egress cut registers); selection ends at the cut ≈ 3 |
 | `service_state_valid` → request cut data, ingress cut `read_ptr` | 4–5 | from a local copy, 2–3 |
 | control `state` → dispatcher capture, return RX `read_ptr` | 5 | fence registers, 2–3 |
-| control `service_state_valid`/`service_endpoint_id` → dispatcher fallback decision | 7 / 10 | source is a local copy; the dispatcher's own compare logic is unchanged (owned by the distributed worker) |
+| control `service_state_valid`/`service_endpoint_id` → dispatcher fallback decision | 7 / 10 | source is a local copy; the dispatcher compare is unchanged |
 | splitter → control `state` / response registers | 6–10 | decode into held flags 2–3; commit ≈ 4 |
 | control `state` → snapshot banks | 2, high fanout | 1 from a replicated strobe register |
 

@@ -58,21 +58,19 @@ must match the app configuration. Keep Coyote code generic.
 
 ### Host streams of the application regions
 
-The host issues every DMA descriptor on gateway vFPGA 0; QShell moves each
-record to the region of its service and every correction back to vFPGA 0.
-Coyote's application wrappers normally pass host data only against their own
-vFPGA's descriptors, which would hold the traffic of every region but 0 (the
-regions' input stalls and the packed host write never completes). Multi-region
-QShell builds therefore enable Coyote's `EN_USER_HOST_FORWARD` by default: the
-application wrappers forward their host streams and QShell provides the flow
-control. A single-region build keeps Coyote's credits, because its only wrapper
-is the gateway. The setting is part of each application partition: application
-images built without it (for example by a Coyote revision without the option) do
-not work in a multi-region shell. It remains a cache option, so a build can pass
-`-DEN_USER_HOST_FORWARD:BOOL=OFF`; a shell built that way still accepts
-application packages that forward, but its own initial partials keep the
-credits. An application package always forwards when its shell export does. `qshell-multislot-coyote-path` checks the path
-with Coyote's real wrapper modules in both modes.
+The host issues every DMA descriptor on gateway vFPGA 0, and QShell moves
+records between vFPGA 0 and the regions. Coyote's application wrappers
+normally pass host data only for their own vFPGA's descriptors, which would
+stall every region but 0. Multi-region builds therefore enable Coyote's
+`EN_USER_HOST_FORWARD` by default: the wrappers forward their host streams and
+QShell does the flow control. Single-region builds keep Coyote's credits.
+
+The setting belongs to each application partition, so an application built
+without it does not work in a multi-region shell. A build can still pass
+`-DEN_USER_HOST_FORWARD:BOOL=OFF`; such a shell accepts forwarding
+applications, but its own initial partials keep the credits. An application
+always forwards when its shell export does. `qshell-multislot-coyote-path`
+checks both modes with Coyote's real wrapper modules.
 
 ## Shell with the A72
 
@@ -95,38 +93,24 @@ host.
 
 ## Deploy and swap
 
-Claim the board, program the shell through the project's `xdb program` workflow,
-and load its matching driver. Do not program another user's board. Preserve the
-shell and its locked export for every subsequent app build. With `FPGA_BDF`
-set to the claimed board's PCI address:
+Program the shell on a board you have claimed (`deploy-hw` claims it, programs
+it and loads the driver), then load or swap single regions:
 
 ```sh
-nix develop .#versal --command env FDEV_NAME=v80 FPGA_BDF="$FPGA_BDF" \
-  FPGA_BITSTREAM="$PWD/result-shell/bitstreams/cyt_top.pdi" xdb program
-```
-
-Load a single physical region through the existing Coyote driver helper:
-
-```sh
-nix run .#reconfigure-app -- --device 0 --vfpga 1 \
-  result-apps/bitstreams/config_0/vfpga_c0_1.pdi
-# Replace only that slot with d9:
+nix run .#deploy-hw -- --board v80 result-shell/bitstreams/cyt_top.pdi
 nix run .#reconfigure-app -- --device 0 --vfpga 1 \
   result-decoders/bitstreams/config_0/vfpga_c0_1.pdi
 ```
 
-This invokes Coyote's `cRcnfg::reconfigureApp(path, physical_region)` API, not a
-whole-shell program operation.
+`reconfigure-app` calls Coyote's `cRcnfg::reconfigureApp(path,
+physical_region)`; it does not reprogram the shell. For a swap, quiesce and
+drain only the target app (for example region 1, between d3 in region 0 and
+d13 in region 2), load its new image and rebind QShell's ownership and routes
+for that slot before sending work. Do not reprogram the shell or reload the
+other slots. PR operations are serialized device-wide; continuity of the other
+slots must still be checked on hardware.
 
-Quiesce and drain the **target** app before replacing it. Load d3 into region0
-and d13 into region2, then load only region1's loopback or d9 image to swap the
-middle slot. Do not reset/reprogram the whole shell or reload other slots.
-Rebind QShell's target-slot ownership/routes as required before submitting work
-to the new app. Device-wide PR operations are serialized; other-slot continuity
-must be checked on hardware, not inferred from that mutex.
-
-Use `qshell mixed-replay` for byte-exact mixed-stream functional tests; see
-[`mixed-replay.md`](mixed-replay.md). During a swap, keep traffic on an unaffected
-slot running and check every correction against its RTL oracle. A short d9
-p50/p99 comparison with a single-slot shell is a sanity check, not a paper study.
-Release the board when finished.
+The `hardwareTests` of helios-coyote run these steps; `qshell mixed-replay`
+([`mixed-replay.md`](mixed-replay.md)) checks every correction byte for byte
+while traffic on an unaffected slot keeps running. Release the board when
+finished.

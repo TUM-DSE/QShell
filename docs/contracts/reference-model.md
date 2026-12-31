@@ -1,6 +1,6 @@
-# QShell QS0 state and reference model
+# QShell state and reference model
 
-`qshell::model::reference_model` is the deterministic scoreboard for later router, scheduler, and correction-return RTL. It models policy already admitted by software; it does not perform deadline admission or decode payloads.
+`qshell::model::reference_model` is the deterministic scoreboard for the router, scheduler, and correction-return RTL. It models policy already admitted by software; it does not perform deadline admission or decode payloads.
 
 ## Service state
 
@@ -47,11 +47,11 @@ Only an accepted record carrying `END_OF_ROUND` closes an open round. It retains
 
 ## Correction transition
 
-A correction is accepted only against a retained `(capability, round, version)` ownership entry. Context, producing decoder, destination, correction schema, and exact correction sequence must match. `END_OF_ROUND` closes correction output; subsequent records are duplicates. Entries displaced beyond `output_window_rounds + 1` are stale. No correction mutates another route or any Pauli-frame state in QS0.
+A correction is accepted only against a retained `(capability, round, version)` ownership entry. Context, producing decoder, destination, correction schema, and exact correction sequence must match. `END_OF_ROUND` closes correction output; subsequent records are duplicates. Entries displaced beyond `output_window_rounds + 1` are stale. No correction mutates another route or any Pauli-frame state in this model.
 
 ## Counters and reset
 
-The model counts accepted/rejected syndrome and correction records, route commits, and queue overflows. `reset_epoch()` clears services, routes, ownership, per-route queues, scheduler cursors, counters, and identifier-reuse state. Later RTL counters may add detail but must preserve these scoreboard-visible outcomes.
+The model counts accepted/rejected syndrome and correction records, route commits, and queue overflows. `reset_epoch()` clears services, routes, ownership, per-route queues, scheduler cursors, counters, and identifier-reuse state. RTL counters may add detail but must preserve these scoreboard-visible outcomes.
 
 ## Decoder contract
 

@@ -10,7 +10,6 @@ let
     // import ./package-api.nix q
     // import ./floorplan.nix q
     // import ./module-timing.nix q
-    // import ./resident-service-simulation.nix q
     // import ./examples.nix q;
   inherit (t)
     abiGeneratedCheck
@@ -50,9 +49,9 @@ let
     recordLatencySystemVerilogCheck
     recordSchedulerSynthesisCheck
     recordSchedulerSystemVerilogCheck
-    residentServiceControlSimulationCheck
     routeDispatcherSystemVerilogCheck
     serviceLifecycleSystemVerilogCheck
+    simLoopback
     slotBoundaryTraceSystemVerilogCheck
     slotRoutingSystemVerilogCheck
     streamSkidStageCheck
@@ -124,7 +123,8 @@ in
   qshell-host-forward-configuration = hostForwardConfigurationCheck;
   qshell-quick-timecheck-app-contract = quickTimecheckAppContractCheck;
   qshell-module-timing-package-api = moduleTimingPackageApiCheck;
-  qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;
+  sim-loopback-u280 = simLoopback.u280.check;
+  sim-loopback-v80 = simLoopback.v80.check;
   two-stage-package-api = twoStagePackageApiCheck;
   hardware-test-tools = hardwareTestCheck;
   examples-evaluate = examplesEvaluateCheck;

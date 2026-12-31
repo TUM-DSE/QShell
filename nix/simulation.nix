@@ -169,6 +169,25 @@ let
     board = "v80";
     package = xdb.packages.${system}.xdb-versal;
   };
+
+  # sim-loopback-<board>: the loopback app behind the resident service in
+  # XSim, as an app and a check.
+  simLoopback = lib.genAttrs [ "u280" "v80" ] (
+    board:
+    import ./sim-loopback.nix {
+      inherit pkgs board xilinxShareRoot;
+      simPackage = qshellSimulationPackages."qshell-${board}-service-sim";
+      xdbWrapper = if board == "v80" then qshellXdbV80 else qshellXdbU280;
+      inherit (tools) vivado;
+      xilinxShell = doctor.xilinxShell;
+      inherit (qshellBoards.${board}) simXilinxVersion;
+      revisions = {
+        qshell = qshellRevision;
+        coyote = coyoteRevision;
+        xdb = xdbRevision;
+      };
+    }
+  );
 in
 {
   inherit
@@ -177,5 +196,6 @@ in
     mkXdbWrapper
     qshellXdbU280
     qshellXdbV80
+    simLoopback
     ;
 }

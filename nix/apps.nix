@@ -10,6 +10,7 @@ let
     qshellXdbV80
     quickTimecheckScripts
     reconfigureApp
+    simLoopback
     tools
     updateGeneratedAbi
     xdb
@@ -63,4 +64,6 @@ in
   xdb = mkApp qshellXdbU280 "qshell-xdb-u280";
   xdb-u280 = mkApp qshellXdbU280 "qshell-xdb-u280";
   xdb-v80 = mkApp qshellXdbV80 "qshell-xdb-v80";
+  sim-loopback-u280 = mkApp simLoopback.u280.app "sim-loopback-u280";
+  sim-loopback-v80 = mkApp simLoopback.v80.app "sim-loopback-v80";
 }

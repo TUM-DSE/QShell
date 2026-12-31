@@ -48,6 +48,22 @@ option(
     "Build the resident service with residual-syndrome forwarding between decoding windows"
     OFF
 )
+set(
+    QSHELL_SHELL_IDENTITY
+    ""
+    CACHE STRING
+    "Shell identity reported by the control registers (64 lowercase hexadecimal digits; empty: none)"
+)
+if(NOT QSHELL_SHELL_IDENTITY STREQUAL "" AND
+   NOT QSHELL_SHELL_IDENTITY MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "QSHELL_SHELL_IDENTITY must be 64 lowercase hexadecimal digits")
+endif()
+if(NOT QSHELL_SHELL_IDENTITY STREQUAL "")
+    string(LENGTH "${QSHELL_SHELL_IDENTITY}" qshell_shell_identity_length)
+    if(NOT qshell_shell_identity_length EQUAL 64)
+        message(FATAL_ERROR "QSHELL_SHELL_IDENTITY must be 64 lowercase hexadecimal digits")
+    endif()
+endif()
 if(QSHELL_STATIC_ONLY_BUILD AND NOT BUILD_STATIC)
     message(FATAL_ERROR "QSHELL_STATIC_ONLY_BUILD requires BUILD_STATIC=1")
 endif()
@@ -197,6 +213,19 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         list(APPEND QSHELL_DYNAMIC_SERVICE_SOURCES
             "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/hdl/qshell_peer_service.sv")
     endif()
+    # The shell identity reaches the control target as a Verilog define of
+    # the shell project, set from the service's INIT_TCL.
+    set(QSHELL_SERVICE_INIT_TCL "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/init_ip.tcl")
+    if(NOT QSHELL_SHELL_IDENTITY STREQUAL "")
+        set(QSHELL_SERVICE_INIT_TCL "${CMAKE_CURRENT_BINARY_DIR}/qshell_service_init.tcl")
+        file(WRITE "${QSHELL_SERVICE_INIT_TCL}"
+            "source {${CMAKE_CURRENT_SOURCE_DIR}/src/shell/init_ip.tcl}\n"
+            "set qshell_sources [get_filesets sources_1]\n"
+            "set qshell_defines [get_property verilog_define $qshell_sources]\n"
+            "lappend qshell_defines QSHELL_SHELL_IDENTITY=${QSHELL_SHELL_IDENTITY}\n"
+            "set_property verilog_define $qshell_defines $qshell_sources\n"
+            "puts \"QShell shell identity ${QSHELL_SHELL_IDENTITY}\"\n")
+    endif()
     register_dynamic_service(
         NAME qshell
         TOP ${QSHELL_SERVICE_TOP}
@@ -208,7 +237,7 @@ if(NOT BUILD_APP AND NOT QSHELL_STATIC_ONLY_BUILD)
         INCLUDE_DIRS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/hdl"
         INIT_TCL
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/shell/init_ip.tcl"
+            "${QSHELL_SERVICE_INIT_TCL}"
     )
 endif()
 

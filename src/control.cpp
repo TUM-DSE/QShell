@@ -103,12 +103,39 @@ control_client::control_client(control_io &io,
   const auto version = identity[1].value;
   packed_host_return_capable_ =
       (version & control_feature_packed_host_return) != 0;
+  shell_identity_capable_ = (version & control_feature_shell_identity) != 0;
   if (identity[0].value != control_magic ||
       (version & 0xffffu) != control_abi_version ||
       ((version >> 16) & 0xffffu) != control_command_bytes ||
       ((version >> 32) & 0xffffu) != control_response_bytes) {
     throw std::runtime_error("QShell resident control ABI mismatch");
   }
+}
+
+std::string control_client::read_shell_identity() {
+  if (!shell_identity_capable_) {
+    return {};
+  }
+  std::vector<control_transfer> words;
+  for (std::uint32_t word = 0; word < 4; ++word) {
+    words.push_back({control_transfer_kind::read,
+                     control_register::shell_identity + 8 * word, 0});
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    io_.transact(words);
+  }
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string identity;
+  bool nonzero = false;
+  for (std::size_t word = 4; word-- > 0;) {
+    const auto value = words[word].value;
+    nonzero = nonzero || value != 0;
+    for (int shift = 60; shift >= 0; shift -= 4) {
+      identity.push_back(digits[(value >> shift) & 0xfu]);
+    }
+  }
+  return nonzero ? identity : std::string{};
 }
 
 std::vector<std::uint8_t>

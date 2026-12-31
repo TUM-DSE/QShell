@@ -44,6 +44,19 @@ with tempfile.TemporaryDirectory() as tmp:
             1,
         ),
     ]
+    identity = "0123456789abcdef" * 4
+    cases.extend(
+        [
+            ("shell-identity", [f"-DQSHELL_SHELL_IDENTITY={identity}"], True, 1),
+            ("short-shell-identity", ["-DQSHELL_SHELL_IDENTITY=0123"], False, None),
+            (
+                "upper-shell-identity",
+                [f"-DQSHELL_SHELL_IDENTITY={identity.upper()}"],
+                False,
+                None,
+            ),
+        ]
+    )
     cases.extend(
         (
             f"regions-{count}",
@@ -145,6 +158,18 @@ with tempfile.TemporaryDirectory() as tmp:
                         raise SystemExit(
                             f"{name} image has unexpected {trace_source} inventory"
                         )
+            # The shell project defines the identity for the control target
+            # through the service's initialization script.
+            generated = "\n".join(
+                path.read_text(errors="replace")
+                for path in build.rglob("*.tcl")
+                if path.is_file()
+            )
+            define = f"QSHELL_SHELL_IDENTITY={identity}"
+            if (define in generated) != (name == "shell-identity"):
+                raise SystemExit(
+                    f"{name} image has an unexpected shell identity define"
+                )
             script = root / f"{name}-consume.cmake"
             script.write_text(
                 f'include("{build / "export.cmake"}")\n'

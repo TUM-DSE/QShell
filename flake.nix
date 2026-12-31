@@ -681,6 +681,37 @@
           };
         };
 
+        # The identity a QShell shell reports in its control registers: the
+        # sha256 of the shell derivation built without an identity and
+        # without provenance, so it covers every build input but not the
+        # QShell revision string. `mkShell` is coyote-nix's
+        # mkCoyoteShellPackage (or a wrapper with its arguments); the shell
+        # records the identity in its metadata (provenance.shellIdentity),
+        # where applications built against it find it.
+        shellIdentity =
+          mkShell: args:
+          builtins.hashString "sha256" (
+            builtins.unsafeDiscardStringContext (mkShell (args // { provenance = { }; })).drvPath
+          );
+        mkIdentifiedShellPackage =
+          mkShell: args:
+          let
+            identity = shellIdentity mkShell args;
+          in
+          (mkShell (
+            args
+            // {
+              cmakeFlags = (args.cmakeFlags or [ ]) ++ [ (shellIdentityFlag identity) ];
+              provenance = (args.provenance or { }) // {
+                shellIdentity = identity;
+              };
+            }
+          ))
+          // {
+            qshellShellIdentity = identity;
+          };
+        shellIdentityFlag = identity: "-DQSHELL_SHELL_IDENTITY:STRING=${identity}";
+
         mkQshellShellPackage =
           {
             board,
@@ -703,13 +734,22 @@
           else if a72 && staticPath != null then
             throw "QShell A72 shells generate their own static synthesis"
           else
-            coyoteNix.lib.mkCoyoteShellPackage {
+            let
+              implementation = {
+                inherit enforceTiming;
+              }
+              // pkgs.lib.optionalAttrs (regionConfiguration != null) {
+                topology = regionConfiguration.layout.topology;
+              };
+            in
+            mkIdentifiedShellPackage coyoteNix.lib.mkCoyoteShellPackage {
               inherit
                 pkgs
                 tools
                 coyoteRoot
                 xilinxShareRoot
                 board
+                implementation
                 ;
               inherit (qshellBoards.${board}) xilinxVersion;
               xilinxShell = doctor.xilinxShell;
@@ -741,12 +781,6 @@
                 rejectRqaBelow = 3;
                 passRqaAtLeast = 4;
                 maxPaths = 100;
-              };
-              implementation = {
-                inherit enforceTiming;
-              }
-              // pkgs.lib.optionalAttrs (regionConfiguration != null) {
-                topology = regionConfiguration.layout.topology;
               };
               provenance = {
                 inherit
@@ -3047,7 +3081,9 @@
                 exit 1
               fi
 
+              # A shell identity whose words differ, as a shell build defines it.
               verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+                +define+QSHELL_SHELL_IDENTITY=f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff \
                 -I${coyoteRoot}/hw/hdl/pkg \
                 -I"$src/hw/src/abi/hdl" \
                 "$src/hw/tests/qshell_control_test_pkg.sv" \
@@ -4160,6 +4196,8 @@
             inherit
               generateDiagram
               mkQshellShellPackage
+              shellIdentity
+              mkIdentifiedShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage
               mkQshellV80PeerPackages

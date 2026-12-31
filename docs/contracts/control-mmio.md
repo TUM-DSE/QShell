@@ -14,13 +14,14 @@ not the peer-stream path. This page transports the validated control header and 
 | Offset | Access | Meaning |
 |---:|:---:|---|
 | `0x000` | RO | identity `QSC1` (`0x0000000031435351`) |
-| `0x008` | RO | ABI version, command bytes, response bytes, object-slot dimensions; bit 7 of the top byte advertises packed host-replay return |
+| `0x008` | RO | ABI version, command bytes, response bytes, object-slot dimensions; bit 7 of the top byte advertises packed host-replay return, bit 6 the shell identity words |
 | `0x010` | RO | mailbox state, response-valid, quiesce/fault/object-valid bits, reset generation |
 | `0x018` | W / read zero | submit doorbell: bit 63 plus command byte length in bits 15:0 |
 | `0x020` | W / read zero | response acknowledgement: bit 63 plus request ID in bits 31:0 |
 | `0x028` | RO | result code, response byte length, echoed request ID |
 | `0x030` | RO | committed route capability/version summary |
 | `0x038` | RO | latest coherent snapshot generation |
+| `0x040–0x058` | RO | 256-bit shell identity, least significant word first; set at build time (`QSHELL_SHELL_IDENTITY`), zero when the build defines none |
 | `0x100–0x13f` | RW while idle | eight-word command staging bank |
 | `0x180–0x1bf` | RO | stable eight-word response bank |
 

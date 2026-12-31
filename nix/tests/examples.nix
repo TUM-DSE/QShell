@@ -2,6 +2,7 @@
 q:
 let
   inherit (q)
+    decoderCatalog
     examples
     hardwareTest
     lib
@@ -14,6 +15,15 @@ let
       pkgs
       lib
       hardwareTest
+      qshellHost
+      ;
+  };
+
+  decoderCatalogCheck = import ./decoder-catalog.nix {
+    inherit
+      pkgs
+      lib
+      decoderCatalog
       qshellHost
       ;
   };
@@ -33,6 +43,7 @@ let
 in
 {
   inherit
+    decoderCatalogCheck
     examplesEvaluateCheck
     hardwareTestCheck
     ;

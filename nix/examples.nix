@@ -50,11 +50,13 @@ let
       };
     };
   };
+  decoderCatalog = import ./decoder-catalog.nix { inherit pkgs lib; };
 in
 {
   inherit
     windowedDecoding
     hardwareTest
+    decoderCatalog
     examples
     ;
 }

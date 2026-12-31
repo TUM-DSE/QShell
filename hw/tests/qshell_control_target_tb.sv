@@ -2,8 +2,15 @@
 
 import lynxTypes::*;
 
+`ifndef QSHELL_SHELL_IDENTITY
+`define QSHELL_SHELL_IDENTITY 0
+`endif
+
 module tb #(parameter bit PACKED_RETURN = 1'b0);
     `include "qshell_abi_generated.svh"
+
+    // The build-time identity the shell under test was compiled with.
+    localparam logic [255:0] TB_SHELL_IDENTITY = 256'h `QSHELL_SHELL_IDENTITY;
 
     logic aclk = 1'b0;
     logic aresetn = 1'b0;
@@ -876,7 +883,7 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         read64(64'h008, 2'b00, value);
         if (value[15:0] != 16'd1 || value[31:16] != 16'd64 ||
             value[47:32] != 16'd64 ||
-            value[63:56] != (PACKED_RETURN ? 8'h81 : 8'h01))
+            value[63:56] != (PACKED_RETURN ? 8'hc1 : 8'h41))
             $fatal(1, "control version/dimensions mismatch");
         aligned_value = value;
         for (int byte_lane = 1; byte_lane < 8; byte_lane++) begin
@@ -900,8 +907,22 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         read64(64'h010, 2'b00, value);
         if (value[2:0] != 0)
             $fatal(1, "action read submitted an idle command");
-        read64(64'h040, 2'b10, value);
-        read64(64'h044, 2'b10, value);
+        // The shell identity (defined at build time), least significant
+        // word first; writes to it fail and leave it unchanged.
+        for (int word = 0; word < 4; word++) begin
+            read64(64'h040 + 8 * word, 2'b00, value);
+            if (value != TB_SHELL_IDENTITY[64 * word +: 64])
+                $fatal(1, "shell identity word %0d mismatch: %h", word, value);
+            read64(64'h040 + 8 * word + 3, 2'b00, aligned_value);
+            if (aligned_value != value)
+                $fatal(1, "subword identity read changed the containing word");
+        end
+        write64(64'h048, 64'h0, 8'hff, 1'b1, 2'b10);
+        read64(64'h048, 2'b00, value);
+        if (value != TB_SHELL_IDENTITY[127:64])
+            $fatal(1, "a write changed the shell identity");
+        read64(64'h060, 2'b10, value);
+        read64(64'h064, 2'b10, value);
 
         // A non-mutating binding query must remain live while an empty-table
         // pass-through record is incomplete. Mutating route commands remain

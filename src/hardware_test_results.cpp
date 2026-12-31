@@ -298,6 +298,140 @@ json check_replay(const json &check, const fs::path &plan_dir,
   return result;
 }
 
+// A decoder-service scenario: the outcome of every action, as the runner
+// recorded it, against what the plan expects.
+json check_service(const json &check, const fs::path &results) {
+  std::map<std::size_t, json> events;
+  for (const auto &row :
+       read_json_lines(results / check.at("events").get<std::string>())) {
+    events[row.at("index").get<std::size_t>()] = row;
+  }
+  std::map<std::string, json> routes;
+  const auto listed = [](const json &event, std::uint32_t capability) {
+    if (!event.contains("list") || !event.at("list").is_object()) {
+      return false;
+    }
+    for (const auto &route : event.at("list").at("routes")) {
+      if (route.at("capability").get<std::uint32_t>() == capability) {
+        return true;
+      }
+    }
+    return false;
+  };
+  json actions = json::array();
+  bool pass = true;
+  for (const auto &action : check.at("actions")) {
+    const auto index = action.at("index").get<std::size_t>();
+    const auto kind = action.at("kind").get<std::string>();
+    json result{{"index", index}, {"kind", kind}};
+    std::string error;
+    const auto found = events.find(index);
+    if (found == events.end()) {
+      error = "did not run";
+    } else {
+      const auto &event = found->second;
+      if (kind == "start") {
+        const auto mode = action.at("mode").get<std::string>();
+        if (mode == "foreign-state") {
+          if (event.value("ready", true) || event.value("exit", 0) == 0) {
+            error = "the service started on another shell's state";
+          }
+          result["message"] = event.value("message", "");
+        } else if (!event.contains("ready") ||
+                   !event.at("ready").value("ready", false)) {
+          error = "the service did not start";
+        } else if (mode == "restart") {
+          // Every slot keeps the decoder it held when the service stopped.
+          const auto &before = event.at("before").at("slots");
+          const auto &after = event.at("ready").at("slots");
+          for (std::size_t slot = 0; slot < before.size(); ++slot) {
+            if (!before.at(slot).at("decoder").is_null() &&
+                (slot >= after.size() || after.at(slot).at("decoder") !=
+                                             before.at(slot).at("decoder"))) {
+              error = "slot " + std::to_string(slot) + " lost its decoder";
+            }
+          }
+          result["slots"] = after;
+        }
+      } else if (kind == "stop") {
+        if (action.at("signal") == "term" && event.value("exit", -1) != 0) {
+          error = "the service did not stop cleanly";
+        }
+      } else if (kind == "request") {
+        const auto &response = event.at("response");
+        const auto &expect = action.at("expect");
+        const auto client = action.at("client").get<std::string>();
+        result["client"] = client;
+        if (expect.at("refused").get<bool>()) {
+          if (response.value("ok", true) ||
+              response.value("error", std::string{}) != "refused" ||
+              event.value("exit", 0) != 4) {
+            error = "the request was not refused";
+          }
+          result["message"] = response.value("message", "");
+        } else if (!response.value("ok", false)) {
+          error = "refused: " + response.value("message", std::string{});
+        } else {
+          const auto &route = response.at("route");
+          routes[client] = route;
+          result["route"] = {{"capability", route.at("capability")},
+                             {"region", route.at("region")},
+                             {"decoder", route.at("decoder")},
+                             {"shared", route.at("shared")},
+                             {"reconfigured", route.at("reconfigured")},
+                             {"reconfigure_ns", route.at("reconfigure_ns")}};
+          if (!expect.at("reconfigured").is_null() &&
+              route.at("reconfigured") != expect.at("reconfigured")) {
+            error = std::string("expected ") +
+                    (expect.at("reconfigured").get<bool>() ? "a" : "no") +
+                    " reconfiguration";
+          }
+          if (!expect.at("shares_with").is_null()) {
+            const auto &other = routes.at(expect.at("shares_with"));
+            if (!route.at("shared").get<bool>() ||
+                route.at("region") != other.at("region") ||
+                route.at("artifact_id") != other.at("artifact_id")) {
+              error = "does not share the decoder of " +
+                      expect.at("shares_with").get<std::string>();
+            }
+          }
+          if (!expect.at("same_slot_as").is_null() &&
+              route.at("region") !=
+                  routes.at(expect.at("same_slot_as")).at("region")) {
+            error = "not in the slot of " +
+                    expect.at("same_slot_as").get<std::string>();
+          }
+          if (!listed(event, route.at("capability").get<std::uint32_t>())) {
+            error = "the service does not list the route";
+          }
+          if (action.contains("output") &&
+              (!event.contains("decoded") || event.at("decoded").is_null())) {
+            error = "the client did not decode";
+          }
+        }
+      } else if (kind == "crash" || kind == "release") {
+        const auto client = action.at("client").get<std::string>();
+        result["client"] = client;
+        const auto capability =
+            routes.at(client).at("capability").get<std::uint32_t>();
+        if (listed(event, capability)) {
+          error = "the route of " + client + " was not released";
+        }
+        if (kind == "release" && event.value("exit", -1) != 0) {
+          error = "the client did not release cleanly";
+        }
+      }
+    }
+    result["pass"] = error.empty();
+    if (!error.empty()) {
+      result["error"] = error;
+      pass = false;
+    }
+    actions.push_back(result);
+  }
+  return {{"pass", pass}, {"actions", actions}};
+}
+
 json check_overlap(const json &check, const fs::path &results) {
   const fs::path path = results / check.at("output").get<std::string>();
   std::ifstream input(path);
@@ -459,6 +593,8 @@ check_hardware_test_results(const std::string &plan_path,
         result = check_link(check, results);
       } else if (kind == "peer-responses") {
         result = check_peer_responses(check, plan_dir, results);
+      } else if (kind == "service") {
+        result = check_service(check, results);
       } else {
         throw std::runtime_error("unknown check kind " + kind);
       }

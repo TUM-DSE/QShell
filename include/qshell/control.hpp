@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace qshell {
@@ -15,6 +16,9 @@ inline constexpr std::uint64_t control_magic = 0x0000000031435351ull;
 inline constexpr std::uint16_t control_abi_version = 1;
 inline constexpr std::uint64_t control_feature_packed_host_return =
     std::uint64_t{1} << 63;
+// The shell identity registers exist (their value may be zero: no identity).
+inline constexpr std::uint64_t control_feature_shell_identity = std::uint64_t{1}
+                                                                << 62;
 inline constexpr std::size_t control_command_bytes = 64;
 inline constexpr std::size_t control_response_bytes = 64;
 
@@ -27,6 +31,8 @@ inline constexpr std::uint32_t acknowledge = 0x020;
 inline constexpr std::uint32_t response_info = 0x028;
 inline constexpr std::uint32_t live_route = 0x030;
 inline constexpr std::uint32_t snapshot_generation = 0x038;
+// Four read-only words, least significant first.
+inline constexpr std::uint32_t shell_identity = 0x040;
 inline constexpr std::uint32_t command_base = 0x100;
 inline constexpr std::uint32_t response_base = 0x180;
 } // namespace control_register
@@ -281,6 +287,10 @@ public:
   bool supports_packed_host_return() const noexcept {
     return packed_host_return_capable_;
   }
+  // The shell's build-time identity as 64 lowercase hexadecimal digits, most
+  // significant first; empty when the shell has no identity registers or
+  // reports zero.
+  std::string read_shell_identity();
 
   abi::install_route_body install_route(const abi::install_route_body &route);
   abi::stage_route_body stage_route(const abi::stage_route_body &route);
@@ -366,6 +376,7 @@ private:
   control_io &io_;
   std::chrono::milliseconds timeout_;
   bool packed_host_return_capable_ = false;
+  bool shell_identity_capable_ = false;
   std::uint32_t next_request_id_ = 1;
   std::mutex mutex_;
 

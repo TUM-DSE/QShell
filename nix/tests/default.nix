@@ -23,6 +23,7 @@ let
     coyotePathVerilator
     coyoteRoot
     coyoteSourceChecks
+    decoderCatalogCheck
     decoderContractCheck
     evaluationFigures
     evaluationFixtureResults
@@ -127,5 +128,6 @@ in
   sim-loopback-v80 = simLoopback.v80.check;
   two-stage-package-api = twoStagePackageApiCheck;
   hardware-test-tools = hardwareTestCheck;
+  decoder-catalog = decoderCatalogCheck;
   examples-evaluate = examplesEvaluateCheck;
 }

@@ -17,6 +17,8 @@ import json
 import sys
 from pathlib import Path
 
+PLAN_OUT = None
+
 
 def die(msg):
     print(f"hardware-test plan: {msg}", file=sys.stderr)
@@ -34,9 +36,121 @@ def records(path):
     return out
 
 
+SERVICE_ACTIONS = ("start", "request", "crash", "release", "stop", "list")
+
+
+def service_step(name, service, apps, fixture, checks):
+    """A qshelld scenario: start/stop the service, clients that request
+    decoders (and decode a corpus through them), crash or release them.
+
+    Each action is one of
+      { start = "fresh" | "restart" | "foreign-state"; }
+      { request = CLIENT; family; distance; decode ? APPLICATION;
+        expect = { refused ? bool; reconfigured ? bool;
+                   sharesWith ? CLIENT; sameSlotAs ? CLIENT; }; }
+      { crash = CLIENT; }      (SIGKILL; its routes must be released)
+      { release = CLIENT; }    (SIGTERM; the client releases its route)
+      { stop = "term" | "kill"; }
+    "restart" expects every slot to keep the decoder it held before the
+    service stopped; "foreign-state" starts on a copy of the state recorded
+    for another shell and expects a refusal.
+    """
+    actions, clients, decodes = [], {}, []
+    started = False
+    for index, a in enumerate(service["actions"]):
+        kinds = [k for k in SERVICE_ACTIONS if k in a]
+        if len(kinds) != 1:
+            die(f"step {name}: action {index} needs one of {SERVICE_ACTIONS}")
+        kind = kinds[0]
+        action = {"kind": kind, "index": index}
+        if kind == "start":
+            mode = a["start"]
+            if mode not in ("fresh", "restart", "foreign-state"):
+                die(f"step {name}: start is fresh, restart or foreign-state")
+            if started:
+                die(f"step {name}: action {index} starts a running service")
+            started = mode != "foreign-state"
+            action["mode"] = mode
+        elif kind == "stop":
+            if a["stop"] not in ("term", "kill"):
+                die(f"step {name}: stop is term or kill")
+            if not started:
+                die(f"step {name}: action {index} stops no service")
+            started = False
+            action["signal"] = a["stop"]
+        elif not started:
+            die(f"step {name}: action {index} needs a running service")
+        elif kind == "request":
+            client = a["request"]
+            if client in clients:
+                die(f"step {name}: client {client} requests twice")
+            expect = a.get("expect", {})
+            for other in (expect.get("sharesWith"), expect.get("sameSlotAs")):
+                if other is not None and other not in clients:
+                    die(f"step {name}: {client} refers to unknown client {other}")
+            action.update(
+                client=client,
+                family=a["family"],
+                distance=a["distance"],
+                expect={
+                    "refused": expect.get("refused", False),
+                    "reconfigured": expect.get("reconfigured"),
+                    "shares_with": expect.get("sharesWith"),
+                    "same_slot_as": expect.get("sameSlotAs"),
+                },
+            )
+            if "decode" in a:
+                if action["expect"]["refused"]:
+                    die(f"step {name}: refused client {client} cannot decode")
+                app = a["decode"]
+                if app not in apps:
+                    die(f"step {name}: unknown application {app}")
+                requests, expected = fixture(app)
+                output = f"{name}-{client}.jsonl"
+                action.update(
+                    payloads=requests.removeprefix("../"),
+                    output=output,
+                    response_bytes=apps[app]["response_bound"],
+                )
+                decodes.append(
+                    {
+                        "name": f"{name}-{client}",
+                        "kind": "replay",
+                        "expected": expected.removeprefix("../"),
+                        "output": output,
+                    }
+                )
+            clients[client] = action
+        else:
+            client = a[kind]
+            if client not in clients or clients[client]["expect"]["refused"]:
+                die(f"step {name}: {kind} of unknown or refused client {client}")
+            action["client"] = client
+        actions.append(action)
+    if started:
+        die(f"step {name}: the service must be stopped at the end")
+    events = f"{name}-events.jsonl"
+    checks.append(
+        {"name": name, "kind": "service", "events": events, "actions": actions}
+    )
+    for d in decodes:
+        d["records"] = len(
+            [l for l in Path(PLAN_OUT / d["expected"]).read_text().splitlines() if l]
+        )
+        checks.append(d)
+    return {
+        "kind": "service",
+        "catalog": service["catalog"],
+        "actions": actions,
+        "events": events,
+    }
+
+
 def main(spec_path, out):
+    global PLAN_OUT
     spec = json.loads(Path(spec_path).read_text())
     out = Path(out)
+    PLAN_OUT = out
     (out / "manifests").mkdir(parents=True)
     (out / "fixtures").mkdir()
     source = spec.get("source_endpoint", 100)
@@ -192,6 +306,10 @@ def main(spec_path, out):
         if image not in images:
             die(f"step {name}: no image")
         step = {"name": name, "image": image}
+        if "service" in s:
+            step.update(service_step(name, s["service"], apps, fixture, checks))
+            steps.append(step)
+            continue
         if "place" in s:
             need_partials(name, image, s["place"])
             step.update(
@@ -328,7 +446,7 @@ def main(spec_path, out):
                 check["baseline"] = lat["baseline"]
             checks.append(check)
         else:
-            die(f"step {name}: expected place, swap, latency, link or decode")
+            die(f"step {name}: expected place, swap, latency, service, link or decode")
         steps.append(step)
 
     latency = {c["name"] for c in checks if c["kind"] == "replay"}

@@ -671,7 +671,9 @@ let
           exit 1
         fi
 
+        # A shell identity whose words differ, as a shell build defines it.
         verilator --binary --timing --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
+          +define+QSHELL_SHELL_IDENTITY=f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff \
           -I${coyoteRoot}/hw/hdl/pkg \
           -I"$src/hw/src/abi/hdl" \
           "$src/hw/tests/qshell_control_test_pkg.sv" \

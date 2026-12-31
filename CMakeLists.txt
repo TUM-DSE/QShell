@@ -88,12 +88,15 @@ add_library(qshell_host STATIC
   src/peer.cpp
   src/replay_validation.cpp
   src/replay_manifest.cpp
-  src/hardware_test_results.cpp)
+  src/hardware_test_results.cpp
+  src/decoder_service.cpp
+  src/service_client.cpp
+  src/service_server.cpp)
 target_include_directories(qshell_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(qshell_host PUBLIC cxx_std_17)
-target_link_libraries(qshell_host PUBLIC Coyote PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(qshell_host PUBLIC Coyote nlohmann_json::nlohmann_json)
 set_target_properties(qshell_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(qshell_evaluation STATIC
@@ -108,11 +111,13 @@ set_target_properties(qshell_evaluation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(QSHELL_BUILD_CLI)
   add_executable(qshell src/main.cpp src/replay.cpp src/mixed_replay.cpp
-    src/windowed_replay.cpp src/peer_cli.cpp)
+    src/windowed_replay.cpp src/peer_cli.cpp src/service_cli.cpp)
   target_link_libraries(qshell PRIVATE qshell_host Boost::program_options)
+  add_executable(qshelld src/qshelld.cpp)
+  target_link_libraries(qshelld PRIVATE qshell_host Boost::program_options)
   add_executable(qshell-evaluate src/evaluate.cpp)
   target_link_libraries(qshell-evaluate PRIVATE qshell_evaluation)
-  install(TARGETS qshell qshell-evaluate RUNTIME DESTINATION bin)
+  install(TARGETS qshell qshelld qshell-evaluate RUNTIME DESTINATION bin)
 endif()
 
 install(TARGETS qshell_host qshell_evaluation ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
@@ -191,6 +196,10 @@ if(BUILD_TESTING)
   target_link_libraries(qshell-evaluation-test PRIVATE qshell_evaluation)
   add_test(NAME qshell-evaluation-test COMMAND qshell-evaluation-test)
 
+  add_executable(qshell-decoder-service-test tests/decoder_service_test.cpp)
+  target_link_libraries(qshell-decoder-service-test PRIVATE qshell_host)
+  add_test(NAME qshell-decoder-service-test COMMAND qshell-decoder-service-test)
+
   foreach(test_target IN ITEMS
       qshell-host-test
       qshell-abi-test
@@ -205,7 +214,8 @@ if(BUILD_TESTING)
       qshell-registry-test
       qshell-admission-executor-test
       qshell-control-plane-driver-test
-      qshell-evaluation-test)
+      qshell-evaluation-test
+      qshell-decoder-service-test)
     target_compile_options(${test_target} PRIVATE -UNDEBUG)
   endforeach()
 endif()

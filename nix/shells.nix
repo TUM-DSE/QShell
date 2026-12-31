@@ -21,6 +21,36 @@ let
     };
   };
 
+  # The identity a QShell shell reports in its control registers: the
+  # sha256 of the shell derivation built without an identity and without
+  # provenance, so it covers every build input but not the QShell revision
+  # string. `mkShell` is coyote-nix's mkCoyoteShellPackage (or a wrapper with
+  # its arguments); the shell records the identity in its metadata
+  # (provenance.shellIdentity), where applications built against it find it.
+  shellIdentity =
+    mkShell: args:
+    builtins.hashString "sha256" (
+      builtins.unsafeDiscardStringContext (mkShell (args // { provenance = { }; })).drvPath
+    );
+  shellIdentityFlag = identity: "-DQSHELL_SHELL_IDENTITY:STRING=${identity}";
+  mkIdentifiedShellPackage =
+    mkShell: args:
+    let
+      identity = shellIdentity mkShell args;
+    in
+    (mkShell (
+      args
+      // {
+        cmakeFlags = (args.cmakeFlags or [ ]) ++ [ (shellIdentityFlag identity) ];
+        provenance = (args.provenance or { }) // {
+          shellIdentity = identity;
+        };
+      }
+    ))
+    // {
+      qshellShellIdentity = identity;
+    };
+
   mkQshellShellPackage =
     {
       board,
@@ -43,7 +73,7 @@ let
     else if a72 && staticPath != null then
       throw "QShell A72 shells generate their own static synthesis"
     else
-      coyoteNix.lib.mkCoyoteShellPackage {
+      mkIdentifiedShellPackage coyoteNix.lib.mkCoyoteShellPackage {
         inherit
           pkgs
           tools
@@ -209,6 +239,8 @@ in
 {
   inherit
     qshellBoards
+    shellIdentity
+    mkIdentifiedShellPackage
     mkQshellShellPackage
     qshellShells
     qshellV80RegionConfiguration

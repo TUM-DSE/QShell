@@ -65,6 +65,8 @@ public:
   bool change_slot_trace_flags_after_record = false;
   bool slot_trace_invalid = false;
   bool slot_trace_overflow = false;
+  bool shell_identity_registers = false;
+  std::array<std::uint64_t, 4> shell_identity{};
 
   void transact(std::vector<qshell::control_transfer> &transfers) override {
     for (auto &transfer : transfers) {
@@ -182,6 +184,8 @@ private:
       return (1ull << 56) | (1ull << 48) |
              (packed_host_return ? qshell::control_feature_packed_host_return
                                  : 0) |
+             (shell_identity_registers ? qshell::control_feature_shell_identity
+                                       : 0) |
              (qshell::control_response_bytes << 32) |
              (qshell::control_command_bytes << 16) |
              qshell::control_abi_version;
@@ -192,6 +196,13 @@ private:
              (quiesced_ ? (1ull << 3) : 0) | (route_ ? (1ull << 5) : 0) |
              (service_state_ ? (1ull << 6) : 0) |
              (static_cast<std::uint64_t>(reset_generation_) << 32);
+    }
+    if (shell_identity_registers &&
+        offset >= qshell::control_register::shell_identity &&
+        offset < qshell::control_register::shell_identity + 32 &&
+        offset % 8 == 0) {
+      return shell_identity.at(
+          (offset - qshell::control_register::shell_identity) / 8);
     }
     if (offset == qshell::control_register::response_info) {
       return (static_cast<std::uint64_t>(response_request_id_) << 32) |
@@ -1559,6 +1570,24 @@ int main() {
     timeout_reported = true;
   }
   assert(timeout_reported);
+
+  // The shell identity: absent without the feature bit, empty when zero,
+  // otherwise the most significant word first.
+  mock_control_io no_identity_io;
+  assert(qshell::control_client(no_identity_io).read_shell_identity().empty());
+  mock_control_io zero_identity_io;
+  zero_identity_io.shell_identity_registers = true;
+  assert(
+      qshell::control_client(zero_identity_io).read_shell_identity().empty());
+  mock_control_io identity_io;
+  identity_io.shell_identity_registers = true;
+  identity_io.shell_identity = {0x00112233445566ffull, 0x8899aabbccddeeffull,
+                                0x0123456789abcdefull, 0xf0e1d2c3b4a59687ull};
+  assert(qshell::control_client(identity_io).read_shell_identity() ==
+         "f0e1d2c3b4a59687"
+         "0123456789abcdef"
+         "8899aabbccddeeff"
+         "00112233445566ff");
 
   std::cout << "control_test: PASS\n";
   return 0;

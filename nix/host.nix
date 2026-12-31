@@ -75,6 +75,7 @@ let
     postInstall = ''
       mkdir -p $out/lib $out/libexec
       mv $out/bin/qshell $out/libexec/qshell
+      mv $out/bin/qshelld $out/libexec/qshelld
       mv $out/bin/qshell-evaluate $out/libexec/qshell-evaluate
 
       copied=0
@@ -95,6 +96,7 @@ let
         ]
       }"
       patchelf --set-rpath "$lib_path" $out/libexec/qshell
+      patchelf --set-rpath "$lib_path" $out/libexec/qshelld
       patchelf --set-rpath "$lib_path" $out/libexec/qshell-evaluate
 
       for so in $out/lib/*.so*; do
@@ -104,7 +106,7 @@ let
         fi
       done
 
-      for program in qshell qshell-evaluate; do
+      for program in qshell qshelld qshell-evaluate; do
         cat > $out/bin/$program <<EOF
       #!${pkgs.runtimeShell}
       set -euo pipefail

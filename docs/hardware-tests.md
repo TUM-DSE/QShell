@@ -15,6 +15,10 @@ A test consists of:
   deploy-hw, insert-driver, unload-driver, reconfigure-app) and board facts
   looked up by host and board name.
 
+A `service` step runs a qshelld scenario on the image: starts and restarts of
+the service, clients that request decoders and decode through them, crashed
+and released clients (see [decoder-service.md](decoder-service.md)).
+
 ## Running a test
 
 On the board host, from the repository that defines the test:

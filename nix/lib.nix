@@ -2,7 +2,9 @@
 q:
 let
   inherit (q)
+    decoderCatalog
     hardwareTest
+    mkIdentifiedShellPackage
     mkQshellAppPackage
     mkQshellShellPackage
     mkQshellSimulationPackage
@@ -23,15 +25,20 @@ let
     qshellV80RegionPackedTraceFifoShell
     qshellV80RegionShell
     qshellV80ResidualForwardingShell
+    shellIdentity
     ;
 
 in
 {
   inherit (hardwareTest) mkExample mkHardwareTest;
+  # The decoder catalog qshelld serves (nix/decoder-catalog.nix).
+  inherit (decoderCatalog) mkDecoderCatalog decoderContract;
   # Record classes, schemas and error codes of the QShell ABI.
   abi = builtins.fromJSON (builtins.readFile ../abi/qshell-abi.json);
   inherit
     mkQshellShellPackage
+    shellIdentity
+    mkIdentifiedShellPackage
     mkQshellAppPackage
     mkQshellSimulationPackage
     mkQshellV80PeerPackages

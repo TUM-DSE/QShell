@@ -2,6 +2,12 @@
 
 import lynxTypes::*;
 
+// The shell identity: 64 hexadecimal digits that a shell build defines from
+// its inputs (QSHELL_SHELL_IDENTITY in CMake). Zero means "no identity".
+`ifndef QSHELL_SHELL_IDENTITY
+`define QSHELL_SHELL_IDENTITY 0
+`endif
+
 module qshell_control_target #(
     parameter int SERVICE_SLOTS = 1,
     parameter int ROUTE_SLOTS = 4,
@@ -110,6 +116,12 @@ module qshell_control_target #(
     localparam logic [11:0] REG_RESPONSE_INFO = 12'h028;
     localparam logic [11:0] REG_LIVE_ROUTE = 12'h030;
     localparam logic [11:0] REG_SNAPSHOT_GENERATION = 12'h038;
+    // Read-only shell identity, least significant word first.
+    localparam logic [11:0] REG_SHELL_IDENTITY_0 = 12'h040;
+    localparam logic [11:0] REG_SHELL_IDENTITY_1 = 12'h048;
+    localparam logic [11:0] REG_SHELL_IDENTITY_2 = 12'h050;
+    localparam logic [11:0] REG_SHELL_IDENTITY_3 = 12'h058;
+    localparam logic [255:0] SHELL_IDENTITY = 256'h `QSHELL_SHELL_IDENTITY;
     localparam logic [11:0] COMMAND_BASE = 12'h100;
     localparam logic [11:0] RESPONSE_BASE = 12'h180;
 
@@ -477,7 +489,8 @@ module qshell_control_target #(
                 read_word_data = CONTROL_MAGIC;
             REG_VERSION:
                 read_word_data = {
-                    (PACKED_HOST_RETURN_CAPABLE ? 8'h81 : 8'h01), 8'd1,
+                    // Bit 62: the shell identity registers exist.
+                    (PACKED_HOST_RETURN_CAPABLE ? 8'hc1 : 8'h41), 8'd1,
                     RESPONSE_BYTES[15:0], COMMAND_BYTES[15:0],
                     CONTROL_ABI_VERSION
                 };
@@ -507,6 +520,14 @@ module qshell_control_target #(
                 };
             REG_SNAPSHOT_GENERATION:
                 read_word_data = snapshot_generation;
+            REG_SHELL_IDENTITY_0:
+                read_word_data = SHELL_IDENTITY[63:0];
+            REG_SHELL_IDENTITY_1:
+                read_word_data = SHELL_IDENTITY[127:64];
+            REG_SHELL_IDENTITY_2:
+                read_word_data = SHELL_IDENTITY[191:128];
+            REG_SHELL_IDENTITY_3:
+                read_word_data = SHELL_IDENTITY[255:192];
             default: begin
                 if (is_command_word(read_word_address))
                     read_word_data = command_buffer[

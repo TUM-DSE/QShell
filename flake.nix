@@ -12,17 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
-      flake = false;
-    };
-    # Coyote for host software only (qshell-host and reconfigure-app); FPGA
-    # images keep `coyote`. Same tree as `coyote` plus the host library's
-    # device-namespace selection, so host programs find the nodes of the legacy
-    # (coyote_fpga_*) and of the isolated (coyote_<family>_fpga_*) driver
-    # without COYOTE_DEVICE_PREFIX. Let it follow `coyote` once `coyote`
-    # includes that change.
-    host-coyote = {
-      url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
+      url = "github:TUM-DSE/coyote/da26758d84e241b05ec2258974079d459f8417c6";
       flake = false;
     };
     coyote-nix = {
@@ -40,17 +30,7 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
-    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
-    # Board facts for the hardware tools' --board lookup only (PCIe address,
-    # root port, rescan method, UARTs, other FPGAs). Images keep
-    # doctor-cluster-xilinx; fold this into it once that input carries the
-    # same facts.
-    board-facts = {
-      url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
-      inputs.doctor-cluster-config.follows = "doctor-cluster-xilinx/doctor-cluster-config";
-      inputs.flake-utils.follows = "flake-utils";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
 
     # The R5 provider static checkpoint excludes the resident QShell service, so
     # the residual-forwarding R5 shell reuses the PL-mover shell's static build
@@ -105,7 +85,6 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
-        hostCoyoteRoot = inputs.host-coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -121,7 +100,7 @@
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
-        boardFacts = inputs.board-facts.lib.hosts;
+        boardFacts = doctorClusterXilinx.lib.hosts;
         tools = coyoteNix.lib.mkTools {
           inherit
             pkgs
@@ -270,7 +249,7 @@
             pkgs.nlohmann_json
           ];
 
-          COYOTE_ROOT = hostCoyoteRoot;
+          COYOTE_ROOT = coyoteRoot;
 
           cmakeFlags = [
             "-GNinja"
@@ -1179,20 +1158,6 @@
         qshellV80CoprocessorResidualForwardingShell =
           mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation
             { residualForwarding = true; };
-        qshellV80CoprocessorNonstrictProfile = {
-          id = "non-strict-4ns";
-          enforceTiming = false;
-          targetUserClockFrequencyMHz = 250;
-          targetUserClockPeriodNs = 4.0;
-        };
-        qshellV80CoprocessorShellNonstrict =
-          (mkQshellV80CoprocessorShell (qshellV80CoprocessorImplementation // { enforceTiming = false; }) { })
-          .overrideAttrs
-            (old: {
-              passthru = (old.passthru or { }) // {
-                qshellPhysicalProfile = qshellV80CoprocessorNonstrictProfile;
-              };
-            });
 
         qshellV80CoprocessorApp = coyoteNix.lib.mkCoyoteAppPackage {
           inherit
@@ -1867,12 +1832,7 @@
           driverVariant = combo: combo.targetPlatform;
         };
 
-        # coyote-nix's reconfigure-app, compiled against the host Coyote library.
-        reconfigureApp = tools.reconfigure-app.overrideAttrs (old: {
-          buildPhase =
-            builtins.replaceStrings [ (toString coyoteRoot) ] [ (toString hostCoyoteRoot) ]
-              old.buildPhase;
-        });
+        reconfigureApp = tools.reconfigure-app;
 
         qshellShellHook = ''
           export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
@@ -3326,18 +3286,6 @@
           assert qshellV80CoprocessorStatic.coyoteV80StaticCheckpoints.pcieGeneration == 5;
           assert qshellV80CoprocessorShell.coyoteTwoStage.kind == "shell";
           assert qshellV80CoprocessorShell.coyoteTwoStage.board == "v80";
-          assert
-            qshellV80CoprocessorShellNonstrict.qshellPhysicalProfile == qshellV80CoprocessorNonstrictProfile;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.hardwareSource
-            == qshellV80CoprocessorShell.coyoteTwoStage.hardwareSource;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.staticPath
-            == qshellV80CoprocessorShell.coyoteTwoStage.staticPath;
-          assert
-            qshellV80CoprocessorShellNonstrict.coyoteTwoStage.shellCmakeFlags
-            == qshellV80CoprocessorShell.coyoteTwoStage.shellCmakeFlags;
-          assert hasRequiredImmutableShellStages qshellV80CoprocessorShellNonstrict;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.timingOracle.canonicalBuildDependency;
           assert !qshellV80CoprocessorShell.coyoteTwoStage.synthesisAnalysis.canonicalBuildDependency;
           assert
@@ -3363,7 +3311,7 @@
             qshell-u280-shell -> qshell-loopback-u280-app
             qshell-v80-shell -> qshell-loopback-v80-app
             qshell-v80-coprocessor-static -> qshell-v80-coprocessor-shell -> qshell-coprocessor-loopback-v80-app
-            qshell-v80-r5-shell-nonstrict: report 4 ns timing and require route/DRC/partition acceptance
+            qshell-v80-r5-shell: report 4 ns timing and require route/DRC/partition acceptance
             mkQshellSimulationPackage(resident service, downstream application)
             EOF
           '';
@@ -4012,7 +3960,6 @@
             qshell-v80-r5-shell-timing-check = qshellV80CoprocessorShell.coyoteTwoStage.stages.timingGate;
             qshell-v80-r5-shell-dynamic = qshellV80CoprocessorShell.coyoteTwoStage.stages.dynamic;
             qshell-v80-r5-shell = qshellV80CoprocessorShell;
-            qshell-v80-r5-shell-nonstrict = qshellV80CoprocessorShellNonstrict;
             qshell-coprocessor-loopback-v80-app = qshellV80CoprocessorApp;
             qshell-loopback-u280-app = qshellLoopbackApps.u280;
             qshell-loopback-v80-app = qshellLoopbackApps.v80;

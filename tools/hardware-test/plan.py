@@ -272,11 +272,19 @@ def main(spec_path, out):
             setup = lat.get("setup", "mixed")
             if setup not in ("mixed", "replay"):
                 die(f"step {name}: setup is mixed or replay")
+            # The scheduler mode is part of what a latency step measures, so
+            # every step declares it. One route: auto runs exclusive.
+            mode = lat.get("mode")
+            if mode not in ("exclusive", "bounded", "auto"):
+                die(f"step {name}: latency needs mode = exclusive, bounded or auto")
+            scheduler = "bounded" if mode == "bounded" else "exclusive"
             step.update(
                 kind="latency",
                 slots=slots,
                 region=region,
                 setup=setup,
+                mode=mode,
+                scheduler=scheduler,
                 output=f"{name}.jsonl",
                 payloads=f"fixtures/{name}-requests.hex",
                 records=count,
@@ -294,7 +302,7 @@ def main(spec_path, out):
                     "--context-base",
                     str(401 + region),
                     "--mode",
-                    "bounded",
+                    mode,
                     "--syndrome-schema",
                     str(app["syndrome_schema"]),
                     "--correction-schema",
@@ -313,6 +321,8 @@ def main(spec_path, out):
                 "expected": f"fixtures/{name}-expected.hex",
                 "records": count,
                 "output": step["output"],
+                "mode": mode,
+                "scheduler": scheduler,
             }
             if "baseline" in lat:
                 check["baseline"] = lat["baseline"]
@@ -320,6 +330,11 @@ def main(spec_path, out):
         else:
             die(f"step {name}: expected place, swap, latency, link or decode")
         steps.append(step)
+
+    latency = {c["name"] for c in checks if c["kind"] == "replay"}
+    for c in checks:
+        if "baseline" in c and c["baseline"] not in latency:
+            die(f"step {c['name']}: baseline {c['baseline']} is no latency step")
 
     plan = {
         "name": spec["name"],

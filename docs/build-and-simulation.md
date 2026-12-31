@@ -100,7 +100,7 @@ both directions, while the loopback vFPGA sets the correction flag.
 
 ## Full two-stage builds
 
-These are expensive routed builds and are separate from the simulation smoke:
+These are routed builds and are separate from the simulation smoke:
 
 ```sh
 nix build .#qshell-u280-shell
@@ -110,5 +110,61 @@ nix build .#qshell-loopback-v80-app
 ```
 
 The app build depends on and validates its exact shell export. Evaluating or
-simulating these derivations is not evidence that full routing or timing closure
-has completed.
+simulating these derivations does not show that routing or timing closed.
+
+## Build stages
+
+A shell build is a chain of derivations. Each stage below is a separate flake
+output, so it can be built and rooted (`-o result-<stage>`) on its own and
+reused by the next one. Names are given for `qshell-v80-shell`; the U280
+shell has the same `qshell-u280-shell-*` outputs and the R5 shell the same
+`qshell-v80-r5-shell-*` outputs.
+
+| Stage | Output | What it does |
+| --- | --- | --- |
+| Resident synthesis | `-resident-synth` | Synthesizes resident QShell once. |
+| Synthesis analysis | `-synthesis-analysis` | Timing, utilization and fanout reports of the synthesized shell, classified `PASS`/`MARGINAL`/`FAIL` in `metadata/synthesis-analysis.json`. |
+| Synthesis check | `-synthesis-check` | Fails only on `FAIL`. |
+| Shell synthesis | `-synth` | Synthesizes the seed application against the resident checkpoint. |
+| Timing oracle | `-timing-oracle` | Links config 0, runs Vivado QoR assessment and, if needed, a fast placement; reports predicted timing in `metadata/timing-oracle.json`. Does not route. |
+| Timing check | `-timing-check` | Fails only on `FAIL`; `MARGINAL` passes for a manual judgment. |
+| Dynamic implementation | `-dynamic` | Places and routes the dynamic layer. |
+| Shell | (none) | Final image and export for applications. |
+
+The analysis, oracle and check outputs are diagnostics: the full shell build
+does not depend on them, and the full implementation starts again from
+synthesis rather than from the oracle's placement. Their timing is a
+prediction; only the routed reports of the final image count. The U280 oracle
+assesses the linked shell before nested-DFX subdivision and is not calibrated
+to the same thresholds.
+
+The R5 shell also has `qshell-v80-r5-static`. Its source closure contains only
+the static design, so QShell RTL, application, ABI and floorplan edits do not
+rebuild it.
+
+### Fast timing checks
+
+Before a full build, the quick timing checks synthesize the focused V80
+modules and then the complete shell, stopping at the first failure:
+
+```sh
+nix run -L .#quick-timecheck-u280
+nix run -L .#quick-timecheck-v80
+nix run -L .#quick-timecheck-v80-r5
+```
+
+Outputs stay under `.quick-timecheck/<app>/` (`QSHELL_TIMECHECK_ROOT` sets
+another root). The U280 check runs only the complete-shell gate. None of them
+links, places, routes or produces an image.
+
+The focused modules can also be synthesized one at a time, out of context on
+the V80 part at 333 MHz:
+
+```sh
+nix build -L .#qshell-v80-latency-statistics-synthesis-analysis
+nix build -L .#qshell-v80-latency-statistics-synthesis-check
+```
+
+Replace `latency-statistics` with `correction-router`, `route-dispatcher` or
+`record-scheduler` for the other modules. This timing is a prediction and says
+nothing about DFX boundaries, placement or congestion.

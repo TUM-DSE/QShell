@@ -10,7 +10,6 @@ let
     pkgs
     qshellBoards
     qshellLoopbackAppHwSource
-    qshellRevision
     qshellShellHwSource
     system
     tools
@@ -83,7 +82,6 @@ let
           provenance
           ;
         revisions = {
-          qshell = qshellRevision;
           coyote = coyoteRevision;
           xdb = xdbRevision;
         };

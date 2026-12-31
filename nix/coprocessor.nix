@@ -12,7 +12,6 @@ let
     plmTools
     qshellBoards
     qshellProviderShellHwSource
-    qshellRevision
     qshellV80CoprocessorStaticHwSource
     system
     tools
@@ -246,7 +245,6 @@ let
         maxPaths = 100;
       };
       provenance = {
-        inherit qshellRevision;
         service = "qshell-resident";
         serviceAbi = "2";
         controlAbi = "qshell-control";
@@ -307,7 +305,6 @@ let
       "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
     ];
     provenance = {
-      inherit qshellRevision;
       application = "qshell-coprocessor-loopback";
       service = "qshell-resident";
       serviceAbi = "2";

@@ -5,7 +5,6 @@ let
   inherit (q)
     pkgs
     qshellEvaluation
-    qshellRevision
     ;
 
   fixtures = ../tests/fixtures/evaluation;
@@ -17,7 +16,7 @@ let
         pkgs.jq
         qshellEvaluation
       ];
-    } "bash ${script} $out ${fixtures} ${qshellRevision}";
+    } "bash ${script} $out ${fixtures}";
 
   evaluationFixtureResults = mkEvaluationRun "qshell-evaluation-fixture-results" (
     tools + "/run_fixtures.sh"

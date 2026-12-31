@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Usage: run_fixtures.sh <out> <fixtures> <qshell-revision>
+# Usage: run_fixtures.sh <out> <fixtures>
 # Runs the comparison fixture under every policy and the fallback fixture
 # through qshell-evaluate; fails when a result breaks round accounting or the
 # fallback fixture, whose bounds exceed its deadline, is admitted.
 set -euo pipefail
-out=$1 fixtures=$2 revision=$3
+out=$1 fixtures=$2
 mkdir -p "$out/scenarios" "$out/results"
 for policy in static generic qshell qshell-timeshare; do
   jq --arg policy "$policy" '.policy = $policy' "$fixtures/comparison.json" \
@@ -26,5 +26,5 @@ jq -e '
   .rounds.completed_deadline_misses == 0 and
   .fallback_activations == 0 and (.latency_ns.samples | length) == 0
 ' "$out/results/qshell-fallback.json" >/dev/null
-jq -s --arg revision "$revision" '{format: 1, qshell_revision: $revision, results: .}' \
+jq -s '{format: 1, results: .}' \
   "$out"/results/*.json >"$out/results.json"

@@ -112,6 +112,11 @@ int main() {
                {"records", 2},
                {"output", "peer-responses.txt"},
                {"summary", "peer.json"}},
+              {{"name", "peer-loopback"},
+               {"kind", "peer-loopback"},
+               {"records", 4},
+               {"record_bytes", 4160},
+               {"output", "peer-loopback.json"}},
               {{"name", "extra"},
                {"kind", "mixed-replay"},
                {"manifest", "manifests/place.tsv"},
@@ -156,6 +161,24 @@ int main() {
   write(pass / "peer-responses.txt", "1 B2\n0 a1\n");
   write(pass / "peer.json",
         R"({"round_trip_first_beat_ns":{"samples":2,"p50":1300,"p99":1500}})");
+  const auto loopback = [](unsigned checked, unsigned mismatches,
+                           unsigned dropped_after) {
+    const auto bridge = [](unsigned dropped) {
+      return json{{"link", {{"epoch", 2}}},
+                  {"transmit_hold",
+                   {{"dropped_packets", dropped},
+                    {"max_frame_beats", 128},
+                    {"held_beats", 0}}}};
+    };
+    return json{{"checked", checked},
+                {"mismatches", mismatches},
+                {"missing", 0},
+                {"round_trip_first_beat_ns", {{"samples", 4}, {"p50", 2100}}},
+                {"bridge_before", bridge(0)},
+                {"bridge_after", bridge(dropped_after)}}
+        .dump();
+  };
+  write(pass / "peer-loopback.json", loopback(4, 0, 0));
   // The optional check fails (output missing) without failing the run.
   auto report = run(plan_path, pass, true);
   auto place = check_named(report, "place");
@@ -178,6 +201,11 @@ int main() {
              .at("latency_ns")
              .at("round_trip_first_beat_ns")
              .at("p50") == 1300);
+  const auto peer_loopback = check_named(report, "peer-loopback");
+  assert(
+      peer_loopback.at("pass") == true && peer_loopback.at("byte_exact") == 4 &&
+      peer_loopback.at("latency_ns").at("round_trip_first_beat_ns").at("p50") ==
+          2100);
   const auto extra = check_named(report, "extra");
   assert(extra.at("pass") == false && extra.at("optional") == true);
 
@@ -199,11 +227,14 @@ int main() {
       R"({"traffic_start":100,"event_start":200,"event_end":300,"traffic_end":250})");
   write(fail / "link.json", link(4, 1));
   write(fail / "peer-responses.txt", "0 a1\n0 a1\n");
+  write(fail / "peer-loopback.json", loopback(4, 1, 1));
   report = run(plan_path, fail, false);
   assert(check_named(report, "link").at("pass") == false &&
          check_named(report, "link").at("board").at("hard_errors") == 1);
   assert(check_named(report, "peer-d9").at("missing") == 1 &&
          check_named(report, "peer-d9").at("unexpected") == 1);
+  assert(check_named(report, "peer-loopback").at("pass") == false &&
+         check_named(report, "peer-loopback").at("mismatches") == 1);
   place = check_named(report, "place");
   assert(place.at("pass") == false && place.at("mismatches") == 1 &&
          place.at("missing") == 2 && place.at("byte_exact") == 1);

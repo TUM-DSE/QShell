@@ -889,6 +889,23 @@
         "type": "github"
       }
     },
+    "peer-partner-coyote": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798707743,
+        "narHash": "sha256-7lyBbqwlnnO3ryTmnmebVeF+7NW5qlswE5vv8lQl2Bw=",
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "d325d1dc1ef3c9b908561b5c59f9d0e1186fc236",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TUM-DSE",
+        "repo": "coyote",
+        "rev": "d325d1dc1ef3c9b908561b5c59f9d0e1186fc236",
+        "type": "github"
+      }
+    },
     "pyproject-build-systems": {
       "inputs": {
         "nixpkgs": [
@@ -1084,6 +1101,7 @@
         "flake-utils": "flake-utils_2",
         "host-coyote": "host-coyote",
         "nixpkgs": "nixpkgs_2",
+        "peer-partner-coyote": "peer-partner-coyote",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
         "r5-mover-static": "r5-mover-static",

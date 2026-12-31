@@ -412,7 +412,11 @@ int peer_admit_command(int argc, char **argv) {
 // i / contexts, its correction payload is written to --responses and compared
 // with line i of --expected. The bridge timestamps the
 // first beat of every frame it sends and the first/last beat of every frame
-// it receives, so the round trip excludes PCIe.
+// it receives, so the round trip excludes PCIe. A bridge with a transmit hold
+// (window layout 2) sends a record only once all of it is on the FPGA, so the
+// round trip also excludes this host's DMA of the record; an older bridge
+// forwards the record as it arrives, and for multi-beat records the round
+// trip then includes this host's H2C pacing.
 int peer_partner_command(int argc, char **argv) {
   std::uint32_t device = 0;
   std::uint32_t contexts = 4;

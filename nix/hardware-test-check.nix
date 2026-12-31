@@ -209,6 +209,17 @@ let
           window = 2;
         };
       }
+      {
+        name = "loopback";
+        loopback = {
+          board = "shell";
+          partner = "partner";
+          recordBytes = 4160;
+          records = 8;
+          contexts = 4;
+          window = 2;
+        };
+      }
     ];
     tools = [ standInTools ];
   };
@@ -263,6 +274,10 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
       "$(grep -n -m1 'deploy-hw .*passing/bitstreams' tools.log | cut -d: -f1)" ]
     grep -q '^DRY \[board@.*qshell peer-admit --contexts 1 --queue-limit 2 .*--initial-round 0 --reset-epoch' "$plog"
     grep -q '^DRY \[partner@.*qshell peer-partner .*--responses .*decode-responses.txt' "$plog"
+    # Loopback records of one size: 2 rounds on each of 4 contexts, after the
+    # decode step's rounds.
+    grep -q '^DRY \[board@.*qshell peer-admit --contexts 4 --queue-limit 2 --initial-round 2$' "$plog"
+    grep -q '^DRY \[partner@.*qshell peer-partner --contexts 4 --window 2 --records 2 --payload-min 4112 --payload-max 4112 --seed 1 --output .*loopback.json --initial-round 2' "$plog"
     [ "$(grep -c 'control-status' "$plog")" = 1 ]
 
     # A plan whose image misses 333 MHz is refused before any claim.

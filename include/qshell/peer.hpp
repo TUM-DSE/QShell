@@ -75,6 +75,15 @@ struct qshell_status {
   std::uint32_t control = 0;
 };
 
+// The bridge's transmit hold (window layout 2 and later): every host packet
+// is held until its last beat and then sent at the link rate, so the transmit
+// log marks the start of the send rather than the host's first DMA beat.
+struct bridge_transmit_hold {
+  std::uint32_t dropped_packets = 0; // longer than max_frame_beats
+  std::uint16_t max_frame_beats = 0;
+  std::uint16_t held_beats = 0;
+};
+
 struct bridge_status {
   std::uint16_t layout_version = 0;
   std::uint16_t log_depth = 0;
@@ -83,6 +92,8 @@ struct bridge_status {
   std::uint64_t tx_logged = 0;
   std::uint64_t rx_logged = 0;
   std::uint32_t control = 0;
+  bool has_transmit_hold = false;
+  bridge_transmit_hold transmit_hold;
 };
 
 // Control word bits (both maps).

@@ -25,6 +25,13 @@
       url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
       flake = false;
     };
+    # Coyote of the V80 peer partner image only (example 17, the host bridge
+    # that holds each record before sending it). Its peer transport is the
+    # same as `coyote`'s, so the partner links with QShell's peer image.
+    peer-partner-coyote = {
+      url = "github:TUM-DSE/coyote/d325d1dc1ef3c9b908561b5c59f9d0e1186fc236";
+      flake = false;
+    };
     coyote-nix = {
       url = "github:TUM-DSE/coyote-nix/d86ee5ef2adbb91310448b278f14890d402fa825";
       inputs.coyote.follows = "coyote";
@@ -106,6 +113,7 @@
 
         coyoteRoot = coyote;
         hostCoyoteRoot = inputs.host-coyote;
+        peerPartnerCoyoteRoot = inputs.peer-partner-coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -880,8 +888,8 @@
         # that bridges a host stream to the same link. The cage's pins are
         # top-level ports, so both are flat images built with their static
         # layer (Gen4 host link, 333 MHz static clock).
-        qshellV80PeerCmakeFlags = [
-          "-DCYT_DIR:PATH=${coyoteRoot}"
+        qshellV80PeerCmakeFlagsFor = root: [
+          "-DCYT_DIR:PATH=${root}"
           "-DBUILD_APP:STRING=0"
           "-DBUILD_STATIC:STRING=1"
           "-DBUILD_SHELL:STRING=0"
@@ -891,6 +899,7 @@
           "-DPEER_BACKEND:STRING=aurora_gtm"
           "-DPEER_QSFP:STRING=3"
         ];
+        qshellV80PeerCmakeFlags = qshellV80PeerCmakeFlagsFor coyoteRoot;
         # Flat peer image of the QShell hardware tree `hwSource`; an
         # application composed into that tree selects itself through
         # QSHELL_APPLICATION_SOURCE_DIRS in `cmakeFlags`.
@@ -924,11 +933,11 @@
           inherit
             pkgs
             tools
-            coyoteRoot
             xilinxShareRoot
             ;
+          coyoteRoot = peerPartnerCoyoteRoot;
           xilinxShell = doctor.xilinxShell;
-          hwSource = "${coyoteRoot}/examples/17_peer_bridge/hw";
+          hwSource = "${peerPartnerCoyoteRoot}/examples/17_peer_bridge/hw";
           pnamePrefix = "qshell-v80-peer-partner";
           projectName = "example_17_peer_bridge";
           requiresVitisHls = false;
@@ -936,7 +945,7 @@
             xilinxVersion = qshellBoards.v80.xilinxVersion;
             staticBuild = true;
             finalPname = "qshell-v80-peer-partner";
-            cmakeFlags = qshellV80PeerCmakeFlags;
+            cmakeFlags = qshellV80PeerCmakeFlagsFor peerPartnerCoyoteRoot;
           };
         };
 
@@ -4203,7 +4212,64 @@
 
           legacyPackages = {
             inherit examples;
-            hardwareTests = { };
+            hardwareTests = {
+              # The V80 Aurora peer link between two hosts with QShell's
+              # loopback decoder: a link soak, then the device round trip
+              # T_peer for 64-byte and 4160-byte records (48-byte header), one
+              # record in flight and loaded (four contexts, window two). The
+              # partner holds each record on the FPGA and timestamps the start
+              # of its send, so its host's DMA is not in T_peer; QShell's
+              # store-and-forward receive is. Latency is reported, not gated.
+              v80-peer = hardwareTest.mkHardwareTest {
+                name = "v80-peer";
+                board = "v80";
+                images = {
+                  qshell = {
+                    example = examples.v80-aurora-peer;
+                    image = "qshell";
+                  };
+                  partner = {
+                    example = examples.v80-aurora-peer;
+                    image = "partner";
+                    role = "partner";
+                    control = false;
+                  };
+                };
+                applications = { };
+                partials = [ ];
+                steps =
+                  let
+                    pair = {
+                      board = "qshell";
+                      partner = "partner";
+                    };
+                    loopback = name: recordBytes: load: {
+                      inherit name;
+                      loopback = pair // load // { inherit recordBytes; };
+                    };
+                    idle = {
+                      records = 50000;
+                    };
+                    loaded = {
+                      records = 50000;
+                      contexts = 4;
+                      window = 2;
+                    };
+                  in
+                  [
+                    {
+                      name = "link-soak";
+                      link = pair // {
+                        soakSeconds = 120;
+                      };
+                    }
+                    (loopback "t-peer-64b" 64 idle)
+                    (loopback "t-peer-4160b" 4160 idle)
+                    (loopback "t-peer-64b-loaded" 64 loaded)
+                    (loopback "t-peer-4160b-loaded" 4160 loaded)
+                  ];
+              };
+            };
           };
 
           lib = {

@@ -755,7 +755,9 @@ class Runner:
         board = self.ensure(step["images"]["board"])
         return board, partner
 
-    def decode_step(self, step):
+    def peer_records(self, step, partner_args, rounds, schemas=()):
+        """Admit the partner's contexts on the board, run `qshell peer-partner`
+        with `partner_args`, retire the contexts; `rounds` per context."""
         board, partner = self.ensure_pair(step)
         name = step["name"]
         admit = [
@@ -765,10 +767,7 @@ class Runner:
             step["contexts"],
             "--queue-limit",
             step["window"],
-            "--syndrome-schema",
-            step["syndrome_schema"],
-            "--correction-schema",
-            step["correction_schema"],
+            *schemas,
             "--initial-round",
             self.next_round,
         ]
@@ -784,22 +783,10 @@ class Runner:
                 step["contexts"],
                 "--window",
                 step["window"],
-                "--payloads",
-                self.plan_dir / step["payloads"],
-                "--limit",
-                step["records"],
-                "--expected",
-                self.plan_dir / step["expected"],
-                "--responses",
-                self.path(partner, step["responses"]),
+                *partner_args(partner),
+                *schemas,
                 "--output",
                 self.path(partner, step["output"]),
-                "--response-bytes",
-                step["response_bytes"],
-                "--syndrome-schema",
-                step["syndrome_schema"],
-                "--correction-schema",
-                step["correction_schema"],
                 "--initial-round",
                 self.next_round,
                 "--timeout-ms",
@@ -808,7 +795,7 @@ class Runner:
             privileged=True,
             timeout=3600,
         )
-        self.next_round += step["records"]
+        self.next_round += rounds
         self.run(
             board,
             ["qshell", "peer-admit", "--contexts", step["contexts"], "--retire"],
@@ -819,6 +806,49 @@ class Runner:
             self.health(r, name)
             self.qdma(r, name, bar0=False)
         self.step(name, "ran")
+
+    def decode_step(self, step):
+        self.peer_records(
+            step,
+            lambda partner: [
+                "--payloads",
+                self.plan_dir / step["payloads"],
+                "--limit",
+                step["records"],
+                "--expected",
+                self.plan_dir / step["expected"],
+                "--responses",
+                self.path(partner, step["responses"]),
+                "--response-bytes",
+                step["response_bytes"],
+            ],
+            step["records"],
+            schemas=[
+                "--syndrome-schema",
+                step["syndrome_schema"],
+                "--correction-schema",
+                step["correction_schema"],
+            ],
+        )
+
+    def loopback_step(self, step):
+        # QShell's loopback decoder (the admit default); the partner sends
+        # seeded records of one size and checks every returned record.
+        size = step["payload_bytes"]
+        self.peer_records(
+            step,
+            lambda _partner: [
+                "--records",
+                step["records"],
+                "--payload-min",
+                size,
+                "--payload-max",
+                size,
+                "--seed",
+                step["seed"],
+            ],
+            step["records"],
+        )
 
     # ---------------------------------------------------------------- run
     def cleanup(self, role):
@@ -862,6 +892,8 @@ class Runner:
                     self.link_step(step)
                 elif step["kind"] == "peer-decode":
                     self.decode_step(step)
+                elif step["kind"] == "peer-loopback":
+                    self.loopback_step(step)
                 else:
                     raise Stop(f"unknown step kind {step['kind']}")
         except Stop as e:

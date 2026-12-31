@@ -99,6 +99,7 @@ let
   #   { name; latency = { place; region; payloads; expected; records; baseline ? step; setup ? "mixed"; }; }
   #   { name; link = { board; partner; soakSeconds; }; }
   #   { name; decode = { board; partner; application; payloads; expected; records; contexts ? 1; window ? 1; }; }
+  #   { name; loopback = { board; partner; recordBytes; records; contexts ? 1; window ? 1; seed ? 1; }; }
   mkHardwareTest =
     {
       name,

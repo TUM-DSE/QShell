@@ -210,6 +210,53 @@ let
     ];
     tools = [ standInTools ];
   };
+  # An image whose PDI boots the A72 (no host driver); its console step's
+  # output becomes a file compared with an expected file.
+  apuBoot = pkgs.runCommand "hardware-test-fixture-apu-boot" { } ''
+    mkdir -p "$out/bitstreams"
+    echo apu-image > "$out/bitstreams/cyt_top_apu.pdi"
+  '';
+  apuTest = hardwareTest.mkHardwareTest {
+    name = "fixture-apu";
+    board = "fixture-board";
+    images.apu = {
+      example = hardwareTest.mkExample {
+        name = "fixture-apu";
+        images.image = passingImage;
+        extras.boot-image = apuBoot;
+      };
+      image = "image";
+      pdi = "${apuBoot}/bitstreams/cyt_top_apu.pdi";
+      driver = false;
+      apu = {
+        linux = pkgs.emptyDirectory;
+        bootTool = pkgs.writeShellScriptBin "coyote-v80-apu-boot" "exit 1";
+      };
+      identity = {
+        bar = 4;
+        offset = "0x120008";
+        words = pkgs.writeText "identity" "240123c0,00000001\n";
+      };
+    };
+    applications = { };
+    partials = [ ];
+    steps = [
+      {
+        name = "decode";
+        image = "apu";
+        console = {
+          command = "decode-tool --cases cases";
+          # P.weights: the transferred output's lines that start with "weight".
+          process = pkgs.writeShellScript "fixture-process" ''
+            grep '^weight' "$1" > "$2.weights"
+            echo '{"p50_ns": 42}' > "$2.json"
+          '';
+          outputs.weights = pkgs.writeText "weights" "weight 8\nweight 24\n";
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
 in
 pkgs.runCommand "qshell-hardware-test-tools-check"
   {
@@ -225,6 +272,8 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     TEST = test;
     PEER_TEST = peerTest;
     PLAN = test.plan;
+    APU_TEST = apuTest;
+    APU_PLAN = apuTest.plan;
     SPEC = pkgs.writeText "fixture-spec.json" (builtins.toJSON test.spec);
   }
   ''

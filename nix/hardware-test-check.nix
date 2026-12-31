@@ -212,6 +212,53 @@ let
     ];
     tools = [ standInTools ];
   };
+  # An image whose PDI boots the A72 (no host driver); its console step's
+  # output becomes a file compared with an expected file.
+  apuBoot = pkgs.runCommand "hardware-test-fixture-apu-boot" { } ''
+    mkdir -p "$out/bitstreams"
+    echo apu-image > "$out/bitstreams/cyt_top_apu.pdi"
+  '';
+  apuTest = hardwareTest.mkHardwareTest {
+    name = "fixture-apu";
+    board = "fixture-board";
+    images.apu = {
+      example = hardwareTest.mkExample {
+        name = "fixture-apu";
+        images.image = passingImage;
+        extras.boot-image = apuBoot;
+      };
+      image = "image";
+      pdi = "${apuBoot}/bitstreams/cyt_top_apu.pdi";
+      driver = false;
+      apu = {
+        linux = pkgs.emptyDirectory;
+        bootTool = pkgs.writeShellScriptBin "coyote-v80-apu-boot" "exit 1";
+      };
+      identity = {
+        bar = 4;
+        offset = "0x120008";
+        words = pkgs.writeText "identity" "240123c0,00000001\n";
+      };
+    };
+    applications = { };
+    partials = [ ];
+    steps = [
+      {
+        name = "decode";
+        image = "apu";
+        console = {
+          command = "decode-tool --cases cases";
+          # P.weights: the transferred output's lines that start with "weight".
+          process = pkgs.writeShellScript "fixture-process" ''
+            grep '^weight' "$1" > "$2.weights"
+            echo '{"p50_ns": 42}' > "$2.json"
+          '';
+          outputs.weights = pkgs.writeText "weights" "weight 8\nweight 24\n";
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
 in
 pkgs.runCommand "qshell-hardware-test-tools-check"
   {
@@ -264,6 +311,55 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     grep -q '^DRY \[board@.*qshell peer-admit --contexts 1 --queue-limit 2 .*--initial-round 0 --reset-epoch' "$plog"
     grep -q '^DRY \[partner@.*qshell peer-partner .*--responses .*decode-responses.txt' "$plog"
     [ "$(grep -c 'control-status' "$plog")" = 1 ]
+
+    # An A72 image: identity, U-Boot, the boot tool and the console step, in
+    # this order after programming; no host driver.
+    : > "$TOOL_LOG"
+    ${apuTest}/bin/qshell-hardware-test-fixture-apu --dry-run --bdf 0000:01:00.0 \
+      --console /dev/ttyFIXTURE --out apu > /dev/null
+    alog=apu/commands.log
+    aorder() { grep -n -m1 -F -- "$1" "$alog" | cut -d: -f1; }
+    [ "$(aorder 'claim --board')" -lt "$(aorder 'deploy-hw --board')" ]
+    [ "$(aorder 'deploy-hw --board')" -lt "$(aorder 'qdma bar0 snapshot apu-pre-driver')" ]
+    [ "$(aorder 'qdma bar0 snapshot apu-pre-driver')" -lt "$(aorder 'identity BAR4+0x120008 == 240123c0,00000001')" ]
+    [ "$(aorder 'identity BAR4')" -lt "$(aorder 'apu_console.py prompt /dev/ttyFIXTURE')" ]
+    [ "$(aorder 'apu_console.py prompt')" -lt "$(aorder 'coyote-v80-apu-boot --bdf 0000:01:00.0 --tty /dev/ttyFIXTURE')" ]
+    [ "$(aorder 'coyote-v80-apu-boot')" -lt "$(aorder 'decode-tool --cases cases')" ]
+    grep -q 'deploy-hw .*cyt_top_apu.pdi --dry-run' tools.log
+    if grep -q 'insert-driver\|unload-driver' tools.log || grep -q control-status "$alog"; then
+      echo "an image without a host driver got one" >&2; exit 1
+    fi
+
+    # The console copy must match the A72's file (r03: a kernel message landed
+    # inside a transfer).
+    python3 -I - $tools <<'EOF'
+    import hashlib, sys
+    sys.path.insert(0, sys.argv[1])
+    import run
+    body = "weight 8\nweight 24\n"
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    frame = ("coyote-a72:~# ( decode ) > f 2>&1; echo QSHELL_CONSOLE_EXIT=$?; ...\r\n"
+             "QSHELL_CONSOLE_EXIT=0\r\n" f"QSHELL_CONSOLE_SHA256={digest} LINES=2\r\n"
+             "QSHELL_CONSOLE_BEGIN\r\n{}QSHELL_CONSOLE_END\r\ncoyote-a72:~# ")
+    assert run.console_transfer(frame.format(body.replace("\n", "\r\n"))) == (0, body)
+    for bad in (body.replace("24", "24 random: crng init done"), "weight 8\n"):
+        try:
+            run.console_transfer(frame.format(bad.replace("\n", "\r\n")))
+        except run.Stop:
+            continue
+        raise SystemExit("a corrupted console copy was accepted")
+    EOF
+
+    mkdir apu-pass apu-fail
+    printf 'weight 8\nweight 24\n' > apu-pass/decode.weights
+    echo '{"p50_ns": 42}' > apu-pass/decode.json
+    printf 'weight 8\nweight 26\n' > apu-fail/decode.weights
+    qshell check-results --plan ${apuTest.plan}/plan.json --results apu-pass --report apu-pass.json > /dev/null
+    jq -e '.pass and .checks[0].summary.p50_ns == 42 and .checks[0].files[0].byte_exact' apu-pass.json > /dev/null
+    if qshell check-results --plan ${apuTest.plan}/plan.json --results apu-fail --report apu-fail.json > /dev/null; then
+      echo "a differing console output passed the result checker" >&2; exit 1
+    fi
+    jq -e '.checks[0].files[0].first_different_line == 2' apu-fail.json > /dev/null
 
     # A plan whose image misses 333 MHz is refused before any claim.
     : > "$TOOL_LOG"

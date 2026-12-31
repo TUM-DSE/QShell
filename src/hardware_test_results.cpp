@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -394,6 +395,59 @@ json check_peer_responses(const json &check, const fs::path &plan_dir,
   return result;
 }
 
+std::string read_file(const fs::path &path, const char *what) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error(std::string(what) + " missing: " + path.string());
+  }
+  return std::string(std::istreambuf_iterator<char>(input), {});
+}
+
+// Output files compared byte for byte with expected files (console steps).
+json check_files(const json &check, const fs::path &plan_dir,
+                 const fs::path &results) {
+  json files = json::array();
+  bool pass = !check.at("files").empty();
+  for (const auto &entry : check.at("files")) {
+    const auto output = entry.at("output").get<std::string>();
+    json file{{"output", output}};
+    try {
+      const auto want = read_file(
+          plan_dir / entry.at("expected").get<std::string>(), "expected file");
+      const auto got = read_file(results / output, "output file");
+      const auto lines = [](const std::string &text) {
+        return std::count(text.begin(), text.end(), '\n');
+      };
+      file["bytes"] = got.size();
+      file["lines"] = lines(got);
+      file["expected_bytes"] = want.size();
+      file["expected_lines"] = lines(want);
+      file["byte_exact"] = got == want;
+      if (got != want) {
+        const auto first = std::mismatch(got.begin(), got.end(), want.begin(),
+                                          want.end())
+                               .first;
+        file["first_different_line"] =
+            1 + std::count(got.begin(), first, '\n');
+        pass = false;
+      }
+    } catch (const std::exception &error) {
+      file["error"] = error.what();
+      file["byte_exact"] = false;
+      pass = false;
+    }
+    files.push_back(std::move(file));
+  }
+  json result{{"files", files}, {"pass", pass}};
+  if (check.contains("summary")) {
+    std::ifstream summary_input(results / check.at("summary").get<std::string>());
+    if (summary_input) {
+      result["summary"] = json::parse(summary_input);
+    }
+  }
+  return result;
+}
+
 } // namespace
 
 double linear_quantile(std::vector<double> values, double q) {
@@ -443,6 +497,8 @@ check_hardware_test_results(const std::string &plan_path,
         result = check_link(check, results);
       } else if (kind == "peer-responses") {
         result = check_peer_responses(check, plan_dir, results);
+      } else if (kind == "files") {
+        result = check_files(check, plan_dir, results);
       } else {
         throw std::runtime_error("unknown check kind " + kind);
       }

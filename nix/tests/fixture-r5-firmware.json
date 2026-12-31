@@ -1,0 +1,6 @@
+{
+  "firmwareAbi": "fixture-firmware-v1",
+  "platformContractId": "fixture-contract",
+  "runtimeIdentity": "a36f46b8a96840f1779a1b076f8dcfecbc511505793c33ecbad97f223866975c",
+  "elf": { "sha256": "@ELF_SHA256@" }
+}

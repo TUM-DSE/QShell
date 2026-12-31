@@ -1,6 +1,6 @@
 # Hardware tests
 
-A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines `v80-peer` (below). The decoder repositories define their own, for example helios-coyote's `v80-multislot` and `v80-peer` and micro-blossom's `a72-lattice-surgery`.
+A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines `v80-peer` (below). The decoder repositories define their own, for example helios-coyote's `v80-multislot` and `v80-peer` and micro-blossom's `a72-lattice-surgery` and `r5-d9`.
 
 A test has:
 
@@ -24,6 +24,8 @@ nix run .#hardwareTests.v80-multislot -- --board v80
 | `--bdf`, `--root-port` | override board facts |
 | `--driver`, `--partner-driver` | Coyote driver module to load |
 | `--console` | the A72's console tty (default: the board facts' UART with role `console`) |
+| `--jtag-serial` | JTAG cable of the board for R5 steps (default: the board facts' `jtagTarget`) |
+| `--hw-server-port` | port of the run's own hw_server for R5 steps (default 3123) |
 
 The runner stops when:
 
@@ -39,6 +41,16 @@ It always unloads the driver and releases its claim. The last image stays progra
 An image with `apu` boots the board's A72 after programming. The runner waits for U-Boot on the console UART and pushes Linux with the image's boot tool (coyote-nix `coyote-v80-apu-boot`). Such an image runs without a host driver (`driver = false`). The host reads its QDMA error registers through the BAR before boot, after boot and after every step. The root port stays runtime-active until cleanup. An image may declare `identity` words in a BAR. They must read back right after programming.
 
 A `console` step runs a command on the A72 Linux. The A72 frames the output with its exit status, sha256 and line count. A copy that differs, for example because of a kernel message inside the transfer, stops the run. The test's `process` program turns the copy into files that the check compares byte for byte with the expected files, plus an optional JSON summary that is reported with the check.
+
+## R5 co-processor images
+
+An image whose shell publishes one R5 provider (`metadata/shell.json`) runs with the host driver and takes three step kinds:
+
+- `firmware = { package; place ? [ ... ]; }` places the partials, then loads an R5 firmware package (`firmware/r5.elf`, `metadata/firmware.json`, `metadata/platform-contract.json`) on Cortex-R5 #0 over JTAG. The runner starts an hw_server of its own, checks that the PLM answers, finds the core by cable serial and name, and loads only a core that is stopped or in reset. On a freshly programmed image the PLM sets split mode first. The step passes when the provider reports itself available and healthy with the firmware's runtime identity. The plan checks the firmware's ELF digest and platform contract before any board is touched.
+- `bind = { port ? 0; endpoint ? <provider>; route ? { configure; teardown; }; }` binds the provider's endpoint at its current generation with the core halted (the bind steps the provider's transport epoch, and a read in flight across that step faults the core), then runs the test's route `configure` command as root.
+- `unbind = { timeoutSeconds ? 10; }` runs the route's `teardown`, quiesces the binding, waits until it is quiesced with streams, MMIO and provider idle, and unbinds. An unbind the provider refuses as not idle is retried until the timeout. The binding must then read back unbound.
+
+A binding still in place at the end, or after a stopped run, is unbound the same way before the driver is unloaded. A `host = { command; outputs; }` step runs a program of the test as root on the board host with an output prefix appended; its files are checked like a console step's. These steps run on the board's own host.
 
 ## Results
 

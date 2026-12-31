@@ -394,7 +394,9 @@ def main(spec_path, out):
                 check["baseline"] = lat["baseline"]
             checks.append(check)
         else:
-            die(f"step {name}: expected place, swap, latency, link, decode, loopback or console")
+            die(
+                f"step {name}: expected place, swap, latency, link, decode, loopback or console"
+            )
         steps.append(step)
 
     latency = {c["name"] for c in checks if c["kind"] == "replay"}

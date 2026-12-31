@@ -1,114 +1,82 @@
 # Trace-driven evaluation simulation
 
 `qshell-evaluate` is a deterministic discrete-event simulator for workload-level
-QShell evaluation. It reuses the host admission planner and executable datapath
-reference model; it does not simulate RTL timing or replace FPGA measurements.
-Measured platform and decoder values enter through a versioned scenario file.
-
-The initial scenario format describes one homogeneous decoder service and a
-regular multi-context round trace. The engine models request admission, service
-placement or sharing, peer and shell transit, bounded record queues, decoder
-service time, trusted correction return, backlog, and deadline accounting.
-Results are stable JSON containing admission outcomes, latency samples, mean and
-p99 latency, deadline misses, and maximum backlog.
-
-Run the checked fixture with the Nix-packaged executable:
+evaluation. It reuses the host admission planner and the datapath reference
+model; it does not simulate RTL timing or replace FPGA measurements. Measured
+platform and decoder values come from a versioned scenario file.
 
 ```sh
-nix build .#qshell-host
-result/bin/qshell-evaluate tests/fixtures/evaluation/basic.json result.json
+nix run .#qshell-evaluate -- tests/fixtures/evaluation/basic.json result.json
 ```
 
-`qshell-evaluation-fixture-results` runs one compact regression workload through
-Static, Generic, QShell, and QShell+Timeshare, runs the fallback fixture
-separately, and installs normalized scenarios, per-policy raw results, and a
-source-revision-bound `results.json` bundle. It is also a normal flake check:
+A scenario describes one homogeneous decoder service and a regular
+multi-context round trace. The simulator models admission, placement or
+sharing, peer and shell transit, bounded record queues, decoder service time,
+correction return, backlog and deadlines. Time is in integer nanoseconds;
+simultaneous events keep insertion order. Unknown fields and invalid or
+unordered arrivals are rejected. The result JSON has admission outcomes,
+latency samples, mean and p99 latency, deadline misses (completed misses
+separately from the total over offered work, which counts rejected and
+unserved rounds), maximum backlog and a timestamped backlog series.
 
-```sh
-nix build .#qshell-evaluation-fixture-results
-```
+## Policies
 
-The policy vocabulary reserves `static`, `generic`, `qshell`,
-`qshell-timeshare`, and `qshell-fallback`. `static` fixes the explicitly
-configured first decoder and slot to one whole device and sends all contexts
-through that decoder without QShell timing admission. `generic` places one exclusive decoder instance per
-compatible slot using deterministic first fit and rejects requests after slots
-are exhausted. Both baselines use the same event and decoder timing engine but
-exclude QShell dispatch and return overhead. `qshell` and `qshell-timeshare`
-use the authoritative admission planner and datapath model. A
-`qshell-fallback` scenario supplies an independent, schema-compatible
-`fallback_service` contract. It may declare either one workload-level
-`fallback_trigger_round` or `fallback_on_predicted_miss`. The explicit trigger
-applies the same round boundary to every generated context. Predicted-miss mode
-uses the active service's live busy state and queued-record count to estimate
-completion before accepting each round; it switches to the pre-admitted spare
-when that completion reaches the deadline.
-Both paths activate fallback through the reference model at a legal round
-boundary. Programmatic traces may still select one explicit boundary per
-context. Compact regression workloads may also declare one
-`primary_failure_round`, but the paper experiments do not use deterministic
-service failure. General heterogeneous traces, stochastic workload generation,
-and a decoder-reliability model remain outside this evaluation slice.
+- `static`: the configured first decoder and slot own the whole device; all
+  contexts go through it, without QShell timing admission.
+- `generic`: one exclusive decoder per compatible slot, first fit; requests
+  are rejected once slots run out.
+- `qshell` and `qshell-timeshare`: the admission planner and datapath model.
+- `qshell-fallback`: adds an independent, schema-compatible
+  `fallback_service`. Either one `fallback_trigger_round` for every context,
+  or `fallback_on_predicted_miss`, which estimates each round's completion
+  from the active service's busy state and queue and switches to the
+  pre-admitted spare when it would reach the deadline. Fallback activates
+  through the reference model at a round boundary.
 
-The simulator uses integer nanoseconds and orders simultaneous events by stable
-insertion sequence. Scenario parsing rejects unknown fields and invalid or
-unordered arrivals. Result JSON distinguishes completed deadline misses from
-the offered-work deadline-miss total, which also counts rejected or unserved
-rounds, and includes a timestamped waiting-record backlog series.
+Both baselines use the same event and decoder timing but leave out QShell
+dispatch and return overhead. Compact regression workloads may also declare one
+`primary_failure_round`; the paper experiments do not. Heterogeneous traces,
+stochastic workloads and a decoder-reliability model are not covered.
 
-## Workload evaluation bundle
+## Results
 
-`qshell-evaluation-results` is the workload result producer. It replays identical low, nominal, and overload scenarios through
-all five policies, retains every generated scenario and raw result, and emits
-`plot-data/{dynamic,backlog,routing}.json` plus a combined `results.json`:
+| Output | Contents |
+| --- | --- |
+| `qshell-evaluation-fixture-results` | One regression workload through static, generic, qshell and qshell-timeshare, plus the fallback fixture; scenarios, raw results and `results.json`. Also a flake check. |
+| `qshell-evaluation-results` | Low, nominal and overload through all five policies, routing and fallback sweeps; scenarios, raw results, `plot-data/{dynamic,backlog,routing}.json`, `results.json`. |
+| `qshell-evaluation-figures` | Dynamic latency, deadline-miss, overload-backlog and routing/fallback PDFs under `figures/`, from `qshell-evaluation-results`. |
 
-```sh
-nix build .#qshell-evaluation-results
-```
+Build each with `nix build .#<output>`. The plotting style is a QShell copy in
+`tools/evaluation/`; the paper repository is not read or changed.
 
-Each workload contains 64 contexts of 32 one-microsecond rounds. Only request
-spacing changes: 6.4 us for low load, 3.2 us for nominal load, and 1.6 us for
-overload. Since a route is released after its final correction, these produce
-approximately 0.5x, 1x, and 2x peak active-context demand relative to the fixed
-ten-slot V80 capacity. The scenarios are deterministic synthetic traces, not application traces or decoder-noise simulation. Each round has a 1 us deadline. The representative decoder is a synthetic surface-code d9 union-find service with modeled 160 ns latency and a conservative non-pipelined 160 ns service interval. The 16 ns peer, 8 ns dispatch, and 6 ns return components are also modeled toy inputs, not measurements. Static uses an explicit 2,048-record whole-device input buffer; the other policies retain the service contract's four-record queue. Fallback is an independently reserved synthetic d9 spare with the same code identity, problem size, decoder and quality classes, 160 ns latency, and 160 ns service interval. No claim is made that these values describe a deployed decoder or hardware. These are checked experiment assumptions, not values fitted to prior plots or hardware measurements.
+## Workloads
 
-The package also produces fixed-capacity routed-context and paired
-with/without-fallback sweeps. Every routing point retains the ten-slot V80 cap.
-The routing workload uses one-record route queues and synchronous 800 ns round
-spacing, which can overcommit a service shared by six admitted contexts even
-though each round retains its 1 us deadline. Predicted-miss fallback moves an
-affected route to its pre-admitted spare; the unprotected policy leaves it on
-the congested primary. The routing figure's left panel reports admitted-context
-fraction over all requested contexts, exposing spare-reservation cost. Its
-right panel reports deadline satisfaction among admitted work, isolating
-runtime protection without hiding admission because admission is shown
-separately. Completed-work p99 remains available only in raw JSON. The build
-fails when a result breaks round or request accounting, lacks backlog or
-latency fields, or when admitted routes of the fallback sweeps miss a deadline.
+All values are synthetic model inputs, not measurements of a deployed decoder
+or hardware, and are not fitted to earlier plots.
 
-`qshell-evaluation-figures` uses the QShell-owned copy of the paper plotting
-style in `tools/evaluation/` to render four PDFs directly from the immutable
-bundle:
+- 64 contexts of 32 one-microsecond rounds, 1 µs deadline per round. Request
+  spacing is 6.4 µs (low), 3.2 µs (nominal) and 1.6 µs (overload): about
+  0.5×, 1× and 2× the peak active-context demand of the fixed ten-slot V80.
+- Decoder: synthetic surface-code d9 union-find service, 160 ns latency and a
+  non-pipelined 160 ns service interval. Peer 16 ns, dispatch 8 ns, return
+  6 ns.
+- Static has a 2,048-record whole-device input buffer; the others keep the
+  contract's four-record queue.
+- Fallback: an independently reserved d9 spare with the same code, problem
+  size, decoder and quality classes, latency and interval.
+- Routing sweep: ten-slot cap, one-record route queues, synchronous 800 ns
+  rounds, which can overcommit a service shared by six contexts. Predicted-miss
+  fallback moves an affected route to its spare; the unprotected policy keeps
+  it on the primary. The left panel shows admitted contexts over all requested
+  ones (the cost of reserving spares), the right one deadline satisfaction of
+  admitted work. Completed-work p99 is only in the raw JSON.
 
-```sh
-nix build .#qshell-evaluation-figures
-```
-
-The output contains dynamic latency, deadline-miss, overload-backlog, and
-routing/fallback figures under `figures/`. This plotting path is self-contained
-in QShell and neither reads nor modifies the separate paper repository.
+The build fails when a result breaks round or request accounting, lacks
+backlog or latency fields, or when admitted routes of the fallback sweeps miss
+a deadline.
 
 ## macOS
 
-The evaluator has a portable build mode that excludes Coyote, drivers, RTL, and
-all Xilinx tooling. On Apple Silicon with Nix installed, the same commands run
-the experiments and render the figures natively:
-
-```sh
-nix build .#qshell-evaluation-results
-nix build .#qshell-evaluation-figures
-```
-
-`nix run .#qshell-evaluate -- scenario.json result.json` runs an individual
-scenario. These evaluation outputs are exposed on `aarch64-darwin`; the rest of
-QShell remains Linux-only.
+The evaluator also builds without Coyote, drivers, RTL and Xilinx tools. On
+`aarch64-darwin` the three outputs above and `nix run .#qshell-evaluate` work
+natively; the rest of QShell is Linux-only.

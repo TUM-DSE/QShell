@@ -773,12 +773,17 @@ module qshell_dynamic_service #(
 `ifndef SYNTHESIS
         // Both link ends discard in the same cycles for reset, decouple and
         // flush; an authority change reaches the edge one cycle after the
-        // cut (edge relay register).
+        // cut (edge relay register). The check starts with the first reset
+        // cycle: before it, four-state simulators still hold X.
         logic request_cut_stale_q;
+        logic link_check_armed = 1'b0;
         always @(posedge aclk) begin
             request_cut_stale_q <= inst_request_cut.stale;
-            if ((!slot_aresetn || slot_decoupled_q[slot] || slot_flush ||
-                 request_cut_stale_q) !== inst_slot_edge.invalidate)
+            if (slot_aresetn === 1'b0)
+                link_check_armed <= 1'b1;
+            if (link_check_armed &&
+                ((!slot_aresetn || slot_decoupled_q[slot] || slot_flush ||
+                  request_cut_stale_q) !== inst_slot_edge.invalidate))
                 $fatal(1, "slot %0d link invalidation diverged", slot);
         end
 `endif

@@ -10,7 +10,7 @@ import ./host.nix q
 // import ./resident-stream.nix q
 // import ./module-timing.nix q
 // import ./coyote.nix q
-// import ./resident-service-simulation.nix q
+// import ./simulation.nix q
 // import ./examples.nix q
 // {
   # Out-of-context synthesis of the record scheduler within its resource

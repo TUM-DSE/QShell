@@ -62,9 +62,9 @@ grep -q '^DRY \[partner@.*qshell peer-partner .*--responses .*decode-responses.t
 
 # An A72 image: identity, U-Boot, the boot tool and the console step, in
 # this order after programming; no host driver.
-: > "$TOOL_LOG"
+: >"$TOOL_LOG"
 "$APU_TEST"/bin/qshell-hardware-test-fixture-apu --dry-run --bdf 0000:01:00.0 \
-  --console /dev/ttyFIXTURE --out apu > /dev/null
+  --console /dev/ttyFIXTURE --out apu >/dev/null
 alog=apu/commands.log
 aorder() { grep -n -m1 -F -- "$1" "$alog" | cut -d: -f1; }
 [ "$(aorder 'claim --board')" -lt "$(aorder 'deploy-hw --board')" ]
@@ -75,7 +75,8 @@ aorder() { grep -n -m1 -F -- "$1" "$alog" | cut -d: -f1; }
 [ "$(aorder 'coyote-v80-apu-boot')" -lt "$(aorder 'decode-tool --cases cases')" ]
 grep -q 'deploy-hw .*cyt_top_apu.pdi --dry-run' tools.log
 if grep -q 'insert-driver\|unload-driver' tools.log || grep -q control-status "$alog"; then
-  echo "an image without a host driver got one" >&2; exit 1
+  echo "an image without a host driver got one" >&2
+  exit 1
 fi
 
 # The console copy must match the A72's file: a kernel message inside the
@@ -99,15 +100,16 @@ for bad in (body.replace("24", "24 random: crng init done"), "weight 8\n"):
 EOF
 
 mkdir apu-pass apu-fail
-printf 'weight 8\nweight 24\n' > apu-pass/decode.weights
-echo '{"p50_ns": 42}' > apu-pass/decode.json
-printf 'weight 8\nweight 26\n' > apu-fail/decode.weights
-qshell check-results --plan "$APU_PLAN"/plan.json --results apu-pass --report apu-pass.json > /dev/null
-jq -e '.pass and .checks[0].summary.p50_ns == 42 and .checks[0].files[0].byte_exact' apu-pass.json > /dev/null
-if qshell check-results --plan "$APU_PLAN"/plan.json --results apu-fail --report apu-fail.json > /dev/null; then
-  echo "a differing console output passed the result checker" >&2; exit 1
+printf 'weight 8\nweight 24\n' >apu-pass/decode.weights
+echo '{"p50_ns": 42}' >apu-pass/decode.json
+printf 'weight 8\nweight 26\n' >apu-fail/decode.weights
+qshell check-results --plan "$APU_PLAN"/plan.json --results apu-pass --report apu-pass.json >/dev/null
+jq -e '.pass and .checks[0].summary.p50_ns == 42 and .checks[0].files[0].byte_exact' apu-pass.json >/dev/null
+if qshell check-results --plan "$APU_PLAN"/plan.json --results apu-fail --report apu-fail.json >/dev/null; then
+  echo "a differing console output passed the result checker" >&2
+  exit 1
 fi
-jq -e '.checks[0].files[0].first_different_line == 2' apu-fail.json > /dev/null
+jq -e '.checks[0].files[0].first_different_line == 2' apu-fail.json >/dev/null
 
 # A plan whose image misses 333 MHz is refused before any claim.
 : >"$TOOL_LOG"

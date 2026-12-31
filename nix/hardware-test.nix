@@ -36,6 +36,7 @@ let
               "rootPort"
               "otherFpgas"
               "board"
+              "uarts"
             ]
           ) fpga
         ) (host.fpgas or { });
@@ -88,6 +89,25 @@ let
   #                      contexts ? 1; window ? 1; }; }
   #   { name; loopback = { board; partner; recordBytes; records;
   #                        contexts ? 1; window ? 1; seed ? 1; }; }
+  #   { name; image ? previous; console = { command; process; outputs; timeoutSeconds ? 1800; }; }
+  # A console step runs `command` on the A72 Linux of an image with `apu`. Its
+  # output comes back over the console, checked against the A72's sha256;
+  # `process` (a program, or a program and its first arguments) then gets the
+  # copy and an output prefix P and writes P.<name> for every `outputs.<name>`
+  # (an expected file, compared byte for byte) and optionally P.json, which is
+  # reported with the check.
+  #
+  # An image entry is { example; image; regions ? 1; role ? "board";
+  # control ? driver; qdmaKnown ? { }; pdi ? <image>/bitstreams/cyt_top.pdi;
+  # driver ? true; apu ? null; identity ? null; }. With `driver = false` no host
+  # driver is loaded and the QDMA registers are read through the BAR after every
+  # step. `apu = { linux; bootTool; mailbox ? 16; console ? "uart0";
+  # prompt ? "coyote-a72:"; ubootPrompt ? "Versal>"; }` boots the board's A72:
+  # U-Boot on the board facts' UART with role `console`, then Linux (`linux`:
+  # Image, DTB, initramfs.cpio) pushed by the coyote-nix boot tool. `identity =
+  # { bar; offset; words; }` (`words`: a file of comma-separated hex words) must
+  # read back from the BAR after programming, before anything else touches the
+  # image.
   mkHardwareTest =
     {
       name,
@@ -114,13 +134,35 @@ let
           in
           {
             package = "${package}";
-            pdi = "${package}/bitstreams/cyt_top.pdi";
+            pdi = i.pdi or "${package}/bitstreams/cyt_top.pdi";
             verdict = "${i.example}/timing/${i.image}.json";
             regions = i.regions or 1;
             # "board", or "partner" for the far end of a peer link.
             role = i.role or "board";
+            driver = i.driver or true;
             # The image runs QShell (qshell control-status after the driver).
-            control = i.control or true;
+            control = i.control or (i.driver or true);
+            apu =
+              if i ? apu then
+                {
+                  linux = "${i.apu.linux}";
+                  boot_tool = lib.getExe i.apu.bootTool;
+                  mailbox = i.apu.mailbox or 16;
+                  console = i.apu.console or "uart0";
+                  prompt = i.apu.prompt or "coyote-a72:";
+                  uboot_prompt = i.apu.ubootPrompt or "Versal>";
+                }
+              else
+                null;
+            identity =
+              if i ? identity then
+                {
+                  bar = i.identity.bar;
+                  offset = i.identity.offset;
+                  words = "${i.identity.words}";
+                }
+              else
+                null;
             # QDMA error bits this image is known to raise, as exact register
             # values ({ C2H_ERR_STAT = "0x40"; }): reported, not stopping.
             qdma_known = i.qdmaKnown or { };

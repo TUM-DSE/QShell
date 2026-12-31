@@ -1,6 +1,6 @@
 # Hardware tests
 
-A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines `v80-peer` (below). The decoder repositories define their own, for example helios-coyote's `v80-multislot` and `v80-peer`.
+A hardware test runs the images of one example on a board and checks the results. Tests are made with `lib.<system>.mkHardwareTest` and exposed as `hardwareTests.<name>`. QShell defines `v80-peer` (below). The decoder repositories define their own, for example helios-coyote's `v80-multislot` and `v80-peer` and micro-blossom's `a72-lattice-surgery`.
 
 A test has:
 
@@ -23,6 +23,7 @@ nix run .#hardwareTests.v80-multislot -- --board v80
 | `--host`, `--partner-host`, `--partner-board` | boards of a two-board test such as `v80-peer`; the other host is reached over ssh |
 | `--bdf`, `--root-port` | override board facts |
 | `--driver`, `--partner-driver` | Coyote driver module to load |
+| `--console` | the A72's console tty (default: the board facts' UART with role `console`) |
 
 The runner stops when:
 
@@ -32,6 +33,12 @@ The runner stops when:
 - the binding of another FPGA on the host changes.
 
 It always unloads the driver and releases its claim. The last image stays programmed.
+
+## A72 images
+
+An image with `apu` boots the board's A72 after programming. The runner waits for U-Boot on the console UART and pushes Linux with the image's boot tool (coyote-nix `coyote-v80-apu-boot`). Such an image runs without a host driver (`driver = false`). The host reads its QDMA error registers through the BAR before boot, after boot and after every step. The root port stays runtime-active until cleanup. An image may declare `identity` words in a BAR. They must read back right after programming.
+
+A `console` step runs a command on the A72 Linux. The A72 frames the output with its exit status, sha256 and line count. A copy that differs, for example because of a kernel message inside the transfer, stops the run. The test's `process` program turns the copy into files that the check compares byte for byte with the expected files, plus an optional JSON summary that is reported with the check.
 
 ## Results
 

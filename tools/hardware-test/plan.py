@@ -8,12 +8,19 @@ images, the applications with their stream identities, RTL-simulated expected
 results, and the ordered steps. OUT receives plan.json, the `qshell
 mixed-replay` manifests and the fixtures. Nothing here touches a board.
 
+A console step runs a command on the A72 Linux of an image that boots it
+(`apu`); the runner copies its output over the console and the step's
+`process` program turns it into files, each compared byte for byte with an
+expected file (check kind "files").
+
 Stream identities follow the region: the application in region r is endpoint
 r + 1 on capability 301 + r and context 401 + r, fed from and answering to the
 source endpoint (corrections return to the syndrome's source).
 """
 
 import json
+import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -220,6 +227,37 @@ def main(spec_path, out):
         if image not in images:
             die(f"step {name}: no image")
         step = {"name": name, "image": image}
+        if "console" in s:
+            c = s["console"]
+            if not images[image].get("apu"):
+                die(f"step {name}: image {image} does not boot the A72")
+            if not c.get("outputs"):
+                die(f"step {name}: a console step needs expected outputs")
+            files = []
+            for suffix, expected in sorted(c["outputs"].items()):
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", suffix):
+                    die(f"step {name}: output name {suffix!r} is not [A-Za-z0-9.-]")
+                fixture_path = f"fixtures/{name}.{suffix}"
+                shutil.copyfile(expected, out / fixture_path)
+                files.append({"output": f"{name}.{suffix}", "expected": fixture_path})
+            process = c["process"]
+            step.update(
+                kind="console",
+                command=c["command"],
+                timeout=c.get("timeoutSeconds", 1800),
+                process=process if isinstance(process, list) else [process],
+                transfer=f"{name}.console.txt",
+            )
+            checks.append(
+                {
+                    "name": name,
+                    "kind": "files",
+                    "files": files,
+                    "summary": f"{name}.json",
+                }
+            )
+            steps.append(step)
+            continue
         if "place" in s:
             need_partials(name, image, s["place"])
             step.update(
@@ -356,7 +394,9 @@ def main(spec_path, out):
                 check["baseline"] = lat["baseline"]
             checks.append(check)
         else:
-            die(f"step {name}: expected place, swap, latency, link, decode or loopback")
+            die(
+                f"step {name}: expected place, swap, latency, link, decode, loopback or console"
+            )
         steps.append(step)
 
     latency = {c["name"] for c in checks if c["kind"] == "replay"}
@@ -376,6 +416,9 @@ def main(spec_path, out):
                 "role": i.get("role", "board"),
                 "control": i.get("control", True),
                 "qdma_known": i.get("qdma_known", {}),
+                "driver": i.get("driver", True),
+                "apu": i.get("apu"),
+                "identity": i.get("identity"),
             }
             for n, i in images.items()
         },
@@ -384,6 +427,18 @@ def main(spec_path, out):
         "steps": steps,
         "checks": checks,
     }
+    for n, i in plan["images"].items():
+        if i["apu"] and i["driver"]:
+            die(
+                f"image {n} boots the A72 and runs without a host driver (driver = false)"
+            )
+        if i["identity"]:
+            words = Path(i["identity"]["words"]).read_text().strip()
+            if not re.fullmatch(r"[0-9a-f]{8}(,[0-9a-f]{8})*", words):
+                die(
+                    f"image {n}: identity words {words!r} are not comma-separated hex words"
+                )
+            i["identity"]["words"] = words
     for n, i in images.items():
         verdict = json.loads(Path(i["verdict"]).read_text())
         if not verdict.get("pass"):

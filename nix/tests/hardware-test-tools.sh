@@ -2,7 +2,8 @@
 # Device-free check of the hardware-test layer (see hardware-test-tools.nix).
 # Environment: HARDWARE_TEST_TOOLS (tools/hardware-test), PASSING_IMAGE and
 # FAILING_IMAGE (fixture images), EXAMPLE (example of the passing image), TEST
-# and PEER_TEST (fixture hardware tests), PLAN and SPEC (TEST's plan and spec).
+# and PEER_TEST (fixture hardware tests), PLAN and SPEC (TEST's plan and spec),
+# APU_TEST and APU_PLAN (fixture A72 hardware test and its plan).
 set -euo pipefail
 tools=$HARDWARE_TEST_TOOLS
 
@@ -64,6 +65,57 @@ partner_loopback='qshell peer-partner --contexts 4 --window 2 --records 2'
 partner_loopback+=' --payload-min 4112 --payload-max 4112 --seed 1 --output .*loopback.json'
 grep -q "^DRY \[partner@.*$partner_loopback --initial-round 2" "$plog"
 [ "$(grep -c 'control-status' "$plog")" = 1 ]
+
+# An A72 image: identity, U-Boot, the boot tool and the console step, in
+# this order after programming; no host driver.
+: >"$TOOL_LOG"
+"$APU_TEST"/bin/qshell-hardware-test-fixture-apu --dry-run --bdf 0000:01:00.0 \
+  --console /dev/ttyFIXTURE --out apu >/dev/null
+alog=apu/commands.log
+aorder() { grep -n -m1 -F -- "$1" "$alog" | cut -d: -f1; }
+[ "$(aorder 'claim --board')" -lt "$(aorder 'deploy-hw --board')" ]
+[ "$(aorder 'deploy-hw --board')" -lt "$(aorder 'qdma bar0 snapshot apu-pre-driver')" ]
+[ "$(aorder 'qdma bar0 snapshot apu-pre-driver')" -lt "$(aorder 'identity BAR4+0x120008 == 240123c0,00000001')" ]
+[ "$(aorder 'identity BAR4')" -lt "$(aorder 'apu_console.py prompt /dev/ttyFIXTURE')" ]
+[ "$(aorder 'apu_console.py prompt')" -lt "$(aorder 'coyote-v80-apu-boot --bdf 0000:01:00.0 --tty /dev/ttyFIXTURE')" ]
+[ "$(aorder 'coyote-v80-apu-boot')" -lt "$(aorder 'decode-tool --cases cases')" ]
+grep -q 'deploy-hw .*cyt_top_apu.pdi --dry-run' tools.log
+if grep -q 'insert-driver\|unload-driver' tools.log || grep -q control-status "$alog"; then
+  echo "an image without a host driver got one" >&2
+  exit 1
+fi
+
+# The console copy must match the A72's file: a kernel message inside the
+# transfer, or a lost line, stops the run.
+python3 -I - $tools <<'EOF'
+import hashlib, sys
+sys.path.insert(0, sys.argv[1])
+import run
+body = "weight 8\nweight 24\n"
+digest = hashlib.sha256(body.encode()).hexdigest()
+frame = ("coyote-a72:~# ( decode ) > f 2>&1; echo QSHELL_CONSOLE_EXIT=$?; ...\r\n"
+         "QSHELL_CONSOLE_EXIT=0\r\n" f"QSHELL_CONSOLE_SHA256={digest} LINES=2\r\n"
+         "QSHELL_CONSOLE_BEGIN\r\n{}QSHELL_CONSOLE_END\r\ncoyote-a72:~# ")
+assert run.console_transfer(frame.format(body.replace("\n", "\r\n"))) == (0, body)
+for bad in (body.replace("24", "24 random: crng init done"), "weight 8\n"):
+    try:
+        run.console_transfer(frame.format(bad.replace("\n", "\r\n")))
+    except run.Stop:
+        continue
+    raise SystemExit("a corrupted console copy was accepted")
+EOF
+
+mkdir apu-pass apu-fail
+printf 'weight 8\nweight 24\n' >apu-pass/decode.weights
+echo '{"p50_ns": 42}' >apu-pass/decode.json
+printf 'weight 8\nweight 26\n' >apu-fail/decode.weights
+qshell check-results --plan "$APU_PLAN"/plan.json --results apu-pass --report apu-pass.json >/dev/null
+jq -e '.pass and .checks[0].summary.p50_ns == 42 and .checks[0].files[0].byte_exact' apu-pass.json >/dev/null
+if qshell check-results --plan "$APU_PLAN"/plan.json --results apu-fail --report apu-fail.json >/dev/null; then
+  echo "a differing console output passed the result checker" >&2
+  exit 1
+fi
+jq -e '.checks[0].files[0].first_different_line == 2' apu-fail.json >/dev/null
 
 # A plan whose image misses 333 MHz is refused before any claim.
 : >"$TOOL_LOG"

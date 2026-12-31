@@ -283,7 +283,7 @@ let
 
   qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation { };
 
-  # The R5 shell with residual-syndrome forwarding (docs/windowed-decoding.md).
+  # The R5 shell with residual-syndrome forwarding (docs/design/windowed-decoding.md).
   qshellV80CoprocessorResidualForwardingShell =
     mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation
       { residualForwarding = true; };

@@ -24,13 +24,13 @@ let
         export QSHELL_ROOT="$src"
         bash "$src/tools/update_generated_abi.sh" --check
         if grep -R -n -E 'abi_v[0-9]|QSHELL_V[0-9]|_v[0-9]|_V[0-9]|qshell-control-v[0-9]' \
-            "$src/abi" "$src/contracts" "$src/docs/contracts" \
+            "$src/abi" "$src/contracts" "$src/docs/reference" \
             "$src/include" "$src/hw" "$src/tests" "$src/tools"; then
           echo "version-suffixed QShell ABI symbol remains" >&2
           exit 1
         fi
         if grep -R -n -E '\bqshell_pkg\b|QSHELL_RECORD_ABI_VERSION|QSHELL_ABI_(LSB|W)|QSHELL_FLAG_CORRECTION' \
-            "$src/abi" "$src/contracts" "$src/docs/contracts" \
+            "$src/abi" "$src/contracts" "$src/docs/reference" \
             "$src/include" "$src/hw" "$src/tests" "$src/tools"; then
           echo "legacy QShell ABI compatibility definition remains" >&2
           exit 1

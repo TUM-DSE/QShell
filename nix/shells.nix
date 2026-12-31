@@ -157,7 +157,7 @@ let
   };
 
   # Single-region V80 shell whose resident service forwards residual
-  # syndromes between decoding windows (docs/windowed-decoding.md).
+  # syndromes between decoding windows (docs/design/windowed-decoding.md).
   qshellV80ResidualForwardingShell = mkQshellShellPackage {
     board = "v80";
     residualForwarding = true;

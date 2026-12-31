@@ -1,6 +1,7 @@
 #include "qshell/abi.hpp"
 #include "qshell/control.hpp"
 #include "qshell/coyote_transport.hpp"
+#include "qshell/hardware_test_results.hpp"
 #include "qshell/qshell.hpp"
 #include "qshell/replay_validation.hpp"
 
@@ -535,6 +536,38 @@ int coprocessor_control(int argc, char **argv) {
   return response.result == coyote::CoprocessorResult::ok ? 0 : 1;
 }
 
+int check_results(int argc, char **argv) {
+  namespace po = boost::program_options;
+  std::string plan;
+  std::string results;
+  std::string report;
+  po::options_description opts("qshell check-results options");
+  opts.add_options()("help,h", "show help")(
+      "plan", po::value<std::string>(&plan)->required(),
+      "hardware-test plan (plan.json) with the expected results")(
+      "results", po::value<std::string>(&results)->required(),
+      "directory with the run's output files")(
+      "report", po::value<std::string>(&report),
+      "also write the JSON report to this file");
+  po::variables_map vm;
+  po::store(po::parse_command_line(argc, argv, opts), vm);
+  if (vm.count("help")) {
+    std::cout << opts << '\n';
+    return 0;
+  }
+  po::notify(vm);
+  const auto outcome = qshell::check_hardware_test_results(plan, results);
+  if (!report.empty()) {
+    std::ofstream out(report);
+    if (!out) {
+      throw std::runtime_error("failed to open report file: " + report);
+    }
+    out << outcome.json << '\n';
+  }
+  std::cout << outcome.json << '\n';
+  return outcome.pass ? 0 : 1;
+}
+
 void print_top_level_help() {
   std::cout
       << "QShell host CLI\n\n"
@@ -554,6 +587,8 @@ void print_top_level_help() {
       << "  peer-control    open/close peer ingress, reset the link\n"
       << "  peer-admit      bind decode contexts to the peer endpoint\n"
       << "  peer-partner    drive QShell over the link from the bridge image\n"
+      << "  check-results   compare a hardware-test run's output files with "
+         "its plan\n"
       << "  help            show this help\n";
 }
 
@@ -603,6 +638,9 @@ int main(int argc, char **argv) {
     }
     if (command == "windowed-replay") {
       return windowed_replay(argc - 1, argv + 1);
+    }
+    if (command == "check-results") {
+      return check_results(argc - 1, argv + 1);
     }
     if (command == "coprocessor-control") {
       return coprocessor_control(argc - 1, argv + 1);

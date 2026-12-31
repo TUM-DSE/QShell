@@ -101,6 +101,8 @@ int main() {
                {"expected", "expected/latency.hex"},
                {"records", 3},
                {"baseline", "latency"},
+               {"mode", "bounded"},
+               {"scheduler", "bounded"},
                {"output", "latency-slower.jsonl"}},
               {{"name", "swap-window"},
                {"kind", "overlap"},
@@ -125,12 +127,14 @@ int main() {
   write(pass / "place.jsonl", mixed_setup + mixed_round(1, "0C0D", "b2") +
                                   mixed_round(0, "0a0b", "a1"));
   write(pass / "latency.jsonl",
-        "{\"kind\":\"setup\",\"routes\":1,\"shell_clock_cycle_ns\":4}\n" +
+        "{\"kind\":\"setup\",\"routes\":1,\"scheduler\":\"exclusive\","
+        "\"shell_clock_cycle_ns\":4}\n" +
             replay_group(0, 100, 9000, "00112233") +
             replay_group(1, 110, 5000, "00112244") +
             replay_group(2, 120, 6000, "00112255"));
   write(pass / "latency-slower.jsonl",
-        "{\"kind\":\"setup\",\"routes\":1,\"shell_clock_cycle_ns\":4}\n" +
+        "{\"kind\":\"setup\",\"routes\":1,\"scheduler\":\"bounded\","
+        "\"shell_clock_cycle_ns\":4}\n" +
             replay_group(0, 200, 9000, "00112233") +
             replay_group(1, 210, 7000, "00112244") +
             replay_group(2, 220, 8000, "00112255"));
@@ -173,6 +177,10 @@ int main() {
   assert(slower.at("against_baseline_ns")
              .at("service_round_trip_per_record")
              .at("p50_delta") == 400.0);
+  // The comparison names both scheduler modes.
+  assert(slower.at("mode") == "bounded" && slower.at("scheduler") == "bounded");
+  assert(slower.at("baseline_scheduler") == "exclusive" &&
+         slower.at("same_scheduler") == false);
   assert(check_named(report, "link").at("board").at("epoch_stable") == true);
   assert(check_named(report, "peer-d9")
              .at("latency_ns")

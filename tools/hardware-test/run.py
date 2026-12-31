@@ -805,7 +805,9 @@ class Runner:
         self.health(role, f"reconfigure-{region}-{app}")
         return t0, t1
 
-    def mixed(self, role, manifest, output=None, setup=True, setup_only=False):
+    def mixed(
+        self, role, manifest, output=None, setup=True, setup_only=False, mode=None
+    ):
         cmd = [
             "qshell",
             "mixed-replay",
@@ -815,6 +817,8 @@ class Runner:
         ]
         if setup:
             cmd.append("--setup")
+        if mode:
+            cmd += ["--mode", mode]
         if setup_only:
             cmd.append("--setup-only")
         else:
@@ -904,7 +908,9 @@ class Runner:
             if step["setup"] == "mixed":
                 self.run(
                     role,
-                    self.mixed(role, step["manifest"], setup_only=True),
+                    self.mixed(
+                        role, step["manifest"], setup_only=True, mode=step["mode"]
+                    ),
                     privileged=True,
                     timeout=120,
                 )
@@ -928,7 +934,10 @@ class Runner:
             )
         self.health(role, name)
         self.qdma(role, name, bar0=not role.driver_loaded)
-        self.step(name, "ran")
+        if step["kind"] == "latency":
+            self.step(name, "ran", mode=step["mode"], scheduler=step["scheduler"])
+        else:
+            self.step(name, "ran")
 
     def peer_status(self, role):
         cmd = ["qshell", "peer-status"] + (
@@ -1160,6 +1169,25 @@ class Runner:
             finished=now(), stopped=failure, check=check, **{"pass": passed}
         )
         (self.out / "report.json").write_text(json.dumps(self.report, indent=1) + "\n")
+        # Latency is reported with the scheduler mode it was measured in.
+        for c in (check or {}).get("checks", []):
+            if c.get("kind") == "replay":
+                service = c.get("latency_ns", {}).get(
+                    "service_round_trip_per_record", {}
+                )
+                host = c.get("latency_ns", {}).get("host_round_trip", {})
+                print(
+                    f"latency {c['name']}: mode {c.get('mode')} "
+                    f"(scheduler {c.get('scheduler')}), service p50 "
+                    f"{service.get('p50')} ns p99 {service.get('p99')} ns, host p50 "
+                    f"{host.get('p50')} ns"
+                    + (
+                        f"; vs {c['baseline']} ({c.get('baseline_scheduler')}): "
+                        f"{c.get('against_baseline_ns', {}).get('service_round_trip_per_record', {}).get('p50_delta')} ns"
+                        if "baseline" in c
+                        else ""
+                    )
+                )
         print(json.dumps({k: self.report[k] for k in ("test", "pass", "stopped")}))
         if failure or cleanup_errors:
             return 1

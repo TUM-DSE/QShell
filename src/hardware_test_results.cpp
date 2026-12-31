@@ -208,10 +208,14 @@ json check_replay(const json &check, const fs::path &plan_dir,
   json first = json::array();
   std::vector<double> service, host, dispatch, queue, ret;
   bool first_group = true;
+  json scheduler = nullptr;
   for (const auto &row : rows) {
     if (row.value("kind", "") == "setup") {
       ++setup_lines;
       cycle_ns = row.value("shell_clock_cycle_ns", cycle_ns);
+      if (row.contains("scheduler")) {
+        scheduler = row.at("scheduler");
+      }
       continue;
     }
     if (!row.contains("group") || !row.contains("routes")) {
@@ -274,11 +278,22 @@ json check_replay(const json &check, const fs::path &plan_dir,
                 {"dispatch", percentiles(dispatch)},
                 {"queue", percentiles(queue)},
                 {"return", percentiles(ret)}}}};
-  result["pass"] =
-      setup_lines == 1 && missing == 0 && mismatches == 0 && unexpected == 0;
+  // The scheduler mode the service ran, as the replay read it from the
+  // board, against the mode the test declares.
+  result["scheduler"] = scheduler;
+  if (check.contains("mode")) {
+    result["mode"] = check.at("mode");
+  }
+  const bool scheduler_ok =
+      !check.contains("scheduler") || scheduler == check.at("scheduler");
+  result["pass"] = setup_lines == 1 && missing == 0 && mismatches == 0 &&
+                   unexpected == 0 && scheduler_ok;
   if (setup_lines != 1) {
     result["error"] =
         "expected one setup line, found " + std::to_string(setup_lines);
+  } else if (!scheduler_ok) {
+    result["error"] = "the service ran scheduler " + scheduler.dump() +
+                      ", the test declares " + check.at("scheduler").dump();
   }
   return result;
 }
@@ -470,7 +485,7 @@ check_hardware_test_results(const std::string &plan_path,
   }
   json checks = json::array();
   bool pass = true;
-  std::map<std::string, json> latency_by_name;
+  std::map<std::string, json> latency_by_name, scheduler_by_name;
   for (const auto &check : plan.at("checks")) {
     const auto name = check.at("name").get<std::string>();
     const auto kind = check.at("kind").get<std::string>();
@@ -482,6 +497,7 @@ check_hardware_test_results(const std::string &plan_path,
       } else if (kind == "replay") {
         result = check_replay(check, plan_dir, results);
         latency_by_name[name] = result.at("latency_ns");
+        scheduler_by_name[name] = result.at("scheduler");
       } else if (kind == "overlap") {
         result = check_overlap(check, results);
       } else if (kind == "link") {
@@ -535,6 +551,11 @@ check_hardware_test_results(const std::string &plan_path,
       }
     }
     result["against_baseline_ns"] = comparison;
+    // A comparison across scheduler modes includes the mode difference.
+    result["baseline_scheduler"] =
+        scheduler_by_name[result.at("baseline").get<std::string>()];
+    result["same_scheduler"] =
+        result.at("baseline_scheduler") == result.at("scheduler");
   }
   report["checks"] = checks;
   report["pass"] = pass;

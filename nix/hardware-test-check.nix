@@ -133,6 +133,7 @@ let
             "b"
           ];
           region = 1;
+          mode = "exclusive";
           payloads = hex "latency-requests" [
             "03"
             "04"
@@ -259,7 +260,9 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     grep -q -- 'insert-driver --board fixture-board --bdf 0000:01:00.0 --driver .*driver.ko --dry-run' tools.log
     grep -q '^DRY .*reconfigure-app --device 0 --vfpga 1 .*vfpga_c0_1.pdi' "$log"
     grep -q '^DRY (background) .*qshell mixed-replay --manifest .*swap-during.tsv' "$log"
-    grep -q '^DRY .*qshell replay --payloads .*latency-requests.hex .*--limit 3' "$log"
+    grep -q '^DRY .*qshell mixed-replay --manifest .*latency.tsv --packed-return --setup --mode exclusive --setup-only' "$log"
+    grep -q '^DRY .*qshell replay --payloads .*latency-requests.hex .*--limit 3 .*--mode exclusive' "$log"
+    jq -e '.steps[] | select(.name == "latency") | .mode == "exclusive" and .scheduler == "exclusive"' dry/report.json > /dev/null
     if grep -q '^RUN .*\(qshell\|reconfigure-app\)' "$log"; then
       echo "a dry run ran a board command" >&2; exit 1
     fi
@@ -301,13 +304,29 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
       done; } > pass/swap-during.jsonl
     { echo "$setup"; row 0 b1 a1; row 1 b2 a2; } > pass/swap-after.jsonl
     echo '{"traffic_start":1,"event_start":2,"event_end":3,"traffic_end":4}' > pass/swap-window.json
-    { echo '{"kind":"setup","routes":1}'
+    { echo '{"kind":"setup","routes":1,"scheduler":"exclusive"}'
       for p in b1 b2 b1; do
         echo "{\"group\":0,\"host_ns\":5000,\"service_samples\":1,\"service_cycles\":100,\"routes\":[{\"payload\":\"$p\"}]}"
       done; } > pass/latency.jsonl
     qshell check-results --plan ${test.plan}/plan.json --results pass --report pass.json > /dev/null
     jq -e '.pass and ([.checks[] | select(.pass)] | length) == 6' pass.json > /dev/null
     jq -e '.checks[] | select(.name == "latency") | .latency_ns.service_round_trip_per_record.p50 == 400' pass.json > /dev/null
+    jq -e '.checks[] | select(.name == "latency") | .mode == "exclusive" and .scheduler == "exclusive"' pass.json > /dev/null
+
+    # The scheduler the replay read from the board must be the declared one.
+    cp -r pass bounded
+    sed -i '1s/"exclusive"/"bounded"/' bounded/latency.jsonl
+    if qshell check-results --plan ${test.plan}/plan.json --results bounded --report bounded.json > /dev/null; then
+      echo "a latency step in an undeclared scheduler mode passed" >&2; exit 1
+    fi
+    jq -e '.checks[] | select(.name == "latency") | .pass == false and .scheduler == "bounded"' bounded.json > /dev/null
+
+    # A latency step without a declared mode is refused at plan time.
+    jq '(.steps[] | select(.name == "latency") | .latency) |= del(.mode)' ${pkgs.writeText "fixture-spec.json" (builtins.toJSON test.spec)} > no-mode.json
+    if python3 -I $tools/plan.py no-mode.json no-mode-plan 2> no-mode.err; then
+      echo "a latency step without a scheduler mode was planned" >&2; exit 1
+    fi
+    grep -q 'latency needs mode' no-mode.err
 
     cp -r pass fail
     sed -i 's/"b2"/"b3"/' fail/place-a-b.jsonl

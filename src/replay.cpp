@@ -114,6 +114,11 @@ qshell::service_binding wait_healthy(qshell::control_client &client,
   throw std::runtime_error("service did not become healthy");
 }
 
+std::string scheduler_name(qshell::abi::scheduler_mode mode) {
+  return mode == qshell::abi::scheduler_mode::exclusive ? "exclusive"
+                                                        : "bounded";
+}
+
 void report_rejections(qshell::control_client &client) {
   const auto snapshot = client.snapshot_datapath();
   std::cerr << "ingress accepted=" << snapshot.ingress_accepted
@@ -208,7 +213,8 @@ int replay_records(int argc, char **argv) {
       po::value<std::uint32_t>(&service_interval)->default_value(1),
       "conservative service interval in shell cycles")(
       "mode", po::value<std::string>(&mode)->default_value("auto"),
-      "scheduler mode: exclusive, bounded, or auto")(
+      "scheduler mode: exclusive, bounded, or auto (exclusive for one "
+      "route); set up with --setup, otherwise checked against the service")(
       "setup", po::bool_switch(&setup),
       "reset the epoch, configure the service, and install the routes")(
       "passthrough", po::bool_switch(&passthrough),
@@ -298,6 +304,18 @@ int replay_records(int argc, char **argv) {
   qshell::service_binding binding;
   if (!passthrough) {
     binding = wait_healthy(client, endpoint);
+  }
+  // Without --setup the routes were set up elsewhere (for example by
+  // `mixed-replay --setup-only`): report the mode the service runs, and
+  // refuse an explicit --mode it does not run.
+  if (!passthrough && !setup) {
+    const auto configured = client.read_service_scheduler(endpoint).mode;
+    if (!vm["mode"].defaulted() && configured != scheduler) {
+      throw std::runtime_error(
+          "--mode " + mode + " asks for " + scheduler_name(scheduler) +
+          ", but the service runs " + scheduler_name(configured));
+    }
+    scheduler = configured;
   }
 
   // Resolve the physical route slot of every capability from a snapshot.
@@ -406,10 +424,10 @@ int replay_records(int argc, char **argv) {
       << ",\"service_slot\":" << binding.physical_slot
       << ",\"service_generation\":" << binding.service_generation
       << ",\"passthrough\":" << (passthrough ? "true" : "false")
-      << ",\"scheduler\":\""
-      << (scheduler == qshell::abi::scheduler_mode::exclusive ? "exclusive"
-                                                              : "bounded")
-      << "\",\"shell_clock_cycle_ns\":4}\n";
+      << ",\"scheduler\":"
+      << (passthrough ? std::string("null")
+                      : "\"" + scheduler_name(scheduler) + "\"")
+      << ",\"shell_clock_cycle_ns\":4}\n";
 
   qshell::coyote_transport transport(vfpga, device);
   auto before = read_banks();

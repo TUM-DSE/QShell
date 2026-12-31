@@ -96,7 +96,10 @@ let
   # RTL-simulated expected results of each application, `steps` what runs:
   #   { name; image ? previous; place = [ app-per-region ]; }
   #   { name; swap = { base; region; application; repeat ? 2048; }; }
-  #   { name; latency = { place; region; payloads; expected; records; baseline ? step; setup ? "mixed"; }; }
+  #   { name; latency = { place; region; mode; payloads; expected; records; baseline ? step; setup ? "mixed"; }; }
+  # A latency step declares its scheduler `mode`: "exclusive", "bounded" or
+  # "auto" (one route: exclusive). It is set up on the board, read back by the
+  # replay, checked and reported with the latency.
   #   { name; link = { board; partner; soakSeconds; }; }
   #   { name; decode = { board; partner; application; payloads; expected; records; contexts ? 1; window ? 1; }; }
   #   { name; loopback = { board; partner; recordBytes; records; contexts ? 1; window ? 1; seed ? 1; }; }

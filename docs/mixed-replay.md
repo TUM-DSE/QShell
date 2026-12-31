@@ -48,7 +48,10 @@ a legacy image. The default QShell build leaves the capability clear and
 preserves legacy wire behavior.
 
 `--setup` resets the epoch and binds services in ascending physical-region
-order. The manifest must include a real service stream for every region from
+order. `--mode` selects the scheduler mode set up for every service:
+`bounded` (the default), `exclusive` (one manifest stream per service), or
+`auto` (exclusive for a service with one stream). A later `qshell replay`
+without `--setup` reads the mode back from the service and reports it. The manifest must include a real service stream for every region from
 zero through the highest requested region; setup verifies each reported slot.
 `--setup-only` requires `--setup`, performs that same owner/scheduler/route
 configuration, and returns before constructing the DMA transport or sending

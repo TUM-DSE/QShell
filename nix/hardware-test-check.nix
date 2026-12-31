@@ -48,6 +48,34 @@ let
   '';
 
   hex = name: lines: pkgs.writeText "${name}.hex" (lib.concatMapStrings (l: l + "\n") lines);
+  fixtureApplications = {
+    a = {
+      syndromeSchema = 7;
+      correctionSchema = 8;
+      responseBound = 64;
+      requests = hex "a-requests" [
+        "01"
+        "02"
+      ];
+      expected = hex "a-expected" [
+        "a1"
+        "a2"
+      ];
+    };
+    b = {
+      syndromeSchema = 9;
+      correctionSchema = 10;
+      responseBound = 64;
+      requests = hex "b-requests" [
+        "03"
+        "04"
+      ];
+      expected = hex "b-expected" [
+        "b1"
+        "b2"
+      ];
+    };
+  };
   test = hardwareTest.mkHardwareTest {
     name = "fixture";
     board = "fixture-board";
@@ -56,34 +84,7 @@ let
       image = "shell";
       regions = 2;
     };
-    applications = {
-      a = {
-        syndromeSchema = 7;
-        correctionSchema = 8;
-        responseBound = 64;
-        requests = hex "a-requests" [
-          "01"
-          "02"
-        ];
-        expected = hex "a-expected" [
-          "a1"
-          "a2"
-        ];
-      };
-      b = {
-        syndromeSchema = 9;
-        correctionSchema = 10;
-        responseBound = 64;
-        requests = hex "b-requests" [
-          "03"
-          "04"
-        ];
-        expected = hex "b-expected" [
-          "b1"
-          "b2"
-        ];
-      };
-    };
+    applications = fixtureApplications;
     partials =
       lib.concatMap
         (region: [
@@ -145,6 +146,64 @@ let
             "b1"
           ];
           records = 3;
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
+  # A decoder-service scenario on the same image.
+  serviceTest = hardwareTest.mkHardwareTest {
+    name = "fixture-service";
+    board = "fixture-board";
+    images.shell = {
+      inherit example;
+      image = "shell";
+      regions = 2;
+    };
+    applications = fixtureApplications;
+    partials = [ ];
+    steps = [
+      {
+        name = "service";
+        image = "shell";
+        service = {
+          catalog = pkgs.writeTextDir "index.json" "{}";
+          actions = [
+            { start = "fresh"; }
+            {
+              request = "a";
+              family = "f";
+              distance = 3;
+              decode = "a";
+              expect.reconfigured = true;
+            }
+            {
+              request = "b";
+              family = "f";
+              distance = 3;
+              expect.sharesWith = "a";
+            }
+            {
+              request = "c";
+              family = "f";
+              distance = 5;
+              expect.refused = true;
+            }
+            { crash = "a"; }
+            { stop = "kill"; }
+            { start = "restart"; }
+            {
+              request = "d";
+              family = "f";
+              distance = 3;
+              expect = {
+                reconfigured = false;
+                sameSlotAs = "b";
+              };
+            }
+            { stop = "term"; }
+            { start = "foreign-state"; }
+          ];
         };
       }
     ];
@@ -321,6 +380,47 @@ pkgs.runCommand "qshell-hardware-test-tools-check"
     fi
     jq -e '(.checks[] | select(.name == "place-a-b") | .mismatches == 1 and .missing == 0)
        and (.checks[] | select(.name == "swap-during") | .missing == 4)' fail.json > /dev/null
+
+    # Decoder service: a dry run touches no board and lists every action.
+    ${serviceTest}/bin/qshell-hardware-test-fixture-service --dry-run --bdf 0000:01:00.0 \
+      --driver driver.ko --out service-dry > /dev/null
+    [ "$(grep -c '^DRY service service ' service-dry/commands.log)" = 10 ]
+    if grep -q '^RUN .*qshell' service-dry/commands.log; then
+      echo "a service dry run ran a board command" >&2; exit 1
+    fi
+    # The checker judges each action from the recorded events.
+    mkdir service-pass
+    slots='[{"region":0,"decoder":"x"},{"region":1,"decoder":null}]'
+    route() { echo "{\"capability\":$1,\"region\":$2,\"decoder\":\"x\",\"artifact_id\":\"aa\",\"shared\":$3,\"reconfigured\":$4,\"reconfigure_ns\":0}"; }
+    list() { echo "{\"slots\":$slots,\"routes\":[$1]}"; }
+    {
+      echo "{\"index\":0,\"kind\":\"start\",\"ready\":{\"ready\":true,\"slots\":$slots}}"
+      echo "{\"index\":1,\"kind\":\"request\",\"response\":{\"ok\":true,\"route\":$(route 1 0 false true)},\"decoded\":{\"decoded\":2},\"list\":$(list "$(route 1 0 false true)")}"
+      echo "{\"index\":2,\"kind\":\"request\",\"response\":{\"ok\":true,\"route\":$(route 2 0 true false)},\"list\":$(list "$(route 1 0 false true),$(route 2 0 true false)")}"
+      echo "{\"index\":3,\"kind\":\"request\",\"response\":{\"ok\":false,\"error\":\"refused\",\"message\":\"full\"},\"exit\":4,\"list\":$(list "")}"
+      echo "{\"index\":4,\"kind\":\"crash\",\"exit\":137,\"list\":$(list "$(route 2 0 true false)")}"
+      echo "{\"index\":5,\"kind\":\"stop\",\"exit\":137,\"before\":$(list "")}"
+      echo "{\"index\":6,\"kind\":\"start\",\"before\":$(list ""),\"ready\":{\"ready\":true,\"slots\":$slots}}"
+      echo "{\"index\":7,\"kind\":\"request\",\"response\":{\"ok\":true,\"route\":$(route 1 0 false false)},\"list\":$(list "$(route 1 0 false false)")}"
+      echo "{\"index\":8,\"kind\":\"stop\",\"exit\":0}"
+      echo "{\"index\":9,\"kind\":\"start\",\"exit\":1,\"ready\":false,\"message\":\"refusing\"}"
+    } > service-pass/service-events.jsonl
+    { echo '{"kind":"setup","routes":1}'
+      for p in a1 a2; do echo "{\"group\":0,\"host_ns\":1,\"routes\":[{\"payload\":\"$p\"}]}"; done
+    } > service-pass/service-a.jsonl
+    qshell check-results --plan ${serviceTest.plan}/plan.json --results service-pass --report service-pass.json > /dev/null
+    jq -e '.pass and ([.checks[] | select(.kind == "service") | .actions[] | select(.pass)] | length) == 10' service-pass.json > /dev/null
+    # A restart that lost a decoder, a request that should have been refused
+    # and a crashed client whose route stays are each caught.
+    cp -r service-pass service-fail
+    sed -i -e '7s/"decoder":"x"/"decoder":"y"/2' \
+      -e '4s/.*/{"index":3,"kind":"request","response":{"ok":true,"route":'"$(route 3 1 false true)"'},"list":'"$(list "$(route 3 1 false true)")"'}/' \
+      -e '5s/.*/{"index":4,"kind":"crash","exit":137,"list":'"$(list "$(route 1 0 false true)")"'}/' \
+      service-fail/service-events.jsonl
+    if qshell check-results --plan ${serviceTest.plan}/plan.json --results service-fail --report service-fail.json > /dev/null; then
+      echo "a failing service scenario passed" >&2; exit 1
+    fi
+    jq -e '[.checks[] | select(.kind == "service") | .actions[] | select(.pass | not) | .index] == [3, 4, 6]' service-fail.json > /dev/null
 
     # QDMA gate: strict; a sticky or new error bit fails.
     regs() { echo "SOURCE sysfs"; for r in GLBL_ERR_STAT FAB_THR_LOG C2H_ERR_STAT C2H_FATAL_ERR_STAT GLBL_TRQ_ERR_STS GLBL_DSC_ERR_STS; do

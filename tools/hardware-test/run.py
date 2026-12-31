@@ -36,6 +36,7 @@ import datetime
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -724,6 +725,245 @@ class Runner:
         else:
             self.step(name, "ran")
 
+    # ---------------------------------------------------------------- service
+    def service_step(self, step):
+        """Run a qshelld scenario on the board; record every action's outcome."""
+        role = self.ensure(step["image"])
+        name = step["name"]
+        if self.dry:
+            for action in step["actions"]:
+                self.record(f"DRY service {name} {json.dumps(action)}")
+            self.step(name, "ran")
+            return
+        state_dir = self.path(role, f"{name}-qshelld")
+        self.run(role, ["mkdir", "-p", state_dir], hardware=False)
+        state = f"{state_dir}/state.json"
+        socket_path = f"/tmp/qshelld-{os.getpid()}-{name}.sock"
+        catalog = f"{step['catalog']}/index.json"
+        events_path = self.out / step["events"]
+        claim = shutil.which("claim") or "claim"
+        daemon = {"process": None, "pid": None, "log": None}
+        clients = {}
+        last_list = None
+
+        def event(entry):
+            with open(events_path, "a") as stream:
+                stream.write(json.dumps(entry) + "\n")
+            self.record(f"SERVICE {json.dumps(entry)}")
+
+        def readline(process, timeout):
+            """The next stdout line of PROCESS, or None at its end or timeout."""
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                ready, _, _ = select.select([process.stdout], [], [], 0.5)
+                if ready:
+                    line = process.stdout.readline()
+                    return line.strip() or None if line else None
+                if process.poll() is not None:
+                    line = process.stdout.readline()
+                    return line.strip() or None if line else None
+            return None
+
+        def service_list():
+            p = self.run(
+                role,
+                ["qshell", "list", "--socket", socket_path],
+                privileged=True,
+                capture=True,
+                check=False,
+                timeout=60,
+            )
+            try:
+                return json.loads(p.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                return None
+
+        def signal_pid(pid, sig):
+            self.run(role, ["kill", f"-{sig}", str(pid)], privileged=True, check=False)
+
+        def start(mode):
+            state_file = state
+            if mode == "foreign-state":
+                # The recorded state with another shell's identity.
+                recorded = json.loads(
+                    self.run(
+                        role,
+                        ["cat", state],
+                        privileged=True,
+                        hardware=False,
+                        capture=True,
+                    ).stdout
+                )
+                recorded["shell_identity"] = "f" * 64
+                state_file = f"{state_dir}/foreign-state.json"
+                local = self.out / f"{name}-foreign-state.json"
+                local.write_text(json.dumps(recorded))
+                if role.host:
+                    subprocess.run(
+                        ["scp", "-q", str(local), f"{role.host}:{state_file}"],
+                        check=True,
+                    )
+                else:
+                    shutil.copy(local, state_file)
+            log_path = self.out / f"{name}-qshelld.log"
+            log = open(log_path, "a")
+            log.write(f"=== start {mode} {now()}\n")
+            log.flush()
+            cmd = self.argv(
+                role,
+                [
+                    "qshelld",
+                    "--catalog",
+                    catalog,
+                    "--state",
+                    state_file,
+                    "--socket",
+                    socket_path,
+                    "--board",
+                    role.board,
+                    "--claim-command",
+                    claim,
+                ],
+                privileged=True,
+            )
+            self.record("RUN (background) " + shlex.join(cmd))
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1
+            )
+            line = readline(process, 300)
+            ready = None
+            if line:
+                try:
+                    ready = json.loads(line)
+                except ValueError:
+                    ready = None
+            if mode == "foreign-state":
+                try:
+                    code = process.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    signal_pid(ready["pid"] if ready else process.pid, "TERM")
+                    code = process.wait(timeout=120)
+                log.close()
+                lines = log_path.read_text().strip().splitlines()
+                return {
+                    "exit": code,
+                    "ready": ready is not None,
+                    "message": lines[-1] if lines else "",
+                }
+            if not ready or not ready.get("ready"):
+                process.kill()
+                log.close()
+                raise Stop(
+                    f"{name}: qshelld did not start: {log_path.read_text()[-2000:]}"
+                )
+            daemon.update(process=process, pid=ready["pid"], log=log)
+            return {"ready": ready}
+
+        def stop(sig):
+            signal_pid(daemon["pid"], "KILL" if sig == "kill" else "TERM")
+            code = daemon["process"].wait(timeout=120)
+            daemon["log"].close()
+            daemon.update(process=None, pid=None, log=None)
+            # Holding clients see their session close.
+            ended = {}
+            for client, c in clients.items():
+                if c["process"].poll() is None:
+                    try:
+                        ended[client] = c["process"].wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        signal_pid(c["pid"], "KILL")
+                        ended[client] = c["process"].wait(timeout=30)
+            clients.clear()
+            return {"exit": code, "clients_ended": ended}
+
+        events_path.write_text("")
+        try:
+            for action in step["actions"]:
+                kind = action["kind"]
+                entry = {"index": action["index"], "kind": kind}
+                if kind == "start":
+                    entry.update(mode=action["mode"], before=last_list)
+                    entry.update(start(action["mode"]))
+                    if action["mode"] != "foreign-state":
+                        last_list = service_list()
+                        entry["list"] = last_list
+                elif kind == "stop":
+                    last_list = service_list()
+                    entry.update(before=last_list, **stop(action["signal"]))
+                elif kind == "request":
+                    cmd = [
+                        "qshell",
+                        "request",
+                        "--socket",
+                        socket_path,
+                        "--family",
+                        action["family"],
+                        "--distance",
+                        action["distance"],
+                        "--hold",
+                    ]
+                    if "payloads" in action:
+                        cmd += [
+                            "--payloads",
+                            self.plan_dir / action["payloads"],
+                            "--output",
+                            self.path(role, action["output"]),
+                        ]
+                    full = self.argv(role, cmd, privileged=True)
+                    self.record("RUN (background) " + shlex.join(full))
+                    process = subprocess.Popen(
+                        full, stdout=subprocess.PIPE, stderr=None, text=True, bufsize=1
+                    )
+                    line = readline(process, 600)
+                    handle = json.loads(line) if line else {"ok": False}
+                    entry.update(client=action["client"], response=handle)
+                    if handle.get("ok"):
+                        clients[action["client"]] = {
+                            "process": process,
+                            "pid": handle["pid"],
+                            "capability": handle["route"]["capability"],
+                        }
+                        if "payloads" in action:
+                            done = readline(process, 600)
+                            entry["decoded"] = json.loads(done) if done else None
+                            if not done:
+                                raise Stop(
+                                    f"{name}: client {action['client']} did not finish decoding"
+                                )
+                    else:
+                        entry["exit"] = process.wait(timeout=60)
+                    entry["list"] = last_list = service_list()
+                elif kind in ("crash", "release"):
+                    c = clients.pop(action["client"])
+                    signal_pid(c["pid"], "KILL" if kind == "crash" else "TERM")
+                    entry.update(
+                        client=action["client"], exit=c["process"].wait(timeout=60)
+                    )
+                    # The service notices the closed session on its own.
+                    for _ in range(50):
+                        last_list = service_list()
+                        if last_list and not any(
+                            r["capability"] == c["capability"]
+                            for r in last_list.get("routes", [])
+                        ):
+                            break
+                        time.sleep(0.1)
+                    entry["list"] = last_list
+                event(entry)
+                self.health(role, f"{name}-{kind}-{action['index']}")
+        finally:
+            for c in clients.values():
+                if c["process"].poll() is None:
+                    signal_pid(c["pid"], "KILL")
+            if daemon["process"] is not None:
+                signal_pid(daemon["pid"], "TERM")
+                try:
+                    daemon["process"].wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    signal_pid(daemon["pid"], "KILL")
+        self.qdma(role, name, bar0=False)
+        self.step(name, "ran")
+
     def peer_status(self, role):
         cmd = ["qshell", "peer-status"] + (
             ["--partner"] if role.name == "partner" else []
@@ -867,6 +1107,8 @@ class Runner:
             for step in self.plan["steps"]:
                 if step["kind"] in ("place", "swap", "latency"):
                     self.slot_step(step)
+                elif step["kind"] == "service":
+                    self.service_step(step)
                 elif step["kind"] == "link":
                     self.link_step(step)
                 elif step["kind"] == "peer-decode":

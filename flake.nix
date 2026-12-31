@@ -267,6 +267,7 @@
           postInstall = ''
             mkdir -p $out/lib $out/libexec
             mv $out/bin/qshell $out/libexec/qshell
+            mv $out/bin/qshelld $out/libexec/qshelld
             mv $out/bin/qshell-evaluate $out/libexec/qshell-evaluate
 
             copied=0
@@ -287,6 +288,7 @@
               ]
             }"
             patchelf --set-rpath "$lib_path" $out/libexec/qshell
+            patchelf --set-rpath "$lib_path" $out/libexec/qshelld
             patchelf --set-rpath "$lib_path" $out/libexec/qshell-evaluate
 
             for so in $out/lib/*.so*; do
@@ -296,7 +298,7 @@
               fi
             done
 
-            for program in qshell qshell-evaluate; do
+            for program in qshell qshelld qshell-evaluate; do
               cat > $out/bin/$program <<EOF
             #!${pkgs.runtimeShell}
             set -euo pipefail
@@ -3817,6 +3819,15 @@
               FPGA_NIX_XILINX_VERSION = doctor.boards.${board}.xilinxVersion;
             };
         };
+        decoderCatalog = import ./nix/decoder-catalog.nix { inherit pkgs lib; };
+        decoderCatalogCheck = import ./nix/decoder-catalog-check.nix {
+          inherit
+            pkgs
+            lib
+            decoderCatalog
+            qshellHost
+            ;
+        };
         hardwareTestCheck = import ./nix/hardware-test-check.nix {
           inherit
             pkgs
@@ -4181,6 +4192,7 @@
             qshell-resident-service-control-simulation = residentServiceControlSimulationCheck;
             two-stage-package-api = twoStagePackageApiCheck;
             hardware-test-tools = hardwareTestCheck;
+            decoder-catalog = decoderCatalogCheck;
             examples-evaluate = examplesEvaluateCheck;
           };
 
@@ -4191,6 +4203,8 @@
 
           lib = {
             inherit (hardwareTest) mkExample mkHardwareTest;
+            # The decoder catalog qshelld serves (nix/decoder-catalog.nix).
+            inherit (decoderCatalog) mkDecoderCatalog decoderContract;
             # Record classes, schemas and error codes of the QShell ABI.
             abi = builtins.fromJSON (builtins.readFile ./abi/qshell-abi.json);
             inherit

@@ -100,6 +100,7 @@ let
   # A latency step declares its scheduler `mode`: "exclusive", "bounded" or
   # "auto" (one route: exclusive). It is set up on the board, read back by the
   # replay, checked and reported with the latency.
+  #   { name; service = { catalog; actions = [ ... ]; }; }   (qshelld scenario; tools/hardware-test/plan.py)
   #   { name; link = { board; partner; soakSeconds; }; }
   #   { name; decode = { board; partner; application; payloads; expected; records; contexts ? 1; window ? 1; }; }
   mkHardwareTest =

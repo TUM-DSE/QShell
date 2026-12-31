@@ -23,6 +23,9 @@
 int replay_records(int argc, char **argv);
 int mixed_replay_records(int argc, char **argv);
 int windowed_replay(int argc, char **argv);
+int service_request_command(int argc, char **argv);
+int service_list_command(int argc, char **argv);
+int service_release_command(int argc, char **argv);
 int peer_status_command(int argc, char **argv);
 int peer_control_command(int argc, char **argv);
 int peer_admit_command(int argc, char **argv);
@@ -589,6 +592,10 @@ void print_top_level_help() {
       << "  peer-partner    drive QShell over the link from the bridge image\n"
       << "  check-results   compare a hardware-test run's output files with "
          "its plan\n"
+      << "  request         obtain a decoder from qshelld (and decode through "
+         "it)\n"
+      << "  list            show qshelld's slots and routes\n"
+      << "  release         release a route held through qshelld\n"
       << "  help            show this help\n";
 }
 
@@ -641,6 +648,15 @@ int main(int argc, char **argv) {
     }
     if (command == "check-results") {
       return check_results(argc - 1, argv + 1);
+    }
+    if (command == "request") {
+      return service_request_command(argc - 1, argv + 1);
+    }
+    if (command == "list") {
+      return service_list_command(argc - 1, argv + 1);
+    }
+    if (command == "release") {
+      return service_release_command(argc - 1, argv + 1);
     }
     if (command == "coprocessor-control") {
       return coprocessor_control(argc - 1, argv + 1);

@@ -29,7 +29,7 @@
     # that holds each record before sending it). Its peer transport is the
     # same as `coyote`'s, so the partner links with QShell's peer image.
     peer-partner-coyote = {
-      url = "github:TUM-DSE/coyote/d325d1dc1ef3c9b908561b5c59f9d0e1186fc236";
+      url = "github:TUM-DSE/coyote/da26758d84e241b05ec2258974079d459f8417c6";
       flake = false;
     };
     coyote-nix = {

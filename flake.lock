@@ -892,17 +892,17 @@
     "peer-partner-coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1798707743,
+        "lastModified": 1798708278,
         "narHash": "sha256-7lyBbqwlnnO3ryTmnmebVeF+7NW5qlswE5vv8lQl2Bw=",
         "owner": "TUM-DSE",
         "repo": "coyote",
-        "rev": "d325d1dc1ef3c9b908561b5c59f9d0e1186fc236",
+        "rev": "da26758d84e241b05ec2258974079d459f8417c6",
         "type": "github"
       },
       "original": {
         "owner": "TUM-DSE",
         "repo": "coyote",
-        "rev": "d325d1dc1ef3c9b908561b5c59f9d0e1186fc236",
+        "rev": "da26758d84e241b05ec2258974079d459f8417c6",
         "type": "github"
       }
     },

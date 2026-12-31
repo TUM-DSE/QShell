@@ -1,9 +1,8 @@
 {
-  description = "QShell lattice-surgery evaluation: d=3 ZZ measurement decoded by the A72 MicroBlossom in RTL simulation";
+  description = "QShell lattice surgery: d=3 ZZ measurement through the A72 MicroBlossom in RTL";
 
   inputs = {
-    # Same toolchain and Python lock as the ASPLOS'27 artifact (Stim 1.16.0, qLDPC 0.3.3,
-    # PyMatching 2.3.1).
+    # Pinned toolchain and Python lock (Stim 1.16.0, qLDPC 0.3.3, PyMatching 2.3.1).
     nixpkgs.url = "github:NixOS/nixpkgs/a4bf06618f0b5ee50f14ed8f0da77d34ecc19160";
     pyproject-nix = {
       url = "github:pyproject-nix/pyproject.nix/e3b599ca2e7fcf93d4edf65d7f19bbf6491724f3";
@@ -36,6 +35,7 @@
         inherit (inputs) uv2nix pyproject-nix pyproject-build-systems;
       };
       mb = inputs.microblossom.packages.${system};
+      simTools = mb.microblossom-a72-sim-tools;
       sources = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
@@ -71,17 +71,19 @@
           pkgs.stdenv.cc
           pkgs.python3
         ];
-        text = ''
-          export QSHELL_LANE_JAR=${mb.microblossom-scala}/share/java/microblossom.jar
-          export QSHELL_LANE_RTL=${inputs.microblossom}/src/qshell/rtl
-          export QSHELL_LANE_ABI=${
-            inputs.microblossom.inputs.qshell.lib.${system}.qshellAbiSource
-          }/src/abi/hdl/qshell_abi_generated.svh
-          export QSHELL_LANE_DECODER=${mb.microblossom-a72-sim-tools}/bin/microblossom_qshell_bench_decode
-          exec python3 -E -s ${sources}/qshell_lane.py "$@"
-        '';
+        runtimeEnv = {
+          QSHELL_LANE_JAR = "${mb.microblossom-scala}/share/java/microblossom.jar";
+          QSHELL_LANE_RTL = "${inputs.microblossom}/src/qshell/rtl";
+          QSHELL_LANE_ABI = "${qshellAbiSource}/src/abi/hdl/qshell_abi_generated.svh";
+          QSHELL_LANE_DECODER = "${simTools}/bin/microblossom_qshell_bench_decode";
+        };
+        text = ''exec python3 -E -s ${sources}/qshell_lane.py "$@"'';
       };
-      tools = ''--e2e ${mb.microblossom-a72-sim-e2e}/bin/microblossom-a72-sim-e2e --graph-tool ${mb.microblossom-a72-sim-tools}/bin/microblossom_graph_from_initializer'';
+      qshellAbiSource = inputs.microblossom.inputs.qshell.lib.${system}.qshellAbiSource;
+      tools = lib.concatStringsSep " " [
+        "--e2e ${mb.microblossom-a72-sim-e2e}/bin/microblossom-a72-sim-e2e"
+        "--graph-tool ${simTools}/bin/microblossom_graph_from_initializer"
+      ];
     in
     {
       packages.${system} = {

@@ -56,15 +56,14 @@ unordered arrivals. Result JSON distinguishes completed deadline misses from
 the offered-work deadline-miss total, which also counts rejected or unserved
 rounds, and includes a timestamped waiting-record backlog series.
 
-## Paper evaluation bundle
+## Workload evaluation bundle
 
-`qshell-paper-evaluation-results` is the deliberately narrow RQ4--RQ6 result
-producer. It replays identical low, nominal, and overload scenarios through
+`qshell-evaluation-results` is the workload result producer. It replays identical low, nominal, and overload scenarios through
 all five policies, retains every generated scenario and raw result, and emits
 `plot-data/{dynamic,backlog,routing}.json` plus a combined `results.json`:
 
 ```sh
-nix build .#qshell-paper-evaluation-results
+nix build .#qshell-evaluation-results
 ```
 
 Each workload contains 64 contexts of 32 one-microsecond rounds. Only request
@@ -83,11 +82,9 @@ the congested primary. The routing figure's left panel reports admitted-context
 fraction over all requested contexts, exposing spare-reservation cost. Its
 right panel reports deadline satisfaction among admitted work, isolating
 runtime protection without hiding admission because admission is shown
-separately. Completed-work p99 remains available only in raw JSON. Nix checks
-enforce round conservation, identical decoder contracts, nonempty backlog and
-latency fields, the complete dynamic and routing matrices, fixed routing
-capacity, actual predicted fallback activations, zero admitted-work misses with
-fallback, and admitted-work misses without it.
+separately. Completed-work p99 remains available only in raw JSON. The build
+fails when a result breaks round or request accounting, lacks backlog or
+latency fields, or when admitted routes of the fallback sweeps miss a deadline.
 
 `qshell-evaluation-figures` uses the QShell-owned copy of the paper plotting
 style in `tools/evaluation/` to render four PDFs directly from the immutable
@@ -108,7 +105,7 @@ all Xilinx tooling. On Apple Silicon with Nix installed, the same commands run
 the experiments and render the figures natively:
 
 ```sh
-nix build .#qshell-paper-evaluation-results
+nix build .#qshell-evaluation-results
 nix build .#qshell-evaluation-figures
 ```
 

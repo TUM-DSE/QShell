@@ -13,7 +13,9 @@ let
     xilinxShareRoot
     ;
 
-  residentServiceControlSimulationCheck =
+in
+{
+  qshell-resident-service-control-simulation =
     pkgs.runCommand "qshell-u280-resident-service-control-simulation-check"
       {
         nativeBuildInputs = [
@@ -94,9 +96,4 @@ let
         cleanup
         trap - EXIT
       '';
-in
-{
-  inherit
-    residentServiceControlSimulationCheck
-    ;
 }

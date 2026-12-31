@@ -17,25 +17,13 @@ let
       inherit name;
       runtimeInputs = [ pkgs.nix ];
       meta.description = "Run the ${name} predictive synthesis preflight";
-      text = ''
-        flake_ref='path:${inputs.self.outPath}'
-        root_dir="''${QSHELL_TIMECHECK_ROOT:-$PWD/.quick-timecheck/${name}}"
-        mkdir -p "$root_dir"
-
-        outputs=(
-          ${lib.concatMapStringsSep "\n" (output: "'${output}'") outputs}
-        )
-        for output in "''${outputs[@]}"; do
-          printf '\n==> %s\n' "$output"
-          nix build -L --no-write-lock-file \
-            --out-link "$root_dir/$output" \
-            "$flake_ref#$output"
-        done
-
-        printf '\nPASS: ${name}\n'
-        printf 'Evidence roots: %s\n' "$root_dir"
-        printf 'Full build: nix build -L .#${finalOutput}\n'
-      '';
+      runtimeEnv = {
+        QSHELL_FLAKE = "path:${inputs.self.outPath}";
+        QSHELL_TIMECHECK_NAME = name;
+        QSHELL_TIMECHECK_OUTPUTS = lib.concatStringsSep " " outputs;
+        QSHELL_TIMECHECK_FINAL = finalOutput;
+      };
+      text = builtins.readFile ./scripts/quick-timecheck.sh;
     };
 
   quickTimecheckScripts = {

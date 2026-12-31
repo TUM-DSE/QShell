@@ -61,9 +61,10 @@ let
       regions ? 2,
     }:
     pkgs.stdenv.mkDerivation {
-      pname = "qshell-windowed-decoding-sim${lib.optionalString (!forwarding) "-without-forwarding"}${
-        lib.optionalString (regions == 1) "-single-region"
-      }";
+      pname =
+        "qshell-windowed-decoding-sim"
+        + lib.optionalString (!forwarding) "-without-forwarding"
+        + lib.optionalString (regions == 1) "-single-region";
       version = "0.1.0";
       src = source;
       nativeBuildInputs = [

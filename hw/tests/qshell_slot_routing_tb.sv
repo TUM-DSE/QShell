@@ -1,5 +1,36 @@
 `timescale 1ns / 1ps
 
+// Force and release targets need a constant index (IEEE 1800-2023 10.6.2), so
+// these select the route dispatcher's health inputs of a slot with a case.
+`define TB_FORCE_ROUTE_HEALTH_AT(I, VALID, VERSION, GENERATION) \
+    begin \
+        force dut.inst_route_dispatcher.route_health_event_valid[I] = VALID; \
+        force dut.inst_route_dispatcher.health_payload_route_version[I] = VERSION; \
+        force dut.inst_route_dispatcher.health_payload_service_generation[I] = GENERATION; \
+    end
+`define TB_FORCE_ROUTE_HEALTH(SLOT, VALID, VERSION, GENERATION) \
+    case (SLOT) \
+        0: `TB_FORCE_ROUTE_HEALTH_AT(0, VALID, VERSION, GENERATION) \
+        1: `TB_FORCE_ROUTE_HEALTH_AT(1, VALID, VERSION, GENERATION) \
+        2: `TB_FORCE_ROUTE_HEALTH_AT(2, VALID, VERSION, GENERATION) \
+        3: `TB_FORCE_ROUTE_HEALTH_AT(3, VALID, VERSION, GENERATION) \
+        default: $fatal(1, "route slot out of range"); \
+    endcase
+`define TB_RELEASE_ROUTE_HEALTH_AT(I) \
+    begin \
+        release dut.inst_route_dispatcher.route_health_event_valid[I]; \
+        release dut.inst_route_dispatcher.health_payload_route_version[I]; \
+        release dut.inst_route_dispatcher.health_payload_service_generation[I]; \
+    end
+`define TB_RELEASE_ROUTE_HEALTH(SLOT) \
+    case (SLOT) \
+        0: `TB_RELEASE_ROUTE_HEALTH_AT(0) \
+        1: `TB_RELEASE_ROUTE_HEALTH_AT(1) \
+        2: `TB_RELEASE_ROUTE_HEALTH_AT(2) \
+        3: `TB_RELEASE_ROUTE_HEALTH_AT(3) \
+        default: $fatal(1, "route slot out of range"); \
+    endcase
+
 import lynxTypes::*;
 
 module tb;
@@ -708,12 +739,7 @@ module tb;
             @(negedge aclk);
             axis_host_in_shell[0].tvalid = 1'b0;
 
-            force dut.inst_route_dispatcher.route_health_event_valid[
-                route_slot] = 1'b1;
-            force dut.inst_route_dispatcher.health_payload_route_version[
-                route_slot] = 32'd7;
-            force dut.inst_route_dispatcher.health_payload_service_generation[
-                route_slot] = dut.service_generation[0];
+            `TB_FORCE_ROUTE_HEALTH(route_slot, 1'b1, 32'd7, dut.service_generation[0])
 
             axis_host_in_user[0].tready = 1'b1;
             axis_host_in_shell[0].tdata = 512'h5a;
@@ -740,12 +766,7 @@ module tb;
             end
             @(negedge aclk);
             axis_host_in_user[0].tready = 1'b0;
-            release dut.inst_route_dispatcher.route_health_event_valid[
-                route_slot];
-            release dut.inst_route_dispatcher.health_payload_route_version[
-                route_slot];
-            release dut.inst_route_dispatcher.health_payload_service_generation[
-                route_slot];
+            `TB_RELEASE_ROUTE_HEALTH(route_slot)
         end
     endtask
 
@@ -1638,11 +1659,7 @@ module tb;
         install_fallback(32'hd00d, 32'h40, 32'h24);
         send_syndrome_record(32'hd00d, 32'h13, 32'h23, 32'd0,
                              32'd0, 1'b0, 0, 1'b1);
-        force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b1;
-        force dut.inst_route_dispatcher.health_payload_route_version[d00d_route_index] =
-            32'd7;
-        force dut.inst_route_dispatcher.health_payload_service_generation[d00d_route_index] =
-            dut.service_generation[0];
+        `TB_FORCE_ROUTE_HEALTH(d00d_route_index, 1'b1, 32'd7, dut.service_generation[0])
         while (!dut.inst_route_dispatcher.route_pending_valid[d00d_route_index])
             @(posedge aclk);
         if (dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index] != 32'h30 ||
@@ -1653,11 +1670,7 @@ module tb;
         if (dut.inst_route_dispatcher.route_pending_valid[d00d_route_index] ||
             dut.inst_route_dispatcher.route_active_endpoint[d00d_route_index] != 32'h30)
             $fatal(1, "route-change cancellation changed active ownership");
-        force dut.inst_route_dispatcher.route_health_event_valid[d00d_route_index] = 1'b0;
-        force dut.inst_route_dispatcher.health_payload_route_version[d00d_route_index] =
-            32'd0;
-        force dut.inst_route_dispatcher.health_payload_service_generation[d00d_route_index] =
-            32'd0;
+        `TB_FORCE_ROUTE_HEALTH(d00d_route_index, 1'b0, 32'd0, 32'd0)
         repeat (2) begin
             @(posedge aclk);
             #1;

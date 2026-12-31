@@ -121,6 +121,12 @@ in
       3
       5
     ];
+    # Unsplit C++ functions: Verilator 5.040 loses the sync variable of a
+    # fork in a task inlined into a split function.
+    flags = [
+      "--output-split-cfuncs"
+      "0"
+    ];
     runs = [
       [ ]
       [ "+STALE_TAIL_ONLY" ]

@@ -55,7 +55,7 @@ Transport failures remain Coyote/kernel errors; service-specific failures use th
 
 ## Resident state boundary
 
-The resident shell keeps five kinds of state: up to four routes, a service directory with one slot per application region, a scheduler policy for each service, up to four Pauli-frame contexts, and telemetry counters. Mailbox commands change this state directly. There is no separate host-side copy. Route changes take effect only at a round boundary. Anything stale, such as an old service generation, an old snapshot or a quarantined service, fails closed instead of being used. Epoch reset clears all of it.
+The resident shell keeps five kinds of state: up to four routes, a service directory with one slot per application region, a scheduler policy for each service, up to four Pauli-frame contexts, and telemetry counters. Mailbox commands act on the dispatcher's own tables, not on a copy, and complete only after the dispatcher answers. Route changes take effect only at a round boundary. Anything stale, such as an old service generation, an old snapshot or a quarantined service, fails closed instead of being used. Epoch reset clears all of it.
 
 ### Operations
 

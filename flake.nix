@@ -2832,7 +2832,8 @@
 
         # QShell with three regions behind Coyote's real per-application host
         # wrappers: credited wrappers stall, forwarding wrappers return every
-        # correction of each packed batch.
+        # correction of each packed batch. With one region and legacy return,
+        # both wrappers return every correction under random backpressure.
         multislotCoyotePathCheck =
           pkgs.runCommand "qshell-multislot-coyote-path-check"
             {

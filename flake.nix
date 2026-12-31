@@ -12,17 +12,7 @@
     };
 
     coyote = {
-      url = "github:TUM-DSE/coyote/704e9cb31a7f9cc81265ceca965b219224b3967e";
-      flake = false;
-    };
-    # Coyote for host software only (qshell-host and reconfigure-app); FPGA
-    # images keep `coyote`. Same tree as `coyote` plus the host library's
-    # device-namespace selection, so host programs find the nodes of the legacy
-    # (coyote_fpga_*) and of the isolated (coyote_<family>_fpga_*) driver
-    # without COYOTE_DEVICE_PREFIX. Let it follow `coyote` once `coyote`
-    # includes that change.
-    host-coyote = {
-      url = "github:TUM-DSE/coyote/bb2f2cd305df3a519b5cb77ddffcdc3a02cf609b";
+      url = "github:TUM-DSE/coyote/da26758d84e241b05ec2258974079d459f8417c6";
       flake = false;
     };
     coyote-nix = {
@@ -40,17 +30,7 @@
       inputs.flake-utils.follows = "flake-utils";
     };
 
-    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx";
-    # Board facts for the hardware tools' --board lookup only (PCIe address,
-    # root port, rescan method, UARTs, other FPGAs). Images keep
-    # doctor-cluster-xilinx; fold this into it once that input carries the
-    # same facts.
-    board-facts = {
-      url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
-      inputs.doctor-cluster-config.follows = "doctor-cluster-xilinx/doctor-cluster-config";
-      inputs.flake-utils.follows = "flake-utils";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    doctor-cluster-xilinx.url = "github:TUM-DSE/doctor-cluster-xilinx/develop";
 
     # The R5 provider static checkpoint excludes the resident QShell service, so
     # the residual-forwarding R5 shell reuses the PL-mover shell's static build
@@ -105,7 +85,6 @@
         coyotePathVerilator = verilator-nixpkgs.legacyPackages.${system}.verilator;
 
         coyoteRoot = coyote;
-        hostCoyoteRoot = inputs.host-coyote;
         inputRevision =
           input:
           if input ? rev then
@@ -121,7 +100,7 @@
 
         doctor = doctorClusterXilinx.lib.mkXilinxContext { inherit pkgs system; };
         xilinxShareRoot = doctor.xilinxShareRoot;
-        boardFacts = inputs.board-facts.lib.hosts;
+        boardFacts = doctorClusterXilinx.lib.hosts;
         tools = coyoteNix.lib.mkTools {
           inherit
             pkgs
@@ -270,7 +249,7 @@
             pkgs.nlohmann_json
           ];
 
-          COYOTE_ROOT = hostCoyoteRoot;
+          COYOTE_ROOT = coyoteRoot;
 
           cmakeFlags = [
             "-GNinja"
@@ -1853,12 +1832,7 @@
           driverVariant = combo: combo.targetPlatform;
         };
 
-        # coyote-nix's reconfigure-app, compiled against the host Coyote library.
-        reconfigureApp = tools.reconfigure-app.overrideAttrs (old: {
-          buildPhase =
-            builtins.replaceStrings [ (toString coyoteRoot) ] [ (toString hostCoyoteRoot) ]
-              old.buildPhase;
-        });
+        reconfigureApp = tools.reconfigure-app;
 
         qshellShellHook = ''
           export REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)

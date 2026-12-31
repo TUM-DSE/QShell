@@ -95,10 +95,11 @@ let
     regionLayout.floorplan
     (pkgs.writeText "qshell-v80-service-placement.xdc" servicePlacement.xdc)
   ];
+  floorplanFlag = "-DFPLAN_PATH:FILEPATH=${floorplan}";
   layout = regionLayout // {
     inherit floorplan;
     cmakeFlags = map (
-      flag: if pkgs.lib.hasPrefix "-DFPLAN_PATH:" flag then "-DFPLAN_PATH:FILEPATH=${floorplan}" else flag
+      flag: if pkgs.lib.hasPrefix "-DFPLAN_PATH:" flag then floorplanFlag else flag
     ) regionLayout.cmakeFlags;
   };
 in

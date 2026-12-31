@@ -12,14 +12,17 @@ namespace qshell::model {
 
 enum class queue_policy { exclusive, bounded };
 
-// Complete-record admission through scheduler, local request cut and slot
-// request link, no stalls. Measured core startup is 6/1 cycles; the local cut
-// contributes one more and the slot link (one relay stage plus the edge
-// buffer) two more.
-inline constexpr std::size_t shared_scheduler_latency_cycles = 9;
-inline constexpr std::size_t exclusive_scheduler_latency_cycles = 4;
-inline constexpr std::size_t shared_scheduler_record_gap_cycles = 3;
-inline constexpr std::size_t exclusive_scheduler_record_gap_cycles = 1;
+// Shared/exclusive scheduling, no stalls, in the shipped shell (two relay
+// stages per slot link). Latency: from a record's last beat entering the
+// record scheduler to its first beat at the region boundary (scheduler with
+// its output queue, local request cut, and the slot request link of relay
+// stages plus edge buffer); 11/6 cycles. Record gap: back-to-back records of
+// B beats leave B + 4 / B + 2 cycles apart. qshell_record_latency_tb measures
+// both and fails if the RTL exceeds these values.
+inline constexpr std::size_t shared_scheduler_latency_cycles = 11;
+inline constexpr std::size_t exclusive_scheduler_latency_cycles = 6;
+inline constexpr std::size_t shared_scheduler_record_gap_cycles = 4;
+inline constexpr std::size_t exclusive_scheduler_record_gap_cycles = 2;
 
 struct service_state {
   std::uint32_t endpoint_id = 0;

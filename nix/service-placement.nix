@@ -93,11 +93,11 @@ let
           withGates = true;
         }
     else if r.y0 < edgeRows then
-      throw "region ${toString region.region} has no room for a ${toString edgeRows}-row boundary band"
+      throw "region ${toString region.region}: no room for a ${toString edgeRows}-row boundary band"
     else
       {
         inherit (region) region;
-        range = "SLICE_X${toString r.x0}Y${toString (r.y0 - edgeRows)}:SLICE_X${toString r.x1}Y${toString (r.y0 - 1)}";
+        range = slices r.x0 (r.y0 - edgeRows) r.x1 (r.y0 - 1);
         withGates = false;
       };
   bands = map edgeBand regions;
@@ -108,48 +108,67 @@ let
       top = r.y0 - edgeRows;
     in
     if top < regionEndRows then
-      throw "region ${toString region.region} has no room for a ${toString regionEndRows}-row region-end band"
+      throw "region ${toString region.region}: no room for ${toString regionEndRows} end rows"
     else
       {
         inherit (region) region;
-        range = "SLICE_X${toString r.x0}Y${toString (top - regionEndRows)}:SLICE_X${toString r.x1}Y${toString (top - 1)}";
+        range = slices r.x0 (top - regionEndRows) r.x1 (top - 1);
       };
   regionEndBands = if regionEndRows == 0 then [ ] else map regionEndBand regions;
-  placeable = "IS_PRIMITIVE == 1 && PRIMITIVE_GROUP != CLOCK && REF_NAME != GND && REF_NAME != VCC";
+  placeable = lib.concatStringsSep " && " [
+    "IS_PRIMITIVE == 1"
+    "PRIMITIVE_GROUP != CLOCK"
+    "REF_NAME != GND"
+    "REF_NAME != VCC"
+  ];
+  # SLICE_X<x0>Y<y0>:SLICE_X<x1>Y<y1>
+  slices =
+    x0: y0: x1: y1:
+    "SLICE_X${toString x0}Y${toString y0}:SLICE_X${toString x1}Y${toString y1}";
+  # XDC of one hard pblock and of the cells it takes.
+  pblockXdc = name: range: ''
+    create_pblock ${name}
+    resize_pblock [get_pblocks ${name}] -add {${range}}
+    set_property IS_SOFT FALSE [get_pblocks ${name}]
+  '';
+  cells = filter: "[get_cells -quiet -hierarchical -filter {${filter} && ${placeable}}]";
+  addCells = name: filter: ''
+    add_cells_to_pblock [get_pblocks ${name}] ${cells filter}
+  '';
   bandXdc =
     band:
-    ''
-      create_pblock pblock_qshell_slot_edge_${toString band.region}
-      resize_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] -add {${band.range}}
-      set_property IS_SOFT FALSE [get_pblocks pblock_qshell_slot_edge_${toString band.region}]
-      add_cells_to_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/${edgeCell band.region}" && ${placeable}}]
-    ''
+    let
+      name = "pblock_qshell_slot_edge_${toString band.region}";
+    in
+    pblockXdc name band.range
+    + addCells name ''NAME =~ "${servicePath}/${edgeCell band.region}"''
     + lib.optionalString band.withGates (
-      lib.concatMapStrings (gate: ''
-        add_cells_to_pblock [get_pblocks pblock_qshell_slot_edge_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${gate}" && ${placeable}}]
-      '') (gateCells band.region)
+      lib.concatMapStrings (gate: addCells name ''NAME =~ "${gate}"'') (gateCells band.region)
     );
   regionEndXdc =
     band:
-    ''
-      create_pblock pblock_coyote_region_end_${toString band.region}
-      resize_pblock [get_pblocks pblock_coyote_region_end_${toString band.region}] -add {${band.range}}
-      set_property IS_SOFT FALSE [get_pblocks pblock_coyote_region_end_${toString band.region}]
-    ''
-    + lib.concatMapStrings (pattern: ''
-      add_cells_to_pblock [get_pblocks pblock_coyote_region_end_${toString band.region}] [get_cells -quiet -hierarchical -filter {NAME =~ "${dynamicPath}/${pattern}" && ${placeable}}]
-    '') (regionEndStages pipelineLastStage band.region);
+    let
+      name = "pblock_coyote_region_end_${toString band.region}";
+    in
+    pblockXdc name band.range
+    + lib.concatMapStrings (pattern: addCells name ''NAME =~ "${dynamicPath}/${pattern}"'') (
+      regionEndStages pipelineLastStage band.region
+    );
 in
 {
   inherit bands regionEndBands;
   xdc = ''
 
     # Resident QShell service placement.
-    create_pblock pblock_qshell_service
-    resize_pblock [get_pblocks pblock_qshell_service] -add {${lib.concatStringsSep " " serviceRanges}}
-    set_property IS_SOFT FALSE [get_pblocks pblock_qshell_service]
-    add_cells_to_pblock [get_pblocks pblock_qshell_service] [get_cells -quiet -hierarchical -filter {NAME =~ "${servicePath}/*" && NAME !~ "${edgeExclusion}" && NAME !~ "${relayExclusion}" && ${placeable}}]
   ''
+  + pblockXdc "pblock_qshell_service" (lib.concatStringsSep " " serviceRanges)
+  + addCells "pblock_qshell_service" (
+    lib.concatStringsSep " && " [
+      ''NAME =~ "${servicePath}/*"''
+      ''NAME !~ "${edgeExclusion}"''
+      ''NAME !~ "${relayExclusion}"''
+    ]
+  )
   + lib.concatMapStrings bandXdc bands
   + lib.concatMapStrings regionEndXdc regionEndBands;
 }

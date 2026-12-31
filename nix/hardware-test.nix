@@ -59,50 +59,35 @@ let
         passthru = { inherit images extras; };
         meta.description = description;
       }
-      ''
-        mkdir -p "$out/images" "$out/timing" "$out/extras"
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (extra: package: ''ln -s ${package} "$out/extras/${extra}"'') extras
-        )}
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (image: package: ''
-            ln -s ${package} "$out/images/${image}"
-            python3 -I ${toolsDir}/timing_verdict.py ${package} --json "$out/timing/${image}.json" > /dev/null || true
-          '') images
-        )}
-        python3 -I - "$out" ${lib.escapeShellArg name} <<'EOF'
-        import json, sys
-        from pathlib import Path
-        out, name = Path(sys.argv[1]), sys.argv[2]
-        images = {}
-        for path in sorted((out / "timing").glob("*.json")):
-            v = json.loads(path.read_text())
-            images[path.stem] = {
-                "package": v["package"], "pass": v["pass"], "error": v.get("error"),
-                "reports": [{"report": r["report"], "pass": r["pass"],
-                             "clock_333": {k: r["clock_333"][k] for k in ("wns", "setup_failing", "whs", "hold_failing")},
-                             "clock_250": None if r["clock_250"] is None else
-                                 {k: r["clock_250"][k] for k in ("wns", "tns", "setup_failing")},
-                             "reasons": r["reasons"], "reported": r["reported"]} for r in v["reports"]]}
-        summary = {"example": name, "pass": all(i["pass"] for i in images.values()), "images": images}
-        (out / "timing.json").write_text(json.dumps(summary, indent=1) + "\n")
-        print(json.dumps(summary, indent=1))
-        sys.exit(0 if summary["pass"] else 1)
-        EOF
-      '';
+      (
+        "mkdir -p $out/images $out/extras\n"
+        + link "extras" extras
+        + link "images" images
+        + "python3 -I ${toolsDir}/example_summary.py $out ${lib.escapeShellArg name}\n"
+      );
+
+  # ln -s lines linking each package of `packages` as $out/<directory>/<name>.
+  link =
+    directory: packages:
+    lib.concatStrings (
+      lib.mapAttrsToList (name: package: "ln -s ${package} $out/${directory}/${name}\n") packages
+    );
 
   # A hardware test. `images` name full images of examples, `partials` the
   # per-region partial images, `applications` the stream identity and the
   # RTL-simulated expected results of each application, `steps` what runs:
   #   { name; image ? previous; place = [ app-per-region ]; }
   #   { name; swap = { base; region; application; repeat ? 2048; }; }
-  #   { name; latency = { place; region; mode; payloads; expected; records; baseline ? step; setup ? "mixed"; }; }
+  #   { name; latency = { place; region; mode; payloads; expected; records;
+  #                       baseline ? step; setup ? "mixed"; }; }
   # A latency step declares its scheduler `mode`: "exclusive", "bounded" or
   # "auto" (one route: exclusive). It is set up on the board, read back by the
   # replay, checked and reported with the latency.
   #   { name; link = { board; partner; soakSeconds; }; }
-  #   { name; decode = { board; partner; application; payloads; expected; records; contexts ? 1; window ? 1; }; }
-  #   { name; loopback = { board; partner; recordBytes; records; contexts ? 1; window ? 1; seed ? 1; }; }
+  #   { name; decode = { board; partner; application; payloads; expected; records;
+  #                      contexts ? 1; window ? 1; }; }
+  #   { name; loopback = { board; partner; recordBytes; records;
+  #                        contexts ? 1; window ? 1; seed ? 1; }; }
   mkHardwareTest =
     {
       name,
@@ -154,9 +139,10 @@ let
         }) partials;
         drivers = lib.mapAttrs (_: d: "${d}") drivers;
       };
-      plan = pkgs.runCommand "qshell-hardware-test-${name}-plan" { nativeBuildInputs = [ python ]; } ''
-        python3 -I ${toolsDir}/plan.py ${pkgs.writeText "${name}-spec.json" (builtins.toJSON spec)} "$out"
-      '';
+      specFile = pkgs.writeText "${name}-spec.json" (builtins.toJSON spec);
+      plan = pkgs.runCommand "qshell-hardware-test-${name}-plan" {
+        nativeBuildInputs = [ python ];
+      } "python3 -I ${toolsDir}/plan.py ${specFile} $out";
     in
     pkgs.writeShellApplication {
       name = "qshell-hardware-test-${name}";
@@ -168,12 +154,13 @@ let
         pkgs.pciutils
       ]
       ++ tools;
-      text = ''
-        export QSHELL_HARDWARE_TEST_PLAN=${plan}/plan.json
-        export QSHELL_HARDWARE_TEST_FACTS=${facts}
-        ${lib.concatStrings (lib.mapAttrsToList (n: v: "export ${n}=${lib.escapeShellArg v}\n") toolEnv)}
+      runtimeEnv = toolEnv // {
+        QSHELL_HARDWARE_TEST_PLAN = "${plan}/plan.json";
+        QSHELL_HARDWARE_TEST_FACTS = facts;
         # Passed on to board tools on other hosts.
-        export QSHELL_HARDWARE_TEST_TOOL_ENV=${lib.escapeShellArg (lib.concatStringsSep " " (lib.attrNames toolEnv))}
+        QSHELL_HARDWARE_TEST_TOOL_ENV = lib.concatStringsSep " " (lib.attrNames toolEnv);
+      };
+      text = ''
         QSHELL_HARDWARE_TEST_SELF=$(readlink -f "$0")
         export QSHELL_HARDWARE_TEST_SELF
         exec python3 -I ${toolsDir}/run.py "$@"

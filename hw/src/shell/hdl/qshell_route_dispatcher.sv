@@ -3066,8 +3066,13 @@ module qshell_route_dispatcher #(
     end
 
 `ifndef SYNTHESIS
+    // A stalled beat is held: while valid stays high from a stalled cycle,
+    // the beat is unchanged. (After an accepted beat the next one may differ
+    // even if it stalls at once.)
+    logic output_stalled_q;
     always_ff @(posedge aclk) begin
-        if (local_aresetn && m_tvalid && !m_tready) begin
+        output_stalled_q <= local_aresetn && m_tvalid && !m_tready;
+        if (local_aresetn && output_stalled_q && m_tvalid) begin
             assert ($stable(m_tdata));
             assert ($stable(m_tkeep));
             assert ($stable(m_tlast));

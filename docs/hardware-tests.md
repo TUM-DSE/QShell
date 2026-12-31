@@ -49,3 +49,12 @@ calls `qshell check-results`, which compares the outputs with the plan's
 expected results byte for byte and writes `DIR/check.json`. The test passes
 when every step ran, cleanup succeeded and the check passed. The exit status
 is 0 on pass.
+
+A latency step declares its scheduler mode (`mode = "exclusive"`, `"bounded"`
+or `"auto"`, which is exclusive for its one route). The step sets that mode up,
+the replay reads it back from the service, and the check fails if the service
+ran another one. `check.json` reports each latency with its `mode` and
+`scheduler`; a step with a `baseline` also reports the baseline's
+`baseline_scheduler` and `same_scheduler`, so a comparison across modes is
+visible. The runner prints one line per latency step with its mode, p50/p99
+and the p50 difference to its baseline. Latency is reported, never gated.

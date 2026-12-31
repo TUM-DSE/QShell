@@ -10,7 +10,7 @@
 let
   identity = lib.concatStrings (lib.genList (_: "ab") 32);
   other = lib.concatStrings (lib.genList (_: "cd") 32);
-  report = ../tests/fixtures/hardware-test/timing-summary.rpt.in;
+  report = ../../tests/fixtures/hardware-test/timing-summary.rpt.in;
 
   # A Coyote package: images for regions 0..2, a timing report, and the
   # parent shell's metadata.

@@ -60,7 +60,7 @@ queue_cycles = (n * q - 1) * max(b + g, p) + L
 | `q` | largest per-route queue limit on the service |
 | `b` | maximum record beats |
 | `p` | service interval in cycles |
-| `L`, `g` | startup and per-record gap: 9 and 3 in bounded mode, 4 and 1 in exclusive mode |
+| `L`, `g` | startup and per-record gap: 11 and 4 in bounded mode, 6 and 2 in exclusive mode (shipped shells, two relay stages per slot link; `qshell_record_latency_tb` holds the RTL to them) |
 
 Exclusive mode also pays for its own backlog. Zero bounds are invalid. Overflow rejects the plan.
 

@@ -10,7 +10,7 @@ let
     formatContracts
     hardwareTest
     mkQshellModuleTimingPackage
-    paperEvaluationResults
+    evaluationResults
     qshellEvaluation
     qshellHost
     qshellLoopbackApps
@@ -102,7 +102,7 @@ in
   qshell-windowed-decoding-sim-single-region = windowedDecoding.simulatorSingleRegion;
   qshell-evaluator = qshellEvaluation;
   qshell-evaluation-fixture-results = evaluationFixtureResults;
-  qshell-paper-evaluation-results = paperEvaluationResults;
+  qshell-evaluation-results = evaluationResults;
   qshell-evaluation-figures = evaluationFigures;
   update-generated-abi = updateGeneratedAbi;
   format-contracts = formatContracts;

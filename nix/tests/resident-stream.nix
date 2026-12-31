@@ -3,7 +3,6 @@
 q:
 let
   inherit (q)
-    coyotePathVerilator
     coyoteRoot
     lib
     pkgs
@@ -122,6 +121,12 @@ in
       3
       5
     ];
+    # Unsplit C++ functions: Verilator 5.040 loses the sync variable of a
+    # fork in a task inlined into a split function.
+    flags = [
+      "--output-split-cfuncs"
+      "0"
+    ];
     runs = [
       [ ]
       [ "+STALE_TAIL_ONLY" ]
@@ -174,11 +179,11 @@ in
   # behavioral model of two Aurora cores and a cable.
   qshell-peer-path = mkCoyotePathCheck "qshell-peer-path-check" [
     "run_qshell_peer_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   qshell-packed-coyote-path = mkCoyotePathCheck "qshell-packed-coyote-path-check" [
     "run_qshell_packed_coyote_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   # QShell with three regions behind Coyote's real per-application host
   # wrappers: credited wrappers stall, forwarding wrappers return every
@@ -186,7 +191,7 @@ in
   # both wrappers return every correction under random backpressure.
   qshell-multislot-coyote-path = mkCoyotePathCheck "qshell-multislot-coyote-path-check" [
     "run_qshell_multislot_coyote_path_test.sh"
-  ] coyotePathVerilator;
+  ] pkgs.verilator;
 
   qshell-packed-return-parity = mkCoyotePathCheck "qshell-packed-return-parity-check" [
     "run_qshell_control_return_modes_test.sh"

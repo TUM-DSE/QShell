@@ -134,22 +134,6 @@
           done
         '';
         mkApp = coyoteNix.lib.mkApp;
-        diagramTools = import ./nix/generate-diagram.nix { inherit pkgs; };
-        inherit (diagramTools) generateDiagram;
-        architectureDiagram = generateDiagram ./docs/qshell-overview-standalone.tex;
-        updateArchitectureDiagram = pkgs.writeShellApplication {
-          name = "update-architecture-diagram";
-          runtimeInputs = [
-            pkgs.coreutils
-            pkgs.git
-          ];
-          text = ''
-            repository_root="$(git rev-parse --show-toplevel)"
-            install -m644 \
-              ${architectureDiagram}/qshell-overview.svg \
-              "$repository_root/docs/qshell-overview.svg"
-          '';
-        };
         treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {
           projectRootFile = "flake.nix";
           programs.clang-format.enable = true;
@@ -3751,14 +3735,8 @@
         );
       in
       if pkgs.stdenv.isDarwin then
-        let
-          diagramOutputs = import ./nix/diagram-outputs.nix {
-            inherit pkgs;
-            sourceRoot = ./.;
-          };
-        in
         {
-          packages = diagramOutputs.packages // {
+          packages = {
             default = qshellEvaluation;
             qshell-evaluator = qshellEvaluation;
             qshell-evaluation-fixture-results = evaluationFixtureResults;
@@ -3766,7 +3744,7 @@
             qshell-evaluation-figures = evaluationFigures;
           };
 
-          apps = diagramOutputs.apps // {
+          apps = {
             qshell-evaluate = {
               type = "app";
               program = "${qshellEvaluation}/bin/qshell-evaluate";
@@ -3774,7 +3752,7 @@
             };
           };
 
-          checks = diagramOutputs.checks // {
+          checks = {
             portable-evaluator = qshellEvaluation;
             evaluation-fixture-results = evaluationFixtureResults;
             paper-evaluation-results = paperEvaluationResults;
@@ -3783,7 +3761,6 @@
           };
 
           formatter = treefmtEval.config.build.wrapper;
-          lib = diagramOutputs.lib;
         }
       else
         {
@@ -3800,8 +3777,6 @@
             qshell-evaluation-figures = evaluationFigures;
             update-generated-abi = updateGeneratedAbi;
             format-contracts = formatContracts;
-            architecture-diagram = architectureDiagram;
-            update-architecture-diagram = updateArchitectureDiagram;
             vivado = tools.vivado;
             hw_server = tools.hw_server;
             vitis_hls = tools.vitis_hls;
@@ -3953,12 +3928,6 @@
               meta.description = "Format QShell contract sources with pinned clang-format";
             };
 
-            update-architecture-diagram = {
-              type = "app";
-              program = "${updateArchitectureDiagram}/bin/update-architecture-diagram";
-              meta.description = "Regenerate the checked QShell architecture SVG";
-            };
-
             program-cli = mkApp tools.program-cli "program-cli";
             deploy-hw = mkApp tools.deploy-hw "deploy-hw";
             unload-driver = mkApp tools.unload-driver "unload-driver";
@@ -4063,7 +4032,6 @@
             qshell-multislot-coyote-path = multislotCoyotePathCheck;
             qshell-packed-return-parity = packedReturnParityCheck;
             qshell-windowed-decoding = windowedDecoding.check;
-            architecture-diagram = architectureDiagram;
             coyote-r5-provider-simulation = coyoteSourceChecks.r5ProviderSimulation;
             coyote-r5-provider-stack-lint = coyoteSourceChecks.r5ProviderStackLint;
             coyote-r5-storage-structure =
@@ -4097,7 +4065,6 @@
             # Record classes, schemas and error codes of the QShell ABI.
             abi = builtins.fromJSON (builtins.readFile ./abi/qshell-abi.json);
             inherit
-              generateDiagram
               mkQshellShellPackage
               mkQshellAppPackage
               mkQshellSimulationPackage

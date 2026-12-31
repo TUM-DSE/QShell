@@ -92,6 +92,7 @@ int mixed_replay_records(int argc, char **argv) {
   std::uint32_t device = 0;
   bool setup = false, setup_only = false, packed_return = false;
   bool slot_trace = false;
+  std::string mode = "bounded";
 
   po::options_description options("qshell mixed-replay options");
   options.add_options()("help,h", "show help")(
@@ -108,6 +109,9 @@ int mixed_replay_records(int argc, char **argv) {
       "service interval in shell cycles")(
       "setup", po::bool_switch(&setup),
       "reset and install all manifest routes")(
+      "mode", po::value<std::string>(&mode)->default_value("bounded"),
+      "scheduler mode set up for every service: exclusive, bounded, or auto "
+      "(exclusive for a service with one manifest stream)")(
       "setup-only", po::bool_switch(&setup_only),
       "with --setup, configure owners/routes and exit without DMA")(
       "packed-return", po::bool_switch(&packed_return),
@@ -135,6 +139,12 @@ int mixed_replay_records(int argc, char **argv) {
   if (!packed_return) {
     throw std::runtime_error(
         "mixed replay requires explicit --packed-return for its packed image");
+  }
+  if (mode != "exclusive" && mode != "bounded" && mode != "auto") {
+    throw std::runtime_error("mode must be exclusive, bounded, or auto");
+  }
+  if (!setup && !vm["mode"].defaulted()) {
+    throw std::runtime_error("--mode configures services and requires --setup");
   }
   if (queue_limit == 0 || service_interval == 0 || timeout_ms == 0) {
     throw std::runtime_error(
@@ -213,11 +223,20 @@ int mixed_replay_records(int argc, char **argv) {
       client.set_service_state({stream.endpoint, false, false});
       qshell::abi::service_scheduler_policy_body policy;
       policy.endpoint_id = stream.endpoint;
-      policy.mode = qshell::abi::scheduler_mode::bounded;
       policy.max_streams = static_cast<std::uint32_t>(std::count_if(
           streams.begin(), streams.end(), [&](const auto &candidate) {
             return candidate.endpoint == stream.endpoint;
           }));
+      if (mode == "exclusive" && policy.max_streams != 1) {
+        throw std::runtime_error(
+            "exclusive mode needs one manifest stream per service; endpoint " +
+            std::to_string(stream.endpoint) + " has " +
+            std::to_string(policy.max_streams));
+      }
+      policy.mode =
+          mode == "exclusive" || (mode == "auto" && policy.max_streams == 1)
+              ? qshell::abi::scheduler_mode::exclusive
+              : qshell::abi::scheduler_mode::bounded;
       policy.max_records_per_stream = queue_limit;
       policy.max_record_beats = max_record_beats;
       policy.service_interval_cycles = service_interval;

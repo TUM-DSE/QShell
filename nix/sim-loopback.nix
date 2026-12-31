@@ -17,7 +17,7 @@ let
   xdb = "${xdbWrapper}/bin/${xdbWrapper.meta.mainProgram}";
 
   # A one-beat QSH2 syndrome record: 48-byte header and 16 payload bytes
-  # (record ABI, docs/contracts/record-abi.md). Class syndrome, END_OF_ROUND,
+  # (record ABI, docs/reference/record-abi.md). Class syndrome, END_OF_ROUND,
   # context 0x1234, round 1, schema 1, source 0x80000001, destination 0,
   # capability 1, route version 0, sequence 0.
   syndrome =

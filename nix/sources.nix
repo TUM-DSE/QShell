@@ -46,7 +46,7 @@ let
     fileset = lib.fileset.unions [
       ../abi
       ../contracts
-      ../docs/contracts
+      ../docs/reference
       ../tools/generate_abi.py
       ../tools/update_generated_abi.sh
       ../include/qshell/qshell_abi_generated.hpp

@@ -128,6 +128,14 @@ bridge_status bridge_registers::read() {
   status.tx_logged = words[13];
   status.rx_logged = words[14];
   status.control = low32(words[16]);
+  if (status.layout_version >= 2) {
+    const auto hold = read_words(io_, base_, 0xb0, 1).front();
+    status.has_transmit_hold = true;
+    status.transmit_hold.dropped_packets = low32(hold);
+    status.transmit_hold.max_frame_beats =
+        static_cast<std::uint16_t>(hold >> 32);
+    status.transmit_hold.held_beats = static_cast<std::uint16_t>(hold >> 48);
+  }
   return status;
 }
 
@@ -187,7 +195,15 @@ std::string to_json(const bridge_status &s) {
   out << "{\"layout_version\":" << s.layout_version
       << ",\"log_depth\":" << s.log_depth << ",\"cycle\":" << s.cycle
       << ",\"tx_logged\":" << s.tx_logged << ",\"rx_logged\":" << s.rx_logged
-      << ",\"control\":" << s.control << ",\"link\":" << to_json(s.link) << "}";
+      << ",\"control\":" << s.control << ",\"transmit_hold\":";
+  if (s.has_transmit_hold) {
+    out << "{\"dropped_packets\":" << s.transmit_hold.dropped_packets
+        << ",\"max_frame_beats\":" << s.transmit_hold.max_frame_beats
+        << ",\"held_beats\":" << s.transmit_hold.held_beats << "}";
+  } else {
+    out << "null";
+  }
+  out << ",\"link\":" << to_json(s.link) << "}";
   return out.str();
 }
 

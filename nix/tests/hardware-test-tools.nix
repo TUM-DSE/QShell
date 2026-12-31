@@ -1,0 +1,282 @@
+# Device-free check of the hardware-test layer at its public boundaries: the
+# timing verdict on passing and failing reports, a dry run of a hardware test
+# against fixture packages with stand-in board tools, the result checker on
+# known-pass and known-fail outputs, and the QDMA gate on clean and faulted
+# register snapshots.
+{
+  pkgs,
+  lib,
+  hardwareTest,
+  qshellHost,
+}:
+let
+  fixtures = ../../tests/fixtures/hardware-test;
+
+  mkFixtureImage =
+    name: wns:
+    pkgs.runCommand "hardware-test-fixture-${name}" { } ''
+      bash ${./fixture-image.sh} $out ${lib.escapeShellArg wns} ${fixtures}/timing-summary.rpt.in
+    '';
+  passingImage = mkFixtureImage "passing" " 0.004";
+  failingImage = mkFixtureImage "failing" "-0.100";
+
+  example = hardwareTest.mkExample {
+    name = "fixture";
+    images.shell = passingImage;
+  };
+
+  standInTool = pkgs.writeShellScript "stand-in-tool" (builtins.readFile ./stand-in-tool.sh);
+  standInTools = pkgs.runCommand "hardware-test-stand-in-tools" { } ''
+    mkdir -p $out/bin
+    for tool in claim deploy-hw insert-driver unload-driver reconfigure-app; do
+      ln -s ${standInTool} $out/bin/$tool
+    done
+  '';
+
+  hex = name: lines: pkgs.writeText "${name}.hex" (lib.concatMapStrings (l: l + "\n") lines);
+  test = hardwareTest.mkHardwareTest {
+    name = "fixture";
+    board = "fixture-board";
+    images.shell = {
+      inherit example;
+      image = "shell";
+      regions = 2;
+    };
+    applications = {
+      a = {
+        syndromeSchema = 7;
+        correctionSchema = 8;
+        responseBound = 64;
+        requests = hex "a-requests" [
+          "01"
+          "02"
+        ];
+        expected = hex "a-expected" [
+          "a1"
+          "a2"
+        ];
+      };
+      b = {
+        syndromeSchema = 9;
+        correctionSchema = 10;
+        responseBound = 64;
+        requests = hex "b-requests" [
+          "03"
+          "04"
+        ];
+        expected = hex "b-expected" [
+          "b1"
+          "b2"
+        ];
+      };
+    };
+    partials =
+      lib.concatMap
+        (region: [
+          {
+            image = "shell";
+            inherit region;
+            application = "a";
+            package = passingImage;
+          }
+          {
+            image = "shell";
+            inherit region;
+            application = "b";
+            package = passingImage;
+          }
+        ])
+        [
+          0
+          1
+        ];
+    steps = [
+      {
+        name = "place-a-b";
+        image = "shell";
+        place = [
+          "a"
+          "b"
+        ];
+      }
+      {
+        name = "swap";
+        swap = {
+          base = [
+            "a"
+            "a"
+          ];
+          region = 1;
+          application = "b";
+          repeat = 3;
+        };
+      }
+      {
+        name = "latency";
+        latency = {
+          place = [
+            "a"
+            "b"
+          ];
+          region = 1;
+          mode = "exclusive";
+          payloads = hex "latency-requests" [
+            "03"
+            "04"
+            "03"
+          ];
+          expected = hex "latency-expected" [
+            "b1"
+            "b2"
+            "b1"
+          ];
+          records = 3;
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
+  partnerImage = mkFixtureImage "partner" " 0.010";
+  peerTest = hardwareTest.mkHardwareTest {
+    name = "fixture-peer";
+    board = "fixture-board";
+    images = {
+      shell = {
+        inherit example;
+        image = "shell";
+      };
+      partner = {
+        example = hardwareTest.mkExample {
+          name = "fixture-partner";
+          images.partner = partnerImage;
+        };
+        image = "partner";
+        role = "partner";
+        control = false;
+      };
+    };
+    applications.a = {
+      syndromeSchema = 7;
+      correctionSchema = 8;
+      responseBound = 64;
+      requests = hex "a-requests" [
+        "01"
+        "02"
+      ];
+      expected = hex "a-expected" [
+        "a1"
+        "a2"
+      ];
+    };
+    partials = [ ];
+    steps = [
+      {
+        name = "link";
+        link = {
+          board = "shell";
+          partner = "partner";
+          soakSeconds = 5;
+        };
+      }
+      {
+        name = "decode";
+        decode = {
+          board = "shell";
+          partner = "partner";
+          application = "a";
+          payloads = hex "peer-requests" [
+            "01"
+            "02"
+          ];
+          expected = hex "peer-expected" [
+            "a1"
+            "a2"
+          ];
+          records = 2;
+          window = 2;
+        };
+      }
+      {
+        name = "loopback";
+        loopback = {
+          board = "shell";
+          partner = "partner";
+          recordBytes = 4160;
+          records = 8;
+          contexts = 4;
+          window = 2;
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
+  # An image whose PDI boots the A72 (no host driver); its console step's
+  # output becomes a file compared with an expected file.
+  apuBoot = pkgs.runCommand "hardware-test-fixture-apu-boot" { } ''
+    mkdir -p "$out/bitstreams"
+    echo apu-image > "$out/bitstreams/cyt_top_apu.pdi"
+  '';
+  apuTest = hardwareTest.mkHardwareTest {
+    name = "fixture-apu";
+    board = "fixture-board";
+    images.apu = {
+      example = hardwareTest.mkExample {
+        name = "fixture-apu";
+        images.image = passingImage;
+        extras.boot-image = apuBoot;
+      };
+      image = "image";
+      pdi = "${apuBoot}/bitstreams/cyt_top_apu.pdi";
+      driver = false;
+      apu = {
+        linux = pkgs.emptyDirectory;
+        bootTool = pkgs.writeShellScriptBin "coyote-v80-apu-boot" "exit 1";
+      };
+      identity = {
+        bar = 4;
+        offset = "0x120008";
+        words = pkgs.writeText "identity" "240123c0,00000001\n";
+      };
+    };
+    applications = { };
+    partials = [ ];
+    steps = [
+      {
+        name = "decode";
+        image = "apu";
+        console = {
+          command = "decode-tool --cases cases";
+          # P.weights: the transferred output's lines that start with "weight".
+          process = pkgs.writeShellScript "fixture-process" ''
+            grep '^weight' "$1" > "$2.weights"
+            echo '{"p50_ns": 42}' > "$2.json"
+          '';
+          outputs.weights = pkgs.writeText "weights" "weight 8\nweight 24\n";
+        };
+      }
+    ];
+    tools = [ standInTools ];
+  };
+in
+pkgs.runCommand "qshell-hardware-test-tools-check"
+  {
+    nativeBuildInputs = [
+      pkgs.python3
+      pkgs.jq
+      qshellHost
+    ];
+    HARDWARE_TEST_TOOLS = ../../tools/hardware-test;
+    PASSING_IMAGE = passingImage;
+    FAILING_IMAGE = failingImage;
+    EXAMPLE = example;
+    TEST = test;
+    PEER_TEST = peerTest;
+    PLAN = test.plan;
+    APU_TEST = apuTest;
+    APU_PLAN = apuTest.plan;
+    SPEC = pkgs.writeText "fixture-spec.json" (builtins.toJSON test.spec);
+  }
+  ''
+    bash ${./hardware-test-tools.sh}
+    touch $out
+  ''

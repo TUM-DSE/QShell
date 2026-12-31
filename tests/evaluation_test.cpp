@@ -125,33 +125,35 @@ int main() {
   assert(unprotected_failure_result.deadline_misses == 2);
   assert(unprotected_failure_result.fallback_activations == 0);
 
-  const auto paper_fixture = std::string(QSHELL_SOURCE_DIR) +
-                             "/tests/fixtures/evaluation/paper-overload.json";
-  const auto paper = load_scenario(paper_fixture);
-  assert(paper.fleet.artifacts[0].service_name == "synthetic-surface-d9");
-  assert(paper.fleet.artifacts[0].code_family == "surface");
-  assert(paper.fleet.artifacts[0].problem_sizes ==
+  const auto workload_fixture =
+      std::string(QSHELL_SOURCE_DIR) +
+      "/tests/fixtures/evaluation/workload-overload.json";
+  const auto workload = load_scenario(workload_fixture);
+  assert(workload.fleet.artifacts[0].service_name == "synthetic-surface-d9");
+  assert(workload.fleet.artifacts[0].code_family == "surface");
+  assert(workload.fleet.artifacts[0].problem_sizes ==
          std::vector<std::uint32_t>({9}));
-  assert(paper.fleet.artifacts[0].decoder_class == "union-find");
-  assert(paper.fleet.artifacts[0].quality_class == "bounded");
-  assert(paper.fleet.artifacts[0].timing.decoder_latency_ns == 160);
-  assert(paper.fleet.artifacts[0].timing.service_rate_records_per_second ==
+  assert(workload.fleet.artifacts[0].decoder_class == "union-find");
+  assert(workload.fleet.artifacts[0].quality_class == "bounded");
+  assert(workload.fleet.artifacts[0].timing.decoder_latency_ns == 160);
+  assert(workload.fleet.artifacts[0].timing.service_rate_records_per_second ==
          6250000);
-  assert(paper.contexts[0].request.problem_size == 9);
-  assert(paper.fleet.artifacts[1].service_name == "synthetic-surface-d9-spare");
-  assert(paper.fleet.artifacts[1].code_family ==
-         paper.fleet.artifacts[0].code_family);
-  assert(paper.fleet.artifacts[1].problem_sizes ==
-         paper.fleet.artifacts[0].problem_sizes);
-  assert(paper.fleet.artifacts[1].decoder_class ==
-         paper.fleet.artifacts[0].decoder_class);
-  assert(paper.fleet.artifacts[1].quality_class ==
-         paper.fleet.artifacts[0].quality_class);
-  assert(paper.fleet.artifacts[1].timing.decoder_latency_ns == 160);
-  assert(paper.fleet.artifacts[1].timing.service_rate_records_per_second ==
+  assert(workload.contexts[0].request.problem_size == 9);
+  assert(workload.fleet.artifacts[1].service_name ==
+         "synthetic-surface-d9-spare");
+  assert(workload.fleet.artifacts[1].code_family ==
+         workload.fleet.artifacts[0].code_family);
+  assert(workload.fleet.artifacts[1].problem_sizes ==
+         workload.fleet.artifacts[0].problem_sizes);
+  assert(workload.fleet.artifacts[1].decoder_class ==
+         workload.fleet.artifacts[0].decoder_class);
+  assert(workload.fleet.artifacts[1].quality_class ==
+         workload.fleet.artifacts[0].quality_class);
+  assert(workload.fleet.artifacts[1].timing.decoder_latency_ns == 160);
+  assert(workload.fleet.artifacts[1].timing.service_rate_records_per_second ==
          6250000);
-  assert(paper.contexts[0].fallback_on_predicted_miss);
-  assert(paper.contexts[0].fallback_trigger_rounds.empty());
+  assert(workload.contexts[0].fallback_on_predicted_miss);
+  assert(workload.contexts[0].fallback_trigger_rounds.empty());
 
   auto predicted_fallback = admitted_fallback;
   // q=2 bounds primary/fallback by 268/218 ns. Three arrivals spaced by

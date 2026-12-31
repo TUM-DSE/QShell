@@ -4,7 +4,13 @@
 #            because only gateway vFPGA 0 sees the host's descriptors.
 #   forward: wrappers built with EN_USER_HOST_FORWARD (uncredited forwarding);
 #            every round must return all corrections byte-exact.
+# Single-region host path with legacy (unpacked) return, through the one
+# application wrapper; every correction must return byte-exact under random
+# application and host-write backpressure:
+#   single-credits: Coyote's per-vFPGA credits (the single-region default);
+#   single-forward: the uncredited forwarding modules.
 # Usage: run_qshell_multislot_coyote_path_test.sh [credits] [forward]
+#          [single-credits] [single-forward]
 set -euo pipefail
 
 coyote_root="${COYOTE_ROOT:?set COYOTE_ROOT to the pinned Coyote source tree}"
@@ -12,7 +18,7 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 hw_dir="$repository_root/hw"
 modes=("$@")
 if [[ ${#modes[@]} -eq 0 ]]; then
-  modes=(credits forward)
+  modes=(credits forward single-credits single-forward)
 fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/qshell-multislot-coyote.XXXXXXXX")"
@@ -53,25 +59,41 @@ common=(
   "$hw_dir/src/app/service/hdl/qshell_loopback_service.sv"
 )
 
+credit_sources=(
+  "$coyote_root/hw/hdl/user/credits/req_credits_rd.sv"
+  "$coyote_root/hw/hdl/user/credits/req_credits_wr.sv"
+  "$coyote_root/hw/hdl/user/axis_mux/axis_mux_user_rd.sv"
+  "$coyote_root/hw/hdl/user/axis_mux/axis_mux_user_wr.sv"
+  "$coyote_root/hw/hdl/user/credits/local_credits_host_rd.sv"
+  "$coyote_root/hw/hdl/user/credits/local_credits_host_wr.sv"
+)
+forward_sources=(
+  "$coyote_root/hw/hdl/user/credits/local_forward_host_rd.sv"
+  "$coyote_root/hw/hdl/user/credits/local_forward_host_wr.sv"
+)
+
 for mode in "${modes[@]}"; do
+  testbench="$hw_dir/tests/qshell_multislot_coyote_path_tb.sv"
   case $mode in
+  single-credits)
+    sources=("${credit_sources[@]}")
+    defines=(-DQSHELL_TEST_SINGLE_REGION)
+    plusargs=()
+    testbench="$hw_dir/tests/qshell_single_region_coyote_path_tb.sv"
+    ;;
+  single-forward)
+    sources=("${forward_sources[@]}")
+    defines=(-DQSHELL_TEST_SINGLE_REGION -DQSHELL_TEST_FORWARD)
+    plusargs=()
+    testbench="$hw_dir/tests/qshell_single_region_coyote_path_tb.sv"
+    ;;
   credits)
-    sources=(
-      "$coyote_root/hw/hdl/user/credits/req_credits_rd.sv"
-      "$coyote_root/hw/hdl/user/credits/req_credits_wr.sv"
-      "$coyote_root/hw/hdl/user/axis_mux/axis_mux_user_rd.sv"
-      "$coyote_root/hw/hdl/user/axis_mux/axis_mux_user_wr.sv"
-      "$coyote_root/hw/hdl/user/credits/local_credits_host_rd.sv"
-      "$coyote_root/hw/hdl/user/credits/local_credits_host_wr.sv"
-    )
+    sources=("${credit_sources[@]}")
     defines=()
     plusargs=(+EXPECT_STALL)
     ;;
   forward)
-    sources=(
-      "$coyote_root/hw/hdl/user/credits/local_forward_host_rd.sv"
-      "$coyote_root/hw/hdl/user/credits/local_forward_host_wr.sv"
-    )
+    sources=("${forward_sources[@]}")
     defines=(-DQSHELL_TEST_FORWARD)
     plusargs=()
     ;;
@@ -85,6 +107,6 @@ for mode in "${modes[@]}"; do
     -j "${NIX_BUILD_CORES:-4}" "${defines[@]}" \
     -I"$coyote_root/hw/hdl/pkg" -I"$hw_dir/src/abi/hdl" -I"$hw_dir/tests" \
     --Mdir "$build_dir" "${common[@]}" "${sources[@]}" \
-    "$hw_dir/tests/qshell_multislot_coyote_path_tb.sv"
+    "$testbench"
   "$build_dir/Vtb" "${plusargs[@]}"
 done

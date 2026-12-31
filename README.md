@@ -4,7 +4,7 @@ QShell is an FPGA shell and host control plane for quantum error-correction deco
 
 Before execution, the host chooses a decoder and admits its syndrome-to-correction path against the round deadline. It then loads the image and installs a route capability. During each round, the resident FPGA sends syndrome records to the admitted service and validates the returning correction before updating the Pauli frame.
 
-[Multi-slot V80 how-to](docs/multi-slot.md)
+[Multi-slot V80 how-to](docs/getting-started.md)
 
 ## Repository layout
 
@@ -14,120 +14,45 @@ Before execution, the host chooses a decoder and admits its syndrome-to-correcti
 - `hw/src/` — resident QShell RTL and loopback application
 - `hw/tests/`, `tests/` — RTL and host tests
 - `hw/timing/` — predictive focused-module synthesis wrappers and analysis flow
-- `docs/contracts/` — wire, control, and admission semantics
+- `docs/reference/` — wire, control, and admission semantics
 
-## Development
-
-Development and validation run through the pinned Nix flake, which provides the commands below.
+## Checks
 
 ```sh
-nix flake check -L --no-write-lock-file
-nix build .#qshell-u280-service-sim
-nix build .#qshell-v80-service-sim
+nix flake check
 ```
 
-## Fast timing iteration
+Runs the host and RTL tests, simulations and small synthesis checks. It needs no board.
 
-Run the board-specific synthesis preflight before a full implementation:
+`nix run .#sim-loopback-u280` (or `-v80`) sends one record through the resident service and the loopback app in XSim and prints PASS or FAIL.
+
+## Building
+
+Build a shell with one command:
+
+| Shell | Command |
+| --- | --- |
+| U280 | `nix build .#qshell-u280-shell` |
+| V80 | `nix build .#qshell-v80-shell` |
+| V80 with the R5 co-processor | `nix build .#qshell-v80-r5-shell` |
+| V80 with several slots | `nix build .#qshell-v80-regions-packed-shell` ([how-to](docs/getting-started.md)) |
+
+Each build runs synthesis, place and route and takes hours. Decoder repositories then build their application against one of these shells; they do not rebuild QShell.
+
+The timing summary is in `result/reports/config_0/shell_timing_summary_c0.rpt`, the outcome in `result/metadata/validation.json`. Timing misses are warnings: the build still produces an image and records the miss. Routing and DRC errors fail the build. For a pass/fail verdict on the 333 MHz static clock:
 
 ```sh
-nix run -L .#quick-timecheck-u280
-nix run -L .#quick-timecheck-v80
-nix run -L .#quick-timecheck-v80-r5
+nix run .#qshell-timing-verdict -- ./result
 ```
 
-Each app runs sequentially, stops at the first failing gate, and retains its
-analysis and gate outputs under `.quick-timecheck/<app-name>/`. Set
-`QSHELL_TIMECHECK_ROOT` to choose another durable root directory. The V80 apps
-run all focused modules before the corresponding complete resident-shell
-synthesis gate; U280 runs its complete-shell gate. These preflights do not
-build the static checkpoint, link DFX partitions, place, route, run DRC, or
-generate an image.
+The intermediate stages (fast timing checks, synthesis analysis, timing oracle) are described in [docs/reference/build.md](docs/reference/build.md#build-stages).
 
-Use focused V80 out-of-context synthesis before synthesizing the complete
-resident shell. Each `*-synthesis-analysis` output retains its synthesized DCP,
-setup/hold and critical-path reports, hierarchical utilization, high-fanout
-report, raw JSON, and a policy-classified `metadata/synthesis-analysis.json`.
-The corresponding `*-synthesis-check` rejects only `FAIL`:
+## Examples and hardware tests
+
+Examples are tested configurations. Each one builds all its images and fails if an image misses timing on the 333 MHz static clock:
 
 ```sh
-nix build -L .#qshell-v80-latency-statistics-synthesis-analysis \
-  -o result-v80-latency-statistics-analysis
-jq . result-v80-latency-statistics-analysis/metadata/synthesis-analysis.json
-nix build -L .#qshell-v80-latency-statistics-synthesis-check
+nix build .#examples.v80-aurora-peer
 ```
 
-Replace `latency-statistics` with `correction-router`, `route-dispatcher`, or
-`record-scheduler` for the other focused modules. These targets use the real
-V80 part and a representative 333 MHz clock, but they do not link the static
-checkpoint, optimize the linked design, place, route, run DRC, or generate an
-image. Their timing is therefore predictive and cannot assess DFX boundaries,
-integration fanout, placement, or congestion.
-
-The next ladder level synthesizes and analyzes the complete resident shell. Root the expensive resident-shell checkpoint independently so later diagnostic work can reuse it:
-
-```sh
-nix build -L .#qshell-v80-shell-resident-synth \
-  -o result-v80-shell-resident-synth
-nix build -L .#qshell-v80-shell-synthesis-analysis \
-  -o result-v80-shell-synthesis-analysis
-jq . result-v80-shell-synthesis-analysis/metadata/synthesis-analysis.json
-nix build -L .#qshell-v80-shell-synthesis-check
-```
-
-Equivalent complete-shell outputs are available for U280 by replacing `v80` with `u280`. Policy classification is separate from raw Vivado evidence, and full shell synthesis reuses the resident-shell DCP before synthesizing the seed application. Analysis and oracle checks are manual diagnostics; neither is a dependency of a requested full U280 or V80 build.
-
-## Reusable shell builds
-
-The routed QShell shell is built once per board. Keep explicit roots for the
-expensive synthesis and dynamic implementation stages as well as the final
-image:
-
-```sh
-nix build -L .#qshell-v80-shell-synth -o result-v80-shell-synth
-nix build -L .#qshell-v80-shell-timing-oracle -o result-v80-shell-timing-oracle
-jq . result-v80-shell-timing-oracle/metadata/timing-oracle.json
-nix build -L .#qshell-v80-shell-timing-check -o result-v80-shell-timing-check
-nix build -L .#qshell-v80-shell-dynamic -o result-v80-shell-dynamic
-nix build -L .#qshell-v80-shell -o result-v80-shell
-```
-
-The timing oracle links the real V80 configuration 0, runs post-opt Vivado QoR
-Assessment, and conditionally performs `RuntimeOptimized` placement. It retains
-predictive RQA, estimated timing, critical-path, report, CSV, and provenance
-evidence without routing. The separate timing-check derivation rejects `FAIL`
-while allowing a retained `MARGINAL` result to proceed for explicit judgment.
-Full implementation starts again from synthesis and does not reuse the cheap
-placement checkpoint.
-
-Equivalent `qshell-u280-shell-*` outputs are available for U280, although its
-oracle assesses the linked shell before nested-DFX subdivision and requires
-separate threshold calibration. Sign-off shell builds still reject
-bitstream-check DRC errors and negative setup or hold slack. A same-board
-decoder application is then built separately against the exported shell rather
-than rebuilding resident QShell.
-
-## V80 R5 deployment shell
-
-Build and retain the CPU-enabled QShell shell once, screening the linked design
-before full implementation:
-
-```sh
-nix build -L .#qshell-v80-r5-shell-synthesis-analysis \
-  -o result-v80-r5-shell-synthesis-analysis
-jq . result-v80-r5-shell-synthesis-analysis/metadata/synthesis-analysis.json
-nix build -L .#qshell-v80-r5-shell-synthesis-check \
-  -o result-v80-r5-shell-synthesis-check
-nix build -L .#qshell-v80-r5-static -o result-v80-r5-static
-nix build -L .#qshell-v80-r5-shell-synth -o result-v80-r5-shell-synth
-nix build -L .#qshell-v80-r5-shell-timing-oracle -o result-v80-r5-shell-timing-oracle
-jq . result-v80-r5-shell-timing-oracle/metadata/timing-oracle.json
-nix build -L .#qshell-v80-r5-shell-timing-check -o result-v80-r5-shell-timing-check
-nix build -L .#qshell-v80-r5-shell-dynamic -o result-v80-r5-shell-dynamic
-nix build -L .#qshell-v80-r5-shell -o result-v80-r5-shell
-```
-
-The R5 static package has a static-only source closure: resident QShell RTL,
-application, ABI, and floorplan edits do not invalidate a rooted static
-checkpoint. Decoder repositories then route their own `*-app` output against
-this exact locked shell. They do not synthesize or route QShell again.
+`result/timing.json` holds the timing of every image. A hardware test runs an example's images on a board and compares the results with RTL simulation; see [docs/reference/hardware-tests.md](docs/reference/hardware-tests.md). The decoder repositories define further examples and their hardware tests.

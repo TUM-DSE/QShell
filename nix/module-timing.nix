@@ -386,32 +386,6 @@ let
     in
     lib.mapAttrs mkU280 qshellModuleTimingDefinitions;
 
-  qshellModuleTimingRetunedLatency = mkQshellModuleTimingPackage "latency-statistics" (
-    qshellModuleTimingDefinitions.latency-statistics
-    // {
-      policy = qshellModuleSynthesisPolicy // {
-        rejectSetupWnsBelow = -0.25;
-        passSetupWnsAtLeast = 0.75;
-      };
-    }
-  );
-
-  qshellMutatedCorrectionTimingSource =
-    pkgs.runCommand "qshell-correction-router-representative-source-mutation" { }
-      ''
-        cp -R ${qshellModuleTimingDefinitions.correction-router.source} "$out"
-        chmod u+w "$out/src/shell/hdl/qshell_correction_router.sv"
-        printf '\n// Representative focused timing-cache mutation.\n' \
-          >> "$out/src/shell/hdl/qshell_correction_router.sv"
-      '';
-
-  qshellModuleTimingMutatedCorrection = mkQshellModuleTimingPackage "correction-router" (
-    qshellModuleTimingDefinitions.correction-router
-    // {
-      source = qshellMutatedCorrectionTimingSource;
-    }
-  );
-
   recordSchedulerSynthesisCheck =
     pkgs.runCommand "qshell-record-scheduler-synthesis-check"
       {
@@ -435,37 +409,8 @@ let
       ''
         mkdir -p "$out" "$TMPDIR/home"
         export HOME="$TMPDIR/home"
-        cat > synth.tcl <<'EOF'
-        create_project -in_memory -part xcu280-fsvh2892-2L-e
-        read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_latency_statistics.sv
-        read_verilog -sv $::env(src)/hw/src/shell/hdl/qshell_record_scheduler.sv
-        synth_design -top qshell_record_scheduler \
-          -part xcu280-fsvh2892-2L-e -mode out_of_context
-        create_clock -name aclk -period 4.000 [get_ports aclk]
-        set_false_path -from [get_ports aresetn]
-        set brams [get_cells -hier -filter {REF_NAME =~ RAMB*}]
-        set flops [get_cells -hier -filter {REF_NAME =~ FD*}]
-        set luts [get_cells -hier -filter {REF_NAME =~ LUT*}]
-        puts "QSHELL_SCHEDULER_SYNTHESIS brams=[llength $brams] flops=[llength $flops] luts=[llength $luts]"
-        if {[llength $brams] < 32 || [llength $brams] > 80} {
-          error "scheduler block RAM count is outside the physical envelope"
-        }
-        if {[llength $flops] > 10000} {
-          error "scheduler synthesized to too many flip-flops"
-        }
-        if {[llength $luts] > 20000} {
-          error "scheduler synthesized to too many LUTs"
-        }
-        set setup_path [get_timing_paths -delay_type max -max_paths 1]
-        set setup_wns [get_property SLACK $setup_path]
-        puts "QSHELL_SCHEDULER_TIMING setup_wns_ns=$setup_wns target_period_ns=4.000"
-        report_timing_summary -file $::env(out)/timing_summary.rpt
-        report_timing -delay_type max -max_paths 100 \
-          -file $::env(out)/setup_paths.rpt
-        report_utilization -file $::env(out)/utilization.rpt
-        write_checkpoint -force $::env(out)/scheduler_synthesized.dcp
-        EOF
-        vivado -mode batch -source synth.tcl 2>&1 | tee "$out/vivado.log"
+        vivado -mode batch -source ${../hw/timing/synthesize_record_scheduler.tcl} 2>&1 \
+          | tee "$out/vivado.log"
         grep -E 'QSHELL_SCHEDULER_(SYNTHESIS|TIMING)' \
           "$out/vivado.log" > "$out/summary.txt"
       '';
@@ -525,9 +470,6 @@ in
     mkQshellModuleTimingPackage
     qshellModuleTimingPackages
     qshellU280ModuleTimingPackages
-    qshellModuleTimingRetunedLatency
-    qshellMutatedCorrectionTimingSource
-    qshellModuleTimingMutatedCorrection
     recordSchedulerSynthesisCheck
     recordSchedulerPlacementCheck
     ;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a QShell hardware test.
 
-  qshell-hardware-test [--board NAME] [--host HOST] [--driver KO]
+  qshell-hardware-test [--board NAME] [--host HOST] [--driver KO] [--console TTY]
                        [--partner-host HOST] [--partner-board NAME] [--partner-driver KO]
                        [--dry-run] [--out DIR] [--bdf BDF] [--root-port BDF]
                        [--partner-bdf BDF] [--partner-root-port BDF]
@@ -15,6 +15,20 @@ built into this test, looked up by host name and board name; --bdf and
 --root-port (--partner-bdf, --partner-root-port) override single facts. Board handling uses the
 coyote-nix tools: claim, deploy-hw, insert-driver, unload-driver and
 reconfigure-app.
+
+Co-processor steps drive the R5 provider of an image: `firmware` loads R5
+firmware over JTAG (an hw_server of the run's own on --hw-server-port, the
+board facts' JTAG cable) and waits for the provider to report it healthy,
+`bind` binds the provider's endpoint with the core halted and configures the
+test's route, `unbind` tears the route down, quiesces, waits until the binding
+is quiesced and idle and unbinds. Host steps run a program of the test on the
+board's host. These steps run on the board's own host (no --host).
+
+Images may boot the board's A72 (an APU image): after programming, the host
+checks the image's identity words in a BAR, waits for U-Boot on the A72's
+console UART (from the board facts, or --console), pushes Linux with the
+image's boot tool and runs `console` steps there. Such an image runs without a
+host driver; its QDMA registers are read through the BAR instead.
 
 Safety rules: every programmed image must pass its 333 MHz timing verdict, and
 the QDMA error registers must be clean before the driver is inserted and stay
@@ -33,12 +47,14 @@ files with the plan's expected results byte for byte.
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import queue
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -58,6 +74,96 @@ class Stop(Exception):
     """The run stops; cleanup still runs."""
 
 
+CONSOLE_FILE = "/tmp/qshell-console.out"
+QUIESCED = "3"
+UNBOUND = "0"
+NOT_IDLE = "4"
+
+
+def fields(text):
+    """key=value fields of the last line of `qshell coprocessor-control` output."""
+    lines = [l for l in (text or "").splitlines() if "result=" in l]
+    if not lines:
+        return {}
+    return dict(f.split("=", 1) for f in lines[-1].split() if "=" in f)
+
+
+def quiesce_and_unbind(control, timeout, sleep=time.sleep, clock=time.monotonic):
+    """Quiesce a binding, wait until it is quiesced and idle, then unbind it.
+
+    `control(operation)` runs one co-processor operation and returns its fields.
+    The provider may withdraw its idle state again right after the quiesce, so
+    an unbind refused as not idle is retried until `timeout` seconds pass.
+    Returns the number of unbind attempts."""
+    q = control("quiesce")
+    if q.get("result") != "0":
+        raise Stop(f"quiesce refused: {q}")
+    deadline = clock() + timeout
+    attempts = 0
+    last = q
+    while True:
+        last = control("binding")
+        idle = all(
+            last.get(k) == "1" for k in ("streams_idle", "mmio_idle", "provider_idle")
+        )
+        if last.get("binding_state") == QUIESCED and idle:
+            attempts += 1
+            u = control("unbind")
+            if u.get("result") == "0":
+                break
+            if u.get("result") != NOT_IDLE:
+                raise Stop(f"unbind refused: {u}")
+            last = u
+        if clock() > deadline:
+            raise Stop(
+                f"the binding is not quiesced and idle within {timeout} s: {last}"
+            )
+        sleep(0.1)
+    b = control("binding")
+    if b.get("binding_state") != UNBOUND:
+        raise Stop(f"still bound after the unbind: {b}")
+    return attempts
+
+
+def console_command(command):
+    """COMMAND on the A72's shell, its output framed with its exit status, sha256 and line count."""
+    f = CONSOLE_FILE
+    return (
+        f"( {command} ) > {f} 2>&1; echo QSHELL_CONSOLE_EXIT=$?; "
+        f"echo QSHELL_CONSOLE_SHA256=$(sha256sum < {f} | cut -d' ' -f1) LINES=$(wc -l < {f}); "
+        f"echo QSHELL_CONSOLE_BEGIN; cat {f}; echo QSHELL_CONSOLE_END"
+    )
+
+
+def console_transfer(text):
+    """(exit status, output) of a console_command transcript; the copy must match the A72's file."""
+    lines = [l.rstrip("\r") for l in text.replace("\r\n", "\n").split("\n")]
+    exit_status = digest = count = None
+    for l in lines:
+        m = re.fullmatch(r"QSHELL_CONSOLE_EXIT=(\d+)", l)
+        if m and exit_status is None:
+            exit_status = int(m.group(1))
+        m = re.fullmatch(r"QSHELL_CONSOLE_SHA256=([0-9a-f]{64}) LINES=(\d+)", l)
+        if m and digest is None:
+            digest, count = m.group(1), int(m.group(2))
+    try:
+        begin = lines.index("QSHELL_CONSOLE_BEGIN")
+        end = lines.index("QSHELL_CONSOLE_END", begin + 1)
+    except ValueError:
+        raise Stop("console output has no complete QSHELL_CONSOLE_BEGIN/END frame")
+    if exit_status is None or digest is None:
+        raise Stop("console output has no exit status or sha256 line")
+    body = lines[begin + 1 : end]
+    content = "".join(l + "\n" for l in body)
+    got = hashlib.sha256(content.encode()).hexdigest()
+    if got != digest or len(body) != count:
+        raise Stop(
+            f"console copy differs from the A72's file: {len(body)} lines sha256 {got}, "
+            f"A72 {count} lines sha256 {digest}"
+        )
+    return exit_status, content
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -65,7 +171,9 @@ def now():
 class Role:
     """One board of the test and the host it is attached to."""
 
-    def __init__(self, name, host, board, driver, bdf=None, root_port=None):
+    def __init__(
+        self, name, host, board, driver, bdf=None, root_port=None, console=None
+    ):
         self.name = name
         self.host = None if host in (None, "", LOCAL, "localhost") else host
         self.host_name = host or LOCAL
@@ -83,6 +191,19 @@ class Role:
         self.since = None
         self.remote_dir = None
         self.port_policy = None
+        self.port_holds = 0
+        self.apu_hold = False
+        self.console_override = console
+        self.console_tty = None
+        self.prompt = None
+        self.uarts = []
+        self.jtag = None
+        # R5 co-processor state: hw_server, JTAG target IDs, binding, route.
+        self.hw_server = None
+        self.r5_targets = None
+        self.binding = None
+        self.route = None
+        self.firmware_identity = None
 
 
 class Runner:
@@ -99,7 +220,13 @@ class Runner:
         roles = {i.get("role", "board") for i in self.plan["images"].values()}
         self.roles = {
             "board": Role(
-                "board", args.host, args.board, args.driver, args.bdf, args.root_port
+                "board",
+                args.host,
+                args.board,
+                args.driver,
+                args.bdf,
+                args.root_port,
+                args.console,
             )
         }
         if "partner" in roles:
@@ -236,6 +363,8 @@ class Runner:
         role.others = [
             o["bdf"] if isinstance(o, dict) else o for o in facts.get("otherFpgas", [])
         ]
+        role.uarts = facts.get("uarts", [])
+        role.jtag = self.args.jtag_serial or facts.get("jtagTarget")
         if not role.bdf:
             raise Stop(
                 f"{role.name}: no board facts for {role.board} on {role.host_name} (pass --bdf)"
@@ -308,42 +437,7 @@ class Runner:
             )
             return
         if bar0:
-            self.hold_root_port(role, True)
-            # Without a driver the endpoint may not decode memory: enable it
-            # for the read and restore the command register afterwards.
-            address = role.bdf.removeprefix("0000:")
-            command = self.run(
-                role,
-                ["setpci", "-s", address, "COMMAND"],
-                privileged=True,
-                hardware=False,
-                capture=True,
-            ).stdout.strip()
-            enabled = int(command or "0", 16) & 0x2
-            try:
-                if not enabled:
-                    self.run(
-                        role,
-                        ["setpci", "-s", address, "COMMAND=0002:0002"],
-                        privileged=True,
-                        hardware=False,
-                    )
-                p = self.run(
-                    role,
-                    gate + ["snapshot-bar0", role.bdf, "/dev/stdout"],
-                    privileged=True,
-                    hardware=False,
-                    capture=True,
-                )
-            finally:
-                if not enabled:
-                    self.run(
-                        role,
-                        ["setpci", "-s", address, "COMMAND=0000:0002"],
-                        privileged=True,
-                        hardware=False,
-                    )
-                self.hold_root_port(role, False)
+            p = self.bar_read(role, gate + ["snapshot-bar0", role.bdf, "/dev/stdout"])
         else:
             p = self.run(
                 role,
@@ -403,9 +497,51 @@ class Runner:
             )
         role.qdma_last = snap
 
+    def bar_read(self, role, cmd):
+        """Run CMD, which reads the endpoint's BARs without a driver, and return its result."""
+        self.hold_root_port(role, True)
+        # Without a driver the endpoint may not decode memory: enable it
+        # for the read and restore the command register afterwards.
+        address = role.bdf.removeprefix("0000:")
+        command = self.run(
+            role,
+            ["setpci", "-s", address, "COMMAND"],
+            privileged=True,
+            hardware=False,
+            capture=True,
+        ).stdout.strip()
+        enabled = int(command or "0", 16) & 0x2
+        try:
+            if not enabled:
+                self.run(
+                    role,
+                    ["setpci", "-s", address, "COMMAND=0002:0002"],
+                    privileged=True,
+                    hardware=False,
+                )
+            return self.run(role, cmd, privileged=True, hardware=False, capture=True)
+        finally:
+            if not enabled:
+                self.run(
+                    role,
+                    ["setpci", "-s", address, "COMMAND=0000:0002"],
+                    privileged=True,
+                    hardware=False,
+                )
+            self.hold_root_port(role, False)
+
     def hold_root_port(self, role, hold):
-        """MMIO behind a runtime-suspended root port reads all ones: keep it active for the read."""
+        """MMIO behind a runtime-suspended root port reads all ones: keep it active while held.
+
+        Holds nest; the first saves the port's policy, the last restores it."""
+        if self.dry:
+            return
         control = f"/sys/bus/pci/devices/{role.root_port}/power/control"
+        role.port_holds += 1 if hold else -1
+        if hold and role.port_holds > 1:
+            return
+        if not hold and role.port_holds > 0:
+            return
         if hold:
             role.port_policy = self.read(role, control)
             if role.port_policy != "on":
@@ -468,15 +604,74 @@ class Runner:
                 for pdi in region.values():
                     if not Path(pdi).is_file():
                         raise Stop(f"partial {pdi} missing")
+        mine = [
+            i
+            for i in self.plan["images"].values()
+            if i.get("role", "board") == role.name
+        ]
+        # Images that boot the A72 run without a host driver.
+        needs_driver = any(i.get("driver", True) for i in mine)
         driver = role.driver_arg or self.plan["drivers"].get(role.host_name)
-        if not driver:
+        if not driver and needs_driver:
             raise Stop(
                 f"{role.name}: no driver for host {role.host_name}; pass the role's driver .ko"
             )
-        if not driver.startswith("/nix/store/") and not role.host:
+        if not needs_driver:
+            driver = None
+        elif not driver.startswith("/nix/store/") and not role.host:
             driver = str(Path(driver).resolve())
         role.driver = driver
         self.copy_closure(role)
+        if needs_driver:
+            self.check_driver(role)
+        else:
+            running = self.run(
+                role, ["uname", "-r"], hardware=False, capture=True
+            ).stdout.strip()
+            self.report["roles"][role.name].update(driver=None, kernel=running)
+        if any(i.get("apu") for i in mine):
+            role.console_tty = self.console_tty(role, mine)
+            if (
+                not self.dry
+                and self.run(
+                    role, ["test", "-c", role.console_tty], hardware=False, check=False
+                ).returncode
+            ):
+                raise Stop(
+                    f"{role.name}: console {role.console_tty} is not a character device"
+                )
+            self.report["roles"][role.name]["console"] = role.console_tty
+        role.since = self.run(
+            role, ["date", "+%s"], hardware=False, capture=True
+        ).stdout.strip()
+        if not self.dry:
+            if self.read(role, f"/sys/bus/pci/devices/{role.bdf}/vendor") != "0x10ee":
+                raise Stop(f"{role.name}: {role.bdf} is not a visible Xilinx endpoint")
+            bound = self.binding(role, role.bdf)
+            if bound != "none":
+                raise Stop(
+                    f"{role.name}: {role.bdf} is bound to {bound}; unload it first"
+                )
+            role.foreign = {b: self.binding(role, b) for b in role.others}
+        self.report["roles"][role.name]["other_fpga_bindings"] = role.foreign
+        self.health(role, "preflight")
+        self.step(f"preflight-{role.name}", "pass")
+
+    def console_tty(self, role, images):
+        """The A72's console UART: --console, else the board facts' UART with the image's console role."""
+        if role.console_override:
+            return role.console_override
+        roles = {i["apu"]["console"] for i in images if i.get("apu")}
+        found = [u["device"] for u in role.uarts if u.get("role") in roles]
+        if len(found) != 1:
+            raise Stop(
+                f"{role.name}: no single UART with role {sorted(roles)} in the board facts (pass --console)"
+            )
+        return found[0]
+
+    def check_driver(self, role):
+        """Find the role's .ko; it must be built for the kernel its host runs."""
+        driver = role.driver
         if driver.endswith("/") or not driver.endswith(".ko"):
             found = self.run(
                 role,
@@ -510,21 +705,6 @@ class Runner:
         self.report["roles"][role.name].update(
             driver=role.driver, driver_vermagic=vermagic, kernel=running
         )
-        role.since = self.run(
-            role, ["date", "+%s"], hardware=False, capture=True
-        ).stdout.strip()
-        if not self.dry:
-            if self.read(role, f"/sys/bus/pci/devices/{role.bdf}/vendor") != "0x10ee":
-                raise Stop(f"{role.name}: {role.bdf} is not a visible Xilinx endpoint")
-            bound = self.binding(role, role.bdf)
-            if bound != "none":
-                raise Stop(
-                    f"{role.name}: {role.bdf} is bound to {bound}; unload it first"
-                )
-            role.foreign = {b: self.binding(role, b) for b in role.others}
-        self.report["roles"][role.name]["other_fpga_bindings"] = role.foreign
-        self.health(role, "preflight")
-        self.step(f"preflight-{role.name}", "pass")
 
     def claim(self, role):
         # claim prints a new claim's token; nothing when this user holds it.
@@ -541,6 +721,9 @@ class Runner:
 
     def program(self, role, name):
         image = self.plan["images"][name]
+        if role.binding or role.route:
+            self.unbind_core(role, 10)
+        role.r5_targets = role.firmware_identity = None
         if role.driver_loaded:
             self.unload(role)
         self.run(
@@ -552,6 +735,18 @@ class Runner:
         role.image, role.current = name, {}
         self.health(role, f"program-{name}")
         self.qdma(role, f"{name}-pre-driver", bar0=True)
+        if not image.get("driver", True) and not role.apu_hold:
+            # No driver keeps the endpoint's root port active: hold it until cleanup,
+            # for the boot tool's BAR writes and the QDMA reads.
+            self.hold_root_port(role, True)
+            role.apu_hold = True
+        if image.get("identity"):
+            self.identity(role, name, image["identity"])
+        if image.get("apu"):
+            self.boot_apu(role, name, image["apu"])
+        if not image.get("driver", True):
+            self.step(f"program-{name}", "pass", role=role.name, pdi=image["pdi"])
+            return
         self.run(
             role,
             ["insert-driver", *self.board_args(role), "--driver", role.driver],
@@ -569,6 +764,393 @@ class Runner:
         if role.image != name:
             self.program(role, name)
         return role
+
+    def identity(self, role, name, ident):
+        """The programmed image must answer its identity words in a BAR before anything uses it."""
+        want = ident["words"]
+        cmd = [
+            sys.executable,
+            "-I",
+            HERE / "bar_words.py",
+            role.bdf,
+            ident["bar"],
+            ident["offset"],
+            len(want.split(",")),
+        ]
+        if self.dry:
+            self.record(
+                f"DRY [{role.name}@{role.host_name}] identity BAR{ident['bar']}+{ident['offset']} == {want}"
+            )
+            return
+        got = self.bar_read(role, cmd).stdout.strip()
+        if got != want:
+            raise Stop(
+                f"image {name}: identity BAR{ident['bar']}+{ident['offset']} reads {got}, expected {want}"
+            )
+        self.step(f"identity-{name}", "pass", words=got)
+
+    def console(self, role, command, timeout, log):
+        """Run COMMAND on the A72's shell; return the console text."""
+        p = self.run(
+            role,
+            [
+                sys.executable,
+                "-I",
+                HERE / "apu_console.py",
+                "run",
+                role.console_tty,
+                self.path(role, log),
+                role.prompt,
+                timeout,
+                command,
+            ],
+            privileged=True,
+            capture=True,
+            timeout=timeout + 60,
+        )
+        return p.stdout
+
+    def boot_apu(self, role, name, apu):
+        """U-Boot on the A72's console, then Linux pushed over PCIe by the image's boot tool."""
+        log = f"console-{name}.log"
+        role.prompt = apu["prompt"]
+        self.run(
+            role,
+            [
+                sys.executable,
+                "-I",
+                HERE / "apu_console.py",
+                "prompt",
+                role.console_tty,
+                self.path(role, log),
+                apu["uboot_prompt"],
+                60,
+            ],
+            privileged=True,
+            timeout=120,
+        )
+        self.run(
+            role,
+            [
+                apu["boot_tool"],
+                "--bdf",
+                role.bdf,
+                "--tty",
+                role.console_tty,
+                "--build",
+                apu["linux"],
+                "--log",
+                self.path(role, log),
+                "--mailbox",
+                apu["mailbox"],
+            ],
+            privileged=True,
+            timeout=900,
+        )
+        self.health(role, f"boot-{name}")
+        # Kernel messages would land inside console transfers.
+        self.console(role, "dmesg -n 1", 60, log)
+        self.qdma(role, f"{name}-after-boot", bar0=True)
+        self.step(f"boot-{name}", "pass", console=role.console_tty)
+
+    # ---------------------------------------------------------------- co-processor
+    def control_args(self, role, operation, **extra):
+        c = self.plan["images"][role.image]["coprocessor"]
+        cmd = [
+            "qshell",
+            "coprocessor-control",
+            "--window-offset",
+            c["window_offset"],
+            "--name",
+            c["name"],
+            "--processor-class",
+            c["processor_class"],
+            "--runtime-abi",
+            c["runtime_abi"],
+            "--firmware-abi",
+            c["firmware_abi"],
+            "--operation",
+            operation,
+        ]
+        for key, value in extra.items():
+            cmd += [f"--{key.replace('_', '-')}", value]
+        return cmd
+
+    def control(self, role, operation, **extra):
+        """One co-processor operation; its fields (empty in a dry run)."""
+        p = self.run(
+            role,
+            self.control_args(role, operation, **extra),
+            privileged=True,
+            capture=True,
+            check=False,
+            timeout=60,
+        )
+        self.record(f"{operation}: {(p.stdout or '').strip()}")
+        return fields(p.stdout)
+
+    def jtag_url(self):
+        return f"tcp:127.0.0.1:{self.args.hw_server_port}"
+
+    def start_hw_server(self, role):
+        """An hw_server of this run's own, for the JTAG steps."""
+        if role.hw_server is not None:
+            return
+        if role.host:
+            raise Stop(f"{role.name}: co-processor steps run on the board's own host")
+        if not role.jtag:
+            raise Stop(
+                f"{role.name}: no JTAG cable (jtagTarget) for {role.board} on "
+                f"{role.host_name} (pass --jtag-serial)"
+            )
+        port = self.args.hw_server_port
+        cmd = self.argv(role, ["hw_server", "-s", f"TCP:127.0.0.1:{port}", "-p0"])
+        if self.dry:
+            self.record(
+                f"DRY (background) [{role.name}@{role.host_name}] {shlex.join(cmd)}"
+            )
+            role.hw_server = "dry"
+            return
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise Stop(f"port {port} is in use; pass another --hw-server-port")
+        self.record(
+            f"RUN (background) [{role.name}@{role.host_name}] {shlex.join(cmd)}"
+        )
+        log = open(self.out / "hw_server.log", "w")
+        role.hw_server = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        for _ in range(50):
+            time.sleep(0.2)
+            if role.hw_server.poll() is not None:
+                raise Stop("hw_server exited at start (hw_server.log)")
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    return
+        raise Stop(f"hw_server does not listen on {port} (hw_server.log)")
+
+    def stop_hw_server(self, role):
+        server, role.hw_server = role.hw_server, None
+        if server in (None, "dry"):
+            return
+        # The Xilinx loader forks the real server: stop its whole session.
+        for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+            try:
+                os.killpg(server.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                server.wait(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        self.record(f"hw_server {server.pid} stopped")
+
+    def xsdb(self, role, script, *args, timeout=120):
+        p = self.run(
+            role,
+            ["xsdb", HERE / script, self.jtag_url(), role.jtag, *args],
+            capture=True,
+            timeout=timeout,
+            check=False,
+        )
+        if not self.dry:
+            with (self.out / f"{Path(script).stem}.log").open("a") as log:
+                log.write(p.stdout + p.stderr)
+            if p.returncode != 0:
+                raise Stop(
+                    f"xsdb {script} failed: {(p.stdout + p.stderr).strip()[-400:]}"
+                )
+        return p.stdout
+
+    def targets(self, role):
+        out = self.xsdb(role, "r5_targets.tcl", timeout=60)
+        if self.dry:
+            return ("VERSAL", "R5", "PEER")
+        m = re.search(r"^R5_TARGETS versal=(\d+) r5=(\d+) peer=(\d+)$", out, re.M)
+        if not m:
+            raise Stop("the JTAG inventory names no Versal, Cortex-R5 #0 and #1")
+        return m.groups()
+
+    def healthy_provider(self, role, identity, timeout=10):
+        """The provider's fields once it reports available and healthy with `identity`."""
+        deadline = time.monotonic() + timeout
+        while True:
+            f = self.control(role, "provider")
+            if self.dry:
+                return {"endpoint_generation": "DRY"}
+            ok = all(
+                f.get(k) == v
+                for k, v in (
+                    ("result", "0"),
+                    ("available", "1"),
+                    ("healthy", "1"),
+                    ("fault", "0"),
+                    ("image_identity", identity),
+                )
+            )
+            if ok:
+                return f
+            if time.monotonic() > deadline:
+                raise Stop(
+                    f"the provider is not healthy with runtime identity {identity}: {f}"
+                )
+            time.sleep(0.5)
+
+    def firmware_step(self, step):
+        """Partials, then the R5 firmware over JTAG, started; the provider must report it."""
+        role = self.ensure(step["image"])
+        name = step["name"]
+        if role.binding:
+            raise Stop(f"{name}: the endpoint is still bound")
+        for region, app in enumerate(step["slots"]):
+            self.reconfigure(role, region, app)
+        self.start_hw_server(role)
+        self.xsdb(role, "r5_plm_query.tcl", timeout=60)
+        versal, r5, peer = self.targets(role)
+        role.r5_targets = (versal, r5, peer)
+        role.firmware_identity = step["runtime_identity"]
+        out = self.xsdb(role, "r5_load.tcl", r5, versal, peer, step["elf"], timeout=180)
+        if not self.dry and "R5_STARTED" not in out:
+            raise Stop(f"{name}: the loader did not start the core")
+        provider = self.healthy_provider(role, step["runtime_identity"])
+        self.health(role, name)
+        self.qdma(role, name, bar0=not role.driver_loaded)
+        self.step(
+            name,
+            "ran",
+            elf_sha256=step["elf_sha256"],
+            runtime_identity=step["runtime_identity"],
+            endpoint_generation=provider.get("endpoint_generation"),
+        )
+
+    def bind_step(self, step):
+        role = self.ensure(step["image"])
+        name = step["name"]
+        if role.r5_targets is None:
+            raise Stop(f"{name}: no firmware loaded")
+        generation = self.healthy_provider(role, role.firmware_identity)[
+            "endpoint_generation"
+        ]
+        bind = self.control_args(
+            role,
+            "bind",
+            port=step["port"],
+            endpoint=step["endpoint"],
+            endpoint_generation=generation,
+        )
+        go = (self.out / f"{name}-bind-go").resolve()
+        halt = self.argv(
+            role,
+            [
+                "xsdb",
+                HERE / "r5_bind_halted.tcl",
+                self.jtag_url(),
+                role.jtag,
+                role.r5_targets[1],
+                go,
+                60,
+            ],
+        )
+        if self.dry:
+            self.record(
+                f"DRY (background) [{role.name}@{role.host_name}] {shlex.join(halt)}"
+            )
+            self.run(role, bind, privileged=True)
+            role.binding = {"port": step["port"], "generation": "DRY"}
+        else:
+            log_path = self.out / f"{name}-bind-halt.log"
+            self.record(
+                f"RUN (background) [{role.name}@{role.host_name}] {shlex.join(halt)}"
+            )
+            with open(log_path, "w") as log:
+                xsdb = subprocess.Popen(
+                    halt,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            for _ in range(300):
+                if "R5_BIND_HALTED" in log_path.read_text() or xsdb.poll() is not None:
+                    break
+                time.sleep(0.1)
+            rc, out = 1, ""
+            if "R5_BIND_HALTED" in log_path.read_text():
+                p = self.run(role, bind, privileged=True, capture=True, check=False)
+                rc, out = p.returncode, p.stdout
+                self.record(f"bind: {out.strip()}")
+            go.with_suffix(".tmp").write_text(f"{rc}\n")
+            go.with_suffix(".tmp").rename(go)
+            xsdb.wait(timeout=90)
+            text = log_path.read_text()
+            if "R5_BIND_HALTED" not in text or "R5_BIND_RESUMED 0" not in text:
+                raise Stop(
+                    f"{name}: Cortex-R5 #0 was not halted and resumed ({log_path.name})"
+                )
+            f = fields(out)
+            if rc != 0 or f.get("result") != "0" or "binding_generation" not in f:
+                raise Stop(f"{name}: bind failed: {out.strip()}")
+            role.binding = {"port": step["port"], "generation": f["binding_generation"]}
+        route = step.get("route")
+        if route:
+            role.route = route["teardown"]
+            self.run(role, route["configure"], privileged=True, timeout=120)
+        self.health(role, name)
+        self.qdma(role, name, bar0=not role.driver_loaded)
+        self.step(name, "ran", binding_generation=role.binding["generation"])
+
+    def unbind_core(self, role, timeout):
+        if role.route:
+            teardown, role.route = role.route, None
+            self.run(role, teardown, privileged=True, timeout=120)
+        binding = role.binding
+        if not binding:
+            return None
+
+        def control(operation):
+            extra = {"port": binding["port"]}
+            if operation != "binding":
+                extra["binding_generation"] = binding["generation"]
+            return self.control(role, operation, **extra)
+
+        if self.dry:
+            for operation in ("quiesce", "binding", "unbind", "binding"):
+                control(operation)
+            attempts = None
+        else:
+            attempts = quiesce_and_unbind(control, timeout)
+        role.binding = None
+        return attempts
+
+    def unbind_step(self, step):
+        role = self.ensure(step["image"])
+        name = step["name"]
+        attempts = self.unbind_core(role, step["timeout"])
+        self.health(role, name)
+        self.qdma(role, name, bar0=not role.driver_loaded)
+        self.step(name, "ran", unbind_attempts=attempts)
+
+    def host_step(self, step):
+        """A program of the test on the board's host; it writes the step's output files."""
+        role = self.ensure(step["image"])
+        name = step["name"]
+        if role.host:
+            raise Stop(f"{name}: host steps run on the board's own host")
+        self.run(
+            role,
+            [*step["command"], self.path(role, name)],
+            privileged=True,
+            timeout=step["timeout"],
+        )
+        self.health(role, name)
+        self.qdma(role, name, bar0=not role.driver_loaded)
+        self.step(name, "ran")
 
     def unload(self, role):
         self.run(role, ["unload-driver", *self.board_args(role)], tool_dry_run=True)
@@ -720,7 +1302,7 @@ class Runner:
                 timeout=1800,
             )
         self.health(role, name)
-        self.qdma(role, name, bar0=False)
+        self.qdma(role, name, bar0=not role.driver_loaded)
         if step["kind"] == "latency":
             self.step(name, "ran", mode=step["mode"], scheduler=step["scheduler"])
         else:
@@ -1002,7 +1584,7 @@ class Runner:
             )
         for r in (board, partner):
             self.health(r, name)
-            self.qdma(r, name, bar0=False)
+            self.qdma(r, name, bar0=not r.driver_loaded)
         self.step(name, "ran")
 
     def ensure_pair(self, step):
@@ -1011,7 +1593,9 @@ class Runner:
         board = self.ensure(step["images"]["board"])
         return board, partner
 
-    def decode_step(self, step):
+    def peer_records(self, step, partner_args, rounds, schemas=()):
+        """Admit the partner's contexts on the board, run `qshell peer-partner`
+        with `partner_args`, retire the contexts; `rounds` per context."""
         board, partner = self.ensure_pair(step)
         name = step["name"]
         admit = [
@@ -1021,10 +1605,7 @@ class Runner:
             step["contexts"],
             "--queue-limit",
             step["window"],
-            "--syndrome-schema",
-            step["syndrome_schema"],
-            "--correction-schema",
-            step["correction_schema"],
+            *schemas,
             "--initial-round",
             self.next_round,
         ]
@@ -1040,22 +1621,10 @@ class Runner:
                 step["contexts"],
                 "--window",
                 step["window"],
-                "--payloads",
-                self.plan_dir / step["payloads"],
-                "--limit",
-                step["records"],
-                "--expected",
-                self.plan_dir / step["expected"],
-                "--responses",
-                self.path(partner, step["responses"]),
+                *partner_args(partner),
+                *schemas,
                 "--output",
                 self.path(partner, step["output"]),
-                "--response-bytes",
-                step["response_bytes"],
-                "--syndrome-schema",
-                step["syndrome_schema"],
-                "--correction-schema",
-                step["correction_schema"],
                 "--initial-round",
                 self.next_round,
                 "--timeout-ms",
@@ -1064,7 +1633,7 @@ class Runner:
             privileged=True,
             timeout=3600,
         )
-        self.next_round += step["records"]
+        self.next_round += rounds
         self.run(
             board,
             ["qshell", "peer-admit", "--contexts", step["contexts"], "--retire"],
@@ -1073,17 +1642,109 @@ class Runner:
         )
         for r in (board, partner):
             self.health(r, name)
-            self.qdma(r, name, bar0=False)
+            self.qdma(r, name, bar0=not r.driver_loaded)
         self.step(name, "ran")
+
+    def console_step(self, step):
+        """A command on the A72's Linux; its output is copied over the console and checked."""
+        role = self.ensure(step["image"])
+        name = step["name"]
+        text = self.console(
+            role,
+            console_command(step["command"]),
+            step["timeout"],
+            f"console-{name}.log",
+        )
+        if not self.dry:
+            (self.out / f"{name}.console-raw.txt").write_text(text)
+            status, content = console_transfer(text)
+            (self.out / step["transfer"]).write_text(content)
+            if status != 0:
+                raise Stop(f"{name}: the command exited with {status} on the A72")
+            self.run(
+                self.local,
+                [*step["process"], self.out / step["transfer"], self.out / name],
+                hardware=False,
+                timeout=1800,
+            )
+        self.health(role, name)
+        self.qdma(role, name, bar0=not role.driver_loaded)
+        self.step(name, "ran")
+
+    def decode_step(self, step):
+        self.peer_records(
+            step,
+            lambda partner: [
+                "--payloads",
+                self.plan_dir / step["payloads"],
+                "--limit",
+                step["records"],
+                "--expected",
+                self.plan_dir / step["expected"],
+                "--responses",
+                self.path(partner, step["responses"]),
+                "--response-bytes",
+                step["response_bytes"],
+            ],
+            step["records"],
+            schemas=[
+                "--syndrome-schema",
+                step["syndrome_schema"],
+                "--correction-schema",
+                step["correction_schema"],
+            ],
+        )
+
+    def loopback_step(self, step):
+        # QShell's loopback decoder (the admit default); the partner sends
+        # seeded records of one size and checks every returned record.
+        size = step["payload_bytes"]
+        self.peer_records(
+            step,
+            lambda _partner: [
+                "--records",
+                step["records"],
+                "--payload-min",
+                size,
+                "--payload-max",
+                size,
+                "--seed",
+                step["seed"],
+            ],
+            step["records"],
+        )
 
     # ---------------------------------------------------------------- run
     def cleanup(self, role):
         errors = []
+        # A binding first: route teardown, quiesce, unbind, with the driver still loaded.
+        if role.binding or role.route:
+            try:
+                self.unbind_core(role, 10)
+                self.step(f"unbind-{role.name}", "pass")
+            except Exception as e:  # noqa: BLE001 - every cleanup step runs
+                errors.append(f"{role.name} unbind: {e}")
+        try:
+            self.stop_hw_server(role)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{role.name} hw_server: {e}")
         if role.driver_loaded:
             try:
                 self.unload(role)
             except Exception as e:  # noqa: BLE001 - every cleanup step runs
                 errors.append(f"{role.name} unload: {e}")
+        elif role.image and not self.plan["images"][role.image].get("driver", True):
+            # A driver-less image: the QDMA registers once more at the end.
+            try:
+                self.qdma(role, f"{role.image}-end", bar0=True)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{role.name} final QDMA gate: {e}")
+        if role.apu_hold:
+            try:
+                self.hold_root_port(role, False)
+                role.apu_hold = False
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{role.name} root port policy: {e}")
         if role.claimed_here and role.claim_token:
             try:
                 self.run(role, ["claim", "release", "--token", role.claim_token])
@@ -1120,6 +1781,18 @@ class Runner:
                     self.link_step(step)
                 elif step["kind"] == "peer-decode":
                     self.decode_step(step)
+                elif step["kind"] == "peer-loopback":
+                    self.loopback_step(step)
+                elif step["kind"] == "console":
+                    self.console_step(step)
+                elif step["kind"] == "host":
+                    self.host_step(step)
+                elif step["kind"] == "firmware":
+                    self.firmware_step(step)
+                elif step["kind"] == "bind":
+                    self.bind_step(step)
+                elif step["kind"] == "unbind":
+                    self.unbind_step(step)
                 else:
                     raise Stop(f"unknown step kind {step['kind']}")
         except Stop as e:
@@ -1228,6 +1901,22 @@ def main(argv=None):
     ap.add_argument("--bdf", default=None, help="override the board role's BDF")
     ap.add_argument(
         "--root-port", default=None, help="override the board role's root port"
+    )
+    ap.add_argument(
+        "--console",
+        default=None,
+        help="the A72 console UART of the board role (default: from the board facts)",
+    )
+    ap.add_argument(
+        "--jtag-serial",
+        default=None,
+        help="JTAG cable serial of the board role (default: the board facts' jtagTarget)",
+    )
+    ap.add_argument(
+        "--hw-server-port",
+        type=int,
+        default=3123,
+        help="port of the run's own hw_server for co-processor steps",
     )
     ap.add_argument("--sudo", default="sudo -n")
     args = ap.parse_args(argv)

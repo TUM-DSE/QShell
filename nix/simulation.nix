@@ -10,7 +10,6 @@ let
     pkgs
     qshellBoards
     qshellLoopbackAppHwSource
-    qshellRevision
     qshellShellHwSource
     system
     tools
@@ -83,7 +82,6 @@ let
           provenance
           ;
         revisions = {
-          qshell = qshellRevision;
           coyote = coyoteRevision;
           xdb = xdbRevision;
         };
@@ -141,16 +139,8 @@ let
         pkgs.git
         package
       ];
-      text = ''
-        repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-        export XDB_ROOT="''${XDB_ROOT:-$repo_root/.xdb}"
-        export XDB_SIM_WORKSPACE="''${XDB_SIM_WORKSPACE:-$repo_root/.build/xdb-sim-${board}}"
-        export XDB_SIM_SIMSET="''${XDB_SIM_SIMSET:-sim_1}"
-        export XDB_SIM_TOP="''${XDB_SIM_TOP:-tb_user}"
-        export XDB_SIM_MODE="''${XDB_SIM_MODE:-behavioral}"
-        export XDB_SIM_SESSION="''${XDB_SIM_SESSION:-qshell-${board}}"
-        exec xdb "$@"
-      '';
+      runtimeEnv.QSHELL_XDB_BOARD = board;
+      text = builtins.readFile ./scripts/xdb.sh;
       meta = {
         description = "Run pinned xdb for QShell ${board} simulation and debug";
         mainProgram = name;
@@ -169,6 +159,20 @@ let
     board = "v80";
     package = xdb.packages.${system}.xdb-versal;
   };
+
+  # sim-loopback-<board>: the loopback app behind the resident service in
+  # XSim, as an app and a check.
+  simLoopback = lib.genAttrs [ "u280" "v80" ] (
+    board:
+    import ./sim-loopback.nix {
+      inherit pkgs board xilinxShareRoot;
+      simPackage = qshellSimulationPackages."qshell-${board}-service-sim";
+      xdbWrapper = if board == "v80" then qshellXdbV80 else qshellXdbU280;
+      inherit (tools) vivado;
+      xilinxShell = doctor.xilinxShell;
+      inherit (qshellBoards.${board}) simXilinxVersion;
+    }
+  );
 in
 {
   inherit
@@ -177,5 +181,6 @@ in
     mkXdbWrapper
     qshellXdbU280
     qshellXdbV80
+    simLoopback
     ;
 }

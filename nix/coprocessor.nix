@@ -12,7 +12,6 @@ let
     plmTools
     qshellBoards
     qshellProviderShellHwSource
-    qshellRevision
     qshellV80CoprocessorStaticHwSource
     system
     tools
@@ -197,11 +196,9 @@ let
       residualForwarding ? false,
     }:
     let
-      coprocessorStatic =
-        if residualForwarding then
-          inputs.r5-mover-static.packages.${system}.qshell-v80-coprocessor-static
-        else
-          qshellV80CoprocessorStatic;
+      # The static checkpoint excludes the resident service, so the
+      # residual-forwarding shell uses the same one.
+      coprocessorStatic = qshellV80CoprocessorStatic;
     in
     coyoteNix.lib.mkCoyoteShellPackage {
       inherit
@@ -248,7 +245,6 @@ let
         maxPaths = 100;
       };
       provenance = {
-        inherit qshellRevision;
         service = "qshell-resident";
         serviceAbi = "2";
         controlAbi = "qshell-control";
@@ -283,7 +279,7 @@ let
 
   qshellV80CoprocessorShell = mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation { };
 
-  # The R5 shell with residual-syndrome forwarding (docs/windowed-decoding.md).
+  # The R5 shell with residual-syndrome forwarding (docs/design/windowed-decoding.md).
   qshellV80CoprocessorResidualForwardingShell =
     mkQshellV80CoprocessorShell qshellV80CoprocessorImplementation
       { residualForwarding = true; };
@@ -309,7 +305,6 @@ let
       "-DPCIE_GEN:STRING=${toString qshellV80CoprocessorPcieGeneration}"
     ];
     provenance = {
-      inherit qshellRevision;
       application = "qshell-coprocessor-loopback";
       service = "qshell-resident";
       serviceAbi = "2";

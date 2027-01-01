@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "name": "paper-overload",
+  "name": "workload-overload",
   "policy": "qshell-fallback",
   "platform": {
     "target": "v80",

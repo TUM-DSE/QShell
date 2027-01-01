@@ -102,7 +102,8 @@ pkgs.runCommand "qshell-decoder-catalog-check"
     jq -e '.decoders[0] | .name == "d3" and (.images | map(.region)) == [0]
       and .contract.placement.slot_classes == ["fixture-region-0"]
       and .contract.provenance.shell_compatibility_id == "${identity}"' $index > /dev/null
-    jq -e '[.excluded[] | .reason] | (map(test("333 MHz")) | any) and (map(test("another shell")) | any)
+    jq -e '[.excluded[] | .reason]
+      | (map(test("333 MHz")) | any) and (map(test("another shell")) | any)
       and (map(test("no image")) | any)' $index > /dev/null
     [ "$(jq -r '.decoders[0].images[0].sha256' $index)" = \
       "$(sha256sum ${passing}/bitstreams/config_0/vfpga_c0_0.pdi | cut -d' ' -f1)" ]

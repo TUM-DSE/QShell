@@ -6,7 +6,6 @@ let
     coyoteRoot
     doctor
     pkgs
-    qshellRevision
     qshellShellHwSource
     tools
     xilinxShareRoot
@@ -123,9 +122,10 @@ let
         // pkgs.lib.optionalAttrs (regionConfiguration != null) {
           topology = regionConfiguration.layout.topology;
         };
+        # The sources identify the shell. The QShell commit is not recorded,
+        # so commits that leave them unchanged keep the shell and its apps.
         provenance = {
           inherit
-            qshellRevision
             packedHostReturn
             slotTraceFifo
             a72
@@ -187,7 +187,7 @@ let
   };
 
   # Single-region V80 shell whose resident service forwards residual
-  # syndromes between decoding windows (docs/windowed-decoding.md).
+  # syndromes between decoding windows (docs/design/windowed-decoding.md).
   qshellV80ResidualForwardingShell = mkQshellShellPackage {
     board = "v80";
     residualForwarding = true;

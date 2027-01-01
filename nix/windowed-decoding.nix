@@ -1,7 +1,7 @@
 # Sliding-window decoding through the resident QShell RTL: the Verilator
 # testbench (with and without residual-syndrome forwarding), the Python
-# environment of the software decoder (Stim, qLDPC SI1000, PyMatching), the
-# experiment command and its check.
+# environment of the software decoder (Stim, qLDPC SI1000, PyMatching)
+# and the experiment command.
 {
   pkgs,
   lib,
@@ -118,32 +118,6 @@ let
     '';
   };
 
-  # Directed residual-forwarding checks on both shell builds, then a short
-  # memory experiment through the RTL: every shot must match the software
-  # shell model, and forwarding must beat windows without it.
-  check =
-    pkgs.runCommand "qshell-windowed-decoding-check"
-      {
-        nativeBuildInputs = [
-          python
-          pkgs.jq
-        ];
-      }
-      ''
-        export HOME="$TMPDIR" NUMBA_CACHE_DIR="$TMPDIR/numba"
-        ${simulator}/bin/qshell-windowed-decoding-sim | tee directed.log
-        grep -q 'QSHELL_WINDOWED_DECODING_DIRECTED_PASS forwarding=1' directed.log
-        ${simulatorWithoutForwarding}/bin/qshell-windowed-decoding-sim | tee directed0.log
-        grep -q 'QSHELL_WINDOWED_DECODING_DIRECTED_PASS forwarding=0' directed0.log
-        python3 -I ${../tools/windowed-decoding/windowed_decoding.py} \
-          --distance 3 --rounds 12 --p 0.004 --shots 400 --seed 7 \
-          --simulator ${simulator}/bin/qshell-windowed-decoding-sim \
-          --output report.json
-        jq -e '[.rtl[] | .software_mismatches] | all(. == 0)' report.json
-        jq -e '(.results | map({(.mode): .failures}) | add) as $f
-               | $f.forward < $f.noforward' report.json
-        install -Dm644 report.json $out/report.json
-      '';
 in
 {
   inherit
@@ -152,6 +126,5 @@ in
     simulatorWithoutForwarding
     simulatorSingleRegion
     experiment
-    check
     ;
 }

@@ -98,14 +98,9 @@ let
   floorplanFlag = "-DFPLAN_PATH:FILEPATH=${floorplan}";
   layout = regionLayout // {
     inherit floorplan;
-    cmakeFlags =
-      map (
-        flag: if pkgs.lib.hasPrefix "-DFPLAN_PATH:" flag then floorplanFlag else flag
-      ) regionLayout.cmakeFlags
-      # With the application regions and the service area floorplanned, the
-      # placer can spread the CPM DMA shim over two clock regions, and its
-      # internal paths miss 333 MHz. Coyote then keeps the shim beside the CPM5.
-      ++ [ "-DEN_CPM_SHIM_PBLOCK:STRING=1" ];
+    cmakeFlags = map (
+      flag: if pkgs.lib.hasPrefix "-DFPLAN_PATH:" flag then floorplanFlag else flag
+    ) regionLayout.cmakeFlags;
   };
 in
 {

@@ -19,11 +19,11 @@
     "coyote": {
       "flake": false,
       "locked": {
-        "lastModified": 1798816227,
-        "narHash": "sha256-BcRMy65O0TxIcADUyrSzNYn9OkhvknN5sdKtQv4LWk4=",
+        "lastModified": 1798856350,
+        "narHash": "sha256-HC+jPr9zglYBkY6OIqLjqcHnqZpqzuWwbd9J/7OSMHY=",
         "owner": "TUM-DSE",
         "repo": "coyote",
-        "rev": "5721f8895be6264ffa4bb399b83b6c498d25eb51",
+        "rev": "78a41be433f433b6db799d9d265d9a9549b0f257",
         "type": "github"
       },
       "original": {

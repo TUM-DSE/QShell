@@ -66,7 +66,13 @@ HERE = Path(__file__).resolve().parent
 KERNEL_ERRORS = re.compile(
     r"AER|PCIe Bus Error|\bDPC\b|soft lockup|hard LOCKUP|hung_task|blocked for more than"
 )
-QDMA_SYSFS = "/sys/kernel/coyote_sysfs_0/cyt_attr_qdma_debug_regs"
+# Each Coyote driver variant names its sysfs directory after itself, so the
+# QDMA registers are read from the directory of the driver bound to the board.
+COYOTE_SYSFS = {
+    "coyote_driver": "coyote_sysfs",
+    "coyote_driver_versal": "coyote_versal_sysfs",
+    "coyote_driver_ultrascale_plus": "coyote_ultrascale_plus_sysfs",
+}
 LOCAL = socket.gethostname().split(".")[0]
 
 
@@ -439,9 +445,15 @@ class Runner:
         if bar0:
             p = self.bar_read(role, gate + ["snapshot-bar0", role.bdf, "/dev/stdout"])
         else:
+            bound = self.binding(role, role.bdf)
+            if bound not in COYOTE_SYSFS:
+                raise Stop(
+                    f"{role.name}: {role.bdf} is bound to {bound}, not a Coyote driver"
+                )
+            regs = f"/sys/kernel/{COYOTE_SYSFS[bound]}_0/cyt_attr_qdma_debug_regs"
             p = self.run(
                 role,
-                gate + ["snapshot-sysfs", QDMA_SYSFS, "/dev/stdout"],
+                gate + ["snapshot-sysfs", regs, "/dev/stdout"],
                 privileged=True,
                 hardware=False,
                 capture=True,
@@ -584,8 +596,15 @@ class Runner:
             ["nix", "copy", "--no-check-sigs", "--to", f"ssh-ng://{role.host}", *paths],
             check=True,
         )
-        role.remote_dir = f"hardware-tests/{self.out.name}-{role.name}"
-        self.run(role, ["mkdir", "-p", role.remote_dir], hardware=False)
+        # A fresh directory per run: its whole content is copied back as this
+        # run's output, so files of an earlier run must not be in it.
+        self.run(role, ["mkdir", "-p", "hardware-tests"], hardware=False)
+        role.remote_dir = self.run(
+            role,
+            ["mktemp", "-d", f"hardware-tests/{self.out.name}-{role.name}-XXXXXX"],
+            hardware=False,
+            capture=True,
+        ).stdout.strip()
 
     def preflight(self, role):
         """Everything checkable without side effects, before any claim."""
@@ -1882,7 +1901,7 @@ def main(argv=None):
     ap.add_argument(
         "--driver",
         default=None,
-        help="kernel-matched coyote_driver.ko of the board role",
+        help="kernel-matched Coyote driver .ko of the board role (any variant)",
     )
     ap.add_argument("--partner-host", default=None)
     ap.add_argument("--partner-board", default=None)

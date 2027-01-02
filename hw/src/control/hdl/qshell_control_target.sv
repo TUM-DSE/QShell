@@ -121,6 +121,10 @@ module qshell_control_target #(
     localparam logic [11:0] REG_SHELL_IDENTITY_1 = 12'h048;
     localparam logic [11:0] REG_SHELL_IDENTITY_2 = 12'h050;
     localparam logic [11:0] REG_SHELL_IDENTITY_3 = 12'h058;
+    // The rest of the identity's 64-byte block reads as zero. A host bridge
+    // may read a whole 64-byte beat for a single 64-bit load, so every word
+    // of a block that holds a register must read successfully.
+    localparam logic [11:0] REG_IDENTITY_BLOCK_END = 12'h080;
     localparam logic [255:0] SHELL_IDENTITY = 256'h `QSHELL_SHELL_IDENTITY;
     localparam logic [11:0] COMMAND_BASE = 12'h100;
     localparam logic [11:0] RESPONSE_BASE = 12'h180;
@@ -529,7 +533,10 @@ module qshell_control_target #(
             REG_SHELL_IDENTITY_3:
                 read_word_data = SHELL_IDENTITY[255:192];
             default: begin
-                if (is_command_word(read_word_address))
+                if (read_word_address > REG_SHELL_IDENTITY_3 &&
+                    read_word_address < REG_IDENTITY_BLOCK_END)
+                    read_word_data = '0;
+                else if (is_command_word(read_word_address))
                     read_word_data = command_buffer[
                         (read_word_address - COMMAND_BASE) * 8 +: 64];
                 else if (is_response_word(read_word_address))

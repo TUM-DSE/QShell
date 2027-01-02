@@ -921,8 +921,15 @@ module tb #(parameter bit PACKED_RETURN = 1'b0);
         read64(64'h048, 2'b00, value);
         if (value != TB_SHELL_IDENTITY[127:64])
             $fatal(1, "a write changed the shell identity");
-        read64(64'h060, 2'b10, value);
-        read64(64'h064, 2'b10, value);
+        // A host bridge may read the identity's whole 64-byte block for one
+        // 64-bit load: every word of it reads successfully, the rest as zero.
+        for (int half = 0; half < 8; half++) begin
+            read64(64'h060 + 4 * half, 2'b00, value);
+            if (value != 0)
+                $fatal(1, "reserved identity-block read %0d is not zero: %h",
+                       half, value);
+        end
+        read64(64'h080, 2'b10, value);
 
         // A non-mutating binding query must remain live while an empty-table
         // pass-through record is incomplete. Mutating route commands remain
